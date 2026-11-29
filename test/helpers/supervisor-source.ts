@@ -4,11 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
-/**
- * The supervisor's whole source: `src/services/supervisor.ts` plus every module under
- * `src/services/supervisor/`. A scan that read the entry file alone would pass vacuously for code
- * that moved into a module.
- */
+/** Includes every module under `src/services/supervisor/`, so a scan cannot pass on code that moved. */
 export function supervisorSources(): string {
   const dir = path.join(root, 'src/services/supervisor')
   const files = [

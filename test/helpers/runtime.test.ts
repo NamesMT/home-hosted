@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { NANNY_COMMAND, nannyArgv, runtimeArgs } from '#src/helpers/runtime'
 
-/**
- * How this CLI re-runs itself. Both a detached `up` and a persistent entry's nanny
- * depend on it, and a wrong argv is a process that never starts — so the mapping is
- * pinned here rather than discovered in the field.
- */
-
 const originalExecArgv = process.execArgv
 
 afterEach(() => {
@@ -28,7 +22,6 @@ describe('runtimeArgs', () => {
     const [loader, other] = runtimeArgs()
 
     expect(loader).toMatch(/^--import=.+tsx/)
-    // Anything else is passed through untouched.
     expect(other).toBe('--enable-source-maps')
   })
 
@@ -44,9 +37,7 @@ describe('runtimeArgs', () => {
 
   it('produces the same loader path every time', () => {
     process.execArgv = ['tsx']
-    // Asserted against the *shape*, not one call against itself: `f(x) === f(x)` held for a function
-    // that returned the bare `tsx`, which is the bug the case above exists to prevent. A bare `tsx`
-    // rewrites to a single resolved loader path; `--import tsx` keeps the flag and follows it.
+    // Asserted against the shape: `f(x) === f(x)` also held for a function returning the bare `tsx`.
     const first = runtimeArgs()
     expect(first).toHaveLength(1)
     expect(first[0]).toMatch(/tsx/)

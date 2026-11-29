@@ -5,12 +5,6 @@ import { errorHandler } from '#src/helpers/error'
 import { parseOrThrow } from '#src/helpers/validate'
 import { validate } from '#src/helpers/validator'
 
-/**
- * Two ways in: `validate()` is the middleware a route reads once, `parseOrThrow()` is
- * for a value read by hand. Both have to fail with the same envelope, or a client
- * cannot tell one rejection from another.
- */
-
 const bodySchema = type({ 'name': 'string >= 1', 'count?': 'number' })
 const strictSchema = type({ name: 'string >= 1' }).onUndeclaredKey('reject')
 
@@ -87,8 +81,6 @@ describe('validate middleware', () => {
   })
 
   it('keeps undeclared keys unless the schema asks for a rejection', async () => {
-    // ArkType is permissive by default; only `.onUndeclaredKey('reject')` refuses one,
-    // which is what the create/patch contracts opt into.
     const permissive = new Hono()
       .onError(errorHandler)
       .post('/', validate('json', bodySchema), c => c.json(c.req.valid('json')))

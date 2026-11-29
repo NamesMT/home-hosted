@@ -1,16 +1,7 @@
 import { LogLevels } from 'consola'
 import { describe, expect, it, vi } from 'vitest'
 
-/**
- * The level this logger runs at, which the module's own comment promises.
- *
- * It said "will log the `debug` level logs in development mode" and nothing checked it: the only
- * assertion was `expect(logger).toHaveProperty('info')`, which consola's own constructor satisfies
- * whatever this module passes it. Deleting the level config left the test green.
- *
- * `createConsola({ level: undefined })` falls back to consola's default, so the dev branch has to be
- * taken rather than assumed — the module is re-imported with `std-env` told which mode it is in.
- */
+/** `createConsola({ level: undefined })` uses consola's default, so the module is re-imported per mode. */
 async function loggerWith(development: boolean) {
   vi.resetModules()
   vi.doMock('std-env', () => ({ isDevelopment: development }))

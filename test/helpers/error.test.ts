@@ -11,16 +11,7 @@ import { errorHandler } from '#src/helpers/error'
 import { parseOrThrow } from '#src/helpers/validate'
 import { apiErrorSchema } from '#src/shared/contracts'
 
-/**
- * The one error envelope the API speaks. Every case here is a shape a client can
- * receive, so the exact `code` and status are the contract.
- */
-
-/**
- * Hono's own dispatch never hands a thrown *primitive* to `onError` (it rethrows, and
- * `app.request()` rejects — pinned below), so the primitive branches are only
- * reachable by invoking the handler directly.
- */
+/** Hono rethrows a thrown primitive instead of calling `onError`, so those branches are reached directly. */
 function direct(error: unknown): { status: number, body: ApiErrorBody } {
   let captured: { status: number, body: ApiErrorBody } | null = null
   const context = {
@@ -129,15 +120,6 @@ describe('errorHandler branch by branch', () => {
   })
 })
 
-/**
- * The **documented** envelope must accept what the handler actually serialises.
- *
- * `apiErrorSchema` is what `ERROR_RESPONSES` publishes to OpenAPI, and it required `detail` while
- * `toErrorBody()` omits that key whenever the error carries none — the common case. Measured on real
- * routes: `/api/logs/ghost`, `/api/servers/ghost`, `/api/backups/nope` and `/api/settings/ui` all answer
- * `{ message, code }` and nothing else, so every generated client was told to expect a field that was
- * usually absent. `ApiErrorBody` had it optional because that is what it serialises.
- */
 describe('the documented error envelope', () => {
   it('accepts every body the handler produces', () => {
     for (const [label, body] of [
@@ -153,19 +135,10 @@ describe('the documented error envelope', () => {
   })
 
   it('accepts keys it does not name, as every response schema must', () => {
-    // A lifecycle refusal also carries `ok`/`error`, and a newer panel may add more.
     expect(apiErrorSchema({ message: 'x', code: 'y', ok: false, error: 'x' }) instanceof type.errors).toBe(false)
   })
 })
 
-/**
- * Both input-rejection paths must report the same `code`.
- *
- * `parseOrThrow` set `INVALID_INPUT` while the `validate()` middleware set none, so it fell back to
- * `DETAILED_ERROR` — the generic value for "a `DetailedError` with no code", which is what a bug looks
- * like too. A client wanting to render a field list should not have to guess which of two spellings of
- * "your input was wrong" it received.
- */
 describe('input rejections', () => {
   it('share one code, whichever path rejects them', () => {
     const parseOrThrowCode = () => {
@@ -179,7 +152,6 @@ describe('input rejections', () => {
     }
     expect(parseOrThrowCode()).toBe('INVALID_INPUT')
 
-    // And the middleware's own message, read from source so a change to one is not silent.
     const validator = fs.readFileSync(path.join(root, 'src/helpers/validator.ts'), 'utf8')
     expect(validator, 'the validate() middleware must set the same code').toContain('code: \'INVALID_INPUT\'')
   })

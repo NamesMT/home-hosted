@@ -9,12 +9,6 @@ import process from 'node:process'
 import { type } from 'arktype'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
-/**
- * `run.json` is the daemon's identity and `down`'s credential. The probe deliberately
- * talks http/https by hand so a self-signed TLS pair still answers, which is the part
- * worth pinning: it is what `status` and a graceful `down` depend on.
- */
-
 const originalHome = process.env.HHOSTED_HOME
 const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-daemon-'))
 process.env.HHOSTED_HOME = home
@@ -38,7 +32,6 @@ afterAll(async () => {
   await fs.promises.rm(home, { recursive: true, force: true })
 })
 
-/** `run.json` lives under `.hh` now; the schema itself is unchanged. */
 const runFile = path.join(home, '.hh', 'run.json')
 
 function validRuntime(overrides: Partial<Runtime> = {}): Runtime {
@@ -60,7 +53,6 @@ function validRuntime(overrides: Partial<Runtime> = {}): Runtime {
   }
 }
 
-/** A throwaway listener that answers everything with one status. */
 async function listener(status: number, options: { hang?: boolean, body?: string, onRequest?: (req: http.IncomingMessage) => void } = {}): Promise<string> {
   const server = http.createServer((req, res) => {
     options.onRequest?.(req)
@@ -105,8 +97,7 @@ describe('run.json round trip', () => {
     writeRuntime(runtime)
 
     expect(readRuntime()).toEqual(runtime)
-    // Windows has no POSIX mode bits: `chmod` there only toggles the read-only flag, and
-    // `stat` reports 0o666 for any writable file, so the mode is a POSIX-only assertion.
+    // Windows has no POSIX mode bits: `stat` reports 0o666 for any writable file.
     if (process.platform !== 'win32')
       expect(fs.statSync(runFile).mode & 0o777).toBe(0o600)
 
@@ -173,18 +164,12 @@ describe('probeRuntime', () => {
     expect(Date.now() - started).toBeLessThan(5000)
   })
 
-  /**
-   * The inventory `status` needs. `usage` could always read it over `/_hh` while `status` could only
-   * see `degraded`, because this call passed no token and `/healthz` answers the public status line
-   * alone to a caller it cannot identify. The token is what unlocks the counts.
-   */
   it('carries the server count when the panel answers with one', async () => {
     const body = JSON.stringify({ status: 'ok', uptimeMs: 1, servers: { total: 3, running: 2 } })
     const probeUrl = await listener(200, { body })
     expect(await probeRuntime(validRuntime({ probeUrl }))).toMatchObject({ servers: { total: 3, running: 2 } })
   })
 
-  /** An older panel, or one that refused the token: no count, and `null` rather than a zero. */
   it('reports no count rather than zero when the panel did not send one', async () => {
     const probeUrl = await listener(200, { body: JSON.stringify({ status: 'ok', uptimeMs: 1 }) })
     expect(await probeRuntime(validRuntime({ probeUrl }))).toMatchObject({ servers: null })
@@ -218,7 +203,6 @@ describe('requestShutdown', () => {
 })
 
 describe('requestControl', () => {
-  /** `listener` always answers a plain "x"; a JSON body needs its own throwaway. */
   async function jsonListener(body: unknown): Promise<{ url: string, seen: { path?: string, token?: string } }> {
     const seen: { path?: string, token?: string } = {}
     const server = http.createServer((req, res) => {
@@ -248,12 +232,7 @@ describe('requestControl', () => {
     expect(await requestControl(validRuntime({ probeUrl: 'http://127.0.0.1:1' }), '/_hh/servers/web/stop', 500)).toBeNull()
   })
 
-  /**
-   * `timeoutMs` is on the *request*, so it stops covering the call once the headers are
-   * in. A socket that dies mid-body — notably the panel rebinding its listener, which
-   * `afterResponse()` does precisely because that kills the answering connection — used
-   * to leave this promise unsettled for ever, hanging `down`/`start`/`stop` with it.
-   */
+  /** `timeoutMs` covers the request only; a socket cut mid-body must still settle the promise. */
   it('settles when the response is cut after its headers', async () => {
     const server = http.createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' })

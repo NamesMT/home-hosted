@@ -6,16 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { decodeStateFile, readStateFile } from '#src/helpers/config-text'
 
-/**
- * Every file the panel invites a person to hand-edit is JSON, and the editors that write one
- * on Windows prepend a byte-order mark: PowerShell 5.1's `Set-Content -Encoding UTF8`, and
- * `Out-File`/`>` which write UTF-16LE. `JSON.parse` refuses the mark, so the panel reported a
- * file whose JSON was fine as "cannot parse" — an error naming an invisible character, on the
- * one platform whose editors recreate it on every save.
- *
- * These pin the decoder, not a call site: a new hand-editable file that reads with
- * `readFileSync(file, 'utf8')` reopens the defect, so the readers use `readStateFile`.
- */
+/** Windows editors prepend a BOM (or write UTF-16LE), which `JSON.parse` refuses. */
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const dirs: string[] = []
@@ -64,8 +55,7 @@ describe('decodeStateFile', () => {
   })
 
   it('leaves a mark inside the content alone, so a real U+FEFF is not silently eaten', () => {
-    // Only a mark in the first position is a byte-order mark. A quoted value that starts
-    // with U+FEFF is content, and stripping it would change what the person wrote.
+    // Only a mark in the first position is a BOM; a value starting with U+FEFF is content.
     const body = '{"label":"a"}'
     const withInner = body.replace('a', '\uFEFFa')
     expect(decodeStateFile(Buffer.from(withInner, 'utf8'))).toBe(withInner)
@@ -95,23 +85,8 @@ describe('readStateFile', () => {
   })
 })
 
-/**
- * The reads that must go through the decoder, kept honest by a scan.
- *
- * The rule is "every file this panel invites a person to hand-edit is read through `readStateFile`"
- * — but nothing enforced it, and three readers had drifted out of it: the installed
- * UI's `ui.json` (which the docs show a UI author writing), and `--print-config`'s two files. Each
- * failed the same way, silently: `null` instead of the config, which reads as "your file is broken".
- * Most of these files are JSON, but not all: an entry's `envFile` is `KEY=value`, and the same mark
- * turns every key into one carrying a NUL.
- *
- * The scan is a **list of files and the reason each is hand-editable**, not a blanket ban on
- * `readFileSync`: plenty of reads are of files this package alone writes (`run.json`, `package.json`,
- * `/proc/*`), where a BOM cannot appear. A new hand-editable file gets a line here — and if it is
- * read as UTF-8 in any spelling, this fails.
- */
+/** A list of hand-editable files, not a blanket `readFileSync` ban: files this package writes cannot carry a BOM. */
 describe('a hand-edited file goes through readStateFile', () => {
-  /** Files a person or a UI author writes, and the file each is read in. */
   const HAND_EDITABLE: Array<{ file: string, why: string }> = [
     { file: 'src/services/ui.ts', why: 'ui.json is written by a UI author (docs/UI_CREATION.md)' },
     { file: 'src/index.ts', why: '--print-config reads settings.json and servers.config.json' },
@@ -122,25 +97,9 @@ describe('a hand-edited file goes through readStateFile', () => {
     { file: 'src/helpers/env-file.ts', why: 'an entry\'s envFile is written by a person, not by this panel' },
   ]
 
-  /**
-   * Every read that decodes text as UTF-8, whichever spelling it uses.
-   *
-   * The matcher used to require `readFileSync(…, 'utf8')` exactly, and three other spellings of the
-   * same read walked past it: an options object (`{ encoding: 'utf8' }`), a chained
-   * `readFileSync(…).toString('utf8')`, and `readFileSync(…, 'utf-8')`. Each has already discarded
-   * the bytes that tell UTF-16 from UTF-8, which is the whole failure — measured by planting each in
-   * `ui.ts` and watching this file stay green.
-   *
-   * Anchored on the read rather than on an enclosing `JSON.parse`: the value is often handed to a
-   * schema first (`uiMetaSchema(JSON.parse(…))`), and a matcher requiring `parse` to be outermost
-   * passed while `ui.ts` was broken — measured, then corrected. The exclusion is the generated
-   * `settings.schema.json`, which this package writes for editor autocomplete and a person never
-   * edits, so no editor puts a BOM on it.
-   */
+  /** Anchored on the read, not an enclosing `JSON.parse`: the value is often handed to a schema first. */
   function utf8ReadsOf(source: string): string[] {
-    // `[^)]*?` cannot cross a nested call, so `readFileSync(path.join(...), 'utf8')` — the shape
-    // every one of these actually has — walked straight past the first version of this matcher.
-    // Balanced-paren scan instead: from each `readFileSync(`, find its own closing paren.
+    // `[^)]*?` cannot cross a nested call like `path.join(...)`, so scan for balanced parens instead.
     const out: Array<{ target: string, at: number }> = []
     for (const start of source.matchAll(/readFileSync\(/g)) {
       const open = start.index! + start[0].length - 1
@@ -153,10 +112,7 @@ describe('a hand-edited file goes through readStateFile', () => {
           break
       }
       const call = source.slice(open + 1, close)
-      // The path is the first argument; a trailing `'utf8'`, `{ encoding: 'utf8' }` or a
-      // `.toString('utf8')` chained onto the call all mean the same thing. Split the argument at its
-      // own top-level comma — `path.join(dir, 'ui.json')` holds one — so the exclusion below still
-      // sees the whole path it is matching.
+      // Split at the argument's own top-level comma: `path.join(dir, 'ui.json')` holds one.
       const target = firstArgument(call)
       const chained = /\.toString\(\s*'utf-?8'\s*\)/.test(source.slice(close, close + 20))
       if (!isUtf8Decoded(call, chained))
@@ -164,16 +120,12 @@ describe('a hand-edited file goes through readStateFile', () => {
       out.push({ target, at: open + 1 })
     }
     return out
-      // `writeSchema`/`writeJsonSchema` re-read the `.schema.json` they are about to regenerate, to
-      // skip a no-op write. That file is this package's own output, so no editor puts a BOM on it.
+      // The `.schema.json` re-read before regenerating it is this package's own output, never hand-edited.
       .filter(read => !inWriteSchema(source, read.at))
-      // The package manifest is this package's own file, not one a person edits in this checkout's
-      // editors; its BOM would be a bug in the release, not a Windows save.
       .filter(read => !/package\.json/.test(read.target))
       .map(read => read.target)
   }
 
-  /** The first argument of a call, up to its own top-level comma. */
   function firstArgument(call: string): string {
     let depth = 0
     for (let index = 0; index < call.length; index++) {
@@ -188,20 +140,14 @@ describe('a hand-edited file goes through readStateFile', () => {
     return call.trim()
   }
 
-  /** Whether one `readFileSync(…)` call (or its own return) decodes the bytes as UTF-8. */
   function isUtf8Decoded(call: string, chained: boolean): boolean {
-    // `readFileSync(file, 'utf8')` and `readFileSync(file, 'utf-8')`.
     if (/,\s*'utf-?8'\s*$/.test(call))
       return true
-    // `readFileSync(file, { encoding: 'utf8' })`, and the bare `{ encoding }` shorthand is not
-    // used here because the value would be a variable this scan cannot resolve.
     if (/,\s*\{[\s\S]*\bencoding\s*:\s*'utf-?8'[\s\S]*\}\s*$/.test(call))
       return true
-    // `readFileSync(file).toString('utf8')`.
     return chained
   }
 
-  /** Whether an offset sits inside a method that regenerates a `.schema.json` rather than reading a config. */
   function inWriteSchema(source: string, at: number): boolean {
     const start = Math.max(source.lastIndexOf('writeSchema(', at), source.lastIndexOf('writeJsonSchema(', at))
     if (start < 0)
@@ -215,25 +161,12 @@ describe('a hand-edited file goes through readStateFile', () => {
       expect(fs.existsSync(path.join(root, file)), `${file} must exist`).toBe(true)
   })
 
-  /**
-   * The shape that matters is `JSON.parse(readFileSync(…, 'utf8'))` — a *parse of hand-editable
-   * input* — not any `utf8` read at all. `settings.ts` also reads its own generated
-   * `settings.schema.json` to decide whether to rewrite it, and that file is this package's output,
-   * never a person's edit, so a BOM cannot appear in it.
-   */
   it('never parses one from a raw `utf8` read', () => {
     const offenders = HAND_EDITABLE
       .flatMap(({ file, why }) => utf8ReadsOf(fs.readFileSync(path.join(root, file), 'utf8')).map(read => `${file} (${read}) — ${why}`))
     expect(offenders, 'a `utf8` read has already destroyed the bytes that tell UTF-16 from UTF-8').toEqual([])
   })
 
-  /**
-   * The scanner must reach each spelling of the read it forbids, or the list of files above is the
-   * only thing it checks and a new spelling reopens the hole.
-   *
-   * Every one of these was planted in `ui.ts` — a listed file — and this test file stayed green
-   * before the matcher was widened: an options object, a chained `toString`, and `'utf-8'`.
-   */
   it('still reaches every spelling of the read it forbids', () => {
     const shapes = [
       'const a = fs.readFileSync(file, \'utf8\')',
@@ -244,7 +177,6 @@ describe('a hand-edited file goes through readStateFile', () => {
     for (const source of shapes)
       expect(utf8ReadsOf(source), `the scan must see ${source}`).toHaveLength(1)
 
-    // And a read through the decoder, or one with no encoding at all, is left alone.
     expect(utf8ReadsOf('const a = readStateFile(file)')).toEqual([])
     expect(utf8ReadsOf('const a = fs.readFileSync(file)')).toEqual([])
   })

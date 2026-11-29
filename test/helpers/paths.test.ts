@@ -5,23 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { stripComments } from './strip-comments'
 
-/**
- * Every path helper in `helpers/paths.ts` must be reachable.
- *
- * Six used to be exported and read by nothing: `globalSettingsSchemaPath`, `workspacesSchemaPath`,
- * `defaultBackupsDirName`, `workspaceSettingsSchemaPath` and `workspaceServersSchemaPath` were all
- * added once and never called — each caller built the same string inline instead (`settings.ts` does
- * `path.join(path.dirname(this.file), 'settings.schema.json')`). They read as the place to change the
- * layout while changing them did nothing, which is worse than absent: `defaultBackupsDirName` looked
- * like the definition of `.backups` while two real sites spelled `.backups` themselves.
- *
- * Deliberately narrow, on one file. A repo-wide scan for unused exports produced ~230 candidates of
- * which nearly all were false positives (schemas built inside their own module, CLI entries loaded
- * through dynamic `import()`, helpers used within their own file); a guard that noisy gets disabled.
- */
+/** Deliberately narrow, on one file: a repo-wide unused-export scan was nearly all false positives. */
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
-/** Every tracked `.ts`/`.vue` (git's list: a walk read nested worktrees and mid-rename build output). */
+/** Git's tracked list: a directory walk reads nested worktrees and mid-rename build output. */
 function searchableFiles(): string[] {
   return execFileSync('git', ['ls-files', '-z', '--', '*.ts', '*.vue'], { cwd: root, encoding: 'utf8' })
     .split('\0')
@@ -33,19 +20,14 @@ function searchableFiles(): string[] {
 describe('path helpers', () => {
   it('exports nothing that no caller uses', () => {
     const files = searchableFiles()
-    // Anti-vacuity: the walk must actually see the tree.
     expect(files.length).toBeGreaterThan(60)
 
-    // Comments are stripped first: this file's own prose names one of the removed helpers, which
-    // counted as a use and would make the guard pass on exactly what it exists to catch.
-    // The shared reader tracks strings, so a glob (`'src/*.ts'`) or a URL in prose is not a
-    // comment; the regex pair here ate the rest of the file and hid the very orphan this checks.
+    // Comments are stripped first: this file's own prose names a removed helper, which would count as a use.
     const deComment = (text: string, file: string): string => stripComments(text, file)
     const bodies = files.map(file => ({ rel: path.relative(root, file).replaceAll('\\', '/'), text: deComment(fs.readFileSync(file, 'utf8'), file) }))
 
     const source = deComment(fs.readFileSync(path.join(root, 'src/helpers/paths.ts'), 'utf8'), 'paths.ts')
     const exported = [...source.matchAll(/^export (?:function|const) (\w+)/gm)].map(m => m[1]!)
-    // The file is the layout table; an empty list would make this pass for the wrong reason.
     expect(exported.length, 'expected the layout exports').toBeGreaterThan(10)
 
     const orphans = exported.filter((name) => {

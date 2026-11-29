@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isGeometry, openingTags, renderedExpressions, templateElements } from './template-render'
 
-/**
- * The two render guards share this reader, so its claims are about template syntax, not about a
- * field. Each case below is a shape an author writes, and the ones that matter are the pairs: a
- * rule that matched one spelling would let the other through at every call site.
- */
 describe('what a template renders', () => {
   it('collects interpolation, short bound attributes and the long `v-bind:` form alike', () => {
     const template = [
@@ -27,11 +22,6 @@ describe('what a template renders', () => {
 })
 
 describe('what counts as geometry rather than text', () => {
-  /**
-   * `:style`/`:class` and their long forms are the same binding. The short-only pattern read
-   * `v-bind:class` as text, so a bar's width written the long way was flagged by one scan and a
-   * `?? 0` that only picks a colour was reported by the other — the same rule, two answers.
-   */
   it('treats both spellings of a style or class binding as geometry', () => {
     for (const attribute of [':style', ':class', 'v-bind:style', 'v-bind:class']) {
       const [expression] = renderedExpressions(`<i ${attribute}="row.tone" />`)
@@ -50,13 +40,6 @@ describe('what counts as geometry rather than text', () => {
   })
 })
 
-/**
- * A component's opening tags, in both spellings of "no children".
- *
- * `uis/stock/test/metric-spark-hint.test.ts` and three siblings matched `/<X\b([\s\S]*?)\/>/`,
- * which reads a self-closing call site and treats `<X …></X>` as none at all. Measured: a dropped
- * `:empty-hint` on a paired `<MetricSpark …></MetricSpark>` left the file green.
- */
 describe('a component call site', () => {
   const markup = [
     '<MetricSpark :label="a" :empty-hint="b" />',
@@ -79,20 +62,11 @@ describe('a component call site', () => {
   })
 
   it('names the hole the self-closing matcher had', () => {
-    // Kept as evidence, not as a guard: the retired matcher must stay blind to the paired form.
     const retired = /<MetricSpark\b([\s\S]*?)\/>/g
     expect([...markup.matchAll(retired)]).toHaveLength(2)
   })
 })
 
-/**
- * An element's own class list and its own body, in every spelling the corpus writes them.
- *
- * The two scans that ask "is this row safe on a phone" each located an element by *text*: one
- * matched `class="…"`, the other searched the file for the class string it had just parsed. So a
- * bound class was no element at all, and a second element sharing a class list made the first one
- * read the second's markup — both measured green on the defect.
- */
 describe('an element and its own class list', () => {
   it('reads a literal class and a bound one alike', () => {
     expect(templateElements('<div class="flex flex-wrap shrink-0">x</div>')[0]!.classes)
