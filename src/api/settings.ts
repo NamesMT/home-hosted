@@ -135,12 +135,8 @@ export function createSettingsRoute(deps: AppDeps) {
 
       const previous = { trustProxy: current.auth.trustProxy, tlsEnabled: current.tls.enabled }
       try {
-        if (patch.host !== undefined)
-          settings.updateHost(patch.host)
-        if (patch.backups !== undefined)
-          settings.updateBackups(patch.backups)
-        if (patch.control !== undefined)
-          settings.updateControl(patch.control)
+        if (patch.host !== undefined || patch.backups !== undefined || patch.control !== undefined)
+          settings.updateGroups(patch)
       }
       catch (error) {
         if (error instanceof ConfigError)
@@ -285,18 +281,14 @@ export function createSettingsRoute(deps: AppDeps) {
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
         const patch = c.req.valid('json')
         try {
-          if (patch.defaults !== undefined)
-            runtime.store.updateDefaults(patch.defaults)
-          if (patch.logs !== undefined) {
-            runtime.store.updateLogs(patch.logs)
-            // `keep` bounds the directory now, not at the next rotation.
+          if (patch.defaults !== undefined || patch.logs !== undefined || patch.notifications !== undefined)
+            runtime.store.updateSettingsGroups(patch)
+          // `keep` bounds the directory now, not at the next rotation.
+          if (patch.logs !== undefined)
             runtime.logFiles.prune()
-          }
-          if (patch.notifications !== undefined) {
-            const saved = runtime.store.updateNotifications(patch.notifications)
-            // A removed destination's bot token goes too, or a later destination reusing the id inherits it.
-            runtime.secrets.forgetTelegramTokens(saved.destinations.map(destination => destination.id))
-          }
+          // A removed destination's bot token goes too, or a later destination reusing the id inherits it.
+          if (patch.notifications !== undefined)
+            runtime.secrets.forgetTelegramTokens(runtime.store.notifications.destinations.map(destination => destination.id))
         }
         catch (error) {
           if (error instanceof ConfigError)

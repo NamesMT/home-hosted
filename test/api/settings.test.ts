@@ -1,7 +1,8 @@
 import type { Fixture } from './fixture'
 import fs from 'node:fs'
 import { type } from 'arktype'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ConfigError, GlobalSettingsStore } from '#src/config/settings'
 import { settingsSavedSchema, settingsViewSchema, workspaceSettingsSavedSchema, workspaceSettingsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
 
@@ -197,5 +198,34 @@ describe('workspace settings route', () => {
 
     const saved = workspaceSettingsSavedSchema(await (await patch(created, { logs: { keep: 7 } }, '/api/settings/workspace')).json())
     expect(saved instanceof type.errors ? saved.summary : 'ok').toBe('ok')
+  })
+})
+
+describe('a patch the store refuses part of', () => {
+  it('writes no workspace group when a later one is refused', async () => {
+    const created = await app()
+    const before = created.store.logs.keep
+    const response = await patch(created, {
+      logs: { keep: before === 5 ? 6 : 5 },
+      notifications: { destinations: [{ id: 'hook', kind: 'webhook', url: 'not a url', enabled: true }] },
+    }, '/api/settings/workspace')
+    expect(response.status).toBe(400)
+    expect(created.store.logs.keep).toBe(before)
+  })
+
+  it('writes no panel group when a later one is refused', async () => {
+    const created = await app()
+    const prototype = GlobalSettingsStore.prototype as unknown as { parseGroup: (...args: unknown[]) => unknown }
+    const real = prototype.parseGroup
+    vi.spyOn(prototype, 'parseGroup').mockImplementation(function (this: unknown, ...args: unknown[]) {
+      if (args[2] === 'control')
+        throw new ConfigError('control: refused for the test')
+      return real.apply(this, args)
+    })
+    const before = created.settings.host.intervalMs
+    const response = await patch(created, { host: { intervalMs: before + 5000 }, control: { label: 'x' } })
+    vi.restoreAllMocks()
+    expect(response.status).toBe(400)
+    expect(created.settings.host.intervalMs).toBe(before)
   })
 })

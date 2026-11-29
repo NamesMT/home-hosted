@@ -341,6 +341,33 @@ export class WorkspaceStore {
 
   updateNotifications(patch: NonNullable<WorkspaceSettingsPatch['notifications']>): NotificationsConfig {
     const draft = structuredClone(this.rawSettings)
+    const notifications = this.draftNotifications(draft, patch)
+    this.commitSettings(draft)
+    return notifications
+  }
+
+  /**
+   * `defaults`, `logs` and `notifications` in one write: every group is validated before any is saved,
+   * so a refusal changes nothing.
+   */
+  updateSettingsGroups(patch: Pick<WorkspaceSettingsPatch, 'defaults' | 'logs' | 'notifications'>): void {
+    const draft = structuredClone(this.rawSettings)
+    if (patch.defaults !== undefined) {
+      draft.defaults = { ...(draft.defaults as Record<string, unknown> ?? {}) }
+      applyPatch(draft.defaults as Record<string, unknown>, patch.defaults as Record<string, unknown>, SERVER_MERGE_KEYS)
+      this.parseGroup(defaultsSchema as unknown as (input: unknown) => unknown, draft.defaults as Record<string, unknown>, 'defaults')
+    }
+    if (patch.logs !== undefined) {
+      draft.logs = { ...(draft.logs as Record<string, unknown> ?? {}) }
+      applyPatch(draft.logs as Record<string, unknown>, patch.logs as Record<string, unknown>, EMPTY_MERGE_KEYS)
+      this.parseGroup(logsSchema as unknown as (input: unknown) => unknown, draft.logs as Record<string, unknown>, 'logs')
+    }
+    if (patch.notifications !== undefined)
+      this.draftNotifications(draft, patch.notifications)
+    this.commitSettings(draft)
+  }
+
+  private draftNotifications(draft: Record<string, unknown>, patch: NonNullable<WorkspaceSettingsPatch['notifications']>): NotificationsConfig {
     draft.notifications = { ...(draft.notifications as Record<string, unknown> ?? {}) }
     applyPatch(draft.notifications as Record<string, unknown>, patch as Record<string, unknown>, NOTIFICATION_MERGE_KEYS)
 
@@ -360,8 +387,6 @@ export class WorkspaceStore {
       if (problem !== null)
         throw new ConfigError(`notifications: webhook "${target.id}" ${problem}`)
     }
-
-    this.commitSettings(draft)
     return notifications
   }
 

@@ -233,6 +233,24 @@ export class GlobalSettingsStore {
     for (const listener of this.listeners) listener()
   }
 
+  /** Several groups in one write: every group is validated before any is saved, so a refusal changes nothing. */
+  updateGroups(patch: Pick<SettingsPatch, 'control' | 'host' | 'backups'>): void {
+    const draft = structuredClone(this.raw)
+    const groups = [
+      ['host', patch.host, EMPTY_MERGE_KEYS, hostSchema],
+      ['backups', patch.backups, BACKUP_MERGE_KEYS, backupsSchema],
+      ['control', patch.control, CONTROL_MERGE_KEYS, controlSchema],
+    ] as const
+    for (const [key, value, mergeKeys, schema] of groups) {
+      if (value === undefined)
+        continue
+      draft[key] = { ...(draft[key] as Record<string, unknown> ?? {}) }
+      applyPatch(draft[key] as Record<string, unknown>, value as Record<string, unknown>, mergeKeys)
+      this.parseGroup(schema as unknown as (input: unknown) => unknown, draft[key] as Record<string, unknown>, key)
+    }
+    this.commit(draft)
+  }
+
   updateControl(patch: NonNullable<SettingsPatch['control']>): ControlConfig {
     const draft = structuredClone(this.raw)
     draft.control = { ...(draft.control as Record<string, unknown> ?? {}) }
