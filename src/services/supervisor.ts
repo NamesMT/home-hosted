@@ -1101,7 +1101,7 @@ export class Supervisor {
         continue
       if (enforceMemoryLimit(this.ctx, entry))
         continue
-      if (healthBudgetSpent(entry)) {
+      if (healthBudgetSpent(entry, now)) {
         // In the background, like the restarts: a stop waits out a grace period, and every other
         // entry's probes would wait with it.
         void giveUpOnHealth(this.ctx, entry).catch((error: unknown) => {
