@@ -63,6 +63,20 @@ const fileLinks = computed(() => (current.value?.files ?? []).map(file => ({
   href: api.logDownloadUrl(current.value!.serverId, file.name, activeId.value),
 })))
 
+/**
+ * The one stream filter and search box mean the same thing in both modes. From disk they go to the
+ * panel, which searches past the tail window; live, the stream that already arrived is filtered here.
+ */
+const shownLive = computed<LogLine[]>(() => {
+  const needle = search.value.trim().toLowerCase()
+  const wanted = stream.value
+  if (needle.length === 0 && wanted.length === 0)
+    return liveLines.value
+  return liveLines.value.filter(line =>
+    (wanted.length === 0 || line.stream === wanted)
+    && (needle.length === 0 || line.text.toLowerCase().includes(needle)))
+})
+
 function message(caught: unknown): string {
   return errorMessage(caught)
 }
@@ -256,7 +270,7 @@ onScopeDispose(() => {
       <span class="view__count">{{ workspace.selected.value?.label ?? '—' }} · <span class="mono">{{ activeId || '—' }}</span></span>
       <span class="view__count">{{ servers.length }} server{{ servers.length === 1 ? '' : 's' }}</span>
 
-      <select v-model="mode" title="source">
+      <select v-model="mode" title="source" aria-label="log source">
         <option value="disk">
           tail from disk
         </option>
@@ -264,7 +278,7 @@ onScopeDispose(() => {
           live stream
         </option>
       </select>
-      <select v-model.number="tail" :disabled="mode === 'live'" title="lines">
+      <select v-model.number="tail" :disabled="mode === 'live'" title="lines" aria-label="lines to read from disk">
         <option :value="200">
           200 lines
         </option>
@@ -275,7 +289,7 @@ onScopeDispose(() => {
           2000 lines
         </option>
       </select>
-      <select v-model="stream" :disabled="mode === 'live'" title="stream">
+      <select v-model="stream" title="stream" aria-label="stream">
         <option value="">
           all streams
         </option>
@@ -292,7 +306,13 @@ onScopeDispose(() => {
 
       <label class="search">
         <span class="search__icon">/</span>
-        <input v-model="search" data-filter type="search" :disabled="mode === 'live'" placeholder="search the tail window">
+        <input
+          v-model="search"
+          data-filter
+          type="search"
+          :aria-label="mode === 'live' ? 'filter the live stream' : 'search the stored file'"
+          :placeholder="mode === 'live' ? 'filter the live stream' : 'search the stored file'"
+        >
       </label>
 
       <span class="view__spacer" />
@@ -363,7 +383,7 @@ onScopeDispose(() => {
         </p>
 
         <LogPane
-          :lines="mode === 'live' ? liveLines : diskLines"
+          :lines="mode === 'live' ? shownLive : diskLines"
           :live="mode === 'live'"
           :search="search"
           :empty="mode === 'live' ? 'waiting for output…' : (loading ? 'loading…' : 'nothing logged yet')"

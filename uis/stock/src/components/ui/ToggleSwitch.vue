@@ -41,6 +41,8 @@ const model = defineModel<boolean>({ default: false })
       :aria-labelledby="labelId"
       :class="cn(
         'relative inline-flex h-[18px] w-8 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150',
+        // The track is drawn 32×18; the target is not. 4 px on every side makes it 40×26, past the 24 px minimum.
+        'before:absolute before:-inset-1 before:content-[\'\']',
         'data-[state=checked]:border-accent data-[state=checked]:bg-accent',
         'data-[state=unchecked]:border-line data-[state=unchecked]:bg-line-soft',
         'disabled:cursor-not-allowed disabled:opacity-45',

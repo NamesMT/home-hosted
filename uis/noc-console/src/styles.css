@@ -1475,6 +1475,15 @@ input[type='file'] {
   color: #ffb8b2;
 }
 
+/* A crash's last stderr lines, under its summary: the run's own words, so they read as output. */
+.crash-lines {
+  margin: 0.3rem 0 0;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-hi);
+}
+
 .note--ok {
   border-left-color: var(--ok);
   background: rgb(85 208 140 / 8%);

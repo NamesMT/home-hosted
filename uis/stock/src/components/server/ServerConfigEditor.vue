@@ -103,6 +103,14 @@ const canSave = computed(() => changed.value > 0)
 const changes = computed(() => describeChanges(patch.value, filled.value as unknown as Patch))
 const showChanges = ref(false)
 
+/** An example in a placeholder must not read as a value already filled in. */
+function eg(value: string): string {
+  return t('serverForm.example', { value })
+}
+
+/** Read by the page that hosts the editor, to guard closing it or navigating away. */
+defineExpose({ isDirty: () => changed.value > 0 })
+
 function resetFrom(config: ServerConfig): void {
   Object.assign(form, formFrom(config))
   restart.value = { ...config.restart }
@@ -220,29 +228,29 @@ async function save(): Promise<void> {
         :columns="2"
       >
         <TextField v-model="form.label" :label="t('common.label')" :placeholder="t('editor.labelPlaceholder')" />
-        <TextField v-model="form.command" :label="t('common.command')" placeholder="node" required class="font-mono text-xs" />
-        <TextField v-model="form.cwd" :label="t('serverForm.workingDirectory')" placeholder="." :hint="t('serverForm.cwdHint')" class="font-mono text-xs" />
+        <TextField v-model="form.command" :label="t('common.command')" :placeholder="eg('node')" required class="font-mono text-xs" />
+        <TextField v-model="form.cwd" :label="t('serverForm.workingDirectory')" :placeholder="eg('./my-app')" :hint="t('serverForm.cwdHint')" class="font-mono text-xs" />
         <TextField v-model="form.envFile" :label="t('serverForm.envFile')" :placeholder="t('serverForm.envFilePlaceholder')" :hint="t('serverForm.envFileHint')" class="font-mono text-xs" />
         <TextAreaField
           v-model="form.args"
           :label="t('serverForm.arguments')"
           :rows="3"
           :hint="t('editor.argumentsHint')"
-          placeholder="-p&#10;{port}"
+          :placeholder="eg('-p\n{port}')"
         />
         <TextAreaField
           v-model="form.env"
           :label="t('common.environment')"
           :rows="3"
           :hint="t('serverForm.envHint')"
-          placeholder="NODE_ENV=production"
+          :placeholder="eg('NODE_ENV=production')"
         />
         <TextAreaField
           v-model="form.dataEnvs"
           :label="t('serverForm.dataEnvs')"
           :rows="3"
           :hint="t('serverForm.dataEnvsHint')"
-          placeholder="DATA_DIR={home}/.app"
+          :placeholder="eg('DATA_DIR={home}/.app')"
         />
         <!--
           The declared secret **names**, right below Data envs and directly above the boxes that store
@@ -276,7 +284,7 @@ async function save(): Promise<void> {
           :label="t('serverForm.backupPaths')"
           :rows="2"
           :hint="t('serverForm.backupPathsHint')"
-          placeholder="{home}/.app/uploads"
+          :placeholder="eg('{home}/.app/uploads')"
         />
         <ToggleSwitch
           v-model="form.backupIgnoreGenerated"
@@ -284,7 +292,7 @@ async function save(): Promise<void> {
           :hint="t('serverForm.backupIgnoreHint')"
           wide
         />
-        <TextField v-model="form.dependsOn" :label="t('serverForm.dependsOn')" placeholder="postgres, redis" :hint="t('serverForm.dependsOnHint')" class="font-mono text-xs" />
+        <TextField v-model="form.dependsOn" :label="t('serverForm.dependsOn')" :placeholder="eg('postgres, redis')" :hint="t('serverForm.dependsOnHint')" class="font-mono text-xs" />
         <NumberField v-model="form.maxRssMb" nullable :label="t('serverForm.maxRssMb')" :min="0" :hint="t('serverForm.maxRssHint')" />
       </FieldGroup>
 
@@ -340,7 +348,7 @@ async function save(): Promise<void> {
           <TextField
             v-model="form.bootstrap.command"
             :label="t('common.command')"
-            placeholder="./scripts/install.sh"
+            :placeholder="eg('./scripts/install.sh')"
             class="font-mono text-xs"
           />
           <NumberField v-model="form.bootstrap.timeoutSeconds" :label="t('serverForm.timeoutSeconds')" nullable :min="1" />
@@ -377,7 +385,7 @@ async function save(): Promise<void> {
           <TextField
             v-model="form.dump.command"
             :label="t('serverForm.dumpCommand')"
-            placeholder="mongodump"
+            :placeholder="eg('mongodump')"
             class="font-mono text-xs"
           />
           <NumberField v-model="form.dump.timeoutSeconds" :label="t('serverForm.timeoutSeconds')" nullable :min="1" />
@@ -406,7 +414,7 @@ async function save(): Promise<void> {
           <TextField
             v-model="form.load.command"
             :label="t('serverForm.loadCommand')"
-            placeholder="mongorestore"
+            :placeholder="eg('mongorestore')"
             class="font-mono text-xs"
           />
           <NumberField v-model="form.load.timeoutSeconds" :label="t('serverForm.timeoutSeconds')" nullable :min="1" />

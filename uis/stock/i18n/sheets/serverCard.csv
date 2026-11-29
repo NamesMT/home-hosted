@@ -41,3 +41,6 @@ serverCard.deploy,Deploy,Triển khai,部署,デプロイ,Desplegar,배포,Ра�
 serverCard.deploying,Deploying…,Đang triển khai…,部署中…,デプロイ中…,Desplegando…,배포 중…,Развёртывание…,Déploiement…,Wird deployt…
 serverCard.deployHint,"Run the deploy steps, then restart",Chạy các bước triển khai rồi khởi động lại,运行部署步骤，然后重启,デプロイ手順を実行して再起動します,Ejecutar los pasos de despliegue y reiniciar,배포 단계를 실행한 뒤 재시작합니다,Выполнить шаги развёртывания и перезапустить,"Exécuter les étapes de déploiement, puis redémarrer","Deploy-Schritte ausführen, dann neu starten"
 serverCard.lastDeployFailed,The last deploy failed — this is still the previous version,Lần triển khai trước đã thất bại — đây vẫn là phiên bản cũ,上次部署失败——当前仍是旧版本,前回のデプロイは失敗しました — まだ以前のバージョンです,El último despliegue falló: sigue siendo la versión anterior,마지막 배포가 실패했습니다 — 아직 이전 버전입니다,Последнее развёртывание не удалось — работает прежняя версия,Le dernier déploiement a échoué — c’est encore la version précédente,Das letzte Deployment ist fehlgeschlagen — es läuft noch die alte Version
+serverCard.portNone,no port,không có cổng,无端口,ポートなし,sin puerto,포트 없음,нет порта,aucun port,kein Port
+serverCard.portListening,listening,đang lắng nghe,监听中,待ち受け中,escuchando,수신 대기 중,слушает,en écoute,lauscht
+serverCard.openOutput,Open output,Mở đầu ra,打开输出,出力を開く,Abrir la salida,출력 열기,Открыть вывод,Ouvrir la sortie,Ausgabe öffnen

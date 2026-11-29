@@ -80,8 +80,8 @@ describe('logs server picker', () => {
     const heading = wrapper.findAll('h1').find(node => node.text().includes('Python server'))
     expect(heading, 'the header must still name the shown server above `md`').toBeDefined()
     const headingBox = heading!.element.parentElement!
-    expect(headingBox.className).toContain('hidden')
-    expect(headingBox.className).toContain('md:block')
+    // Visually hidden below `md`, not removed: it is the page's only `<h1>`.
+    expect(headingBox.className).toContain('max-md:sr-only')
 
     wrapper.unmount()
   })

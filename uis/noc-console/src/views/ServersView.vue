@@ -33,6 +33,14 @@ const visible = computed<ServerView[]>(() => {
 
 const selected = computed(() => workspace.serverById(selectedId.value))
 
+/** Processes the panel started that no entry owns any more; nothing else in this UI shows them. */
+const orphans = computed(() => workspace.selected.value?.orphans ?? [])
+
+async function stopOrphan(id: string): Promise<void> {
+  const outcome = await control.stopOrphan(activeId.value, id)
+  flash(outcome.ok ? `${id}: orphaned process stopped` : outcome.error, outcome.ok ? 'info' : 'error')
+}
+
 watch(visible, (list) => {
   if (list.length === 0)
     return
@@ -227,11 +235,12 @@ useKeyHandler((key, event) => {
       <button type="button" class="btn btn--sm" title="keyboard shortcuts" @click="helpOpen = true">
         keys <kbd class="kbd">?</kbd>
       </button>
-      <button type="button" class="btn btn--sm" @click="startAll()">
+      <button type="button" class="btn btn--sm" :disabled="servers.length === 0" @click="startAll()">
         start all
       </button>
       <ConfirmButton
         label="stop all"
+        :disabled="servers.length === 0"
         confirm-label="ignore persistent"
         alternative-label="with persistent"
         title="Stop every server in this workspace?"
@@ -255,6 +264,22 @@ useKeyHandler((key, event) => {
       <strong>config warning</strong>
       <span>{{ warning }}</span>
     </p>
+    <!-- Started by the panel, owned by no entry: no row, no health line, and no other way to stop it. -->
+    <div v-for="orphan in orphans" :key="orphan.serverId" class="banner banner--warn">
+      <strong>orphaned process</strong>
+      <span class="mono">{{ orphan.serverId }}</span>
+      <span class="faint mono">pid {{ orphan.pid }}</span>
+      <span class="faint">no entry owns it any more</span>
+      <span class="view__spacer" />
+      <ConfirmButton
+        label="stop"
+        confirm-label="stop it"
+        tone="danger"
+        :title="`Stop the orphaned ${orphan.serverId} process?`"
+        :hint="`Ends pid ${orphan.pid}. No entry owns it, so nothing restarts it.`"
+        @confirm="stopOrphan(orphan.serverId)"
+      />
+    </div>
 
     <Splitpanes
       v-if="!isNarrow"

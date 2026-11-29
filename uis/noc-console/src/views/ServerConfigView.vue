@@ -5,13 +5,14 @@ import { parseBind, serverPatchSchema } from '@shared/contracts'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { fillSnapshot, liveConfigUpdate, serverEditPatch, serverEditPayload } from '@shared/server-form'
 import { type } from 'arktype'
-import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import SecretEnvBlock from '@/components/SecretEnvBlock.vue'
 import ServerFormFields from '@/components/ServerFormFields.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
+import { useModalLayer } from '@/composables/useModalLayer'
 import { configChangesOpen, flash, selectedId } from '@/composables/useUi'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import { editFormFromPage, pageFormFrom, placeholderConfig } from '@/lib/serverForm'
@@ -98,6 +99,45 @@ function back(): void {
   void router.push(workspacePath(activeId.value, 'servers'))
 }
 
+/**
+ * Leaving with unsaved edits asks first — cancel, a nav link, a key or the browser's own close.
+ * A successful save leaves without asking: the frame that clears the count may not have landed yet.
+ */
+const discardOpen = ref(false)
+let pendingLeave: string | null = null
+let leaveAllowed = false
+
+onBeforeRouteLeave((to) => {
+  if (leaveAllowed || changedCount.value === 0)
+    return true
+  pendingLeave = to.fullPath
+  discardOpen.value = true
+  return false
+})
+
+function keepEditing(): void {
+  discardOpen.value = false
+  pendingLeave = null
+}
+
+function discardAndLeave(): void {
+  const target = pendingLeave
+  discardOpen.value = false
+  pendingLeave = null
+  leaveAllowed = true
+  if (target !== null)
+    void router.push(target)
+}
+
+useModalLayer(() => discardOpen.value, keepEditing)
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (changedCount.value > 0)
+    event.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
+
 function formatChangeValue(value: unknown): string {
   if (value === undefined)
     return 'unset'
@@ -150,6 +190,7 @@ async function save(): Promise<void> {
       return
     }
     selectedId.value = props.id
+    leaveAllowed = true
     // Read from the frame the save re-read, not from the patch: the panel decides
     // `restartRequired` by comparing the running config with the new one.
     flash(server.value?.restartRequired === true
@@ -464,6 +505,31 @@ async function remove(): Promise<void> {
             </button>
             <button type="button" class="btn btn--sm btn--primary" :disabled="saving || changes.length === 0" @click="saveFromDialog">
               save {{ changes.length }} change{{ changes.length === 1 ? '' : 's' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="discardOpen" class="overlay" @click.self="keepEditing">
+      <div v-focus-trap class="overlay__panel overlay__panel--sheet" role="dialog" aria-modal="true" aria-label="discard unsaved changes">
+        <div class="overlay__head">
+          <span class="overlay__title">discard unsaved changes?</span>
+          <span class="view__spacer" />
+          <kbd class="kbd">esc</kbd>
+        </div>
+        <div class="overlay__body">
+          <p class="note note--warn">
+            {{ changedCount }} {{ changedCount === 1 ? 'change' : 'changes' }} to {{ props.id }} {{ changedCount === 1 ? 'is' : 'are' }} not saved. Leaving now throws {{ changedCount === 1 ? 'it' : 'them' }} away.
+          </p>
+        </div>
+        <div class="group">
+          <div class="actions">
+            <button type="button" class="btn btn--sm" @click="keepEditing">
+              keep editing
+            </button>
+            <button type="button" class="btn btn--sm btn--danger" @click="discardAndLeave">
+              discard changes
             </button>
           </div>
         </div>

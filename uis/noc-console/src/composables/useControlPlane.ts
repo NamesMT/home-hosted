@@ -222,6 +222,10 @@ export function useControlPlane() {
     restart: (workspaceId: string, id: string) => run(() => api.serverAction(id, 'restart', workspaceId)),
     startAll: (workspaceId: string) => run(() => api.startAll(workspaceId)),
     stopAll: (workspaceId: string, options: { withPersistent?: boolean } = {}) => run(() => api.stopAll(workspaceId, options)),
+    /** Ends the process holding a blocked entry's port; the answer says whether it came free. */
+    freePort: (workspaceId: string, id: string) => run(() => api.freePort(id, workspaceId)),
+    /** Stops a process the panel started that no entry owns any more. */
+    stopOrphan: (workspaceId: string, id: string) => run(() => api.stopOrphan(workspaceId, id)),
     setAutostart: (workspaceId: string, id: string, autostart: boolean) => run(() => api.patchServer(id, { autostart }, workspaceId)),
     setBind: (workspaceId: string, id: string, bind: Bind) => run(() => api.patchServer(id, { bind }, workspaceId)),
     setEnabled: (workspaceId: string, id: string, enabled: boolean) => run(() => api.patchServer(id, { enabled }, workspaceId)),

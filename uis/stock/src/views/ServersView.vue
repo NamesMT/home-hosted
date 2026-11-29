@@ -83,7 +83,8 @@ const filterOptions = computed(() => FILTERS.map(option => ({
       :description="t('views.servers.description', { workspace: workspace.selected.value?.label ?? t('nav.workspace') })"
     >
       <template #actions>
-        <AppButton variant="ghost" @click="workspace.startAll()">
+        <!-- Nothing to start or stop in an empty workspace: an enabled button there only answers with a toast. -->
+        <AppButton variant="ghost" :disabled="servers.length === 0" @click="workspace.startAll()">
           <Play class="size-3.5" />{{ t('views.actions.startAll') }}
         </AppButton>
         <ConfirmButton
@@ -94,6 +95,7 @@ const filterOptions = computed(() => FILTERS.map(option => ({
           :hint="t('views.actions.stopAllHint')"
           variant="ghost"
           confirm-variant="danger"
+          :disabled="servers.length === 0"
           @confirm="workspace.stopAll()"
           @alternative="workspace.stopAll({ withPersistent: true })"
         />

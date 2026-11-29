@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { ServerView } from '@shared/contracts'
-import { Code2, ExternalLink, MoreHorizontal, Pencil, Play, RotateCw, Square, Trash2 } from '@lucide/vue'
+import { Code2, ExternalLink, MoreHorizontal, Pencil, Play, Power, RotateCw, Square, Trash2 } from '@lucide/vue'
 import { cpuCapacity } from '@shared/cpu-scale'
+import { crashExcerpt } from '@shared/crash-cause'
 import { existingLogFile } from '@shared/log-download'
+import { portReading } from '@shared/port-reading'
 import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
-import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import LogViewer from '@/components/log/LogViewer.vue'
 import ActivityFeed from '@/components/server/ActivityFeed.vue'
 import KillPortButton from '@/components/server/KillPortButton.vue'
@@ -102,9 +104,11 @@ const uptime = computed(() => {
 
 const isRunning = computed(() => server.value?.status === 'running')
 
-/** The enum renders as a word; `unknown` is the Lead's shared one, the rest are this view's. */
+/** The reading renders as a word; `unknown` is the Lead's shared one, the rest are this view's. */
 const PORT_STATE_LABEL_KEY: Record<string, string> = {
   'unknown': 'common.unknown',
+  'none': 'views.serverDetail.portNone',
+  'listening': 'views.serverDetail.portListening',
   'free': 'views.serverDetail.portFree',
   'in-use': 'views.serverDetail.portInUse',
 }
@@ -122,7 +126,7 @@ const stats = computed(() => {
     { key: 'uptime', label: t('common.uptime'), value: uptime.value },
     { key: 'status', label: t('common.status'), value: statusLabel(value.status) },
     { key: 'health', label: t('views.serverDetail.health'), value: healthLabel(value.health) },
-    { key: 'port', label: t('views.serverDetail.portState'), value: t(PORT_STATE_LABEL_KEY[value.portState] ?? 'common.unknown') },
+    { key: 'port', label: t('views.serverDetail.portState'), value: t(PORT_STATE_LABEL_KEY[portReading(value)] ?? 'common.unknown') },
     { key: 'probe', label: t('views.serverDetail.lastProbe'), value: live.responseMs === null ? '—' : `${live.responseMs} ms` },
     { key: 'rss', label: 'RSS', value: formatBytesShort(live.rssBytes) },
     { key: 'procs', label: t('views.serverDetail.processes'), value: live.processes === null ? '—' : String(live.processes) },
@@ -140,6 +144,20 @@ const stats = computed(() => {
     rows.push({ key: 'unhealthy', label: t('views.serverDetail.unhealthyFor'), value: formatDuration(now.value - value.unhealthySince) })
   return rows
 })
+
+/** The failed run's own words, beside the panel's summary of how it failed. */
+const crashLines = computed(() => crashExcerpt(server.value?.lastStderr))
+
+const outputPanel = ref<HTMLElement | null>(null)
+
+/** The banner quotes a line or three; the rest of the story is in the output, so take the reader there. */
+async function jumpToOutput(): Promise<void> {
+  if (!await leaveEditor())
+    return
+  section.value = 'output'
+  await nextTick()
+  outputPanel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
 
 const rawConfig = computed(() => JSON.stringify(config.value ?? {}, null, 2))
 const commandLine = computed(() => (config.value ? `${config.value.command} ${config.value.args.join(' ')}`.trim() : ''))
@@ -164,6 +182,83 @@ async function act(action: 'start' | 'stop' | 'restart'): Promise<void> {
     busy.value = false
   }
 }
+
+/**
+ * Unsaved edits are guarded wherever the editor could vanish under them: closing it, switching
+ * the section, leaving the page, or closing the tab.
+ */
+const editor = ref<{ isDirty: () => boolean } | null>(null)
+const confirmDiscard = ref(false)
+let settleDiscard: ((discard: boolean) => void) | null = null
+
+function editorDirty(): boolean {
+  return editing.value && editor.value?.isDirty() === true
+}
+
+/** Resolves true when the editor may close: it was clean, or the person chose to discard. */
+function leaveEditor(): Promise<boolean> {
+  if (!editorDirty())
+    return Promise.resolve(true)
+  confirmDiscard.value = true
+  return new Promise((resolve) => {
+    settleDiscard = resolve
+  })
+}
+
+function settle(discard: boolean): void {
+  const done = settleDiscard
+  settleDiscard = null
+  confirmDiscard.value = false
+  if (discard)
+    editing.value = false
+  done?.(discard)
+}
+
+// Escape or a click outside closes the modal without either button: that is "keep editing".
+watch(confirmDiscard, (open) => {
+  if (!open && settleDiscard !== null)
+    settle(false)
+})
+
+async function closeEditor(): Promise<void> {
+  if (await leaveEditor())
+    editing.value = false
+}
+
+async function toggleEditor(): Promise<void> {
+  if (editing.value) {
+    await closeEditor()
+    return
+  }
+  editing.value = true
+  section.value = 'config'
+}
+
+/** The section switcher's model: leaving the configuration tab with edits asks first. */
+const sectionModel = computed({
+  get: () => section.value,
+  set: (next: string) => {
+    if (next === section.value)
+      return
+    if (section.value !== 'config') {
+      section.value = next
+      return
+    }
+    void leaveEditor().then((ok) => {
+      if (ok)
+        section.value = next
+    })
+  },
+})
+
+onBeforeRouteLeave(() => leaveEditor())
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (editorDirty())
+    event.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 async function removeServer(): Promise<void> {
   confirmRemove.value = false
@@ -260,6 +355,10 @@ const SECTIONS = [
     <PageHeader :title="label" :back-to="workspacePath(workspace.activeId.value, 'servers')" :back-label="t('views.serverDetail.allServers')">
       <template #badges>
         <StatusPill :status="server.status" :health="server.health" />
+        <span
+          v-if="!server.config.enabled"
+          class="rounded-full border border-line bg-hover px-2 py-0.5 text-2xs text-muted"
+        >{{ t('views.serverDetail.disabledBadge') }}</span>
         <Tip
           v-if="server.adopted"
           :label="t('views.serverDetail.detachedHint')"
@@ -299,7 +398,7 @@ const SECTIONS = [
           <RotateCw class="size-3.5" />{{ t('views.serverDetail.restart') }}
         </AppButton>
         <Tip :label="t('views.serverDetail.editHint')">
-          <AppButton :variant="editing ? 'secondary' : 'ghost'" @click="editing = !editing; section = 'config'">
+          <AppButton :variant="editing ? 'secondary' : 'ghost'" @click="toggleEditor">
             <Pencil class="size-3.5" />{{ editing ? t('views.serverDetail.closeEditor') : t('common.edit') }}
           </AppButton>
         </Tip>
@@ -365,19 +464,30 @@ const SECTIONS = [
         would explain it (Enable) is inside the `⋯` menu. `noc-console` already answered this in a
         note; stock's detail page did not.
       -->
-      <p
+      <div
         v-if="config && !config.enabled"
-        class="rounded-control border border-line bg-hover px-3 py-2 text-2xs leading-4 text-muted"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-control border border-line bg-hover px-3 py-2 text-2xs leading-4 text-muted"
       >
-        {{ t('views.serverDetail.disabledNote') }}
-      </p>
+        <span class="min-w-0 flex-1">{{ t('views.serverDetail.disabledNote') }}</span>
+        <AppButton size="sm" variant="primary" @click="workspace.setEnabled(server.id, true)">
+          <Power class="size-3.5" />{{ t('views.serverDetail.enableServer') }}
+        </AppButton>
+      </div>
       <div
         v-if="server.lastError"
         class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control border border-danger/25 bg-danger-soft px-3 py-2"
       >
-        <p class="min-w-0 flex-1 text-2xs leading-4 text-danger">
-          {{ server.lastError }}
-        </p>
+        <div class="min-w-0 flex-1 text-2xs leading-4 text-danger">
+          <p>{{ server.lastError }}</p>
+          <!-- The run's own last words: the summary above says *that* it failed, these say why. -->
+          <pre
+            v-if="crashLines.length > 0"
+            class="mt-1 whitespace-pre-wrap break-words font-mono text-2xs leading-4 text-ink"
+          >{{ crashLines.join('\n') }}</pre>
+        </div>
+        <AppButton v-if="crashLines.length > 0" size="sm" variant="ghost" @click="jumpToOutput">
+          {{ t('views.serverDetail.jumpToOutput') }}
+        </AppButton>
         <KillPortButton
           v-if="server.status === 'conflict' && server.config.port !== null"
           :port="server.config.port"
@@ -468,15 +578,18 @@ const SECTIONS = [
       </div>
     </Panel>
 
-    <div class="flex items-center justify-between gap-3">
-      <SegmentedControl v-model="section" :options="SECTIONS" size="md" />
-      <p class="hidden font-mono text-2xs text-faint sm:block" :title="commandLine">
+    <div ref="outputPanel" class="flex scroll-mt-4 items-center justify-between gap-3">
+      <SegmentedControl v-model="sectionModel" :options="SECTIONS" size="md" tabs="server-section" class="shrink-0" />
+      <p class="hidden min-w-0 truncate font-mono text-2xs text-faint sm:block" :title="commandLine">
         {{ commandLine }}
       </p>
     </div>
 
     <LogViewer
       v-if="section === 'output'"
+      id="server-section-panel-output"
+      role="tabpanel"
+      aria-labelledby="server-section-tab-output"
       :lines="liveLines"
       :version="liveVersion"
       live
@@ -488,15 +601,22 @@ const SECTIONS = [
       @clear="workspace.clearLogs(server.id)"
     />
 
-    <div v-else-if="section === 'config'" class="space-y-4">
+    <div
+      v-else-if="section === 'config'"
+      id="server-section-panel-config"
+      role="tabpanel"
+      aria-labelledby="server-section-tab-config"
+      class="space-y-4"
+    >
       <ServerConfigEditor
         v-if="editing"
+        ref="editor"
         :server-id="server.id"
         :workspace-id="workspace.activeId.value"
         :config="server.config"
         :secret-env-set="server.secretEnvSet ?? []"
         @saved="editing = false"
-        @cancel="editing = false"
+        @cancel="closeEditor"
       />
 
       <Panel v-else>
@@ -561,7 +681,13 @@ const SECTIONS = [
       </Panel>
     </div>
 
-    <div v-else class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+    <div
+      v-else
+      id="server-section-panel-history"
+      role="tabpanel"
+      aria-labelledby="server-section-tab-history"
+      class="grid grid-cols-1 gap-4 lg:grid-cols-3"
+    >
       <Panel class="lg:col-span-2">
         <template #header>
           <h2 class="text-sm font-semibold text-ink">
@@ -599,6 +725,22 @@ const SECTIONS = [
         </p>
       </Panel>
     </div>
+
+    <Modal
+      v-model:open="confirmDiscard"
+      :title="t('views.serverDetail.discardTitle')"
+      :description="t('views.serverDetail.discardDescription')"
+      width="w-[min(92vw,26rem)]"
+    >
+      <template #footer>
+        <AppButton variant="ghost" @click="settle(false)">
+          {{ t('views.serverDetail.keepEditing') }}
+        </AppButton>
+        <AppButton variant="danger" @click="settle(true)">
+          {{ t('views.serverDetail.discardChanges') }}
+        </AppButton>
+      </template>
+    </Modal>
 
     <Modal
       v-model:open="confirmRemove"

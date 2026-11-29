@@ -16,6 +16,8 @@ import {
   TriangleAlert,
 } from '@lucide/vue'
 import { cpuCapacity } from '@shared/cpu-scale'
+import { crashExcerpt } from '@shared/crash-cause'
+import { portReading } from '@shared/port-reading'
 import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
@@ -118,9 +120,11 @@ const cpuCeiling = computed(() => cpuCapacity(control.host.value?.cpus))
 /** The three most recent events, newest first. */
 const recentEvents = computed(() => [...props.server.history.events].slice(-3).reverse())
 
-/** The port enum renders as a word; `unknown` is the Lead's shared one, the rest are this card's. */
+/** The port reading renders as a word; `unknown` is the Lead's shared one, the rest are this card's. */
 const PORT_STATE_LABEL_KEY: Record<string, string> = {
   'unknown': 'common.unknown',
+  'none': 'serverCard.portNone',
+  'listening': 'serverCard.portListening',
   'free': 'serverCard.portFree',
   'in-use': 'serverCard.portInUse',
 }
@@ -136,7 +140,7 @@ const meta = computed(() => {
     { key: 'pid', label: t('serverCard.pid'), value: server.pid === null ? '—' : String(server.pid) },
     { key: 'uptime', label: t('common.uptime'), value: uptime.value },
     { key: 'restarts', label: t('serverCard.restarts'), value: `${server.restarts}/${server.maxRetries}` },
-    { key: 'port', label: t('common.port'), value: t(PORT_STATE_LABEL_KEY[server.portState] ?? 'common.unknown') },
+    { key: 'port', label: t('common.port'), value: t(PORT_STATE_LABEL_KEY[portReading(server)] ?? 'common.unknown') },
     { key: 'uptime24', label: t('serverCard.uptime24h'), value: formatRatio(server.history.uptimeRatio) },
     { key: 'probe', label: t('serverCard.probe'), value: live.responseMs === null ? '—' : `${live.responseMs} ms` },
     { key: 'rss', label: t('serverCard.rss'), value: formatBytesShort(live.rssBytes) },
@@ -148,6 +152,9 @@ const meta = computed(() => {
     rows.push({ key: 'lastcrash', label: t('serverCard.lastCrash'), value: formatAgo(server.history.lastCrashAt, props.now) })
   return rows
 })
+
+/** The line of the failed run's stderr that most likely names the cause; the card has room for one. */
+const crashLine = computed(() => crashExcerpt(props.server.lastStderr, 1)[0] ?? null)
 
 /** Whether this entry has deploy steps, and what the last deploy did. */
 const deploy = computed(() => props.server.deploy)
@@ -361,6 +368,12 @@ function openDetail(): void {
       <p v-if="server.lastError" class="flex items-start gap-1.5 text-2xs leading-4 text-danger">
         <CircleAlert class="mt-0.5 size-3 shrink-0" />
         <span class="min-w-0 break-words">{{ server.lastError }}</span>
+      </p>
+      <p v-if="crashLine" class="flex min-w-0 items-baseline gap-2 pl-4.5 text-2xs leading-4">
+        <code class="min-w-0 truncate font-mono text-ink" :title="crashLine">{{ crashLine }}</code>
+        <RouterLink :to="detailPath" class="shrink-0 text-accent hover:underline" @click="openDetail">
+          {{ t('serverCard.openOutput') }}
+        </RouterLink>
       </p>
       <KillPortButton
         v-if="server.status === 'conflict' && config.port !== null"

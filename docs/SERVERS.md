@@ -339,6 +339,9 @@ with a **Stop it** button. There is no automatic kill.
 
 ## Where a server's output goes
 
+When an entry crashes or is backing off, its card and detail page quote the last lines the failed run
+wrote to stderr under the crash summary, with a link to the full output.
+
 Two files per entry, `.hh/<workspace>/.state/<id>.out` and `<id>.err`. The child writes them; the panel
 reads them back into the log, the Logs page and SSE. They are **transport, not history**: not served,
 not counted by `logs.keep`, not backed up, and deleted with the entry. The file to keep is

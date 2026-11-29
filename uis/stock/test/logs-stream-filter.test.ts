@@ -64,20 +64,36 @@ describe('logs stream filter', () => {
 
     expect(pending.at(-1)?.query?.stream, 'the initial load must not filter').toBeUndefined()
 
-    const streamSelect = wrapper.findAll('select').find(node => node.attributes('aria-label') === 'Stream')
-    expect(streamSelect, 'the Logs page has no stream filter').toBeDefined()
+    // One stream filter on the page: the viewer's own, and it is what the request carries.
+    expect(wrapper.findAll('select').some(node => node.attributes('aria-label') === 'Stream'), 'a second stream filter is back').toBe(false)
+    const streamButton = (label: string) => wrapper.findAll('button[aria-pressed]').find(node => node.text() === label)!
 
-    await streamSelect!.setValue('stderr')
+    await streamButton('err').trigger('click')
     await flushPromises()
     expect(pending.at(-1)?.query?.stream).toBe('stderr')
 
-    await streamSelect!.setValue('system')
+    await streamButton('sys').trigger('click')
     await flushPromises()
     expect(pending.at(-1)?.query?.stream).toBe('system')
 
-    await streamSelect!.setValue('')
+    await streamButton('All').trigger('click')
     await flushPromises()
     expect(pending.at(-1)?.query?.stream).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('has one search box, and it searches the file', async () => {
+    const LogsView = (await import('@/views/LogsView.vue')).default
+    const wrapper = mount(LogsView, {
+      global: { stubs: { Tip: { template: '<span><slot /></span>' } } },
+    })
+    await flushPromises()
+
+    const boxes = wrapper.findAll('input[type="search"]')
+    expect(boxes.length, 'the page draws two search boxes again').toBe(1)
+    expect(boxes[0]!.attributes('placeholder')).toBe('Search the whole file')
+    expect(wrapper.text(), 'developer text in the footer').not.toContain('row height')
 
     wrapper.unmount()
   })

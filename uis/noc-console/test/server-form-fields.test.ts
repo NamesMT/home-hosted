@@ -55,7 +55,7 @@ describe('the shared server form', () => {
       'cwd',
       'port',
       'bind',
-      'autostart with up',
+      'start with the panel',
       'persistent',
     ])
     wrapper.unmount()
@@ -79,14 +79,14 @@ describe('the shared server form', () => {
 
   it('toggles a checkbox field through to the form object', async () => {
     const { wrapper, form } = mountForm('sheet', { autostart: false, label: '', id: '', command: '' })
-    await fieldInput(wrapper, 'autostart with up').find('input').setValue(true)
+    await fieldInput(wrapper, 'start with the panel').find('input').setValue(true)
     expect(form.autostart).toBe(true)
     wrapper.unmount()
   })
 
   it('draws a checkbox field as one tick, with no second input beside it', () => {
     const { wrapper } = mountForm('page', { enabled: true, autostart: false })
-    for (const label of ['enabled', 'autostart with up']) {
+    for (const label of ['enabled', 'start with the panel']) {
       const field = fieldInput(wrapper, label)
       const inputs = field.findAll('input')
       expect(inputs.length, `“${label}” must be one control`).toBe(1)
@@ -147,7 +147,7 @@ describe('the shared server form', () => {
     ;(wrapper.vm as unknown as { focusField: (key: string) => void }).focusField('id')
     await nextTick()
 
-    expect((document.activeElement as HTMLInputElement | null)?.getAttribute('placeholder')).toBe('my-server')
+    expect((document.activeElement as HTMLInputElement | null)?.getAttribute('placeholder')).toBe('e.g. my-server')
     wrapper.unmount()
   })
 

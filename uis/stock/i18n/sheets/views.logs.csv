@@ -1,5 +1,4 @@
 KEY,en,vi,zh-CN,ja,es,ko,ru,fr,de
-views.logs.allStreams,All streams,Mọi luồng,所有流,すべてのストリーム,Todos los flujos,모든 스트림,Все потоки,Tous les flux,Alle Streams
 views.logs.clear,Clear,Xoá,清空,消去,Vaciar,지우기,Очистить,Vider,Leeren
 views.logs.clearDescription,{server} — the file on disk is truncated. The process keeps running and new lines are written from here on.,{server} — tệp trên đĩa bị cắt ngắn. Tiến trình vẫn chạy và các dòng mới được ghi từ đây trở đi.,{server} — 磁盘上的文件会被截断。进程继续运行，新行从此刻起写入。,{server} — ディスク上のファイルが切り詰められます。プロセスは動き続け、以降の行はここから書き込まれます。,{server} — el archivo en disco se trunca. El proceso sigue en marcha y a partir de aquí se escriben líneas nuevas.,{server} — 디스크의 파일이 잘립니다. 프로세스는 계속 실행되며 이후 줄은 여기서부터 기록됩니다.,"{server} — файл на диске усекается. Процесс продолжает работать, и новые строки записываются начиная с этого места.",{server} — le fichier sur disque est tronqué. Le processus continue de tourner et de nouvelles lignes sont écrites à partir de là.,"{server} — die Datei auf der Platte wird abgeschnitten. Der Prozess läuft weiter, und neue Zeilen werden ab hier geschrieben."
 views.logs.clearFile,Clear file,Xoá tệp,清空文件,ファイルを消去,Vaciar el archivo,파일 지우기,Очистить файл,Vider le fichier,Datei leeren
@@ -23,10 +22,9 @@ views.logs.pickServerDescription,Persisted output and live streams are per serve
 views.logs.pickServerTitle,Pick a server,Chọn một máy chủ,选择服务器,サーバーを選択,Elige un servidor,서버 선택,Выберите сервер,Choisir un serveur,Einen Server wählen
 views.logs.reload,Reload,Tải lại,重新加载,再読み込み,Recargar,다시 불러오기,Перезагрузить,Recharger,Neu laden
 views.logs.retentionNote,Rotation and retention are set under Workspace settings → Logs.,Việc xoay vòng và thời gian giữ được đặt trong Cài đặt không gian làm việc → Nhật ký.,轮转和保留在工作区设置 → 日志下设置。,ローテーションと保持はワークスペース設定 → ログで設定します。,La rotación y la retención se configuran en Ajustes del espacio de trabajo → Registros.,로테이션과 보존은 워크스페이스 설정 → 로그에서 설정합니다.,Ротация и хранение задаются в разделе «Настройки рабочего пространства» → «Журналы».,La rotation et la rétention se règlent dans Paramètres de l'espace de travail → Journaux.,Rotation und Aufbewahrung werden unter Arbeitsbereich-Einstellungen → Protokolle festgelegt.
-views.logs.searchAria,Search the log,Tìm trong nhật ký,搜索日志,ログを検索,Buscar en el registro,로그 검색,Искать в журнале,Rechercher dans le journal,Das Protokoll durchsuchen
-views.logs.searchPlaceholder,search the tail window,tìm trong cửa sổ đuôi,在尾部窗口中搜索,末尾ウィンドウを検索,buscar en la ventana de la cola,끝부분 창 검색,искать в окне хвоста,rechercher dans la fenêtre de fin,das Tail-Fenster durchsuchen
 views.logs.searchedLines,searched {count} lines,đã tìm trong {count} dòng,已搜索 {count} 行,{count} 行を検索しました,{count} líneas buscadas,{count}줄을 검색했습니다,просмотрено {count} строк,{count} lignes parcourues,{count} Zeilen durchsucht
-views.logs.streamAria,Stream,Luồng,流,ストリーム,Flujo,스트림,Поток,Flux,Stream
 views.logs.tailAria,Tail size,Kích thước đuôi,尾部大小,末尾のサイズ,Tamaño de la cola,끝부분 크기,Размер хвоста,Taille de fin,Tail-Größe
 views.logs.waitingOutput,Connected — waiting for output.,Đã kết nối — đang chờ đầu ra.,已连接 — 正在等待输出。,接続しました — 出力を待っています。,Conectado — esperando salida.,연결됨 — 출력을 기다리는 중입니다.,Подключено — ожидание вывода.,Connecté — en attente de sortie.,Verbunden — warte auf Ausgabe.
 views.logs.serverAria,Server,Máy chủ,服务器,サーバー,Servidor,서버,Сервер,Serveur,Server
+views.logs.searchFile,Search the whole file,Tìm trong toàn bộ tệp,搜索整个文件,ファイル全体を検索,Buscar en todo el archivo,파일 전체 검색,Искать по всему файлу,Rechercher dans tout le fichier,Die ganze Datei durchsuchen
+views.logs.searchLive,Filter the live output,Lọc đầu ra trực tiếp,筛选实时输出,ライブ出力を絞り込む,Filtrar la salida en vivo,실시간 출력 필터,Фильтровать живой вывод,Filtrer la sortie en direct,Live-Ausgabe filtern

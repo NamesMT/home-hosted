@@ -27,12 +27,13 @@ const servers = ref<api.LogServerInfo[]>([])
 const selected = ref<string | null>(null)
 const mode = ref<'disk' | 'live'>('disk')
 const tail = ref('2000')
-/** `''` means every stream. Server output interleaves stdout and stderr, so reading one alone
- * is how an operator finds why an entry crashed without the noise around it. */
-const stream = ref('')
-/** Case-insensitive substring filter. Sent only when non-empty: the server reads a wider window
- * than the tail, so a match older than the last N lines is found rather than reported as "no
- * results". */
+/**
+ * The viewer's own stream filter and search box, bound here so there is one of each. From disk both
+ * go to the server: the search reads a wider window than the tail, so a match older than the last N
+ * lines is found rather than reported as "no results". Live, the viewer filters what streamed in.
+ * `all` is sent as no filter at all.
+ */
+const stream = ref('all')
 const search = ref('')
 /** How many lines the last search actually looked at, as the server reported it — what it read,
  * not the window it was asked for. Null when not searching. */
@@ -59,14 +60,6 @@ const lines = computed<LogLine[]>(() => (mode.value === 'live' ? liveLines.value
 const version = computed(() => (mode.value === 'live' ? liveVersion.value : diskVersion.value))
 
 const tailOptions = [200, 500, 2000, 5000].map(value => ({ value: String(value), label: tc('logs.lines', value, { count: value }) }))
-
-/** The stream names are the panel's own identifiers; only "all" is a word. */
-const streamOptions = [
-  { value: '', label: t('views.logs.allStreams') },
-  { value: 'stdout', label: 'stdout' },
-  { value: 'stderr', label: 'stderr' },
-  { value: 'system', label: 'system' },
-]
 
 /**
  * The narrow page's server picker. The rail is the same list and is hidden below `md`, so this is
@@ -117,7 +110,7 @@ async function loadTail(): Promise<void> {
       tail: Number(tail.value),
       // Absent, not empty, for both filters: the server treats a missing key as "no filter",
       // and an empty string as a filter that matches nothing.
-      ...(stream.value.length > 0 ? { stream: stream.value } : {}),
+      ...(stream.value !== 'all' ? { stream: stream.value } : {}),
       ...(search.value.trim().length > 0 ? { search: search.value.trim() } : {}),
     }, workspace.activeId.value)
     if (token !== tailRequest)
@@ -273,7 +266,7 @@ onMounted(async () => {
           is a label the person cannot use. Above `md` the rail does the changing, so the static
           heading is what is left for the header.
         -->
-        <div :class="cn('min-w-0', servers.length > 0 && 'hidden md:block')">
+        <div :class="cn('min-w-0', servers.length > 0 && 'max-md:sr-only')">
           <h1 class="truncate text-sm font-semibold text-ink">
             {{ current?.label ?? t('nav.logs') }}
             <span v-if="current" class="ml-1.5 font-mono text-2xs font-normal text-faint">{{ current.serverId }}</span>
@@ -312,23 +305,6 @@ onMounted(async () => {
           class="w-32"
           :aria-label="t('views.logs.tailAria')"
         />
-
-        <SelectField
-          v-if="mode === 'disk'"
-          v-model="stream"
-          :options="streamOptions"
-          class="w-32"
-          :aria-label="t('views.logs.streamAria')"
-        />
-
-        <input
-          v-if="mode === 'disk'"
-          v-model="search"
-          type="search"
-          class="w-44 min-w-0 rounded-control border border-line bg-panel px-2.5 py-1.5 text-xs text-ink outline-none transition-colors placeholder:text-faint focus:border-accent/50"
-          :aria-label="t('views.logs.searchAria')"
-          :placeholder="t('views.logs.searchPlaceholder')"
-        >
 
         <AppButton v-if="mode === 'disk'" size="sm" :loading="loading" @click="loadTail">
           <RefreshCw class="size-3.5" />{{ t('views.logs.reload') }}
@@ -394,10 +370,13 @@ onMounted(async () => {
 
         <LogViewer
           v-else
+          v-model:stream="stream"
+          v-model:query="search"
           :lines="lines"
           :version="version"
           :live="mode === 'live'"
           class="h-full"
+          :search-placeholder="mode === 'live' ? t('views.logs.searchLive') : t('views.logs.searchFile')"
           :empty-hint="mode === 'live' ? t('views.logs.waitingOutput') : t('views.logs.fileEmpty')"
           min-height="100%"
         />
