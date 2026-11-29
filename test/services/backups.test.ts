@@ -295,11 +295,8 @@ describe('backup service', () => {
     expect(entries.slice(0, 3).map(entry => entry.kind)).toEqual(['settings', 'secrets', 'tls'])
     expect(entries[0]!.items).toEqual([])
     expect(entries[2]!.items).toEqual([])
-    expect(entries[1]!.items.map(item => item.id)).toEqual([
-      'global:secrets:password',
-      'global:secrets:apiToken',
-    ])
-    expect(entries[1]!.items.every(item => item.included === false)).toBe(true)
+    // An absent pre-accounts slot (password, apiToken) is not listed as "not set".
+    expect(entries[1]!.items).toEqual([])
 
     const workspace = entries.find(entry => entry.id === 'workspace:default')!
     expect(workspace).toMatchObject({ kind: 'workspace', workspaceId: 'default' })
@@ -1940,6 +1937,22 @@ describe('secrets as separate slices', () => {
     expect(unknown?.id).toBe('global:secrets:webhookSecret')
     expect(unknown?.label).toBe('webhookSecret')
     expect(unknown?.labelKey).toBeUndefined()
+  })
+
+  it('names the current secrets in words, and leaves out the pre-accounts slots a file no longer has', async () => {
+    const fixture = await withSecrets()
+    fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ accounts: [], apiTokens: [] })}\n`, { mode: 0o600 })
+    fs.writeFileSync(fixture.workspaceSecretsPath, `${JSON.stringify({ serverEnv: {}, jobEnv: {} })}\n`, { mode: 0o600 })
+
+    const entries = fixture.service.selection().entries
+    const global = entries.find(entry => entry.id === 'global:secrets')!
+    expect(global.items.map(item => [item.secret, item.label, item.labelKey])).toEqual([
+      ['accounts', 'Accounts', 'settings.backup.secretAccounts'],
+      ['apiTokens', 'API tokens (pre-0.14)', 'settings.backup.secretApiTokens'],
+    ])
+    const workspace = entries.find(entry => entry.id === 'workspace:default')!
+    const secrets = workspace.items.filter(item => item.secret !== undefined)
+    expect(secrets.filter(item => item.included).map(item => item.labelKey)).toEqual(['settings.backup.secretJobEnv', 'settings.backup.secretServerEnv'])
   })
 
   it('captures only the picked secret, and leaves the others out of the archive', async () => {

@@ -109,7 +109,14 @@ const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
   apiToken: { en: 'API token (before 0.14)', key: 'settings.backup.secretApiToken' },
   telegram: { en: 'Telegram bot token', key: 'settings.backup.secretTelegram' },
   ddns: { en: 'DDNS credentials', key: 'settings.backup.secretDdns' },
+  accounts: { en: 'Accounts', key: 'settings.backup.secretAccounts' },
+  apiTokens: { en: 'API tokens (pre-0.14)', key: 'settings.backup.secretApiTokens' },
+  serverEnv: { en: 'Server secret environment', key: 'settings.backup.secretServerEnv' },
+  jobEnv: { en: 'Job secret environment', key: 'settings.backup.secretJobEnv' },
 }
+
+/** Pre-accounts slots: an upgraded file no longer has them, so an absent one is not worth a row. */
+const LEGACY_SECRET_SLOTS = new Set(['password', 'apiToken'])
 
 /**
  * The servers an archive carries for one workspace, from its staged config — the live config is
@@ -1623,7 +1630,7 @@ export class BackupService {
     const parts = secretParts(scope, present)
     // Every known slot is listed, set or not; an unknown key in the file is listed as its own name.
     const known = KNOWN_SECRET_KEYS[scope]
-    const missing = known.filter(key => !parts.some(part => part.key === key))
+    const missing = known.filter(key => !parts.some(part => part.key === key) && !LEGACY_SECRET_SLOTS.has(key))
     return [
       ...parts.map(part => ({
         id: `${entryId}:${part.key}`,
