@@ -197,7 +197,7 @@ function next(job: JobRow): string {
               <p v-if="job.problem" class="note note--error" style="font-size: 11px">
                 {{ job.problem }}
               </p>
-              <p class="faint mono" style="font-size: 11px">
+              <p class="faint mono job-cmd" :title="[job.command, ...job.args].join(' ')">
                 {{ [job.command, ...job.args].join(' ') }}
               </p>
             </td>

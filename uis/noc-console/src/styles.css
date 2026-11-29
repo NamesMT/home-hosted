@@ -1316,6 +1316,15 @@ input[type='file'] {
 }
 
 /* A job's runs: the list beside the chosen run's output; stacked on a phone. */
+.job-cmd {
+  /* A full interpreter path widens the row until the id scrolls out of view; the title keeps it whole. */
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
 .job-runs {
   display: grid;
   grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
