@@ -1176,14 +1176,23 @@ export class Supervisor {
       entry,
       this.options.workspaceId,
       this.options.history,
-      // Only declared names are checked: the view runs many times a second, so no allocation over the whole map.
-      this.options.serverEnv === undefined
-        ? []
-        : (() => {
-            const stored = this.options.serverEnv(entry.config.id)
-            return entry.config.secretEnv.filter(name => stored[name] !== undefined)
-          })(),
+      this.storedSecretNames(entry),
     )
+  }
+
+  /** The declared secret names that hold a value: names only, and nothing read when none are declared (the view runs every frame). */
+  private storedSecretNames(entry: Entry): string[] {
+    const declared = entry.config.secretEnv
+    if (declared.length === 0)
+      return []
+    if (this.options.serverEnvNames !== undefined) {
+      const stored = new Set(this.options.serverEnvNames(entry.config.id))
+      return declared.filter(name => stored.has(name))
+    }
+    if (this.options.serverEnv === undefined)
+      return []
+    const stored = this.options.serverEnv(entry.config.id)
+    return declared.filter(name => stored[name] !== undefined)
   }
 
   private log(entry: Entry, stream: LogStream, text: string): void {

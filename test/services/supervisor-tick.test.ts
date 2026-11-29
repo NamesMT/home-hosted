@@ -46,6 +46,23 @@ describe('the supervisor tick', () => {
   })
 })
 
+describe('the per-frame view', () => {
+  it('reads no secret values, and nothing at all for an entry that declares none', async () => {
+    const { supervisor } = await makeSupervisor([
+      { id: 'plain', command: process.execPath, args: ['-e', 'null'] },
+      { id: 'keyed', command: process.execPath, args: ['-e', 'null'], secretEnv: ['TOKEN'] },
+    ])
+    const options = (supervisor as unknown as { options: { serverEnv?: (id: string) => Record<string, string>, serverEnvNames?: (id: string) => string[] } }).options
+    const values = vi.fn(() => ({ TOKEN: 'x' }))
+    const names = vi.fn(() => ['TOKEN'])
+    options.serverEnv = values
+    options.serverEnvNames = names
+    supervisor.views()
+    expect(values).not.toHaveBeenCalled()
+    expect(names.mock.calls).toEqual([['keyed']])
+  })
+})
+
 describe('scanOrphans', () => {
   it('reads an orphan\'s birth once per recheck window, not on every scan', async () => {
     const dir = await scratchDir('hh-orphans-')

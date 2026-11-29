@@ -495,6 +495,7 @@ export class PanelService {
       siblingServers: async () => this.siblingServers(id),
       // Read per spawn, so values written by the CLI or a restore apply without a restart.
       serverEnv: serverId => this.runtimes.get(id)?.secrets.serverEnv(serverId) ?? {},
+      serverEnvNames: serverId => this.runtimes.get(id)?.secrets.serverEnvNames(serverId) ?? [],
       forgetServerEnv: serverId => this.runtimes.get(id)?.secrets.forgetServerEnv(serverId),
     })
 

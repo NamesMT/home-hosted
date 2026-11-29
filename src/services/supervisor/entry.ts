@@ -23,6 +23,8 @@ export interface SupervisorOptions {
   nannyDir: string
   /** Declared secret names to values, read fresh each time so a value written elsewhere lands. */
   serverEnv?: (serverId: string) => Record<string, string>
+  /** The stored secret names alone, for the per-frame view: no values copied. */
+  serverEnvNames?: (serverId: string) => string[]
   /** Drops that id's stored secret values when the entry goes, so a re-created id inherits none. */
   forgetServerEnv?: (serverId: string) => void
   /** The other workspaces' running servers, so a port they hold is recognised as the panel's own. */
