@@ -29,6 +29,19 @@ export function requireWorkspace(select: (id?: string) => WorkspaceRuntime, id?:
 }
 
 /**
+ * The workspace a `?workspace=`-scoped route acts on, from the query its `validate('query', …)` already
+ * checked. One call instead of threading `requireWorkspace` and the panel through every handler.
+ */
+export function workspaceOf(c: Context, deps: { panel: { requireWorkspace: (id?: string) => WorkspaceRuntime } }): WorkspaceRuntime {
+  const valid = (c.req.valid as (target: 'query') => { workspace?: unknown } | undefined)('query')
+  // A route without the query validator would silently act on the default workspace.
+  if (valid === undefined)
+    throw new Error(`${c.req.method} ${c.req.routePath} reads ?workspace= without validate('query', …)`)
+  const id = typeof valid.workspace === 'string' ? valid.workspace : undefined
+  return requireWorkspace(selected => deps.panel.requireWorkspace(selected), id)
+}
+
+/**
  * The workspaces a credential may read, or `null` for no narrowing.
  *
  * The token-scope guard checks routes that name a workspace. A panel-wide route that publishes

@@ -27,6 +27,8 @@ import {
   healthSchema,
   hostSchema,
   logBufferLinesSchema,
+  logLineSchema,
+  logPageQuerySchema,
   logsSchema,
   nannyStateSchema,
   notificationDefaultsSchema,
@@ -537,6 +539,20 @@ describe('genericity', () => {
       expect(text, `${relative} must not know about a particular server`).not.toMatch(/\b(omniroute|gitea|jellyfin|nextcloud|plex|sonarr|radarr)\b/i)
       expect(text, `${relative} must not define a dataDir/staticDir global`).not.toMatch(/\b(dataDir|staticDir)\b/)
     }
+  })
+})
+
+describe('log cursors', () => {
+  it('parses `<ts>` and `<ts>:<n>`, and refuses anything else', () => {
+    expect(logPageQuerySchema({ after: '1700000000000:3' })).toEqual({ after: { ts: 1_700_000_000_000, n: 3 } })
+    expect(logPageQuerySchema({ since: '42' })).toEqual({ since: { ts: 42, n: null } })
+    for (const bad of ['', '1:', ':1', '-1', '1.5', '1:2:3', '12345678901234'])
+      expect(logPageQuerySchema({ before: bad }) instanceof type.errors, bad).toBe(true)
+  })
+
+  it('carries a line\'s cursor as an optional field', () => {
+    expect(logLineSchema({ ts: 1, stream: 'stdout', text: 'x' }) instanceof type.errors).toBe(false)
+    expect(logLineSchema({ ts: 1, stream: 'stdout', text: 'x', cursor: '1:0' }) instanceof type.errors).toBe(false)
   })
 })
 

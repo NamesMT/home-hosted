@@ -941,9 +941,11 @@ export const logStreamSchema = lazy(() => type('"stdout" | "stderr" | "system"')
 export type LogStream = typeof logStreamSchema.infer
 
 export const logLineSchema = lazy(() => type({
-  ts: 'number',
-  stream: logStreamSchema,
-  text: 'string',
+  'ts': 'number',
+  'stream': logStreamSchema,
+  'text': 'string',
+  /** `GET /api/logs/:id` only: this line's position, to pass back as `?after=`/`?before=`. */
+  'cursor?': 'string',
 }))
 export type LogLine = typeof logLineSchema.infer
 
@@ -1438,9 +1440,10 @@ export {
   logHistoryQuerySchema,
   logHistoryViewSchema,
   logLinesResponseSchema,
+  logPageQuerySchema,
   logServersViewSchema,
 } from './contracts/logs'
-export type { JobLogView, LogHistoryView, LogServerView } from './contracts/logs'
+export type { JobLogView, LogCursor, LogHistoryView, LogServerView } from './contracts/logs'
 
 export {
   proxyCertificateSchema,

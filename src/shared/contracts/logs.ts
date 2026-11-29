@@ -19,17 +19,6 @@ export const jobLogViewSchema = lazy(() => type({
 }))
 export type JobLogView = typeof jobLogViewSchema.infer
 
-export const logLinesResponseSchema = lazy(() => type({
-  serverId: 'string',
-  enabled: 'boolean',
-  sizeBytes: 'number',
-  /** The rotated files this entry has, newest first. */
-  files: 'string[]',
-  /** How many lines the search looked at, or null when the request carried no `search`. */
-  searched: 'number | null',
-  lines: logLineSchema.array(),
-}))
-
 export const logHistoryQuerySchema = lazy(() => type({
   /** Lines to show, 50–5000; outside the range is a `400`, not a clamp. */
   'tail?': integerParam(50, 5000),
@@ -40,6 +29,39 @@ export const logHistoryQuerySchema = lazy(() => type({
   'since?': integerParam(0, 9_999_999_999_999),
   /** Return the lines **before** this cursor — the other direction, for backfill. */
   'before?': integerParam(0, 9_999_999_999_999),
+}))
+
+/**
+ * A position in a log, for `GET /api/logs/:id`. `<ts>:<n>` is one line's `cursor` — the `n`th line
+ * logged in millisecond `ts` — so paging never skips a line that shares its millisecond. A bare `<ts>`
+ * is the older spelling and stands for that whole millisecond.
+ */
+export interface LogCursor {
+  ts: number
+  /** `null` for a bare millisecond. */
+  n: number | null
+}
+
+const logCursorParam = lazy(() => type(/^\d{1,13}(?::\d{1,9})?$/).pipe((raw): LogCursor => {
+  const [ts, n] = raw.split(':')
+  return { ts: Number(ts), n: n === undefined ? null : Number(n) }
+}))
+
+/**
+ * `GET /api/logs/:id`'s query. `after` and `before` are **log cursors**, not the `?since=<seq>` of the
+ * event streams; `since` is kept as the older name for `after`.
+ */
+export const logPageQuerySchema = lazy(() => type({
+  /** Lines to show, 50–5000; outside the range is a `400`, not a clamp. */
+  'tail?': integerParam(50, 5000),
+  'search': 'string?',
+  'stream': '"stdout" | "stderr" | "system"?',
+  /** Lines after this cursor, oldest first. */
+  'after?': logCursorParam,
+  /** The older name for `after`; send one or the other. */
+  'since?': logCursorParam,
+  /** Lines before this cursor, newest last — the other direction, for backfill. */
+  'before?': logCursorParam,
 }))
 
 const logFileInfoSchema = lazy(() => type({
@@ -72,3 +94,6 @@ export const logHistoryViewSchema = lazy(() => type({
   lines: logLineSchema.array(),
 }))
 export type LogHistoryView = typeof logHistoryViewSchema.infer
+
+/** The same answer under the name the route table used; one schema, so the two cannot drift. */
+export const logLinesResponseSchema = logHistoryViewSchema

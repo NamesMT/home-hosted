@@ -27,7 +27,7 @@ function seedLogs(created: Fixture, count: number): void {
 }
 
 interface History {
-  lines: Array<{ ts: number, stream: string, text: string }>
+  lines: Array<{ ts: number, stream: string, text: string, cursor?: string }>
   searched: number | null
 }
 
@@ -142,5 +142,60 @@ describe('log cursors', () => {
     const created = await withServer()
     expect((await created.app.request('/api/logs/ghost?since=0')).status).toBe(404)
     expect((await created.app.request('/api/logs/ghost?before=10')).status).toBe(404)
+  })
+
+  it('pages through lines that share a millisecond without skipping one', async () => {
+    const created = await withServer()
+    // 120 lines in three milliseconds: a page boundary falls inside one.
+    for (let index = 0; index < 120; index++)
+      created.logFiles.append('web', { ts: 1000 + Math.floor(index / 40), stream: 'stdout', text: `line-${index}` })
+    created.logFiles.flush()
+
+    const seen: string[] = []
+    let cursor = '0'
+    for (let guard = 0; guard < 5; guard++) {
+      const page = await (await created.app.request(`/api/logs/web?after=${cursor}&tail=50`)).json() as History
+      if (page.lines.length === 0)
+        break
+      seen.push(...page.lines.map(line => line.text))
+      cursor = page.lines.at(-1)!.cursor!
+    }
+    expect(seen).toEqual(Array.from({ length: 120 }, (_, index) => `line-${index}`))
+  })
+
+  it('pages backward by cursor within a millisecond too', async () => {
+    const created = await withServer()
+    for (let index = 0; index < 60; index++)
+      created.logFiles.append('web', { ts: 7, stream: 'stdout', text: `line-${index}` })
+    created.logFiles.flush()
+
+    const page = await (await created.app.request('/api/logs/web?before=7:55&tail=50')).json() as History
+    expect(page.lines.map(line => line.text)).toEqual(Array.from({ length: 50 }, (_, index) => `line-${index + 5}`))
+    expect(page.lines[0]!.cursor).toBe('7:5')
+  })
+
+  it('keeps `since` as the older name for `after`, and refuses both at once', async () => {
+    const created = await withServer()
+    seedLogs(created, 80)
+
+    const viaSince = await (await created.app.request('/api/logs/web?since=69')).json() as History
+    const viaAfter = await (await created.app.request('/api/logs/web?after=69')).json() as History
+    expect(viaAfter.lines).toEqual(viaSince.lines)
+    const both = await created.app.request('/api/logs/web?after=1&since=1')
+    expect(both.status).toBe(400)
+    expect(await both.json()).toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
+  it('judges a cursor against the unfiltered window, not the lines a search kept', async () => {
+    const created = await withServer()
+    for (let index = 0; index < 5100; index++)
+      created.logFiles.append('web', { ts: index, stream: 'stdout', text: index >= 5050 ? `needle-${index}` : `hay-${index}` })
+    created.logFiles.flush()
+
+    // ts 200 is inside the 5000 lines read; only the search's first match (5050) is younger.
+    const response = await created.app.request('/api/logs/web?since=200&search=needle')
+    expect(response.status).toBe(200)
+    const body = await response.json() as History
+    expect(body.lines.map(line => line.ts)).toEqual(Array.from({ length: 50 }, (_, index) => 5050 + index))
   })
 })

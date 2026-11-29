@@ -141,7 +141,7 @@ in the same envelope, never the UI's `index.html`.
 | `UNKNOWN_ORPHAN` | 404 | no orphaned process is running under that id |
 | `ORPHAN_SURVIVED` | 409 | an orphaned process ignored the stop |
 | `UNKNOWN_LOG_FILE` | 404 | that file is not one of this entry's log rotations |
-| `CURSOR_OUT_OF_RANGE` | 400 | a `?since=`/`?before=` cursor is older than the lines this route reads; download the log file for the full history |
+| `CURSOR_OUT_OF_RANGE` | 400 | an `?after=`/`?before=` log cursor is older than the lines this route reads; download the log file for the full history |
 | `INVALID_PROXY` | 400 | the proxy configuration failed validation; `detail` lists the problems |
 | `PROXY_DISABLED` | 400 | the reverse proxy is switched off |
 | `PROXY_ROUTE_UNKNOWN` | 404 | no proxy route has that id |
@@ -214,7 +214,7 @@ and `/healthz` operation with its body and responses.
 | `POST /api/servers/{start-all,stop-all}` | the whole workspace (`?withPersistent=true` includes persistent entries) | ✅ |
 | `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |
 | `GET /api/servers/:id/stream` | one server's SSE: `server` frame, then its last 200 `log` lines, then live frames | ✅ |
-| `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&since=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `since`/`before` are **cursors** (a line's `ts`), exclusive on both ends, so a client paging both ways never sees a line twice. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
+| `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&after=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `after`/`before` are **log cursors**, exclusive on both ends: pass back a line's `cursor` (`<ts>:<n>`, the `n`th line of millisecond `ts`) and paging neither repeats nor skips a line. **Not** the `?since=<seq>` of the event streams: here `?since=` is the older name for `?after=`, and a bare `<ts>` stands for that whole millisecond. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
 | `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups, UI | |
 | `GET`/`PATCH /api/settings/workspace` | server defaults, log retention, notifications | ✅ |
 | `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |
@@ -332,7 +332,7 @@ own config problem is `configError` on that workspace.
 Every frame carries an `id:`, the panel-wide sequence number. The opening frame also sends
 `retry: 3000` (the reconnect delay, in ms). A reconnecting client says where it got to with the
 `Last-Event-ID` header (an `EventSource` does this by itself) or `?since=<seq>` (a `fetch` reader);
-`?since=` wins if both are present, and a non-numeric `Last-Event-ID` starts a fresh stream.
+`?since=` wins if both are present, and a non-numeric `Last-Event-ID` starts a fresh stream. (This `since` is an event sequence; the log history route's cursors are `?after=`/`?before=`.)
 
 A resumed stream sends **one current snapshot first** (`hello`, or `server` on a per-server stream),
 whose `id:` is your resume point, **then** the buffered `log` frames published after it, oldest first:
@@ -341,7 +341,7 @@ whose `id:` is your resume point, **then** the buffered `log` frames published a
 - `hello`, `state` and `server` frames are never replayed, and you need not refetch `/api/state` after
   a successful resume.
 - Only the last 200 `log` frames (at most 256 KB) are kept, so a long absence loses log lines, never
-  state. `/api/logs/:id?since=` and `/api/logs/:id/download` have the full history.
+  state. `/api/logs/:id?after=` and `/api/logs/:id/download` have the full history.
 
 A fresh per-server stream (`GET /api/servers/:id/stream`) is seeded with the entry's last 200
 buffered lines; a resumed one replays from the sequence instead, so no line arrives twice.
