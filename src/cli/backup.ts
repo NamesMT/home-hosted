@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { createOfflineBackup } from '#src/cli/backup-offline'
-import { bold, dim, fail, green, invocation, paint, printJson, prompt } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, paint, printJson, prompt, promptHidden } from '#src/cli/io'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { errorMessage } from '#src/shared/error-message'
@@ -44,13 +44,17 @@ interface PlanItem {
   note?: string | null
   /** The plan lists everything; this says whether the request selected it. */
   selected?: boolean
-  items?: Array<{ id: string, label?: string, note?: string | null }>
+  items?: Array<{ id: string, label?: string, note?: string | null, included?: boolean }>
 }
 
 interface PlanRow {
   id: string
+  label?: string
   note?: string | null
 }
+
+/** Pre-0.14 single-credential slots: listed by the service while empty, noise to anyone on accounts. */
+const LEGACY_UNSET = /^global:secrets:(?:password|apiToken)$/
 
 /** `error` means the service refused to write anything; the plan is then empty. */
 interface RestoreOutcome {
@@ -67,12 +71,12 @@ interface RestoreOutcome {
 /** Render plan ids (colon-separated paths) as a tree, one row per prefix. */
 function printPlanTree(rows: PlanRow[], out: (text: string) => void = text => process.stdout.write(text)): void {
   const known = new Set(rows.map(row => row.id))
-  const nodes = new Map<string, { note: string | null, children: Set<string> }>()
-  const ensure = (id: string): { note: string | null, children: Set<string> } => {
+  const nodes = new Map<string, { note: string | null, label: string | null, children: Set<string> }>()
+  const ensure = (id: string): { note: string | null, label: string | null, children: Set<string> } => {
     const existing = nodes.get(id)
     if (existing !== undefined)
       return existing
-    const created = { note: null, children: new Set<string>() }
+    const created = { note: null, label: null, children: new Set<string>() }
     nodes.set(id, created)
     return created
   }
@@ -84,8 +88,10 @@ function printPlanTree(rows: PlanRow[], out: (text: string) => void = text => pr
       const node = ensure(id)
       if (depth > 1)
         ensure(segments.slice(0, depth - 1).join(':')).children.add(id)
-      if (depth === segments.length && known.has(row.id))
+      if (depth === segments.length && known.has(row.id)) {
         node.note = row.note ?? null
+        node.label = row.label ?? null
+      }
     }
   }
 
@@ -95,7 +101,9 @@ function printPlanTree(rows: PlanRow[], out: (text: string) => void = text => pr
     if (node === undefined)
       return
     const padding = '  '.repeat(depth)
-    out(`${padding}${depth === 1 ? '' : '- '}${id}${node.note === null ? '' : `  ${dim(`(${node.note})`)}`}\n`)
+    // A label that only repeats the id's last segment (a data path, a workspace id) says nothing new.
+    const label = node.label === null || node.label === id.split(':').at(-1) ? '' : `  ${dim(node.label)}`
+    out(`${padding}${depth === 1 ? '' : '- '}${id}${label}${node.note === null ? '' : `  ${dim(`(${node.note})`)}`}\n`)
     for (const child of node.children)
       write(child, depth + 1)
   }
@@ -158,8 +166,10 @@ function parseScope(all: boolean, raw: string | undefined): Scope | null {
 
 function flattenRows(rows: PlanItem[]): PlanRow[] {
   return rows.flatMap(row => [
-    { id: row.id, note: row.note ?? null },
-    ...(row.items ?? []).map(leaf => ({ id: leaf.id, note: leaf.note ?? null })),
+    { id: row.id, label: row.label, note: row.note ?? null },
+    ...(row.items ?? [])
+      .filter(leaf => !(leaf.included === false && LEGACY_UNSET.test(leaf.id)))
+      .map(leaf => ({ id: leaf.id, label: leaf.label, note: leaf.note ?? null })),
   ])
 }
 
@@ -375,13 +385,11 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
       const runtime = await livePanel()
       if (runtime !== null) {
         const query = new URLSearchParams()
-        if (options.password !== undefined && options.password.length > 0)
-          query.set('password', options.password)
         if (include !== undefined)
           query.set('include', include.join(','))
         if (exclude !== undefined)
           query.set('exclude', exclude.join(','))
-        const answer = await runtime.request(runtime, `/_hh/backups${withParam(suffixOf(query), 'confirm', 'true')}`, 600000)
+        const answer = await runtime.request(runtime, `/_hh/backups${withParam(suffixOf(query), 'confirm', 'true')}`, 600000, 'POST', undefined, passwordHeader(options.password))
         if (answer === null)
           fail(`the control panel is not answering on ${runtime.probeUrl}`)
         if (answer.status !== 200)
@@ -419,7 +427,7 @@ function planRefusal(plan: RestoreOutcome | null): string | null {
     return null
   if (plan.needsPassword === true) {
     const reason = plan.error ?? 'this backup is password-protected'
-    return `${reason} — add \`--password <text>\` to unlock it`
+    return `${reason} — set HHOSTED_BACKUP_PASSWORD, or run it at a terminal to be asked`
   }
   if (plan.error !== undefined && plan.error.length > 0)
     return plan.error
@@ -447,7 +455,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   if (service !== null)
     await service.warm()
 
-  const plan = await (async (): Promise<RestoreOutcome | null> => {
+  const readPlan = async (): Promise<RestoreOutcome | null> => {
     if (service !== null) {
       if (source.kind === 'from')
         return await service.restore(source.path, { confirm: false, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
@@ -461,13 +469,19 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     if (runtime === null)
       fail(`the control panel is not answering — try again once it is up`)
     const base = restoreQuery(source, options, scope)
-    const answer = await runtime.request(runtime, `/_hh/backups/restore${suffixOf(base)}`, 120000)
+    const answer = await runtime.request(runtime, `/_hh/backups/restore${suffixOf(base)}`, 120000, 'POST', undefined, passwordHeader(options.password))
     if (answer === null)
       fail(`the control panel is not answering at ${runtime.probeUrl}`)
     if (answer.status !== 200)
       failWithAnswer(answer)
     return answer.body as RestoreOutcome | null
-  })()
+  }
+  let plan = await readPlan()
+  // An encrypted archive and nothing to unlock it with: ask, when there is someone to ask.
+  if (plan?.needsPassword === true && options.password === undefined && !options.json && process.stdin.isTTY === true) {
+    options.password = await promptHidden(`Password for ${label}: `)
+    plan = await readPlan()
+  }
 
   // A `--json` caller gets the plan (with the reason) and a non-zero exit.
   const refused = planRefusal(plan)
@@ -495,7 +509,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     process.stdout.write(options.confirm
       ? `${bold('Plan')} for ${label} — applying it now\n`
       : `${bold('Plan')} for ${label} — nothing has been written yet\n`)
-    printPlanTree(items.map(item => ({ id: item.id, note: item.note ?? null })))
+    printPlanTree(items.map(item => ({ id: item.id, label: item.label, note: item.note ?? null })))
     if (!options.confirm) {
       for (const note of (plan?.skipped ?? []))
         process.stdout.write(`  ${dim('!')} ${note}\n`)
@@ -523,7 +537,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
       if (runtime === null)
         fail('the control panel stopped answering — nothing further was written')
       const base = restoreQuery(source, options, scope)
-      const answer = await runtime.request(runtime, `/_hh/backups/restore${withParam(suffixOf(base), 'confirm', 'true')}`, 600000)
+      const answer = await runtime.request(runtime, `/_hh/backups/restore${withParam(suffixOf(base), 'confirm', 'true')}`, 600000, 'POST', undefined, passwordHeader(options.password))
       if (answer === null)
         fail(`the control panel is not answering at ${runtime.probeUrl}`)
       if (answer.status !== 200)
@@ -582,13 +596,42 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   }
 }
 
+const BACKUP_PASSWORD_ENV = 'HHOSTED_BACKUP_PASSWORD'
+
+/** The password rides in a header: a query string is logged and visible to anything that reads URLs. */
+function passwordHeader(password: string | undefined): Record<string, string> {
+  return password === undefined || password.length === 0 ? {} : { 'x-home-hosted-backup-password': password }
+}
+
+/**
+ * The archive password, kept out of shell history and `ps`: `HHOSTED_BACKUP_PASSWORD`, or a no-echo
+ * prompt for `--encrypt`. `--password <text>` still works, with a warning.
+ */
+async function backupPassword(flag: string | undefined, encrypt: boolean): Promise<string | undefined> {
+  if (flag !== undefined && flag.length > 0) {
+    process.stderr.write(`${paint('33', 'note')} --password is visible in shell history and the process list — set ${BACKUP_PASSWORD_ENV}, or use --encrypt to be asked\n`)
+    return flag
+  }
+  const fromEnv = process.env[BACKUP_PASSWORD_ENV]
+  if (fromEnv !== undefined && fromEnv.length > 0)
+    return fromEnv
+  if (!encrypt)
+    return undefined
+  if (process.stdin.isTTY !== true)
+    fail(`--encrypt asks for the password at a terminal — set ${BACKUP_PASSWORD_ENV} for a script`)
+  const first = await promptHidden('Archive password: ')
+  if (first.length === 0)
+    fail('an empty password encrypts nothing')
+  if (await promptHidden('Repeat it: ') !== first)
+    fail('the passwords do not match')
+  return first
+}
+
 /** One builder, so the plan and the apply ask about the same items. */
-function restoreQuery(source: RestoreSource, options: { password?: string, exclude?: string[] }, scope: Scope): URLSearchParams {
+function restoreQuery(source: RestoreSource, options: { exclude?: string[] }, scope: Scope): URLSearchParams {
   const base = source.kind === 'from'
     ? new URLSearchParams({ from: source.path })
     : new URLSearchParams({ name: source.name })
-  if (options.password !== undefined && options.password.length > 0)
-    base.set('password', options.password)
   if (scope.kind === 'include')
     base.set('include', scope.ids.join(','))
   if (options.exclude !== undefined)
@@ -597,11 +640,11 @@ function restoreQuery(source: RestoreSource, options: { password?: string, exclu
 }
 
 type BackupAction = 'list' | 'create' | 'restore'
-type BackupFlag = 'target' | 'from' | 'password' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
+type BackupFlag = 'target' | 'from' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
 
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
-  create: new Set(['password', 'include', 'exclude', 'all', 'confirm', 'json']),
+  create: new Set(['password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json']),
   restore: new Set(['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
 }
 
@@ -618,7 +661,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
 
 function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<BackupFlag, unknown>>): void {
   const given: Partial<Record<BackupFlag, unknown>> = {}
-  for (const flag of ['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
+  for (const flag of ['target', 'from', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
     const value = args[flag]
     if (value !== undefined && value !== '')
       given[flag] = value
@@ -635,7 +678,8 @@ export const backupCommand = defineCommand({
     action: { type: 'positional', description: 'list (default) | create | restore', required: false },
     target: { type: 'positional', description: 'the archive name, for restore', required: false },
     from: { type: 'string', description: 'restore from this archive file anywhere on the machine, instead of a name in the backups directory' },
-    password: { type: 'string', description: 'encrypt the archive, or unlock it on restore' },
+    password: { type: 'string', description: 'deprecated: visible in shell history and `ps` — use HHOSTED_BACKUP_PASSWORD or --encrypt' },
+    encrypt: { type: 'boolean', description: 'create: encrypt the archive with a password asked for without echo' },
     include: { type: 'string', description: 'comma-separated item ids to act on' },
     exclude: { type: 'string', description: 'comma-separated item ids to leave out, applied after --include' },
     all: { type: 'boolean', description: 'act on everything, rather than naming ids' },
@@ -656,7 +700,7 @@ export const backupCommand = defineCommand({
       else if (action === 'create') {
         const scope = parsed ?? await refuseWithoutScope('create', '')
         await runBackupCreate({
-          password: args.password,
+          password: await backupPassword(args.password, args.encrypt === true),
           scope,
           exclude,
           confirm: args.confirm === true,
@@ -680,7 +724,7 @@ export const backupCommand = defineCommand({
         await runBackupRestore({
           ...(name === undefined ? {} : { name }),
           ...(from === undefined ? {} : { from }),
-          password: args.password,
+          password: await backupPassword(args.password, false),
           scope,
           exclude,
           confirm: args.confirm === true,

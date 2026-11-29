@@ -27,6 +27,16 @@ import { booleanParam } from '#src/shared/query-params'
  */
 /** The local channel's query keys, declared so a typo is refused and the spec names them. */
 const shutdownQuery = lazy(() => type({ 'withPersistent?': booleanParam }).onUndeclaredKey('reject'))
+/**
+ * A backup password travels in this header, never the query string, which lands in access logs and
+ * `ps`; `?password=` stays readable for a CLI from before it.
+ */
+export const BACKUP_PASSWORD_HEADER = 'x-home-hosted-backup-password'
+
+function backupPassword(c: { req: { header: (name: string) => string | undefined, query: (name: string) => string | undefined } }): string | undefined {
+  return c.req.header(BACKUP_PASSWORD_HEADER) ?? c.req.query('password')
+}
+
 const backupQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam }).onUndeclaredKey('reject'))
 const serversListResponse = lazy(() => type({ servers: serverViewSchema.array() }))
 // A stored entry, as `POST /api/servers` answers it; an answer never rejects a newer field.
@@ -425,7 +435,7 @@ export function createControlRoute(deps: AppDeps) {
       async (c) => {
         assertLocalCall(c, 'create a backup')
         // Query, not body: the local request helper sends none. Loopback only, like the token.
-        const password = c.req.valid('query').password
+        const password = backupPassword(c)
         const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
         const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
         // Without `confirm` this answers the plan and writes nothing.
@@ -476,7 +486,7 @@ export function createControlRoute(deps: AppDeps) {
             throw new DetailedError(`no backup named "${name}"`, { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
           const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
           const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-          return c.json(await deps.backups.restore(archive, { confirm, password: c.req.valid('query').password, include, exclude }))
+          return c.json(await deps.backups.restore(archive, { confirm, password: backupPassword(c), include, exclude }))
         }
 
         // Absolute only: this process's working directory is not the caller's.
@@ -484,7 +494,7 @@ export function createControlRoute(deps: AppDeps) {
           throw new DetailedError('from must be an absolute path — the panel would resolve a relative one against its own directory', { statusCode: 400, code: 'FROM_NOT_ABSOLUTE' })
         const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
         const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-        return c.json(await deps.backups.restore(from, { confirm, password: c.req.valid('query').password, include, exclude }))
+        return c.json(await deps.backups.restore(from, { confirm, password: backupPassword(c), include, exclude }))
       },
     )
 }

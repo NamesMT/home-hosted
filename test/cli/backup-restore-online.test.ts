@@ -18,11 +18,11 @@ afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-function runCli(args: string[]): Promise<{ status: number | null, output: string }> {
+function runCli(args: string[], env: Record<string, string> = {}): Promise<{ status: number | null, output: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--import', 'tsx', path.join(root, 'src', 'cli.ts'), ...args], {
       cwd: root,
-      env: { ...process.env, HHOSTED_HOME: home, HHOSTED_PROJECT: home, NO_COLOR: '1' },
+      env: { ...process.env, HHOSTED_HOME: home, HHOSTED_PROJECT: home, NO_COLOR: '1', ...env },
     })
     let output = ''
     child.stdout.setEncoding('utf8')
@@ -53,13 +53,15 @@ afterEach(async () => {
 interface Stub {
   url: string
   seen: URLSearchParams | null
+  password?: string
 }
 
 async function stubPanel(body: unknown): Promise<Stub> {
-  const seen = { url: '', seen: null as URLSearchParams | null }
+  const seen: Stub = { url: '', seen: null }
   const server = http.createServer((req, res) => {
     if (req.url?.startsWith('/_hh/backups/restore') === true) {
       seen.seen = new URL(req.url, 'http://127.0.0.1').searchParams
+      seen.password = req.headers['x-home-hosted-backup-password'] as string | undefined
       res.statusCode = 200
       res.setHeader('content-type', 'application/json')
       res.end(JSON.stringify(body))
@@ -125,6 +127,25 @@ describe('restore --from against a running panel', () => {
     expect(created.seen?.get('from')).toBe(archive)
     expect(created.seen?.get('name')).toBeNull()
     expect(result.output).toContain('backup.zip')
+  })
+
+  it('sends HHOSTED_BACKUP_PASSWORD in a header, never the query string', async () => {
+    const created = await stubPanel(planBody())
+    writeRuntime(created.url)
+    const result = await runCli(['backup', 'restore', 'nightly.zip', '--all', '--json'], { HHOSTED_BACKUP_PASSWORD: 'hunter2-long' })
+    expect(result.status, result.output).toBe(0)
+    expect(created.seen?.get('password')).toBeNull()
+    expect(created.password).toBe('hunter2-long')
+  })
+
+  it('still takes --password, with a warning, and keeps it out of the query too', async () => {
+    const created = await stubPanel(planBody())
+    writeRuntime(created.url)
+    const result = await runCli(['backup', 'restore', 'nightly.zip', '--all', '--json', '--password', 'hunter2-long'])
+    expect(result.status, result.output).toBe(0)
+    expect(result.output).toContain('visible in shell history')
+    expect(created.seen?.get('password')).toBeNull()
+    expect(created.password).toBe('hunter2-long')
   })
 
   it('sends a name as `name` on the old path, unchanged', async () => {

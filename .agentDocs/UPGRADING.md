@@ -27,6 +27,10 @@ release with nothing to act on has no section.
 
 **Pass `--yes` or `HHOSTED_MIGRATE=allow` to a non-interactive `migrate`.**
 
+**Move a script's `backup … --password <text>` to `HHOSTED_BACKUP_PASSWORD`.** `--password` still works but warns; it shows in shell history and `ps`.
+
+**Quote a multi-word `token create --name`, and drop flags a CLI subcommand does not take.** `account`/`token`/`import` now refuse what they used to ignore (`token ls --name`, `import compose --env`); `--json` output is pretty-printed everywhere.
+
 **Keep a new workspace id to 40 characters and not a Windows device name** (`con`, `nul`, `com1`, …); existing ids still load.
 
 **Send query flags as `0`, `1`, `true` or `false`, and counts inside their range** (`?tail=` 50–5000, `?limit=` 1–100000); anything else is a `400 INVALID_INPUT`.

@@ -96,7 +96,7 @@ const UP_SECTION: OptionSection = {
     ['--open', 'open the panel in a browser once it is up'],
     ['--no-autostart', 'do not start the entries marked autostart'],
     ['--foreground', 'run in this process instead of detaching (systemd/docker)'],
-    ['--print-config', 'print the effective config and exit — starts nothing, sets no password'],
+    ['--print-config', 'print the effective config and exit — starts nothing, sets no secret'],
   ],
 }
 
@@ -133,8 +133,9 @@ const BACKUP_SECTION: OptionSection = {
     ['--from <path>', 'restore from an archive file anywhere on this machine, instead of a name'],
     ['--include <ids>', 'comma-separated item ids to act on (required for create/restore)'],
     ['--all', 'act on everything; one of --include or --all is required'],
-    ['--exclude <ids>', 'leave these out; --all --exclude global:secrets keeps the password and token out of the archive'],
-    ['--password <text>', 'encrypt a new archive, or unlock one on restore'],
+    ['--exclude <ids>', 'leave these out; --all --exclude global:secrets keeps the accounts and API tokens out of the archive'],
+    ['--encrypt', 'create: encrypt it with a password asked for without echo'],
+    ['--password <text>', 'deprecated — shows in shell history; use HHOSTED_BACKUP_PASSWORD or --encrypt'],
     ['--confirm', 'apply without asking (create and restore plan first)'],
     ['--json', 'print the plan or the result as JSON'],
   ],
@@ -359,6 +360,7 @@ const ENVIRONMENT_SECTION: OptionSection = {
     ['HHOSTED_HOME', 'where config, secrets, logs, TLS and backups live'],
     ['HHOSTED_PROJECT', 'base for relative entry paths'],
     ['HHOSTED_SECRET', 'the secret for a non-interactive account create/secret/reset'],
+    ['HHOSTED_BACKUP_PASSWORD', 'the archive password for backup create/restore, without a prompt'],
     ['HHOSTED_MIGRATE', '`allow` lets migrate apply without asking, for an unattended run'],
     ['HHOSTED_DDNS_SECRET', 'the key DDNS credentials are sealed with'],
     ['GITHUB_TOKEN', 'a GitHub token for ui-switch and ui-update (GH_TOKEN also works)'],

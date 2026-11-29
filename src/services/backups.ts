@@ -100,9 +100,13 @@ function stagingOwner(name: string): number | null {
 }
 
 /** Wording and catalog key of each known secret; an unlisted key reads as its own name. */
-const SECRET_LABELS: Record<string, { en: string, key: string }> = {
-  password: { en: 'Password', key: 'settings.backup.secretPassword' },
-  apiToken: { en: 'API token', key: 'settings.backup.secretApiToken' },
+const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
+  accounts: { en: 'Accounts' },
+  apiTokens: { en: 'API tokens' },
+  serverEnv: { en: 'Server secret environment' },
+  jobEnv: { en: 'Job secret environment' },
+  password: { en: 'Password (before 0.14)', key: 'settings.backup.secretPassword' },
+  apiToken: { en: 'API token (before 0.14)', key: 'settings.backup.secretApiToken' },
   telegram: { en: 'Telegram bot token', key: 'settings.backup.secretTelegram' },
   ddns: { en: 'DDNS credentials', key: 'settings.backup.secretDdns' },
 }
@@ -1117,7 +1121,7 @@ export class BackupService {
     const globalSecrets = readText(path.join(staging, 'global', 'secrets.json'))
     if (globalSecrets !== null) {
       addItem(
-        { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (password, API token)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, note: null },
+        { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, note: null },
         secretsApply('global', GLOBAL_RESTORE_ITEMS.credentials.id, sources.globalSecretsPath, globalSecrets),
         [...GLOBAL_RESTORE_ITEMS.credentials.aliases],
       )
@@ -1592,7 +1596,7 @@ export class BackupService {
     }
     const entries: BackupEntry[] = [
       { id: 'global:settings', label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', ...missing(sources.globalSettingsPath, 'settings.backup.noteMissing'), items: [] },
-      { id: 'global:secrets', label: 'Global secrets (password, API token)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...missing(sources.globalSecretsPath, 'settings.backup.noteMissing'), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
+      { id: 'global:secrets', label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...missing(sources.globalSecretsPath, 'settings.backup.noteMissing'), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
       { id: 'global:tls', label: 'TLS certificate', labelKey: 'settings.backup.entryTlsCertificate', kind: 'tls', ...missing(sources.tlsDir, 'settings.backup.noteMissing'), items: [] },
     ]
 
@@ -1624,7 +1628,7 @@ export class BackupService {
       ...parts.map(part => ({
         id: `${entryId}:${part.key}`,
         label: SECRET_LABELS[part.key]?.en ?? part.key,
-        ...(SECRET_LABELS[part.key] === undefined ? {} : { labelKey: SECRET_LABELS[part.key]!.key }),
+        ...(SECRET_LABELS[part.key]?.key === undefined ? {} : { labelKey: SECRET_LABELS[part.key]!.key }),
         kind: 'secrets' as const,
         secret: part.key,
         included: true,
@@ -1633,7 +1637,7 @@ export class BackupService {
       ...missing.map(key => ({
         id: `${entryId}:${key}`,
         label: SECRET_LABELS[key]?.en ?? key,
-        ...(SECRET_LABELS[key] === undefined ? {} : { labelKey: SECRET_LABELS[key]!.key }),
+        ...(SECRET_LABELS[key]?.key === undefined ? {} : { labelKey: SECRET_LABELS[key]!.key }),
         kind: 'secrets' as const,
         secret: key,
         included: false,
