@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import SystemNotices from '../src/components/shell/SystemNotices.vue'
 
-/** A broken panel-wide settings.json is shown where a broken workspace config already is. */
 describe('the settings.json notice', () => {
   it('names the error and the file to fix', () => {
     const wrapper = mount(SystemNotices, {

@@ -5,12 +5,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { reactive, ref } from 'vue'
 
-/**
- * The DDNS draft belongs to one workspace, and the page saves its pending patch into whichever
- * workspace is active at Save. After a switch, the old workspace's patch survived until the new
- * read landed — and for good when that read failed — and a late answer for the old workspace
- * filled the new one's form. Either way Save wrote one workspace's DDNS policy into another.
- */
 function view(host: string): DdnsView {
   return {
     config: {
@@ -58,12 +52,10 @@ describe('the DDNS draft across a workspace switch', () => {
     pending.get('alpha')!.resolve(view('alpha.example.com'))
     await flushPromises()
 
-    // An edit makes a pending patch for alpha.
     await wrapper.findAll('label').find(node => node.text().startsWith('Detect IPv6'))!.trigger('click')
     await flushPromises()
     expect(host.patch).not.toBeNull()
 
-    // Switch to beta; its read fails.
     activeId.value = 'beta'
     await flushPromises()
     pending.get('beta')!.reject(new Error('panel restarting'))
@@ -71,7 +63,6 @@ describe('the DDNS draft across a workspace switch', () => {
     expect(host.patch, 'alpha\'s patch must not survive into beta').toBeNull()
     expect(host.baseline).toBeNull()
 
-    // Back and forth again, with alpha's read answering only after the switch to beta.
     activeId.value = 'alpha'
     await flushPromises()
     activeId.value = 'beta'

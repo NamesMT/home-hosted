@@ -9,11 +9,6 @@ import {
 } from '../src/components/server/addServerForm'
 import { t } from '../src/i18n'
 
-/**
- * Everything the add dialog offers has to reach `servers.config.json`. The
- * advanced options are easy to render and forget to send, and that failure is
- * silent — the entry is created without the option the person just set.
- */
 /** The effective `Settings → Server defaults` the dialog seeds itself from. */
 function panelDefaults(overrides: Record<string, unknown> = {}) {
   const parsed = defaultsSchema(overrides)
@@ -32,11 +27,6 @@ describe('add-server payload', () => {
     expect(payload).toEqual({ id: 'web', command: 'node', args: ['-p', '{port}'] })
   })
 
-  /**
-   * The reported preference: an entry that leaves a field alone must keep
-   * inheriting it, so a later `Settings → Server defaults` change still reaches
-   * it. Writing the default in would freeze today's value instead.
-   */
   it('leaves out every value that only repeats what the entry would inherit', () => {
     const payload = addServerPayload({
       ...blankAddServerForm(),
@@ -101,7 +91,6 @@ describe('add-server payload', () => {
 
   it('keeps the generated-file skip on by default, and off as a decision', () => {
     const base = { ...blankAddServerForm(), id: 'web', command: 'node' }
-    // On is the schema default, so saying nothing says it; off is a decision.
     expect('backupIgnoreGenerated' in addServerPayload(base)).toBe(false)
     expect(addServerPayload({ ...base, backupIgnoreGenerated: false }).backupIgnoreGenerated).toBe(false)
   })
@@ -126,9 +115,7 @@ describe('add-server payload', () => {
 })
 
 describe('add-server validation', () => {
-  // A validation failure carries a catalog key, not the sentence: the checks run outside any
-  // component, so the dialog reads the key through `t()` at render time. These assert the key
-  // resolves to the wording a person reads, which is what the dialog shows.
+  // Failures carry a catalog key; resolve it through `t()` to assert the wording shown.
   const wording = (form: Parameters<typeof addServerProblem>[0]): string => t(addServerProblem(form)!.key)
 
   it('requires an id the supervisor can key an entry by', () => {
@@ -149,13 +136,6 @@ describe('add-server validation', () => {
     expect(addServerPortError(4100)).toBeNull()
   })
 
-  /**
-   * The dialog has to know *which* field failed, not only what to say.
-   *
-   * The message rendered at the bottom of a long form with the offending input unmarked, so
-   * pressing submit with an empty Id looked like a dead button. A field lets the dialog focus and
-   * flag it.
-   */
   it('names the field the failure belongs to', () => {
     expect(addServerProblem(blankAddServerForm())?.field).toBe('id')
     expect(addServerProblem({ ...blankAddServerForm(), id: 'Bad Id', command: 'node' })?.field).toBe('id')
@@ -167,11 +147,6 @@ describe('add-server validation', () => {
   })
 })
 
-/**
- * A policy group is the one place an entry can stay silent: sending it freezes
- * today's values, so an untouched group must not travel and an entry must keep
- * inheriting whatever the panel defaults become later.
- */
 describe('add-server policy groups', () => {
   it('sends nothing that only repeats a panel default it was seeded from', () => {
     const defaults = panelDefaults({ bind: 'lan', autostart: true, onPortConflict: 'warn', logBufferLines: 900 })
@@ -213,8 +188,6 @@ describe('add-server policy groups', () => {
     const form = { ...blankAddServerForm(), id: 'web', command: 'node' }
     const payload = addServerPayload(form)
 
-    // Nothing is written that the entry would inherit anyway — including the
-    // groups, which are seeded to the same schema defaults the form shows.
     expect(payload).toEqual({ id: 'web', command: 'node' })
     expect(serverCreateSchema(payload) instanceof type.errors).toBe(false)
   })

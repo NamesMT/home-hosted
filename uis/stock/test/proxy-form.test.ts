@@ -44,18 +44,10 @@ function config(overrides: Record<string, unknown> = {}): ProxyConfig {
   return parsed as ProxyConfig
 }
 
-/**
- * `formatBytes` distinguishes "unknown" from "zero".
- *
- * A byte count is `number | null`: `null` is unknown and renders as an em-dash, and **0 is a real
- * answer** — an empty log file, an empty backup, a just-started engine. Both used to render as the
- * em-dash, so a file that exists with nothing in it read as a file that could not be measured.
- */
 describe('formatBytes', () => {
   it('reports zero bytes as zero, not as unknown', () => {
     expect(formatBytes(0)).toBe('0 B')
     expect(formatBytes(null)).toBe('—')
-    // A negative count is not a size, so it reads as unknown too.
     expect(formatBytes(-1)).toBe('—')
   })
 })
@@ -72,8 +64,6 @@ describe('isPublicHost', () => {
   })
 
   it('does not call dotted digits a public name', () => {
-    // More than four octets is still an address written out, not a name a CA could
-    // issue for — the panel attempted ACME for it and the page showed "acme".
     expect(isPublicHost('1.2.3.4.5')).toBe(false)
   })
 })
@@ -179,24 +169,12 @@ describe('dNS-01 resolvers and the account picker', () => {
       { workspace: 'lab', account: 'do', provider: 'digitalocean', label: 'Lab', writesTxt: true, hasCredentials: false },
     ])
 
-    // The empty value is the single-account fallback, so a one-account setup is a no-op.
     expect(options[0]).toEqual({ value: '', label: 'Automatic (the only account that can answer)' })
     expect(options[1]).toEqual({ value: 'default/cf', label: 'Home zone · cloudflare · default' })
-    // An account that cannot write TXT is still listed, so the reason is visible.
     expect(options[2]!.label).toContain('no TXT support')
     expect(options[3]!.label).toContain('no credentials')
   })
 
-  /**
-   * The picker names the zones an account holds, and marks one with none.
-   *
-   * `zones` arrived with the change that made "Automatic" use an account **only** for names inside
-   * one of them, so an account whose zones do not cover the route falls back to HTTP-01. Without the
-   * zones in the picker the account read as an ordinary choice and the fallback looked like a
-   * failure with no cause on the page.
-   *
-   * noc-console's half is `uis/noc-console/test/dns-account-zones.test.ts` — same rule, English only.
-   */
   it('names an account\'s zones, and says when it holds none', () => {
     const options = dnsAccountOptions([
       { workspace: 'default', account: 'cf', provider: 'cloudflare', label: 'Home', writesTxt: true, hasCredentials: true, zones: ['example.com'] },
@@ -257,26 +235,16 @@ describe('validateRouteDraft', () => {
     expect(found.workspace).toBeTruthy()
   })
 
-  /**
-   * The field checks that only fire on a specific bad input.
-   *
-   * These branches were uncovered, and each one is a rule a person can hit: a space in the path, an
-   * id that cannot be a URL segment, an id used twice, and a value only the schema rejects.
-   */
   it('refuses each malformed field with its own message', () => {
     const base = (over: Record<string, unknown>) => ({ ...newRouteDraft(), host: 'ok.example.com', ...over }) as ReturnType<typeof newRouteDraft>
 
-    // A path prefix cannot contain a space.
     expect(validateRouteDraft(base({ path: '/a b' }), { others: [], workspaces }).path)
       .toBe('a path prefix cannot contain a space')
-    // An id must be URL-safe.
     expect(validateRouteDraft(base({ id: 'bad id!' }), { others: [], workspaces }).id)
       .toContain('the id must start with a letter or digit')
-    // The same id twice in one table.
     const twice = base({ id: 'gitea', host: 'two.example.com' })
     expect(validateRouteDraft(twice, { others: [{ ...newRouteDraft(), id: 'gitea' }], workspaces }).id)
       .toContain('is used twice')
-    // A path that does not start with a slash.
     expect(validateRouteDraft(base({ path: 'app' }), { others: [], workspaces }).path)
       .toBe('a path prefix starts with /')
   })
@@ -333,8 +301,7 @@ describe('parseUpstream', () => {
   })
 
   it('fills in the scheme’s default port when none is typed', () => {
-    // The panel keeps a default port — `new URL('http://10.0.0.5:80').port` is `''` —
-    // so a dialog that called this unusable refused a upstream the panel accepts.
+    // `new URL('http://10.0.0.5:80').port` is `''`, so the default port is filled in, not refused.
     expect(parseUpstream('http://10.0.0.5')).toEqual({ host: '10.0.0.5', port: '80' })
     expect(parseUpstream('https://srv.lan')).toEqual({ host: 'srv.lan', port: '443' })
     expect(parseUpstream('10.0.0.5')).toEqual({ host: '10.0.0.5', port: '80' })

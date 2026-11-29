@@ -4,21 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { t } from '../src/i18n'
 
-/**
- * The same field must not be described two ways in one UI.
- *
- * `AddServerDialog` (first-time setup) and `ServerConfigEditor` (the config-file view) edit the same
- * form, and three hints on shared labels said the same thing twice: `Enabled` was "Shows up and can be
- * started at all" in one and "Off keeps the entry in the config but refuses to start it" in the other,
- * `Autostart with up` and `Port` likewise. The vaguer wording won wherever a reader happened to look
- * first, and nothing caught it because both are valid copy.
- *
- * Both fields now bind catalog keys, so this reads each attribute through `t()` and compares the two
- * sentences a person actually sees — not the two key names, which would agree while the copy drifted.
- *
- * Labels whose hints are **deliberately different facts** are listed below rather than forced together:
- * each place tells half the story, and merging them would bloat both.
- */
+/** Compares the resolved sentences, not the key names, which could agree while the copy drifted. */
 const root = fileURLToPath(new URL('..', import.meta.url))
 const DIALOG = path.join(root, 'src/components/server/AddServerDialog.vue')
 const EDITOR = path.join(root, 'src/components/server/ServerConfigEditor.vue')
@@ -57,7 +43,6 @@ describe('field hints', () => {
   it('describes a shared field the same way in both places', () => {
     const dialog = hintsByLabel(DIALOG)
     const editor = hintsByLabel(EDITOR)
-    // Anti-vacuity: both files must actually carry labelled hints.
     expect(dialog.size).toBeGreaterThan(15)
     expect(editor.size).toBeGreaterThan(12)
 

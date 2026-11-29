@@ -4,36 +4,16 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { stripComments } from '../../../test/helpers/strip-comments'
 
-/**
- * The class rule behind the copy-button fix: **a copy is only ever `copyText`**.
- *
- * `navigator.clipboard` exists only in a secure context, so on the plain-`http://` LAN origin
- * this panel documents (`docs/UI_CREATION.md` point 7) it is `undefined` and every direct
- * `navigator.clipboard.writeText` is a dead button. `CopyButton` was the one call site, and it
- * now goes through `src/lib/clipboard.ts`, which falls back to `execCommand` and reports a
- * failure the person can see.
- *
- * A mount test cannot see the next author's component — there is no render until someone
- * clicks — so this is a source scan, in the same shape as `untranslated-copy.test.ts`. The
- * helper is the single file allowed to name the API.
- */
+/** `navigator.clipboard` is undefined on insecure origins; every copy must go through `copyText`. */
 const root = path.dirname(fileURLToPath(new URL('.', import.meta.url)))
 const srcDir = path.join(root, 'src')
 
 /**
- * Reaching the clipboard object, in every spelling that gets hold of it.
- *
- * The matcher was `navigator\s*\.\s*clipboard` — one spelling, not the API. `navigator['clipboard']`
- * and `const { clipboard } = navigator` are ordinary code, each reaches the same object, and each
- * walked past it: measured by planting all three in `CopyButton.vue` and watching this file stay
- * green. So the scan reads the *reach* — a property, a bracket, or a destructure out of `navigator`.
- *
- * The word alone is not the rule: `import { copyText } from '@/lib/clipboard'` is correct code and
- * contains it, which is why the import path is not a match here.
+ * Every way to reach the clipboard object: a property, a bracket, or a destructure from `navigator`.
+ * The `@/lib/clipboard` import path is deliberately not a match.
  */
 const REACH = /navigator\s*(?:\.\s*clipboard|\[\s*['"`]clipboard['"`]\s*\])|\{[^}]*\bclipboard\b[^}]*\}\s*=\s*navigator/g
 
-/** Every place a source reaches the clipboard object, comments excluded. */
 function clipboardReaches(source: string): string[] {
   return [...stripComments(source).matchAll(REACH)].map(match => match[0])
 }
@@ -45,10 +25,6 @@ describe('the clipboard has one writer', () => {
     expect(files.length).toBeGreaterThan(20)
   })
 
-  /**
-   * Anti-vacuity for the matcher itself: the three spellings an author writes, and the two
-   * non-offences that would make this guard fail on correct code.
-   */
   it('reaches the API in every spelling, or the matcher is decoration', () => {
     expect(clipboardReaches('navigator.clipboard.writeText(t)'), 'the spelling it already caught').toHaveLength(1)
     expect(clipboardReaches('navigator[\'clipboard\'].writeText(t)'), 'bracket access').toHaveLength(1)
@@ -64,11 +40,9 @@ describe('the clipboard has one writer', () => {
         continue
       const file = path.join(entry.parentPath, entry.name)
       const relative = path.relative(srcDir, file)
-      // The helper itself is where the API belongs.
       if (relative === path.join('lib', 'clipboard.ts'))
         continue
-      // Comments stripped by a stripper that knows a `//` in a URL is not a comment: the helper's
-      // own docstring quotes `http://` addresses, and the old line-based strip truncated them.
+      // This stripper knows a `//` in a URL is not a comment; the helper's docstring quotes `http://`.
       const source = stripComments(fs.readFileSync(file, 'utf8'), entry.name)
       for (const match of source.matchAll(REACH)) {
         const line = source.slice(0, match.index).split('\n').length

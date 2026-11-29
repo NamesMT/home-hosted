@@ -7,12 +7,7 @@ import { nextTick, ref } from 'vue'
 import RouteDialog from '../src/components/proxy/RouteDialog.vue'
 import { applyRouteDraft } from '../src/lib/proxy'
 
-/**
- * Editing an existing route hands the dialog a row of the page's reactive route
- * list, and a `structuredClone` of a Vue proxy throws `DataCloneError` — which
- * used to abort the watcher *before* the form was filled, leaving the previous
- * route's values in place for Save to write back.
- */
+/** `structuredClone` of a Vue proxy throws `DataCloneError`, so a reactive row must not be cloned raw. */
 
 function route(overrides: Partial<RouteDraft> = {}): RouteDraft {
   return {
@@ -61,7 +56,6 @@ describe('the route dialog', () => {
     const dialog = mountDialog(rows.value[0]!, true)
     await nextTick()
 
-    // Closing and reopening is what the page does when another row is edited.
     await dialog.setProps({ open: false })
     await nextTick()
     await dialog.setProps({ draft: rows.value[1], open: true })
@@ -73,17 +67,14 @@ describe('the route dialog', () => {
   })
 
   it('offers the DNS accounts for a public name, and carries the choice out', async () => {
-    // Opened after mount, which is what the page does: the fill watcher fires on the
-    // open transition, so mounting with `open: true` would leave the form blank.
+    // Opened after mount: the fill watcher fires on the open transition.
     const dialog = mountDialog(route(), false, ACCOUNTS)
     await dialog.setProps({ open: true })
     await nextTick()
 
     const picker = dialog.findAll('select').find(select => select.findAll('option').some(option => option.text().includes('Home zone')))
     expect(picker, 'a public hostname should offer a DNS account').toBeDefined()
-    // The empty value is the single-account fallback, so it is first.
     expect(picker!.findAll('option')[0]!.text()).toContain('Automatic')
-    // An account that cannot answer a challenge is still listed, marked.
     expect(picker!.findAll('option').map(option => option.text()).join(' ')).toContain('no TXT support')
 
     await picker!.setValue('default/cf')
@@ -104,11 +95,7 @@ describe('the route dialog', () => {
   })
 })
 
-/**
- * A state frame arriving while the dialog is open re-clones the route list, and
- * `cloneRoutes` mints a fresh `key` per row. Matching the edited row by `key` then found
- * nothing, so the edit was dropped and the dialog closed as if it had saved.
- */
+/** A state frame re-clones the route list with fresh row keys, so edits match by id, not key. */
 describe('applying a dialog result', () => {
   const route = (id: string, host: string): RouteDraft => ({
     id,
@@ -126,8 +113,6 @@ describe('applying a dialog result', () => {
 
   it('edits the row it was opened from, even after the list is re-cloned', () => {
     const held = route('gitea', 'git.example.com')
-    // The list as it looks after one live frame: same ids, brand-new row keys — which is
-    // exactly what `cloneRoutes` produces.
     const recloned = [{ ...route('gitea', 'git.example.com'), key: 'fresh-1' }, { ...route('media', 'media.example.com'), key: 'fresh-2' }]
     expect(recloned[0]!.key).not.toBe(held.key)
 
@@ -135,7 +120,6 @@ describe('applying a dialog result', () => {
     const applied = applyRouteDraft(recloned, held, next)
 
     expect(applied.map(entry => entry.host)).toEqual(['git2.example.com', 'media.example.com'])
-    // The other rows keep their own identity.
     expect(applied[1]!.id).toBe('media')
   })
 
@@ -145,43 +129,27 @@ describe('applying a dialog result', () => {
   })
 
   it('leaves the list alone when the edited id is gone', () => {
-    // The row was deleted underneath the dialog: nothing to replace, and nothing lost.
     const applied = applyRouteDraft([route('media', 'media.example.com')], route('gitea', 'git.example.com'), route('gitea', 'new.example.com'))
     expect(applied.map(entry => entry.id)).toEqual(['media'])
   })
 })
 
-/**
- * The upstream certificate opt-out is editable, and stays off the wire when it is off.
- *
- * `upstreamSkipVerify` is what makes a route to a **self-signed** https backend work: https upstreams
- * are verified unless a route opts out, so without a control the only way to configure one was the
- * API and an operator reading the form saw nothing about it.
- *
- * The other half matters as much — the wire carries the key **only when set**. A route that verifies
- * must not send `false`, because an older panel has no such key. (The field surviving a save is
- * `test/shared/proxy-drafts.test.ts`, which pins the spread both dialogs rebuild with.)
- */
+/** A verifying route must not send `false`: an older panel has no such key. */
 describe('the upstream verification opt-out', () => {
-  /**
-   * The switch's own control — reka-ui's `SwitchRoot`, a `<button data-state>` — found by the catalog
-   * key it is labelled with. The test environment loads no catalogs, so `t()` returns the key.
-   */
+  /** reka-ui's `SwitchRoot` button, found by its label key; tests load no catalogs, so `t()` returns the key. */
   function switchState(wrapper: ReturnType<typeof mountDialog>): string | null {
     const control = wrapper.findAll('[data-state]')
       .filter(node => node.attributes('data-state') === 'checked' || node.attributes('data-state') === 'unchecked')
     return control.length === 0 ? null : control[0]!.attributes('data-state') ?? null
   }
 
-  /** The toggle exists at all, by either the translated key or the raw one. */
   function hasToggle(wrapper: ReturnType<typeof mountDialog>): boolean {
     const html = wrapper.html()
     return html.includes('proxy.routeDialog.skipVerify') || html.includes('Skip certificate verification')
   }
 
   it('offers the opt-out for an https upstream, off by default', async () => {
-    // Opened after mount, which is what the page does: the fill watcher fires on the open
-    // transition, so mounting with `open: true` leaves the form blank.
+    // Opened after mount: the fill watcher fires on the open transition.
     const dialog = mountDialog(route({ url: 'https://10.0.0.5:8443' }))
     await dialog.setProps({ open: true })
     await nextTick()
@@ -204,7 +172,6 @@ describe('the upstream verification opt-out', () => {
     expect(switchState(dialog)).toBe('checked')
   })
 
-  /** Saving a route that was never opted out sends no key at all, never `false`. */
   it('does not put the key on a route that verifies', async () => {
     const dialog = mountDialog(route({ url: 'https://10.0.0.5:8443' }))
     await dialog.setProps({ open: true })

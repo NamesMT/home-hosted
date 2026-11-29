@@ -2,10 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import { router } from '../src/router'
 
-/**
- * Every view was imported eagerly, so the entry chunk carried every settings form and editor
- * (~960 KB raw). The heavier pages load on first visit; the first paint stays eager.
- */
 describe('the stock routes', () => {
   const component = (name: string): unknown => router.getRoutes().find(route => route.name === name)?.components?.default
 

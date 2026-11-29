@@ -3,14 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { __resetLocaleForTests, setLocale } from '@/i18n'
 import { captureItemDetail, kindLabel, panelNote, panelText } from '@/lib/panel-text'
 
-/**
- * The panel composes some display text itself — a backup entry's name, a data path's verdict, why a
- * restore skipped a row. i18n in the UI cannot reach a string the panel already formatted, so the
- * panel sends a catalog key beside its English and `panelText`/`panelNote` resolve it.
- *
- * The bug this exists for: a Vietnamese panel read "Global settings / Global secrets / does not
- * exist yet / workspace" in the backup dialog, because those four strings came from the panel.
- */
 describe('panelText', () => {
   afterEach(() => __resetLocaleForTests())
 
@@ -48,23 +40,13 @@ describe('panelText', () => {
   })
 
   it('translates the kind badge, including a workspace', async () => {
-    // `workspace` was missing from the map, so both surfaces showed the raw internal word.
     await setLocale('de')
     expect(kindLabel('workspace')).toBe('Arbeitsbereich')
-    // The badge keeps the catalog's own lower-case convention rather than title-casing a code.
     expect(kindLabel('tls')).toBe('tls')
-    // An unknown kind reads as itself, which is what a newer panel's new kind should look like.
     expect(kindLabel('brand-new')).toBe('brand-new')
   })
 })
 
-/**
- * The row under a capture item repeats the badge's own word.
- *
- * Every ordinary row read "accounts / included" and then "included" again in the badge beside it —
- * the word was the fallback for "no extra detail" rather than a detail. The line is now only what
- * the badge *cannot* say.
- */
 describe('captureItemDetail', () => {
   afterEach(() => __resetLocaleForTests())
 

@@ -4,18 +4,6 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-/**
- * Reverting deletes the uploaded UI from disk, with no archive of it.
- *
- * `UiService.revert()` is `fs.rmSync(directory, { recursive: true, force: true })`, so the build
- * someone uploaded is gone — and `AGENTS.md` says a destructive action confirms in a *popover*,
- * never by arming the same button for a second press, because an impatient double click fires it.
- * This section armed its own button: the label flipped to `Confirm revert` and a second click on
- * the same pixels, inside a five-second window, sent `DELETE /api/settings/ui`.
- *
- * Both halves are asserted here: the double click must not reach the API, and the popover's own
- * confirm must still get there — a confirmation that can never be completed is not a fix.
- */
 const calls = vi.hoisted(() => ({ count: 0 }))
 
 vi.mock('@/lib/api', async importOriginal => ({
@@ -51,8 +39,6 @@ describe('revert to stock confirms before deleting the uploaded UI', () => {
     const trigger = section.findAll('button').find(button => button.text().includes('Revert to stock'))
     expect(trigger, 'the section must offer the revert').toBeDefined()
 
-    // Two clicks in quick succession, the second on the same element — the shape that fired the
-    // armed button. Here it only re-toggles the popover, so nothing may reach the API.
     await trigger!.trigger('click')
     await trigger!.trigger('click')
     await nextTick()
@@ -69,7 +55,6 @@ describe('revert to stock confirms before deleting the uploaded UI', () => {
     await trigger!.trigger('click')
     await nextTick()
 
-    // The cost is stated where the decision is made: it is a delete, not an archive.
     expect(document.body.textContent).toContain('Delete the uploaded UI?')
     expect(document.body.textContent).toContain('deleted, not archived')
 

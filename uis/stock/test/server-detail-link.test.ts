@@ -5,17 +5,7 @@ import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { t } from '../src/i18n'
 
-/**
- * The detail page's link must be reachable from where the viewer is.
- *
- * A `lan` entry is reported at this machine's LAN address, which nobody arriving over a public
- * hostname or a tunnel can route to. The pure rule is pinned in `test/shared/server-url.test.ts`;
- * this mounts the view, because the defect was the *wiring* — a correct rule the page did not use
- * would have looked fixed.
- *
- * The page reads its server from the workspace selection, so that is mocked to one entry and the
- * heavy children are stubbed: only the header link is under test.
- */
+/** The page reads its server from the workspace selection, mocked to one entry; heavy children are stubbed. */
 
 /** Hoisted with the mock factories, which run before this module's own top level. */
 const fixture = vi.hoisted(() => ({
@@ -77,11 +67,7 @@ vi.mock('@/composables/useWorkspaces', () => ({
   }),
 }))
 vi.mock('@/composables/useControlPlane', () => ({
-  /**
-   * `host` is part of this composable's real surface, and the page reads it for the CPU chart's
-   * ceiling. A stub that omits it throws on a `.value` of undefined — which is a broken fixture,
-   * not a broken page, so it is declared here rather than guarded in the component.
-   */
+  /** The page reads `host` for the CPU chart's ceiling, so the stub must declare it. */
   useControlPlane: () => ({
     appState: ref(null),
     workspaces: computed(() => []),
@@ -95,9 +81,7 @@ function atPage(url: string): void {
   (window as unknown as { happyDOM: { setURL: (value: string) => void } }).happyDOM.setURL(url)
 }
 
-/** The header's external link: the only `target="_blank"` anchor on the page. */
 async function mountDetail() {
-  // `fixture` is hoisted, so a test can flip one field before the view reads it.
   const View = (await import('../src/views/ServerDetailView.vue')).default
   const router = createRouter({
     history: createMemoryHistory(),
@@ -132,7 +116,6 @@ describe('the stock detail page link', () => {
     const link = await mountDetail()
 
     expect(link.attributes('href')).toBe('http://evox1.isthe.top:4991')
-    // The visible text is the link, so it must not keep the unreachable address either.
     expect(link.text()).toBe('http://evox1.isthe.top:4991')
   })
 
@@ -142,15 +125,7 @@ describe('the stock detail page link', () => {
   })
 })
 
-/**
- * A disabled entry explained itself nowhere on this page.
- *
- * `printer` (disabled) rendered Start, Stop and Restart all disabled with no sentence saying
- * why, while the only control that fixes it — Enable — lives inside the `⋯` menu. `noc-console`
- * has answered this in a note since long before; stock's detail page never did. Mounted rather
- * than scanned because the sentence is conditional on `config.enabled`, which a template scan
- * cannot evaluate.
- */
+/** Mounted rather than scanned: the sentence depends on `config.enabled`. */
 describe('the stock detail page explains a disabled entry', () => {
   afterEach(() => {
     fixture.server.config.enabled = true

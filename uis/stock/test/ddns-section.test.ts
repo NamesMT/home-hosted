@@ -6,16 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { reactive, ref } from 'vue'
 import DdnsSection from '../src/components/settings/DdnsSection.vue'
 
-/**
- * The DDNS section, mounted — because both reported bugs lived in the rendered section.
- *
- * 1. Removing a hostname threw `DataCloneError` from `structuredClone`, and every later edit
- *    stopped publishing a patch: the list `filter` puts Vue proxies inside the raw array, so the
- *    clone of the parent threw. A pure-module test can see the clone; only a mount sees that the
- *    next edit* is dead, which is what a person actually experienced.
- * 2. Any change listed 9 fields, because the page counted the whole block it sends.
- */
-
 const VIEW: DdnsView = {
   config: {
     enabled: true,
@@ -55,10 +45,7 @@ vi.mock('@/composables/useWorkspaces', () => ({
   }),
 }))
 
-/** The section publishes here; the page's Save reads it. */
 function mountSection() {
-  // Both models are real refs, as the page holds them: the section writes the baseline it was
-  // filled from and the patch its edits produce, and the page's Save reads the patch.
   const patch = ref<PendingConfig>(null)
   const baseline = ref<DraftConfig | null>(null)
   const host = reactive({ patch, baseline })
@@ -88,8 +75,7 @@ describe('the DDNS section after a hostname is removed', () => {
     const hostValues = (): string[] => wrapper.findAll('input').map(input => (input.element as HTMLInputElement).value)
     expect(hostValues()).toContain('one.example.com')
 
-    // Remove the first hostname — the reported action, and the one that broke the form. Scoped to
-    // the row holding it: the accounts list has a Remove of its own, and that one is disabled.
+    // Scoped to the row: the accounts list has a disabled Remove of its own.
     const row = wrapper.findAll('li').find(node => node.findAll('input').some(input => (input.element as HTMLInputElement).value === 'one.example.com'))
     expect(row, 'the section rendered no row for the first hostname').toBeDefined()
     const remove = row!.findAll('button').find(button => button.text() === 'Remove')
@@ -101,7 +87,6 @@ describe('the DDNS section after a hostname is removed', () => {
     expect(patch.value, 'the removal never reached the patch').not.toBeNull()
     expect(patch.value?.domains).toHaveLength(1)
 
-    // The edit that used to be impossible: the section must still react.
     const ipv6 = wrapper.findAll('label').find(node => node.text().startsWith('Detect IPv6'))
     expect(ipv6, 'no "Detect IPv6" label').toBeDefined()
     await ipv6!.trigger('click')

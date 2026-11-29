@@ -4,17 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SideNav from '../src/components/shell/SideNav.vue'
 
-/**
- * The sidebar is where the running panel version lives, and it has to keep working
- * against a panel that predates the field: `null` falls back to the panel's name
- * rather than printing "vnull" or blanking the line.
- *
- * It also names the workspace its entries belong to, keeps the workspace and
- * panel-wide pages in two groups, and puts the workspace id in every link so a
- * page can be bookmarked.
- */
-
-/** Every link the nav renders, so the router does not warn about any of them. */
 const PATHS = ['/w/acme', '/w/acme/servers', '/w/acme/logs', '/w/acme/settings', '/global/overview', '/global/settings', '/proxy']
 
 async function mountNav(panelVersion: string | null, path = '/w/acme') {
@@ -54,7 +43,6 @@ function linkFor(wrapper: Awaited<ReturnType<typeof mountNav>>, label: string) {
   return link
 }
 
-/** The active entry is the one wearing the accent fill (`isActive` in SideNav). */
 function isActive(wrapper: Awaited<ReturnType<typeof mountNav>>, label: string): boolean {
   return linkFor(wrapper, label).classes().includes('bg-accent-soft')
 }
@@ -84,14 +72,9 @@ describe('side nav', () => {
     for (const label of ['Overview', 'Servers', 'Logs', 'Workspace settings', 'Global Overview', 'Global settings', 'Reverse Proxy'])
       expect(wrapper.findAll('a').some(node => node.text().includes(label)), label).toBe(true)
 
-    // The Servers entry carries the running/total badge.
     expect(wrapper.findAll('a').find(node => node.text().includes('Servers'))!.text()).toContain('1/2')
   })
 
-  /**
-   * Others is the third group: below the workspace pages, so the panel-wide
-   * features never push the day-to-day entries down the rail.
-   */
   it('lists Others below both the global and the workspace pages', async () => {
     const wrapper = await mountNav('0.6.5')
     const text = wrapper.text()
@@ -122,17 +105,10 @@ describe('side nav', () => {
     expect(hrefOf(wrapper, 'Servers')).toBe('/w/acme/servers')
     expect(hrefOf(wrapper, 'Logs')).toBe('/w/acme/logs')
     expect(hrefOf(wrapper, 'Workspace settings')).toBe('/w/acme/settings')
-    // The panel-wide pages are not workspace-scoped.
     expect(hrefOf(wrapper, 'Global Overview')).toBe('/global/overview')
     expect(hrefOf(wrapper, 'Global settings')).toBe('/global/settings')
   })
 
-  /**
-   * The workspace Overview lives at `/w/<id>`, so a plain prefix match would light
-   * it up on every page under it — and on `/global/overview` it and the Global
-   * Overview would both be lit. Both are exact matches; only the page actually
-   * shown may be active.
-   */
   it('matches the workspace Overview exactly, not as a prefix', async () => {
     expect(isActive(await mountNav('0.6.5', '/w/acme'), 'Overview')).toBe(true)
     expect(isActive(await mountNav('0.6.5', '/w/acme/servers'), 'Overview')).toBe(false)

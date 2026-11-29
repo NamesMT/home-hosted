@@ -5,15 +5,6 @@ import { h } from 'vue'
 import TransText from '@/components/ui/TransText.vue'
 import { __resetLocaleForTests, setLocale } from '@/i18n'
 
-/**
- * A sentence that carries markup keeps its whole self in the catalog, and `TransText` is what puts
- * the markup back. Two things about it are easy to get wrong and silent when wrong:
- *
- * 1. A placeholder with no slot must render the plain value, not the literal `{name}`.
- * 2. A placeholder that *does* have a slot must not be substituted first — the previous
- *    implementation passed every param to `t()`, so a caller that supplied both a slot and a param
- *    of the same name lost its markup and showed the plain value.
- */
 function render(props: { k: string, params?: Record<string, unknown> }, slots?: Record<string, () => unknown>) {
   return mount(TransText, { props, slots })
 }

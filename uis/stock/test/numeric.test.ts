@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { numberText, readNumber } from '../src/lib/numeric'
 
 describe('readNumber', () => {
-  // The regression this file exists for: `<input type="number">` hands the model
-  // setter a *number*, not a string, so a field that assumed a string threw
-  // `raw.trim is not a function` and silently dropped everything typed into it.
   it('accepts the number a number input reports', () => {
     expect(readNumber(4321, true)).toBe(4321)
     expect(readNumber(4321, false)).toBe(4321)

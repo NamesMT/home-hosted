@@ -4,14 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
 import NumberField from '../src/components/ui/NumberField.vue'
 
-/**
- * `NumberField` is the only `<input type="number">` in the UIs, and Vue's
- * `vModelText` casts that input's value with `looseToNumber` *before* the model
- * setter sees it — a number, not the string a text input reports. A setter that
- * assumed a string threw `raw.trim is not a function`, which silently discarded
- * every value typed into a numeric field (the port bug). These tests type into a
- * real number input so that can never come back.
- */
+/** Vue's `vModelText` hands a number input's setter a number, not a string. */
 
 function field(options: { initial: number | null, nullable: boolean }) {
   const model = ref<number | null>(options.initial)

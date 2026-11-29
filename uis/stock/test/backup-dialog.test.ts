@@ -41,12 +41,6 @@ const stubs = {
   Modal: { template: '<div><slot /><slot name="footer" /></div>' },
 }
 
-/**
- * The dialog is what now guarantees a selection reaches the API: a template that
- * mounted but dropped the model would leave an archive capturing everything while
- * the person watched a box go unticked. The top level picks entries, and a
- * workspace's nested dialog picks its leaves.
- */
 describe('backupDialog', () => {
   afterEach(() => vi.restoreAllMocks())
 
@@ -75,7 +69,6 @@ describe('backupDialog', () => {
     const spy = vi.spyOn(api, 'createBackup').mockResolvedValue({})
     const wrapper = await open()
 
-    // One checkbox per top-level entry; the leaves only appear in the sub-dialog.
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(4)
     await create(wrapper)
 
@@ -113,7 +106,6 @@ describe('backupDialog', () => {
     await nextTick()
     await create(wrapper)
 
-    // The workspace is captured in part, so its picked leaves travel by id.
     expect(spy).toHaveBeenCalledWith({ password: '', include: ['global:settings', 'global:secrets', 'global:tls', 'workspace:default:settings', 'data:/srv/app/data'] })
   })
 
@@ -136,7 +128,6 @@ describe('backupDialog', () => {
       ],
     })
 
-    // Two leaves belong to the non-workspace entry, so it carries a Choose items button too.
     const choose = wrapper.findAll('button').filter(node => node.text().includes('Choose items'))
     expect(choose).toHaveLength(1)
     await choose[0]!.trigger('click')
@@ -153,7 +144,6 @@ describe('backupDialog', () => {
     await nextTick()
     await create(wrapper)
 
-    // Only the secret that stayed ticked travels by id.
     expect(spy).toHaveBeenCalledWith({ password: '', include: ['global:settings', 'global:secrets:password'] })
   })
 })

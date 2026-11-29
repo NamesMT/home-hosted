@@ -9,7 +9,6 @@ import {
   uniqueCertificateId,
 } from '../src/lib/proxy'
 
-/** A route view carrying only what the certificate line reads. */
 function view(certificate?: { state: string, message: string | null }): ProxyRouteView {
   return {
     route: { id: 'a', host: 'a.example.com', enabled: true, target: 'external', workspace: '', server: '', url: 'http://10.0.0.5:1', path: '', tls: 'auto' },
@@ -44,8 +43,7 @@ describe('the certificate line', () => {
   })
 
   it('reads every state the panel can report', () => {
-    // The meta carries a catalog key, so the badge reads in the viewer's language; the wording
-    // itself is pinned through `t(key)` rather than by a literal the module no longer holds.
+    // The wording is asserted through `t(key)`; the meta carries only the catalog key.
     const issued = routeCertificate(view({ state: 'issued', message: null }))
     expect(issued).toMatchObject({ labelKey: 'proxy.status.certified', tone: 'ok' })
     expect(t(issued!.labelKey)).toBe('certificate ready')

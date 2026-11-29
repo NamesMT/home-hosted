@@ -35,12 +35,7 @@ beforeEach(() => {
   calls.length = 0
 })
 
-/**
- * The reported bug: `setPassword()` used `this.refresh()`, and the settings page
- * destructures the composable, so `this` was `undefined` — "Cannot read
- * properties of undefined (reading 'refresh')" — after the password had already
- * been changed on the server.
- */
+/** The settings page destructures the composable, so its methods must not rely on `this`. */
 describe('session composable', () => {
   it('works when destructured, like every caller uses it', async () => {
     const { setMySecret, disableAuth, logout, login } = useSession()
@@ -48,7 +43,6 @@ describe('session composable', () => {
     await expect(setMySecret(undefined, 'a-new-password')).resolves.toBeNull()
     await expect(disableAuth()).resolves.toBeNull()
     await expect(logout()).resolves.toBeUndefined()
-    // The credential is two halves now, so signing in takes both.
     await expect(login('default', 'whatever')).resolves.toBe(true)
 
     expect(calls).toEqual(['setMySecret', 'fetchSession', 'disableAuth', 'fetchSession', 'logout', 'fetchSession', 'login'])

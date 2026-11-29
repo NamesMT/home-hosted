@@ -6,11 +6,7 @@ import process from 'node:process'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
-/**
- * A UI dropped into `.ui/` by hand has a `ui.json` with no `files` or `uploadedAt` (the panel adds
- * those on upload). Both UIs showed the absence as a value: stock "0 files", the console
- * "undefined files · 1/1/1970". Absent is never 0 (`AGENTS.md`): the part is left out.
- */
+/** A hand-dropped UI's `ui.json` has no `files` or `uploadedAt`; the panel adds them on upload. */
 describe('an uploaded UI\'s metadata', () => {
   it('leaves out a file count and upload time the metadata does not record (stock)', async () => {
     const ui: UiStatus = { custom: true, dir: '/tmp/.ui', meta: { name: 'hand-made', version: '1.0.0' } }

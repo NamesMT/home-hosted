@@ -6,30 +6,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-/**
- * The two settings pages share one shell (`SettingsShell.vue`) but write two different files.
- *
- * They were the same view twice — the nav rail and its scroll-spy, the save/discard footer and the
- * unsaved-changes list were byte-identical, and a fix reached one copy only. The extraction moved
- * the *chrome*, so that is what this pins:
- *
- *  - the shell's own behaviour renders for either page (rail, footer, the changes list);
- *  - Global settings calls `saveGlobalSettings` with the panel-wide patch, the workspace page calls
- *    `saveWorkspaceSettings` with the workspace id — pointing either page at the other's save is
- *    exactly the drift the shared shell makes possible, and the case this test must fail on;
- *  - an edit is still shown as pending *per block*, which is what the shell's footer counts.
- *
- * The pages are mounted whole with their sections stubbed: the shell and each page's own wiring are
- * under test here, and every section already has its own test.
- */
+/** Pages mounted whole with sections stubbed: the shell and each page's wiring are under test. */
 
-/** Every endpoint call either page makes, in order. */
 const calls: Array<{ kind: string, args: unknown[] }> = []
 
-/**
- * `/api/settings` is held until a test releases it: the real panel serves the state frame first
- * and this file-level payload *after*, which is the ordering the per-block guard exists for.
- */
+/** `/api/settings` is held until released: the real panel serves the state frame first. */
 const gate = vi.hoisted(() => {
   let release: () => void = () => {}
   let opened = Promise.resolve()
@@ -85,11 +66,7 @@ const BACKUPS: BackupsView = { enabled: true, dir: '/tmp/.backups', keep: 5, sch
 
 const UI_STATUS: UiStatus = { custom: false, dir: '/tmp/.ui', meta: null }
 
-/**
- * The file-only host block, as `/api/settings` carries it. It lives outside the state
- * frame, so it arrives *after* the first frame and is the block a global "has anything
- * changed?" gate used to strand on schema defaults.
- */
+/** Lives outside the state frame, so it arrives after the first frame. */
 function hostView(): HostView {
   return {
     enabled: true,
@@ -105,7 +82,6 @@ function hostView(): HostView {
   } as unknown as HostView
 }
 
-/** `/api/settings`: the file-level half, which lands after the first state frame. */
 const settingsView = {
   control: CONTROL,
   host: hostView(),
@@ -113,7 +89,6 @@ const settingsView = {
   ui: UI_STATUS,
 } as unknown as SettingsView
 
-/** The selected workspace, in the shape `useWorkspaces()` hands the view. */
 function workspaceState(): WorkspaceState {
   return {
     id: 'default',
@@ -166,10 +141,6 @@ function workspaceState(): WorkspaceState {
   } as unknown as WorkspaceState
 }
 
-/**
- * The live control view, as a mutable ref: a state frame is the panel's own value arriving again,
- * and the TLS section's bug was that `syncFromLive()` wrote it over an edit in progress.
- */
 const liveControl = ref<ControlView>(CONTROL)
 
 const STATE = {
@@ -184,8 +155,7 @@ const STATE = {
 } as unknown as AppStateView
 
 vi.mock('@/lib/api', async (importOriginal) => {
-  // Spread the real module: the views do `import * as api`, and a bare object has no module
-  // namespace (see the note in logs-stream-filter.test.ts).
+  // Spread the real module: a bare object has no module namespace (see logs-stream-filter.test.ts).
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
@@ -245,11 +215,7 @@ vi.mock('@/composables/useWorkspaces', () => ({
   }),
 }))
 
-/**
- * Only the sections this test does not drive are stubbed. The two field groups it edits are
- * mounted for real, so its assertion is about the page's own patch and endpoint rather than about
- * a fixture that mimics a v-model.
- */
+/** Only sections this file does not drive are stubbed; the edited field groups mount for real. */
 const stubs = {
   HostSection: false,
   BackupsSection: true,
@@ -280,7 +246,6 @@ async function mountPage(which: 'global' | 'workspace', options: { holdSettings?
   return wrapper
 }
 
-/** The input a section renders under `label` — `TextField`/`NumberField` bind `for` to it. */
 function inputFor(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
   const node = wrapper.findAll('label').find(entry => entry.text().trim() === label)
   if (!node)
@@ -311,7 +276,6 @@ describe('the shared settings shell', () => {
 
     expect(wrapper.text()).toContain('No unsaved changes')
     expect(wrapper.text()).toContain('Discard changes')
-    // The rail names which settings these are, for a screen reader.
     expect(wrapper.find('nav').attributes('aria-label')).toBe('Global settings sections')
   })
 
@@ -325,11 +289,6 @@ describe('the shared settings shell', () => {
     expect(wrapper.text()).toContain('Discard changes')
   })
 
-  /**
-   * The panel name is the one field the global page owns end to end: it is edited from the
-   * Interface section and saved in the `control` patch. Typing it must turn into a pending count
-   * and reach `saveGlobalSettings` alone.
-   */
   it('sends the panel-wide patch to saveGlobalSettings', async () => {
     const wrapper = await mountPage('global')
 
@@ -341,15 +300,9 @@ describe('the shared settings shell', () => {
     await flushPromises()
 
     expect(calls.map(call => call.kind)).toEqual(['saveGlobalSettings'])
-    // The panel's own name, in the `control` group the panel-wide file stores.
     expect(calls[0]!.args[0]).toEqual({ control: { label: 'My panel' } })
   })
 
-  /**
-   * The same shape on the workspace page: its Save carries the workspace id, and the patch is
-   * scoped to that workspace's file. A shared page that quietly called the other endpoint would
-   * write the panel-wide file with workspace keys.
-   */
   it('sends the workspace patch to saveWorkspaceSettings, with the workspace id', async () => {
     const wrapper = await mountPage('workspace')
 
@@ -366,10 +319,6 @@ describe('the shared settings shell', () => {
   })
 })
 
-/**
- * The rail's link to the URL survived the move into the shell: `?section=` still selects an entry,
- * and an unknown one is ignored rather than lighting nothing.
- */
 describe('the section deep link', () => {
   it('opens on the section the URL names, and ignores one that does not exist', async () => {
     const linked = await mountPage('workspace', { at: '/?section=notifications' })
@@ -383,25 +332,7 @@ describe('the section deep link', () => {
   })
 })
 
-/**
- * The per-block guard, driven through the page rather than through `settingsForm`.
- *
- * Host thresholds and the backups policy come from `/api/settings`, which lands *after* the first
- * state frame. One "has anything changed?" gate for the whole form read that late arrival as a
- * pending edit and left those fields showing schema defaults forever — and offered to revert a
- * change nobody made. The block under the cursor is the one that must not be overwritten; the one
- * beside it must still fill.
- */
-/**
- * The reported bug, driven through the mounted page: "Serve the panel over HTTPS" flipped itself
- * back within a second of being switched on.
- *
- * `ListenerForm` carries `tlsEnabled` because the `control` patch is one block, but the page guards
- * its three groups separately. Editing TLS left the listener part untouched, so the listener fill
- * ran every state frame and `Object.assign(form.control, listenerBaseline(view))` wrote the live
- * `tls.enabled` straight over the switch. `TlsSection` is mounted for real here — the flip happened
- * in the page's fill loop, and only the rendered toggle can show it.
- */
+/** `TlsSection` mounts for real: the flip happened in the page's fill loop. */
 describe('the TLS toggle is not reverted by a state frame', () => {
   it('keeps the switch on while the panel still serves http', async () => {
     const wrapper = await mountPage('global', { tls: true })
@@ -417,7 +348,6 @@ describe('the TLS toggle is not reverted by a state frame', () => {
     await flushPromises()
     expect(tlsSwitch()!.attributes('data-state')).toBe('checked')
 
-    // The next state frame carries what the panel holds — still "off", because nothing was saved.
     liveControl.value = { ...CONTROL, label: 'Renamed elsewhere' }
     await flushPromises()
 
@@ -425,7 +355,6 @@ describe('the TLS toggle is not reverted by a state frame', () => {
       tlsSwitch()!.attributes('data-state'),
       'a state frame reverted the HTTPS toggle',
     ).toBe('checked')
-    // …and the listener group it belongs to did follow the rename, so the guard is per part.
     expect((inputFor(wrapper, 'Panel name').element as HTMLInputElement).value).toBe('Renamed elsewhere')
   })
 })
@@ -437,26 +366,17 @@ describe('the copy-from-live guard stays per block', () => {
     // The state frame has landed; `/api/settings` has not. Start editing a *different* block.
     await inputFor(wrapper, 'Panel name').setValue('My panel')
     await flushPromises()
-    // The host block is still on the schema defaults, which differ from the config below.
-    // Shown in seconds now, so the schema default 15000 ms reads as `15`.
+    // Still on the schema default (15000 ms, shown in seconds).
     expect((inputFor(wrapper, 'Interval (s)').element as HTMLInputElement).value).toBe('15')
 
-    // Now the file-level block arrives with the config's own value.
     gate.release()
     await flushPromises()
 
-    // A guard over the whole form would have read the pending rename as "this block is edited"
-    // and left the schema default showing forever, offering to revert a change nobody made.
     expect((inputFor(wrapper, 'Interval (s)').element as HTMLInputElement).value).toBe('20')
-    // …and the rename in the other block survived the fill.
     expect((inputFor(wrapper, 'Panel name').element as HTMLInputElement).value).toBe('My panel')
   })
 })
 
-/**
- * The changes list is the shell's, down to the count in its trigger — the one thing that used to
- * be copied per page and could disagree with the footer about how much is pending.
- */
 describe('the unsaved-changes list', () => {
   it('opens from the footer and lists what Save would write', async () => {
     const wrapper = await mountPage('global')
@@ -474,12 +394,6 @@ describe('the unsaved-changes list', () => {
     expect(document.body.textContent).toContain('Renamed')
   })
 
-  /**
-   * A patched leaf whose path has no counterpart in the live shape reads as "unset → true", which
-   * looks like the panel has no value where it plainly does. The HTTPS toggle was the case: the
-   * patch carries `control.tls.enabled`, and the snapshot used to carry the form's flat
-   * `tlsEnabled` beside it.
-   */
   it('names the live value of the HTTPS toggle, not "unset"', async () => {
     const wrapper = await mountPage('global', { tls: true })
 
@@ -494,7 +408,6 @@ describe('the unsaved-changes list', () => {
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain('control.tls.enabled')
     })
-    // The row reads `false → true`; `unset` would mean the page had no live value to compare against.
     const row = Array.from(document.body.querySelectorAll('li'))
       .find(node => node.textContent?.includes('control.tls.enabled'))
     expect(row?.textContent).not.toContain('unset')
@@ -502,16 +415,7 @@ describe('the unsaved-changes list', () => {
   })
 })
 
-/**
- * The DDNS block's count, driven through the mounted section.
- *
- * The page's own count reported **9 fields** for a single IPv6 toggle: it counted the leaves of the
- * whole block it hands to `/api/ddns`, which is a replaced block, so every untouched key rode along
- * — and the change list showed them as `true → true`. The fix is `ddnsConfigPatch`, and this is the
- * one test that can see the number the footer actually prints.
- *
- * `DdnsSection` is mounted for real here; every other test stubs it.
- */
+/** `DdnsSection` is mounted for real here; every other test stubs it. */
 describe('the DDNS block counts only what it changed', () => {
   const DDNS_CONFIG = {
     enabled: true,
@@ -549,7 +453,6 @@ describe('the DDNS block counts only what it changed', () => {
   it('reports one field for turning IPv6 off, not the whole block', async () => {
     const wrapper = await mountWithDdns()
 
-    // Turning IPv6 off is the reported action: its switch carries that label.
     const labels = wrapper.findAll('label').filter(node => node.text().startsWith('Detect IPv6'))
     expect(labels.length, 'the DDNS section did not render its IPv6 switch').toBeGreaterThan(0)
     await labels[0]!.trigger('click')
@@ -558,7 +461,6 @@ describe('the DDNS block counts only what it changed', () => {
     expect(wrapper.text()).toContain('1 field changed')
     expect(wrapper.text()).not.toContain('9 fields changed')
 
-    // The list behind that count: the one field, and not the eight it was never asked about.
     await wrapper.findAll('button').find(button => button.text().includes('field changed'))!.trigger('click')
     await flushPromises()
 
@@ -569,7 +471,6 @@ describe('the DDNS block counts only what it changed', () => {
     })
     for (const untouched of ['ddns.enabled', 'ddns.ttl', 'ddns.intervalMs', 'ddns.accounts', 'ddns.domains'])
       expect(list, `${untouched} was reported for a toggle that never touched it`).not.toContain(untouched)
-    // A row key is a UI detail, so it may not appear in a value either.
     expect(list).not.toContain('ddns-row-')
 
     wrapper.unmount()
@@ -577,22 +478,10 @@ describe('the DDNS block counts only what it changed', () => {
 })
 
 /**
- * A deep link has to survive the page growing under it.
- *
- * `?section=` is read in `setup`, before `/api/settings` fills the host and backups blocks. Those
- * blocks add real height *above* the target, so a single `scrollIntoView` measured the shorter
- * document and then let the page grow past it. Measured in Chromium at 1280x900 on
- * `/global/settings?section=tls`: the scroll ran at `scrollHeight` 5227, the page grew to 6227, and
- * the target sat at **1072** instead of 72 — a reload, a bookmark and the command palette's
- * "Global setting: TLS" all landed on unrelated content, while clicking the rail (which runs after
- * the fill) was correct.
- *
- * `happy-dom` lays nothing out, so the assertion is about the *order of operations*: the shell must
- * keep re-issuing the scroll while its host element reports new height, and must stop once it is
- * still, or when the person scrolls instead.
+ * happy-dom lays nothing out, so this asserts the order: re-scroll while the host grows,
+ * stop once it holds still or the person scrolls.
  */
 describe('a section deep link follows the page as it grows', () => {
-  /** Records every `scrollIntoView`, and reports a height the shell's observer will see. */
   function trackScrolls(heights: number[]) {
     const scrolled: string[] = []
     const original = Element.prototype.scrollIntoView
@@ -601,7 +490,6 @@ describe('a section deep link follows the page as it grows', () => {
     }
     let index = 0
     const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => {
-      // Grow on each read, as a late block filling does, then hold.
       const value = heights[Math.min(index, heights.length - 1)] ?? 0
       index += 1
       return value
@@ -622,17 +510,14 @@ describe('a section deep link follows the page as it grows', () => {
       const wrapper = await mountPage('global', { at: '/?section=paths' })
       await flushPromises()
 
-      // The first placement happened in `setup`/`nextTick`.
       expect(tracker.scrolled.length, 'the deep link must scroll at least once').toBeGreaterThan(0)
       expect(tracker.scrolled.every(id => id === 'paths'), 'it must follow the section the URL named').toBe(true)
 
       const afterFirst = tracker.scrolled.length
-      // A fill lands and the page grows: the next poll sees the new height and re-places.
       await vi.advanceTimersByTimeAsync(150)
       await flushPromises()
       expect(tracker.scrolled.length, 'growth must be followed by another scroll').toBeGreaterThan(afterFirst)
 
-      // Once the height holds for the settle window, the shell lets go.
       await vi.advanceTimersByTimeAsync(2000)
       await flushPromises()
       const settled = tracker.scrolled.length

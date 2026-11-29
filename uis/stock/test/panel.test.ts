@@ -4,14 +4,7 @@ import { describe, expect, it } from 'vitest'
 import Panel from '../src/components/ui/Panel.vue'
 import { cn } from '../src/lib/cn'
 
-/**
- * `Panel` takes the app's one container class list and lets a caller override part of it —
- * `<Panel class="p-0">` is used three times to drop the default padding.
- *
- * That only works because the merge is Tailwind-aware: plain string concatenation yields
- * `p-4 p-0`, where CSS source order decides rather than the caller. These pin the behaviour so
- * the helper cannot be swapped for a plain concat without a failure.
- */
+/** The merge must be Tailwind-aware: a plain concat yields `p-4 p-0`, where CSS order decides. */
 function classesOf(wrapper: ReturnType<typeof mount>): string {
   return wrapper.find('section').classes().join(' ')
 }
@@ -23,7 +16,6 @@ describe('the panel container', () => {
   })
 
   it('lets a caller override the default padding, losing the default', () => {
-    // The real usage: `<Panel class="p-0">` in the overview and server-detail views.
     const merged = classesOf(mount(Panel, { props: { class: 'p-0' } }))
     expect(merged).toContain('p-0')
     expect(merged).not.toContain('p-4')
@@ -34,7 +26,6 @@ describe('the panel container', () => {
   })
 
   it('merges through the shared helper, not a second implementation', () => {
-    // One `cn`, so `Panel` and every other component resolve a conflict the same way.
     const props = { class: 'p-0' }
     const merged = classesOf(mount(Panel, { props }))
     expect(merged).toBe(cn('rounded-panel border border-line bg-panel shadow-card', true && 'p-4', props.class))

@@ -8,16 +8,6 @@ import DestinationsSection from '../src/components/settings/DestinationsSection.
 import NotificationPolicyFields from '../src/components/settings/NotificationPolicyFields.vue'
 import { createWorkspaceForm } from '../src/components/settings/settingsForm'
 
-/**
- * Both notifications components, **mounted**.
- *
- * No test mounted either of them, which is how two silent render defects shipped: `SettingsView`
- * used four components it never imported (Vue renders an unknown tag as an inert custom element),
- * and `NotificationPolicyFields` had two root nodes (an SFC cannot render that). Both compiled,
- * both typechecked, and 254 UI tests stayed green. A mount is the only thing that sees the
- * difference, so these assert what actually reaches the DOM.
- */
-
 const telegramRow: DestinationStatusView = {
   kind: 'telegram',
   id: 'alerts',
@@ -72,7 +62,6 @@ describe('the destinations section renders', () => {
     }]
 
     const section = mountSection(form.destinations)
-    // The values the page must show, not merely that a component exists.
     expect(section.text()).toContain('alerts')
     expect(section.text()).toContain('token set')
     expect((section.find('input').element as HTMLInputElement).value || section.html()).toContain('424242')
@@ -95,7 +84,6 @@ describe('the destinations section renders', () => {
     }]
 
     const section = mountSection(form.destinations)
-    // Inheriting: no policy fields, because the general block above is what applies.
     expect(section.findComponent(NotificationPolicyFields).exists()).toBe(false)
 
     await section.setProps({ destinations: [{ ...form.destinations[0]!, useOwnSettings: true }] })
@@ -105,19 +93,11 @@ describe('the destinations section renders', () => {
 })
 
 describe('the policy fields component has one root', () => {
-  /**
-   * An SFC with two root nodes renders nothing at all. Asserting the fields exist is what catches
-   * a regression to a bare `v-for` beside a sibling.
-   */
   it('renders every toggle and the cooldown for the policy it is given', () => {
     const policy = { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, cooldownMs: 120_000 }
     const fields = mount(NotificationPolicyFields, { props: { modelValue: policy } })
 
-    /*
-     * A fragment and a wrapper look alike from `children.length`, so assert what actually differs:
-     * the wrapper is a *real* element the fields sit inside. With a bare multi-root template Vue
-     * renders an empty placeholder comment and the fields land as siblings — nothing renders.
-     */
+    /** Vue renders a multi-root template as a placeholder plus sibling fields, so assert the root tag. */
     expect(fields.element.tagName, 'a single root element, so the fields must sit inside one element').toBe('DIV')
     expect(fields.element.className, 'the root is the fields wrapper').toBe('contents')
     expect(fields.element.children.length, 'every field is inside that root').toBe(7)
@@ -128,15 +108,6 @@ describe('the policy fields component has one root', () => {
   })
 })
 
-/**
- * The confirmation names what removing *this* destination costs.
- *
- * The rows all bound the Telegram sentence, so removing a webhook said "any stored bot token for it
- * is removed" — a consequence a webhook does not have, and one that reads as though the button
- * deletes somebody else's credential. The webhook's own copy
- * (`settings.webhook.removeQuestion`/`removeBody`) existed in all nine catalogs and was rendered
- * nowhere.
- */
 describe('the remove confirmation names the right consequence', () => {
   function row(kind: 'telegram' | 'webhook', id: string) {
     const form = createWorkspaceForm()
@@ -160,7 +131,6 @@ describe('the remove confirmation names the right consequence', () => {
 
   it('tells a webhook that its URL and headers go', () => {
     const form = row('webhook', 'tickets')
-    // The popover content is what states the cost, so read what the button was handed.
     const section = mount(DestinationsSection, {
       props: { statuses: [], destinations: form.destinations, dirty: false },
       global: { stubs: { Notice: true } },

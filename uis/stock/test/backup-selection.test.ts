@@ -12,15 +12,12 @@ import {
 } from '../src/components/settings/backupSelection'
 import { createBackup } from '../src/lib/api'
 
-/** One leaf as `BackupEntry.items` carries it. */
 type BackupEntryItem = BackupEntry['items'][number]
 
-/** One workspace leaf, as the panel's `BackupEntry.items` carries it. */
 function leaf(overrides: Partial<BackupEntryItem> = {}): BackupEntryItem {
   return { id: 'workspace:default:settings', label: 'Settings', kind: 'settings', included: true, note: null, ...overrides }
 }
 
-/** A data path leaf, whose hint is built from `origin` and `path`. */
 function dataLeaf(overrides: Partial<BackupEntryItem> = {}): BackupEntryItem {
   return {
     id: 'data:/srv/app/data',
@@ -34,7 +31,6 @@ function dataLeaf(overrides: Partial<BackupEntryItem> = {}): BackupEntryItem {
   }
 }
 
-/** One secret leaf of a global or workspace secrets entry. */
 function secretLeaf(secret: string, overrides: Partial<BackupEntryItem> = {}): BackupEntryItem {
   return {
     id: `global:secrets:${secret}`,
@@ -70,7 +66,6 @@ describe('backup selection', () => {
       'global:tls',
       'workspace:default',
     ])
-    // Every entry starts selected, leaves included.
     expect(entries.every(entry => entry.selected)).toBe(true)
 
     const workspace = entries.at(-1)!
@@ -88,7 +83,6 @@ describe('backup selection', () => {
       first,
     )
 
-    // The frame refreshed the label, but the two ticks survived.
     expect(again[0]).toMatchObject({ id: 'global:settings', label: 'Panel settings', selected: false })
     expect(again[1]!.leaves.find(choice => choice.id === 'data:/srv/app/data')?.selected).toBe(false)
   })
@@ -124,12 +118,10 @@ describe('backup selection', () => {
     const secrets = [secretLeaf('password'), secretLeaf('apiToken')]
     const entries = captureEntries([globalEntry('settings'), globalEntry('secrets', { items: secrets })])
 
-    // Everything is picked, so the request stays unqualified even though `global:secrets` now has leaves.
     expect(allLeavesSelected(entries[1]!)).toBe(true)
     expect(includeIds(entries)).toBeUndefined()
     expect(capturesEverything(entries)).toBe(true)
 
-    // With a sibling unticked, the fully picked secrets entry travels as its aggregate id.
     entries[0]!.selected = false
     expect(includeIds(entries)).toEqual(['global:secrets'])
   })
@@ -156,7 +148,6 @@ describe('backup selection', () => {
   it('leaves an entry with no leaves untouched by the leaf logic', () => {
     const entries = captureEntries([globalEntry('settings'), globalEntry('tls')])
 
-    // No leaves to consult: the entry's own tick still decides, and a count of one leaf each.
     expect(allLeavesSelected(entries[0]!)).toBe(false)
     expect(effectiveSelected(entries[0]!)).toBe(true)
     expect(includeIds(entries)).toBeUndefined()
@@ -200,8 +191,6 @@ describe('backup selection', () => {
   })
 
   it('refuses to send an empty selection instead of widening it to everything', () => {
-    // The dialog's own guard blocks this today, but no caller may turn "capture
-    // nothing" into "capture everything" by omitting the key.
     expect(() => createBackup({ include: [] })).toThrow('nothing is selected')
   })
 
@@ -216,15 +205,7 @@ describe('backup selection', () => {
   })
 })
 
-/**
- * A job is its own leaf, and the scope ids have to be able to name it.
- *
- * The backup captured no `jobs.config.json` at all, so a restored host ran none of its scheduled
- * work while its secrets file still held every job's credential. The panel now offers the leaf; these
- * cases pin that ticking it (or only it) produces the ids the API's selection actually honours.
- */
 describe('the jobs leaf', () => {
-  /** The workspace's jobs file, as the panel's tree carries it. */
   function jobsLeaf(overrides: Partial<BackupEntryItem> = {}): BackupEntryItem {
     return { id: 'workspace:default:jobs', label: 'Jobs', kind: 'jobs', included: true, note: null, ...overrides }
   }
@@ -242,8 +223,6 @@ describe('the jobs leaf', () => {
     expect(capturesEverything(entries)).toBe(true)
 
     entries[0]!.leaves.find(choice => choice.id === 'workspace:default:jobs')!.selected = false
-    // The stored scope is written as the complement: "everything except this one leaf" — which is
-    // the spelling the docs recommend, and the one `--exclude workspace:<id>:jobs` round-trips.
     expect(scopeOf(entries, 'except')).toEqual({ kind: 'scope', scope: { mode: 'except', ids: ['workspace:default:jobs'] } })
   })
 })

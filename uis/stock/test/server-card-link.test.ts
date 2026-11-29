@@ -5,16 +5,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import ServerCard from '../src/components/server/ServerCard.vue'
 
-/**
- * The card's "open server" link must be reachable from where the viewer is.
- *
- * A `lan` entry is reported at this machine's LAN address, which nobody arriving over a public
- * hostname or a tunnel can route to — so the link kept pointing into a LAN they are not on. The card
- * is where that link lives, so the wiring (and not just the pure rule in `test/shared/server-url.test.ts`)
- * is what this mounts.
- *
- * happy-dom serves the suite from `localhost`, so each case sets the page URL explicitly.
- */
+/** happy-dom serves the suite from `localhost`, so each case sets the page URL explicitly. */
 
 function entry(over: Partial<{ url: string | null, bindHost: string, bind: string }> = {}): ServerView {
   const { bind = 'lan', bindHost = '0.0.0.0', url = 'http://192.168.1.20:4991', ...rest } = over
@@ -45,7 +36,6 @@ function entry(over: Partial<{ url: string | null, bindHost: string, bind: strin
   } as unknown as ServerView
 }
 
-/** The card's external link, told apart from the router link on the label. */
 function mountCard(over: Parameters<typeof entry>[0] = {}) {
   const wrapper = mount(ServerCard, {
     props: { server: entry(over), workspaceId: 'default', series: undefined, now: 1 },
@@ -75,7 +65,6 @@ describe('the server card link', () => {
     const link = mountCard()
 
     expect(link.attributes('href')).toBe('http://evox1.isthe.top:4991')
-    // The link's own text and tooltip must not go on showing the unreachable address.
     expect(link.attributes('title')).toBe('http://evox1.isthe.top:4991')
   })
 

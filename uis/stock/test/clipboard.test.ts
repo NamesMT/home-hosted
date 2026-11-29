@@ -7,24 +7,7 @@ import { useToasts } from '../src/composables/useToasts'
 import { t } from '../src/i18n'
 import { copyText } from '../src/lib/clipboard'
 
-/**
- * A copy button that silently does nothing is the defect this file guards.
- *
- * `navigator.clipboard` exists only in a **secure context**. The panel is documented to be
- * opened from a phone over plain `http://` on a LAN (`docs/UI_CREATION.md` point 7), and there
- * `navigator.clipboard` is `undefined` — measured on the built panel: the same page on
- * `http://192.168.1.201:6181` reported `typeof navigator.clipboard === 'undefined'` and
- * `isSecureContext === false`, while `http://127.0.0.1:6181` had both. So every one of the
- * nine `CopyButton` call sites (the archive directory, the logs directory, the TLS
- * fingerprint, a server's JSON config, the proxy's `setcap` line…) threw a `TypeError` into a
- * `catch {}` that only left the icon alone: the person pressed Copy, the clipboard kept its
- * old contents, and nothing said so.
- *
- * The fix is `copyText` (`src/lib/clipboard.ts`): the modern API where it exists, the legacy
- * `execCommand('copy')` path where it does not (that one works inside a user gesture on an
- * insecure origin), and an honest `false` when neither works — which the button turns into a
- * warning icon and a toast.
- */
+/** `navigator.clipboard` exists only in a secure context, so `copyText` falls back to `execCommand`. */
 
 const writeText = vi.fn<(text: string) => Promise<void>>()
 const execCommand = vi.fn<(command: string) => boolean>()
@@ -39,7 +22,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  // Leave no textarea behind: the legacy path must clean up even when it fails.
   expect(document.querySelectorAll('textarea')).toHaveLength(0)
 })
 
@@ -47,7 +29,6 @@ describe('copyText', () => {
   it('uses the Clipboard API when the origin is secure', async () => {
     await expect(copyText('secret')).resolves.toBe(true)
     expect(writeText).toHaveBeenCalledWith('secret')
-    // The legacy path is the fallback, not a second write on every click.
     expect(execCommand).not.toHaveBeenCalled()
   })
 
@@ -90,7 +71,7 @@ describe('copy button', () => {
     expect(writeText).toHaveBeenCalledWith('panel-version-0.10.0')
     expect(wrapper.get('button').attributes('aria-label')).toBe(t('common.copied'))
 
-    // And it returns to the resting state, so the next click still reads as an action.
+    // Wait out the reset so the button returns to its resting state.
     await new Promise(resolve => setTimeout(resolve, 1500))
     await flush()
     expect(wrapper.get('button').attributes('aria-label')).toBe('Copy the version')
@@ -118,7 +99,6 @@ describe('copy button', () => {
     await wrapper.get('button').trigger('click')
     await flush()
 
-    // The aria-label is what a screen reader hears; the icon alone would be silent.
     expect(wrapper.get('button').attributes('aria-label')).toBe(t('common.copyFailed'))
     expect(wrapper.get('button').attributes('aria-label')).not.toBe(t('common.copied'))
     expect(toasts.toasts.value.length).toBe(before + 1)

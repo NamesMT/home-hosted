@@ -3,11 +3,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import RouteTable from '../src/components/proxy/RouteTable.vue'
 
-/**
- * The hostname is a link to where the route really answers. The port comes from the
- * panel's listener, so this guards the wiring rather than the URL shape — a table that
- * forgets to pass it links every route to port 443.
- */
+/** The port comes from the panel's listener; a table that forgets it links every route to 443. */
 
 function draft(over: Record<string, unknown> = {}) {
   return {
@@ -39,7 +35,6 @@ describe('the route table hostname', () => {
 
     expect(link.attributes('href')).toBe('https://git.example.com:4443')
     expect(link.attributes('target')).toBe('_blank')
-    // The list still reads as names: the link is styled like the text it replaces.
     expect(link.text()).toBe('git.example.com')
   })
 

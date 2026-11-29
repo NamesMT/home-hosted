@@ -3,15 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Every catalog row is a string someone reads.
- *
- * 54 rows (a whole telegram/webhook section superseded by `settings.destination.*`, a set of
- * `common.*` verbs, plural counters no view renders) were translated nine times over and shipped in
- * every catalog with nothing asking for them. A key is live when its exact text appears in the UI
- * or in the panel — the panel sends `labelKey`/`noteKey`/`reasonKey` for text it formats — or when
- * it starts with a prefix the code builds keys from (`` `status.${status}` ``).
- */
+/** A key is live when its text appears in the UI or panel, or it starts with a prefix code builds keys from. */
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 
 function sourceFiles(dir: string): string[] {
@@ -40,7 +32,6 @@ const keys = [...new Set(fs.readdirSync(sheets)
   .map(line => line.split(',', 1)[0]!.replace(/\[\w+\]$/, ''))
   .filter(key => key.length > 0))]
 
-/** Prefixes the code builds keys from: `` `status.${x}` `` and `` `proxy.retry.in${x}` ``. */
 const builtPrefixes = [...corpus.matchAll(/`([a-z][\w.]*)\$\{/gi)].map(match => match[1]!).filter(prefix => prefix.includes('.'))
 
 describe('the stock catalog', () => {

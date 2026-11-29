@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * Every action resolves to its own outcome.
- *
- * A shared `lastError` was overwritten by whichever action finished last, so a failed Start
- * elsewhere showed inside an open config editor and kept it open after its own save succeeded;
- * and a state re-read that failed after a successful save reported the save as failed.
- */
 const fetchState = vi.fn<() => Promise<unknown>>()
 const patchServer = vi.fn<() => Promise<unknown>>()
 const serverAction = vi.fn<() => Promise<unknown>>()

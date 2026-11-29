@@ -6,21 +6,6 @@ import HostVitalsPanel from '../src/components/host/HostVitalsPanel.vue'
 import InstrumentCluster from '../src/components/shell/InstrumentCluster.vue'
 import { t } from '../src/i18n'
 
-/**
- * The other UI prints the same frame, on two surfaces that are always on screen.
- *
- * `HostVitalsPanel` is the global overview's vitals card and `InstrumentCluster` sits in the
- * sidebar of every page. Both rendered `memoryUsedPercent` and `swapUsedPercent` straight off the
- * frame, so a panel that had not sampled yet — or one with host vitals switched off, whose frame
- * `emptyHostView()` keeps for ever — showed a `0%` memory dial and `0%` swap beside a load of
- * `0.00`, the picture of an idle machine. `/api/metrics` refuses the identical frame for the
- * identical reason (`test/api/panel.test.ts`: "publishes no host gauge before the host has been
- * sampled"), and noc-console's half is pinned by `uis/noc-console/test/host-vitals-unsampled.test.ts`.
- *
- * The dial has nothing to assert on a null but its own text, which is what a person reads, so
- * that is what this checks — plus the number the load line prints.
- */
-
 /** A never-sampled frame: every value zero because the wire type says `number`. */
 function unsampled(overrides: Partial<HostView> = {}): HostView {
   return {
@@ -47,7 +32,6 @@ describe('the stock host vitals panel', () => {
     const text = wrapper.text()
     expect(text).not.toContain('0%')
     expect(text).not.toContain('0.00')
-    // The cpu dial is the reference for how "no reading" already looked.
     expect(wrapper.findAll('span').some(node => node.text() === '—')).toBe(true)
     wrapper.unmount()
   })
@@ -72,7 +56,6 @@ describe('the stock instrument cluster', () => {
   it('shows no number for a host that has never been sampled', () => {
     const wrapper = mount(InstrumentCluster, { props: { host: unsampled() } })
     const text = wrapper.text()
-    // The memory dial is the one that used to read a fabricated 0%.
     expect(text).not.toContain('0%')
     expect(text).toContain('—')
     wrapper.unmount()
@@ -86,24 +69,13 @@ describe('the stock instrument cluster', () => {
   })
 })
 
-/**
- * A reading the **platform** cannot take says so; it is not the same silence as "not sampled".
- *
- * Both render `—`, and they resolve differently: an unsampled frame resolves on the next sample,
- * while Windows' missing load average never will. Until this, a person on Windows saw `—` beside a
- * live memory reading with nothing to tell the two apart. `hostReadings` carries the names now.
- *
- * noc-console's half is `uis/noc-console/test/host-vitals-unsampled.test.ts`. The strings come from
- * the sheet, so they are asserted through `t()` — the same wording a reader gets.
- */
 describe('the stock host vitals panel and a platform limit', () => {
   it('names the platform limit instead of leaving a bare dash', () => {
     // Windows: no load average. The rest of the sample is real.
     const wrapper = mount(HostVitalsPanel, {
       props: { host: { ...sampled(), loadAvg: [0, 0, 0], unmeasured: ['load'] }, now: 1_000_000 },
     })
-    // Counted, not merely present: one note for the one limited reading. A second would mean the
-    // taken readings were marked too, which a bare `toContain` cannot see.
+    // Counted, not merely present: a second note would mean taken readings were marked too.
     const note = t('host.unavailableReading')
     const occurrences = wrapper.text().split(note).length - 1
     expect(occurrences, 'exactly the load reading is marked').toBe(1)
@@ -116,13 +88,6 @@ describe('the stock host vitals panel and a platform limit', () => {
     wrapper.unmount()
   })
 
-  /**
-   * With sampling switched off this card is the "sampling off" empty state, not a stale reading.
-   *
-   * The panel gates the whole body on `host.enabled`, so a held-back sample never reaches a number
-   * here — which is why `lastSampled` is rendered by the *cluster*, not this card. Asserted so a
-   * later refactor cannot start printing figures under a "sampling off" heading.
-   */
   it('shows the sampling-off state rather than stale figures', () => {
     const wrapper = mount(HostVitalsPanel, { props: { host: unsampled({ sampledAt: 1_000_000, enabled: false }), now: 1_000_000 } })
     expect(wrapper.text()).toContain(t('host.samplingOff'))

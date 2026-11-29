@@ -13,12 +13,6 @@ function session(overrides: Partial<SessionView> = {}): SessionView {
   }
 }
 
-/**
- * The reported bug: the shell watched `authRequired`/`authenticated`, and with
- * authentication off both stay `false` from the first paint — the watch never ran
- * again after the session landed, so the event stream was never opened and the
- * dashboard sat on "Connecting" while showing a stale snapshot forever.
- */
 describe('streamDecision', () => {
   it('waits for a session that is still loading', () => {
     expect(streamDecision(null)).toBe('wait')

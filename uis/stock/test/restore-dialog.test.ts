@@ -29,11 +29,6 @@ function button(wrapper: ReturnType<typeof mount>, label: string) {
   return wrapper.findAll('button').find(node => node.text().includes(label))!
 }
 
-/**
- * The plan, the password prompt and the selection used to live inline in Settings,
- * where a completed restore was easy to miss. They are now the dialog's own state,
- * so the wiring between them is what this guards.
- */
 describe('restoreDialog', () => {
   afterEach(() => vi.restoreAllMocks())
 

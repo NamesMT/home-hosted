@@ -49,33 +49,24 @@ describe('reactivity', () => {
   })
 
   it('interpolates {count} through tc() for a plain-string message', () => {
-    // A plain string has no plural object, but it still carries `{count}`: returning it raw left a
-    // literal `{count}` on screen. `logs.matches` is such a message (English never inflects it).
     expect(tc('logs.matches', 2)).toBe('2 matches')
     expect(tc('logs.lines', 5)).toBe('5 lines')
   })
 
   it('interpolates a second placeholder through tc()', () => {
-    // The library's own `tc()` forwards only `{count}` to the plural rule, so `{total}` in
-    // `logs.linesOf` used to render literally. This is the assertion that catches that.
+    // The library's own `tc()` forwards only `{count}`; other placeholders must still render.
     expect(tc('logs.linesOf', 3, { total: 10 })).toBe('3 of 10 lines')
   })
 
   it('resolves without throwing when its catalog cannot load', async () => {
-    // The unit half of the same rule as `i18n-failure.test.ts`: `initLocale` is awaited before
-    // mount, so it must not reject. A stored code with no catalog file exercises the miss path.
     const { initLocale } = await import('@/i18n')
     localStorage.setItem('hh.locale', 'vi')
     await expect(initLocale()).resolves.toBeUndefined()
-    // Whatever it settled on, it is a language the UI can render.
     expect(['en', 'vi']).toContain(currentLocale())
     __resetLocaleForTests()
   })
 
   it('renders every locale without leaving a raw placeholder', async () => {
-    // A placeholder that no longer matches its message shows up as literal `{days}` on screen, and
-    // nothing else catches it: the catalog-shape test checks keys and categories, not interpolation
-    // in the reader's language. This sweeps all nine.
     for (const locale of LOCALES.map(entry => entry.code)) {
       await setLocale(locale)
       for (const text of [
@@ -90,7 +81,6 @@ describe('reactivity', () => {
 
   it('uses CLDR plural categories for Russian', async () => {
     await setLocale('ru')
-    // `logs.lines` is authored as { one, few, many, other } — see plural.ts for why.
     const forms = [1, 2, 5, 21].map(n => `${n}=${tc('logs.lines', n)}`)
     // `21` is CLDR `one`, so a naive index-by-count selector would give it the `many` form.
     expect(forms).toEqual(['1=1 строка', '2=2 строки', '5=5 строк', '21=21 строка'])

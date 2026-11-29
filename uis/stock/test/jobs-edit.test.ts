@@ -3,23 +3,6 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-/**
- * Editing a job from the Jobs page.
- *
- * The page only ever *created* one. The API could edit it the whole time — `api.updateJob` existed
- * and the row's own enable/disable toggle used it — but there was no field to change a command, a
- * schedule, a timeout or a `cwd` with, so a typo in a nightly backup meant deleting the job and
- * declaring it again.
- *
- * Two facts are about the form rather than the wiring, and both are silent when broken:
- *
- *  1. **`id` is not editable.** It names the run's log file, its history events and its stored secret
- *     values; a changed id orphans all three. The box is disabled in edit mode, and the patch the
- *     sheet sends carries no `id` at all.
- *  2. **The form is filled from the stored job**, not from the create-side defaults. A sheet that
- *     opened blank would reset the `cwd`, the timeout and `enabled` on the first save — the person
- *     would never see the values they had, and would only find out when the job next ran.
- */
 const sent: Array<{ method: string, url: string, body: Record<string, unknown> | null }> = []
 
 const JOB = {
@@ -34,16 +17,14 @@ const JOB = {
   timeoutMs: 900_000,
   secretEnv: ['BACKUP_TOKEN'],
   secretEnvSet: ['BACKUP_TOKEN'],
-  // The two instants the row renders as text, pinned to the mocked tick below: one run finished two
-  // hours ago, the next is in three. A fixture without them left both cells untested.
+  // Pinned to the mocked tick below: the last run two hours ago, the next in three.
   lastRunAt: 1_700_000_000_000 - 2 * 3_600_000,
   nextRunAt: 1_700_000_000_000 + 3 * 3_600_000,
   lastExitCode: 0,
 }
 
 vi.mock('@/lib/api', async (importOriginal) => {
-  // Spread the real module: the view does `import * as api`, and a plain object has no module
-  // namespace, which Vue's ref-unwrapping rejects.
+  // Spread the real module: a plain object has no module namespace, which Vue's ref-unwrapping rejects.
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
@@ -63,11 +44,7 @@ vi.mock('@/composables/useControlPlane', () => ({
   useControlPlane: () => ({ now: { value: 1_700_000_000_000 } }),
 }))
 
-/**
- * Open the row's edit sheet.
- *
- * The trigger is in the wrapper (the table is not portalled); the sheet it opens is in `document.body`.
- */
+/** The trigger is in the wrapper; the sheet it opens is portalled to `document.body`. */
 async function openEdit(wrapper: Awaited<ReturnType<typeof mountJobs>>): Promise<void> {
   const trigger = wrapper.findAll('button').find(node => node.text() === 'Edit')
   if (!trigger)
@@ -87,12 +64,7 @@ async function mountJobs() {
   return mount(View, { global: { plugins: [router] } })
 }
 
-/**
- * The sheet's own DOM, which is **not** under the wrapper.
- *
- * `Modal` portals its content to `document.body` (reka-ui's `DialogPortal`), so a `wrapper.findAll`
- * sees the table and nothing else — the same shape every popover test in this suite has to handle.
- */
+/** `Modal` portals its content to `document.body`, so `wrapper.findAll` cannot see it. */
 function inBody<T extends Element>(selector: string): T[] {
   return [...document.body.querySelectorAll<T>(selector)]
 }
@@ -101,12 +73,7 @@ function bodyButton(label: string): HTMLButtonElement | undefined {
   return inBody<HTMLButtonElement>('button').find(node => node.textContent?.trim() === label)
 }
 
-/**
- * The input a field renders, found by its **label text**.
- *
- * `TextField`/`NumberField` draw `<label for>` and `<input id>` as siblings, not a wrapping label, so
- * the lookup goes through `for` rather than `querySelector` inside the label.
- */
+/** `<label for>` and `<input id>` are siblings, so the lookup goes through `for`. */
 function field(label: string): HTMLInputElement {
   const node = inBody<HTMLLabelElement>('label').find(entry => entry.textContent?.trim() === label)
   const id = node?.htmlFor
@@ -127,7 +94,6 @@ describe('the Jobs page edits a job', () => {
     expect(field('Job id').value).toBe('nightly-backup')
     expect(field('Command').value).toBe('./scripts/backup.sh')
     expect(field('Schedule').value).toBe('0 3 * * *')
-    // The three the create form used to default: a sheet opened blank would rewrite them.
     expect(field('Working directory').value).toBe('/srv/app')
     expect(field('Timeout (s)').value).toBe('900')
     wrapper.unmount()
@@ -165,7 +131,6 @@ describe('the Jobs page edits a job', () => {
     const patch = sent.find(entry => entry.method === 'PATCH')
     expect(patch, 'the save reached the API').toBeDefined()
     expect(patch!.url).toBe('/api/jobs/nightly-backup')
-    // No `id`: the route keys on it, and a changed one would orphan the job's own state.
     expect(patch!.body).not.toHaveProperty('id')
     expect(patch!.body).toMatchObject({
       schedule: '30 4 * * *',
@@ -173,21 +138,12 @@ describe('the Jobs page edits a job', () => {
       args: ['--full', '--keep=14'],
       cwd: '/srv/app',
       timeoutMs: 900_000,
-      // Untouched is still sent: the panel's patch is whole-field, and a field left out is a field
-      // that keeps whatever it had — which is what the form showed, so sending it is honest.
+      // The patch is whole-field, so untouched fields travel with the values the form showed.
       enabled: false,
     })
     wrapper.unmount()
   })
 
-  /**
-   * The create sheet's submit is usable with valid fields.
-   *
-   * It was `:loading="busy === 'new' || busy === editingId"`, and in create mode `editingId` is `null`
-   * while `busy` is `null` too — so `null === null` held and the button rendered **permanently
-   * loading**, disabled with its spinner turning. A sheet nobody could submit, with no error to
-   * explain it, on the one flow that had always worked.
-   */
   it('can submit the create sheet once its required fields are filled', async () => {
     sent.length = 0
     const wrapper = await mountJobs()
@@ -199,7 +155,6 @@ describe('the Jobs page edits a job', () => {
     await wrapper.vm.$nextTick()
 
     const submit = (): HTMLButtonElement | undefined => inBody<HTMLButtonElement>('button').find(node => node.textContent?.trim() === 'New job')
-    // An empty sheet cannot submit — that is `canSubmit`, not the bug.
     expect(submit()?.disabled, 'an empty create sheet must not submit').toBe(true)
 
     field('Job id').value = 'nightly-backup'
@@ -215,20 +170,10 @@ describe('the Jobs page edits a job', () => {
     wrapper.unmount()
   })
 
-  /**
-   * The row's **Last** column says how long ago the previous run finished.
-   *
-   * It went through `relativeFrom`, which is the countdown formatter the **Next** column needs: it
-   * clamps a negative delta to zero, so a past instant renders `now`. Every row read `now`
-   * regardless of when it actually ran — a column that cannot be wrong per row because it is wrong
-   * for all of them. Measured in the browser against a run 7091 s old, and reproduced here with a
-   * run two hours before the shell's tick.
-   */
   it('puts the previous run in the past, not at "now"', async () => {
     const wrapper = await mountJobs()
     await wrapper.vm.$nextTick()
 
-    // The "Next" column is a future instant and must keep its countdown; "Last" is a past one.
     const row = wrapper.findAll('tbody tr')[0]
     const cells = row?.findAll('td').map(cell => cell.text().replace(/\s+/g, ' ').trim()) ?? []
     const last = cells[3] ?? ''

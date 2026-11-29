@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { retryInLabel, routeUrl } from '../src/lib/proxy'
 
-/** Only the three fields the link reads. */
 function route(over: { host?: string, path?: string, tls?: string } = {}) {
   return { host: 'git.example.com', path: '', tls: 'auto', ...over } as Parameters<typeof routeUrl>[0]
 }
