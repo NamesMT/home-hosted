@@ -49,9 +49,7 @@ describe('cli smoke', () => {
     expect(up.stdout).not.toContain('--config')
     expect(up.stdout).not.toContain('--pm')
     expect(up.stdout).not.toContain('--generate')
-    expect(up.stdout).toContain('--home')
-    expect(up.stdout).toContain('Alias')
-    expect(up.stdout).toContain('Environment')
+    expect(up.stdout).not.toContain('Alias')
 
     const status = runCli(['status', '--help'])
     expect(status.status, status.stderr).toBe(0)
@@ -141,11 +139,45 @@ describe('cli smoke', () => {
     expect(plain.status, plain.stderr).toBe(0)
   })
 
-  it('an unknown command exits 1 with the usage and the old wording', () => {
+  it('an unknown command exits 1 with a pointer to --help, not the whole reference', () => {
     const result = runCli(['nonsense'])
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain('unknown command: nonsense')
-    expect(result.stderr).toContain('home-hosted — a control panel')
+    expect(result.stderr).toContain('`home-hosted --help` lists commands')
+    expect(result.stderr).not.toContain('home-hosted — a control panel')
+    expect(result.stderr.split('\n').length, 'a few lines, not the reference').toBeLessThan(5)
+  })
+
+  it('an unknown subcommand names its group, without escape codes', () => {
+    const result = runCli(['account', 'bogus'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('unknown account command: bogus')
+    expect(result.stderr).not.toContain('\u001B')
+  })
+
+  it('shows the Everywhere/Alias/Environment trailer only on the global help', () => {
+    const up = runCli(['up', '--help']).stdout
+    expect(up).not.toContain('Environment')
+    expect(up).toContain('`home-hosted --help` lists every command')
+    const all = runCli(['--help']).stdout
+    expect(all).toContain('Environment')
+    expect(all).toContain('Alias')
+  })
+
+  it('lists the flags each command really takes', () => {
+    const wanted: Array<[string, string[]]> = [
+      ['service', ['--startup']],
+      ['ui-switch', ['--insecure']],
+      ['account', ['--label', '--json', 'enable-auth']],
+      ['token', ['--json']],
+      ['add', ['--secret-env']],
+      ['import', ['--env', '--id', '--json']],
+    ]
+    for (const [command, flags] of wanted) {
+      const help = runCli([command, '--help']).stdout
+      for (const flag of flags)
+        expect(help, `${command} --help names ${flag}`).toContain(flag)
+    }
   })
 
   it('suggests the closest command when one is misspelled', () => {

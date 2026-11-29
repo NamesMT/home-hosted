@@ -34,19 +34,19 @@ const SYNOPSIS: Record<string, string> = {
   'start': 'home-hosted start <id> [--workspace <id>] [--free-port]',
   'stop': 'home-hosted stop <id> [--workspace <id>]',
   'free-port': 'home-hosted free-port <id> [--workspace <id>]',
-  'account': 'home-hosted account create|ls|edit|secret|revoke|reset|disable-auth [--scope <scopes>]',
+  'account': 'home-hosted account create|ls|edit|secret|revoke|reset|disable-auth|enable-auth [<id>] [options]',
   'setup-temp': 'home-hosted setup-temp [--wsl] [--download|--no-download] [--clear]',
   'migrate': 'home-hosted migrate [--dry-run] [--yes]',
   'init': 'home-hosted init [options]',
   'ui-switch': 'home-hosted ui-switch [options]',
   'ui-update': 'home-hosted ui-update [options]',
   'ui-revert': 'home-hosted ui-revert',
-  'service': 'home-hosted service [install|uninstall|status] [--user|--system] [--print]',
-  'add': 'home-hosted add <id> [--port <n>] [--cwd <dir>] [--workspace <id>] [--persistent] [--autostart] -- <command> [args…]',
+  'service': 'home-hosted service [install|uninstall|status] [--user|--system|--startup] [--print]',
+  'add': 'home-hosted add <id> [--port <n>] [--cwd <dir>] [--workspace <id>] [--persistent] [--autostart] [--secret-env <names>] -- <command> [args…]',
   'ls': 'home-hosted ls [--workspace <id>] [--json]',
   'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--stdin] [--workspace <id>] [--json]',
-  'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--workspace <id>]',
-  'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>]',
+  'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
+  'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>] [--json]',
   'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|run|log [<id>] [--workspace <id>] [--json]',
 }
@@ -76,7 +76,7 @@ const SUMMARIES: Record<string, string> = {
   'token': 'named, scoped API tokens — create, list or revoke',
   'deploy': 'run an entry\'s deploy steps and report the outcome',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` one now',
-  'account': 'the panel\'s accounts: create, list, set a secret, revoke',
+  'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
 }
 
 type OptionLine = [left: string, right: string]
@@ -181,11 +181,14 @@ const ACCOUNT_SECTION: OptionSection = {
     ['--scope <scopes>', `comma-separated, any of ${SCOPES.join(', ')} (default: all)`],
     ['-w, --workspace <ids>', 'limit it to those workspaces (default: every workspace)'],
     ['ls', 'the ids, labels, scopes and whether each is enabled — never a secret'],
+    ['--label <text>', 'create/edit: a human label (default: the id)'],
     ['edit <id>', 'change --scope, -w (\'\' clears the limit), --label, or --enable/--disable'],
     ['secret <id>', 'set that account\'s secret (prompts, or HHOSTED_SECRET for a script)'],
     ['revoke <id>', 'delete it; its sessions end immediately'],
-    ['reset [id]', 'the recovery path: set a fresh generated secret when you are locked out'],
+    ['reset [id]', 'the recovery path: a fresh secret (or HHOSTED_SECRET) for an admin account, enabled'],
     ['disable-auth', 'switch the guard off; the accounts are kept'],
+    ['enable-auth', 'switch it back on'],
+    ['--json', 'create, ls, edit, revoke, reset: print one document on stdout'],
   ],
 }
 
@@ -225,6 +228,7 @@ const UI_SWITCH_SECTION: OptionSection = {
     ['--tag <tag>', 'release tag (default: this release\'s tag, or latest for another repo)'],
     ['--asset <name>', 'asset to install (exact or unambiguous match)'],
     ['--file <path|url>', 'install a zip from a local path or an http(s) URL'],
+    ['--insecure', 'allow a plain http:// URL for --file'],
     ['--list', 'list the usable assets and install nothing'],
     ['--token <token>', 'GitHub token (or GITHUB_TOKEN / GH_TOKEN)'],
     ['-y, --yes', 'take the only asset instead of asking'],
@@ -250,6 +254,7 @@ const SERVICE_SECTION: OptionSection = {
     ['install | uninstall | status', 'what to do (default: status)'],
     ['--user', 'a service for this account (default); on Linux, see loginctl enable-linger'],
     ['--system', 'a machine-wide service started at boot (needs sudo / an administrator)'],
+    ['--startup', 'Windows: a Startup-folder entry at logon — needs no administrator, no restart policy'],
     ['--print', 'with install: print the unit to stdout and install nothing'],
   ],
 }
@@ -257,13 +262,14 @@ const SERVICE_SECTION: OptionSection = {
 const ADD_SECTION: OptionSection = {
   heading: 'Arguments for add',
   lines: [
-    ['<id>', 'the new server id (a-z, 0-9, - and _)'],
+    ['<id>', 'the new server id: lowercase letters, digits, - and _'],
     ['-- <command> [args…]', 'the command it runs, after a bare --'],
     ['--port <n>', 'the port it listens on'],
     ['--cwd <dir>', 'its working directory (relative: to --project)'],
     ['-w, --workspace <id>', 'the workspace to add it to (default: the default workspace)'],
     ['--persistent', 'keep it running when the panel stops'],
     ['--autostart', 'start it whenever the panel starts (an add does not start it)'],
+    ['--secret-env <names>', 'declare secret variable names (repeatable or comma-separated); then `secret set`'],
   ],
 }
 
@@ -307,6 +313,7 @@ const TOKEN_SECTION: OptionSection = {
     ['create … -w, --workspace <ids>', 'limit it to those workspaces (default: every workspace)'],
     ['ls', 'the ids, names, scopes and when each was last used — never a value'],
     ['revoke <id>', 'stop a token working, immediately'],
+    ['--json', 'print one document on stdout'],
   ],
 }
 
@@ -445,7 +452,8 @@ export function commandHelp(command: string): string {
     '',
     options,
     '',
-    SHARED_TRAILER,
+    dim('`home-hosted --help` lists every command, the options every command takes, and the environment'),
+    '',
   ].join('\n')
 }
 
@@ -544,8 +552,8 @@ async function main(): Promise<void> {
     const suggestion = suggestCommand(invocation.command)
     process.stderr.write(`unknown command: ${invocation.command}\n`)
     if (suggestion !== null)
-      process.stderr.write(`${dim(`did you mean \`${suggestion}\`?`)}\n`)
-    process.stderr.write(`\n${USAGE}`)
+      process.stderr.write(`did you mean \`${suggestion}\`?\n`)
+    process.stderr.write(`${dim('`home-hosted --help` lists commands')}\n`)
     process.exit(1)
   }
 
@@ -566,6 +574,12 @@ async function main(): Promise<void> {
     await runCommand(rootCommand, { rawArgs: invocation.argv })
   }
   catch (error) {
+    // citty's own wording for a group's unknown subcommand (`account bogus`), coloured whatever the stream.
+    if ((error as { code?: string } | null)?.code === 'E_UNKNOWN_COMMAND') {
+      // eslint-disable-next-line no-control-regex
+      const word = errorMessage(error).replace(/\u001B\[[0-9;]*m/g, '').replace(/^Unknown command /, '')
+      fail(`unknown ${invocation.argv[0]} command: ${word} — \`home-hosted ${invocation.argv[0]} --help\` lists them`)
+    }
     fail(errorMessage(error))
   }
 }
