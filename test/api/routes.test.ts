@@ -156,10 +156,10 @@ describe('servers route', () => {
     created.supervisor.stopOrphan = async () => ({ ok: true })
     expect((await request(created.app, '/api/servers/orphans/stray/stop', 'POST')).status).toBe(200)
 
-    created.supervisor.stopOrphan = async () => ({ ok: false, error: 'no orphaned process is running as "stray"' })
+    created.supervisor.stopOrphan = async () => ({ ok: false, error: 'no orphaned process is running as "stray"', reason: 'gone' })
     expect((await request(created.app, '/api/servers/orphans/stray/stop', 'POST')).status).toBe(404)
 
-    created.supervisor.stopOrphan = async () => ({ ok: false, error: 'pid 4242 survived the stop — kill it from a shell, its record is kept' })
+    created.supervisor.stopOrphan = async () => ({ ok: false, error: 'pid 4242 survived the stop — kill it from a shell, its record is kept', reason: 'survivor' })
     const survived = await request(created.app, '/api/servers/orphans/stray/stop', 'POST')
     expect(survived.status).toBe(409)
     expect(await survived.json()).toMatchObject({ code: 'ORPHAN_SURVIVED' })

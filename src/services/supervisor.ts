@@ -7,7 +7,7 @@ import type { HealthContext } from '#src/services/supervisor/health'
 import type { OpenedOutput } from '#src/services/supervisor/output'
 import type { PersistentContext } from '#src/services/supervisor/persistent'
 import type { PortContext, SupervisedPids } from '#src/services/supervisor/port-preflight'
-import type { OrphanLivenessCache } from '#src/services/supervisor/records'
+import type { OrphanLivenessCache, OrphanStopRefusal } from '#src/services/supervisor/records'
 import type { FreePortResult, HistoryActor, LogLine, LogStream, NannyExit, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
 import { missingServer } from '#src/helpers/action-result'
 import { computeBackoff } from '#src/helpers/backoff'
@@ -15,7 +15,7 @@ import { logger } from '#src/helpers/logger'
 import { DockerMetrics } from '#src/providers/docker'
 import { clearEntryState, entryStatePath } from '#src/providers/entry-state'
 import { describeNannyExit, describeSpawnError, nannyChildPid, nannyStopOptions, sweepNannySpecs } from '#src/providers/nanny'
-import { isProcessAlive, killPortHolders } from '#src/providers/port'
+import { isProcessAlive, killPortHolders, processLiveness } from '#src/providers/port'
 import { ProcessSampler } from '#src/providers/proc'
 import { spawnManaged, terminate, terminatePid } from '#src/providers/process'
 import { dependenciesOf, dependentsOf, orderByDependencies } from '#src/services/dependencies'
@@ -49,6 +49,8 @@ export type { SiblingServer, StartResult, SupervisorOptions } from '#src/service
 // The lifecycle state machine for one workspace's entries; each delegated concern lives in `./supervisor/`.
 
 const TICK_INTERVAL_MS = 1000
+/** How long an adopted pid's birth check is trusted; the stop path always reads it fresh. */
+const ADOPTED_IDENTITY_RECHECK_MS = 15_000
 
 /** One entry's transport file cap. A file never throttles the child as a pipe would; it is emptied only once drained. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024
@@ -67,6 +69,8 @@ export class Supervisor {
   /** Processes no entry owns, refreshed by the tick; read synchronously by the state frame. */
   private orphanCache: ServerOrphan[] = []
   private readonly orphanLiveness: OrphanLivenessCache = new Map()
+  /** When each adopted pid's birth was last read: signal 0 alone keeps a recycled pid "running". */
+  private readonly adoptedIdentity = new WeakMap<Entry, { pid: number, at: number }>()
   /** A tick still running when the next interval fires is not joined by a second one. */
   private ticking = false
   private readonly tickTimer: NodeJS.Timeout
@@ -130,15 +134,21 @@ export class Supervisor {
     this.orphanCache = await scanOrphans(this.options.nannyDir, id => this.entries.has(id), { cache: this.orphanLiveness })
   }
 
-  async stopOrphan(serverId: string): Promise<{ ok: boolean, error?: string }> {
+  async stopOrphan(serverId: string): Promise<{ ok: true } | { ok: false, error: string, reason: OrphanStopRefusal }> {
     await this.refreshOrphans()
     const orphan = this.orphans().find(entry => entry.serverId === serverId)
     if (orphan === undefined)
-      return { ok: false, error: `no orphaned process is running as "${serverId}"` }
+      return { ok: false, error: `no orphaned process is running as "${serverId}"`, reason: 'gone' }
 
     const stopped = await stopOrphanProcess(this.options.nannyDir, orphan)
-    if (!stopped.ok)
+    if (!stopped.ok) {
+      // A gone or recycled pid's record was cleared, so the published list is stale.
+      if (stopped.reason === 'gone') {
+        await this.refreshOrphans()
+        this.publishState()
+      }
       return stopped
+    }
     // The record is gone, so the cached list is already wrong; refresh before publishing.
     await this.refreshOrphans()
     logger.info(`stopped the orphaned process ${orphan.pid} (was "${serverId}")${stopped.forced.length > 0 ? ', force-killed' : ''}`)
@@ -679,9 +689,18 @@ export class Supervisor {
 
     // An adopted successor is not our child: same shutdown, signalled by pid.
     const stopOptions = isPersistentRun(entry) ? nannyStopOptions(entry.config.stop) : entry.config.stop
-    const outcome = entry.child === null && entry.pid !== null
-      ? await terminatePid(entry.pid, stopOptions)
-      : await terminate(entry.child!, stopOptions)
+    let outcome: 'exited' | 'force-killed' = 'exited'
+    if (entry.child === null && entry.pid !== null) {
+      // Read fresh: the tick's identity check can be seconds old, and a recycled pid (or its group) is a stranger.
+      const pid = entry.pid
+      if (await pidLiveness(pid, entry.startedAt ?? 0) === 'recycled')
+        this.log(entry, 'system', `pid ${pid} belongs to another process now — not signalled`)
+      else
+        outcome = await terminatePid(pid, stopOptions)
+    }
+    else {
+      outcome = await terminate(entry.child!, stopOptions)
+    }
     if (outcome === 'force-killed')
       this.log(entry, 'system', 'force-killed after grace period')
 
@@ -1076,6 +1095,27 @@ export class Supervisor {
     this.publishServer(entry)
   }
 
+  /**
+   * Adopted pids born after their run began, read on their own clock (a birth read spawns a process on
+   * macOS and Windows). Keyed by the pid that was checked, so a run that moved on meanwhile is not judged.
+   */
+  private async recycledAdoptions(now: number): Promise<Map<Entry, number>> {
+    const due = [...this.entries.values()].filter((entry) => {
+      if (!entry.adopted || entry.pid === null || entry.startedAt === null || entry.stopping)
+        return false
+      const last = this.adoptedIdentity.get(entry)
+      return last === undefined || last.pid !== entry.pid || now - last.at >= ADOPTED_IDENTITY_RECHECK_MS
+    })
+    const recycled = new Map<Entry, number>()
+    await Promise.all(due.map(async (entry) => {
+      const pid = entry.pid!
+      this.adoptedIdentity.set(entry, { pid, at: now })
+      if (await processLiveness(pid, entry.startedAt!).catch(() => 'unknown' as const) === 'recycled')
+        recycled.set(entry, pid)
+    }))
+    return recycled
+  }
+
   private async tick(): Promise<void> {
     if (this.disposed)
       return
@@ -1088,11 +1128,19 @@ export class Supervisor {
     })
 
     // Probes run concurrently: one slow server must not delay the others' health.
-    await Promise.allSettled([...this.entries.values()].map(entry => probeEntry(this.ctx, entry, now)))
+    const [recycled] = await Promise.all([
+      this.recycledAdoptions(now),
+      Promise.allSettled([...this.entries.values()].map(entry => probeEntry(this.ctx, entry, now))),
+    ])
 
     for (const entry of this.entries.values()) {
       // An adopted process is not our child, so nothing tells us it died.
       if (entry.adopted && entry.pid !== null && !isProcessAlive(entry.pid)) {
+        this.handleAdoptedExit(entry)
+        continue
+      }
+      if (entry.adopted && entry.pid !== null && !entry.stopping && recycled.get(entry) === entry.pid) {
+        this.log(entry, 'system', `pid ${entry.pid} belongs to another process now`)
         this.handleAdoptedExit(entry)
         continue
       }

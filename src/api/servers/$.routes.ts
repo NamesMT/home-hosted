@@ -134,8 +134,8 @@ export function createServersRoute(deps: AppDeps) {
         const result = await runtime.supervisor.stopOrphan(id)
         if (!result.ok) {
           // 404 when nothing is running under that id; 409 when a process refused to die.
-          const survived = result.error?.includes('survived the stop') === true
-          throw new DetailedError(result.error ?? `could not stop the orphaned process "${id}"`, {
+          const survived = result.reason === 'survivor'
+          throw new DetailedError(result.error, {
             statusCode: survived ? 409 : 404,
             code: survived ? 'ORPHAN_SURVIVED' : 'UNKNOWN_ORPHAN',
           })

@@ -10,6 +10,7 @@ import { projectDir } from '#src/helpers/paths'
 import { entryStatePath, readEntryState, writeEntryState } from '#src/providers/entry-state'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
 import { outputFiles } from '#src/services/supervisor/output'
+import { stopOrphanProcess } from '#src/services/supervisor/records'
 import { needsAttention } from '#src/shared/server-attention'
 import { cleanups, freePort, httpServerConfig, isAlive, makeSupervisor, portAccepts, runCleanups, scratchDir, view, waitFor, waitForStatus } from '../support/supervisor-harness'
 
@@ -1307,7 +1308,31 @@ describe('orphaned processes', () => {
     const harness = await makeSupervisor([])
     const result = await harness.supervisor.stopOrphan('nothing')
     expect(result.ok).toBe(false)
-    expect(result.error).toContain('no orphaned process')
+    expect(result.ok ? undefined : result.error).toContain('no orphaned process')
+  })
+
+  it('reads an orphan\'s liveness fresh before signalling it, never from the scan', async () => {
+    const nannyDir = await scratchDir('hh-orphan-stop-')
+    const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', detached: true })
+    child.unref()
+    const pid = child.pid!
+    const statePath = entryStatePath(nannyDir, 'stray')
+    const startedAt = Date.now() - 60_000
+    writeEntryState(statePath, { restarts: 0, bootstrapDone: false, lastPid: pid, lastStartedAt: startedAt })
+
+    try {
+      // The scan saw the orphan; since then it exited and the OS handed its pid to this stranger.
+      const result = await stopOrphanProcess(nannyDir, { serverId: 'stray', pid, startedAt }, {
+        readBirth: async () => ({ startMs: Date.now(), zombie: false }),
+      })
+      expect(result).toMatchObject({ ok: false, reason: 'gone' })
+      expect(isAlive(pid), 'the stranger holding the pid now is never signalled').toBe(true)
+      expect(fs.existsSync(statePath), 'the stale record is reclaimed').toBe(false)
+    }
+    finally {
+      if (isAlive(pid))
+        process.kill(pid, 'SIGKILL')
+    }
   })
 
   it('never reports a pid the OS recycled to a different process', async () => {
