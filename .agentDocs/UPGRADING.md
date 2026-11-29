@@ -40,3 +40,9 @@ release with nothing to act on has no section.
 **Drop the `@types/node` workaround from a browser project using `home-hosted/client`.**
 
 **Delete the shared WSL temperature helper yourself after `setup-temp --clear`** if no other home uses it.
+
+**Match a throttled sign-in on `LOGIN_THROTTLED`** (still `429` with `Retry-After`; it was `LOGIN_FAILED`), and send `currentSecret` with every `POST /api/auth/accounts/me/secret` — a missing one is `400 INVALID_INPUT`, not `CURRENT_PASSWORD_REQUIRED`.
+
+**Expect `201` from `POST /api/backups`**, like every other create (it was `200`; the body is unchanged).
+
+**Read `applyError` on a `PATCH /api/proxy` or `POST /api/proxy/engine` answer**: a change that saved but the engine did not apply is now `200` with `applyError`, not an error status.

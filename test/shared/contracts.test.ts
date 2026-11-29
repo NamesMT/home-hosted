@@ -5,6 +5,8 @@ import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES, scopeCatalogue } from '#src/config/secrets'
 import {
+  accountCreateSchema,
+  accountPatchSchema,
   accountSecretSchema,
   apiTokenScopeSchema,
   appStateSchema,
@@ -25,6 +27,8 @@ import {
   healthSchema,
   hostSchema,
   logBufferLinesSchema,
+  logLineSchema,
+  logPageQuerySchema,
   logsSchema,
   nannyStateSchema,
   notificationDefaultsSchema,
@@ -538,17 +542,40 @@ describe('genericity', () => {
   })
 })
 
+describe('log cursors', () => {
+  it('parses `<ts>` and `<ts>:<n>`, and refuses anything else', () => {
+    expect(logPageQuerySchema({ after: '1700000000000:3' })).toEqual({ after: { ts: 1_700_000_000_000, n: 3 } })
+    expect(logPageQuerySchema({ since: '42' })).toEqual({ since: { ts: 42, n: null } })
+    for (const bad of ['', '1:', ':1', '-1', '1.5', '1:2:3', '12345678901234'])
+      expect(logPageQuerySchema({ before: bad }) instanceof type.errors, bad).toBe(true)
+  })
+
+  it('carries a line\'s cursor as an optional field', () => {
+    expect(logLineSchema({ ts: 1, stream: 'stdout', text: 'x' }) instanceof type.errors).toBe(false)
+    expect(logLineSchema({ ts: 1, stream: 'stdout', text: 'x', cursor: '1:0' }) instanceof type.errors).toBe(false)
+  })
+})
+
+describe('account payloads', () => {
+  it('refuses an account with no scope, on create and on patch', () => {
+    expect(accountCreateSchema({ id: 'a', scopes: [] }) instanceof type.errors).toBe(true)
+    expect(accountCreateSchema({ id: 'a', scopes: ['read'] }) instanceof type.errors).toBe(false)
+    expect(accountPatchSchema({ scopes: [] }) instanceof type.errors).toBe(true)
+    expect(accountPatchSchema({}) instanceof type.errors).toBe(false)
+  })
+})
+
 describe('account secret payload', () => {
-  it('accepts an omitted current secret but not an explicit undefined', () => {
-    expect(accountSecretSchema({ newSecret: 'a-good-password' }) instanceof type.errors).toBe(false)
+  it('requires the current secret', () => {
+    expect(accountSecretSchema({ newSecret: 'a-good-password' }) instanceof type.errors).toBe(true)
     expect(accountSecretSchema({ currentSecret: undefined, newSecret: 'a-good-password' } as unknown) instanceof type.errors).toBe(true)
     expect(accountSecretSchema({ currentSecret: 'old-one', newSecret: 'a-good-password' }) instanceof type.errors).toBe(false)
   })
 
   it('accepts any non-empty secret but rejects an empty one', () => {
-    expect(accountSecretSchema({ newSecret: 'a' }) instanceof type.errors).toBe(false)
-    expect(accountSecretSchema({ newSecret: 'hh' }) instanceof type.errors).toBe(false)
-    expect(accountSecretSchema({ newSecret: '' }) instanceof type.errors).toBe(true)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: 'a' }) instanceof type.errors).toBe(false)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: 'hh' }) instanceof type.errors).toBe(false)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: '' }) instanceof type.errors).toBe(true)
   })
 })
 

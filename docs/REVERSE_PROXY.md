@@ -191,7 +191,7 @@ overrides the nameservers the engine checks the record against — what split-ho
 | Route | What it does |
 | --- | --- |
 | `GET /api/proxy` | Policy, engine, live state and every route with its resolved upstream. |
-| `PATCH /api/proxy` | Change the settings or replace the route list, then apply. |
+| `PATCH /api/proxy` | Change the settings or replace the route list, then apply. A `200` means saved; `applyError` in the answer says the engine did not apply it. |
 | `POST /api/proxy/engine` | Install or update the engine (`{ "version": "" }` = the current release). |
 | `PUT` \| `DELETE /api/proxy/certificates/:id` | Store or remove one uploaded pair (`{ label, certificate, privateKey }`). |
 | `POST /api/proxy/start` \| `stop` \| `apply` \| `revert` | Engine lifecycle and configuration. |

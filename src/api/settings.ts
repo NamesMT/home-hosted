@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
+import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { ConfigError } from '#src/config/store'
 import { displayHost } from '#src/helpers/bind'
@@ -15,8 +16,7 @@ import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
-import { requestIdentity } from '#src/middleware/auth'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { buildControlView } from '#src/services/state'
@@ -113,12 +113,8 @@ export function createSettingsRoute(deps: AppDeps) {
 
       // Switching auth off needs a session, like clearing the password or restoring `global:secrets`;
       // turning it on stays open to a token.
-      if (patch.control?.auth?.enabled === false && requestIdentity(c, deps.auth).method !== 'cookie') {
-        throw new DetailedError(`switching authentication off needs a signed-in session, not a bearer credential — sign in, or run \`${invocation()} account disable-auth\` on the machine`, {
-          statusCode: 403,
-          code: 'SESSION_REQUIRED',
-        })
-      }
+      if (patch.control?.auth?.enabled === false)
+        requireSession(c, deps, 'switching authentication off', `${invocation()} account disable-auth`)
 
       // Refuse an unknown scope id while a person is present: at pass time an unknown `only` narrows
       // the archive and an unknown `except` widens it, unwatched.
@@ -135,12 +131,8 @@ export function createSettingsRoute(deps: AppDeps) {
 
       const previous = { trustProxy: current.auth.trustProxy, tlsEnabled: current.tls.enabled }
       try {
-        if (patch.host !== undefined)
-          settings.updateHost(patch.host)
-        if (patch.backups !== undefined)
-          settings.updateBackups(patch.backups)
-        if (patch.control !== undefined)
-          settings.updateControl(patch.control)
+        if (patch.host !== undefined || patch.backups !== undefined || patch.control !== undefined)
+          settings.updateGroups(patch)
       }
       catch (error) {
         if (error instanceof ConfigError)
@@ -210,21 +202,11 @@ export function createSettingsRoute(deps: AppDeps) {
     }),
     // A UI is script on the panel's own origin, so installing one needs a session, checked before the upload is read.
     async (c, next) => {
-      if (requestIdentity(c, deps.auth).method === 'token') {
-        throw new DetailedError(`installing a UI needs a signed-in session, not an API token — sign in at the panel, or run \`${invocation()} ui-switch --file <zip>\` on the machine`, {
-          statusCode: 403,
-          code: 'SESSION_REQUIRED',
-        })
-      }
+      requireSession(c, deps, 'installing a UI', `${invocation()} ui-switch --file <zip>`)
       await next()
     },
     // Bound the body while it arrives: a chunked upload sends no `Content-Length`.
     createBodyCeiling(MAX_UI_UPLOAD_BYTES), async (c) => {
-      // Pre-flight only. `parseInt` is safe: Node rejects a non-decimal `Content-Length` first.
-      const declared = Number.parseInt(c.req.header('content-length') ?? '0', 10)
-      if (Number.isFinite(declared) && declared > MAX_UI_UPLOAD_BYTES)
-        throw new DetailedError(`the upload is larger than ${Math.round(MAX_UI_UPLOAD_BYTES / 1024 / 1024)}MB`, { statusCode: 413, code: 'UPLOAD_TOO_LARGE' })
-
       const body = await c.req.parseBody()
       const file = body.file
       if (!(file instanceof File))
@@ -267,7 +249,7 @@ export function createSettingsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json(buildWorkspaceSettings(runtime))
       },
     )
@@ -282,21 +264,17 @@ export function createSettingsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', workspaceSettingsPatchSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const patch = c.req.valid('json')
         try {
-          if (patch.defaults !== undefined)
-            runtime.store.updateDefaults(patch.defaults)
-          if (patch.logs !== undefined) {
-            runtime.store.updateLogs(patch.logs)
-            // `keep` bounds the directory now, not at the next rotation.
+          if (patch.defaults !== undefined || patch.logs !== undefined || patch.notifications !== undefined)
+            runtime.store.updateSettingsGroups(patch)
+          // `keep` bounds the directory now, not at the next rotation.
+          if (patch.logs !== undefined)
             runtime.logFiles.prune()
-          }
-          if (patch.notifications !== undefined) {
-            const saved = runtime.store.updateNotifications(patch.notifications)
-            // A removed destination's bot token goes too, or a later destination reusing the id inherits it.
-            runtime.secrets.forgetTelegramTokens(saved.destinations.map(destination => destination.id))
-          }
+          // A removed destination's bot token goes too, or a later destination reusing the id inherits it.
+          if (patch.notifications !== undefined)
+            runtime.secrets.forgetTelegramTokens(runtime.store.notifications.destinations.map(destination => destination.id))
         }
         catch (error) {
           if (error instanceof ConfigError)

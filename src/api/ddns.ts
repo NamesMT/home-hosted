@@ -10,7 +10,7 @@ import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { ddnsProvider, ddnsProviderInfos, validateDdnsConfig } from '#src/providers/ddns'
 import { ddnsConfigSchema, ddnsCredentialsSchema, ddnsViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -47,7 +47,7 @@ export function createDdnsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json(view(runtime))
       },
     )
@@ -62,7 +62,7 @@ export function createDdnsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', ddnsConfigSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const config: DdnsConfig = c.req.valid('json')
         const problems = validateDdnsConfig(config)
         if (problems.length > 0)
@@ -99,7 +99,7 @@ export function createDdnsRoute(deps: AppDeps) {
       validate('param', accountParam),
       validate('json', ddnsCredentialsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const { provider: providerId, credentials } = c.req.valid('json')
 
@@ -128,7 +128,7 @@ export function createDdnsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', accountParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         runtime.secrets.clearDdnsCredentials(id)
         runtime.ddns.refresh({ account: id })
@@ -145,7 +145,7 @@ export function createDdnsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         await runtime.ddns.run({ force: true })
         return c.json(view(runtime))
       },

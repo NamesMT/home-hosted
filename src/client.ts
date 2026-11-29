@@ -84,8 +84,8 @@ export interface EventsQuery {
   signal?: AbortSignal
   /**
    * Keep the feed alive across a dropped connection, resuming from the last delivered `id` with
-   * exponential backoff. Off by default, so a one-shot reader ends when it stops reading. A credential
-   * refusal (`401`) is thrown, never retried.
+   * exponential backoff. Off by default, so a one-shot reader ends when it stops reading. A `4xx`
+   * (a refused credential, an unknown workspace, a bad query) is thrown, never retried — except `408`/`429`.
    */
   reconnect?: boolean
 }
@@ -100,11 +100,11 @@ function defaultRetryDelay(attempt: number): Promise<void> {
   })
 }
 
-/** A refusal no retry can fix: the credential is not accepted. */
-function isCredentialRefusal(error: unknown): boolean {
+/** A refusal no retry can fix: any `4xx` but a timeout (`408`) or a throttle (`429`). */
+function isFinalRefusal(error: unknown): boolean {
   return error instanceof HomeHostedError
-    && error.status === 401
-    && (error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_UNARMED' || error.code === 'AUTH_DISABLED_REMOTE')
+    && error.status >= 400 && error.status < 500
+    && error.status !== 408 && error.status !== 429
 }
 
 /** A token is sent only over https, or to this machine, unless the caller opted out. */
@@ -184,7 +184,7 @@ export function createClient(options: ClientOptions) {
         }
       }
       catch (error) {
-        if (!query.reconnect || query.signal?.aborted === true || isCredentialRefusal(error))
+        if (!query.reconnect || query.signal?.aborted === true || isFinalRefusal(error))
           throw error
         failed = error
       }

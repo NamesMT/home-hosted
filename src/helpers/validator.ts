@@ -10,9 +10,16 @@ import { validator as standardValidator } from 'hono-openapi'
 export function validate<Target extends keyof ValidationTargets, Schema extends StandardSchemaV1>(target: Target, schema: Schema) {
   return standardValidator(target, schema, (result) => {
     if (result.success === false)
-      // The same `code`/`detail` shape as `parseOrThrow`.
-      throw new DetailedError('validation failed', { statusCode: 400, code: 'INVALID_INPUT', detail: normalizeIssues(result.error) })
+      throw invalidInput('validation failed', result.error)
   })
+}
+
+/**
+ * The one `400 INVALID_INPUT` for input that did not validate — a request target here, a value read by
+ * hand in `parseOrThrow` — so both answer the same `detail` shape.
+ */
+export function invalidInput(message: string, issues: StandardSchemaV1.FailureResult['issues']): DetailedError {
+  return new DetailedError(message, { statusCode: 400, code: 'INVALID_INPUT', detail: normalizeIssues(issues) })
 }
 
 /** ArkType issues serialize poorly, so only the fields a client can act on survive. */

@@ -302,6 +302,56 @@ describe('servers route', () => {
     expect((await request(created.app, '/api/servers/web', 'DELETE')).status).toBe(404)
   })
 
+  it('404s a test to a destination that does not exist', async () => {
+    const created = await withServer()
+    const response = await request(created.app, '/api/notifications/destinations/ghost/test', 'POST', {})
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ code: 'UNKNOWN_DESTINATION' })
+  })
+
+  it('refuses a restore body that is not JSON, and asks for a name when it is empty', async () => {
+    const created = await withServer()
+    const malformed = await created.app.request('/api/backups/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
+    expect(malformed.status).toBe(400)
+    expect(await malformed.json()).toMatchObject({ code: 'INVALID_INPUT' })
+    const empty = await created.app.request('/api/backups/restore', { method: 'POST' })
+    expect(await empty.json()).toMatchObject({ code: 'MISSING_ARCHIVE' })
+  })
+
+  it('refuses an oversized declared upload at the body ceiling, before the handler reads it', async () => {
+    const created = await withServer()
+    for (const url of ['/api/backups/restore', '/api/settings/ui']) {
+      const response = await created.app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': String(1024 * 1024 * 1024) },
+        body: '--x--',
+      })
+      expect(response.status, url).toBe(413)
+      expect(await response.json(), url).toMatchObject({ code: 'UPLOAD_TOO_LARGE' })
+    }
+  })
+
+  it('keeps the entry when its stop fails, so no process is left unowned', async () => {
+    const created = await withServer()
+    created.supervisor.stop = async () => ({ ok: false, error: 'the process survived the stop', reason: 'busy' })
+
+    const refused = await request(created.app, '/api/servers/web', 'DELETE')
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ ok: false, code: 'SERVER_BUSY', message: 'the process survived the stop' })
+    expect(created.store.getServer('web'), 'the entry still owns its process').toBeDefined()
+  })
+
+  it('stops a removed entry as the caller, not as the panel', async () => {
+    const created = await withServer()
+    const actors: unknown[] = []
+    created.supervisor.stop = async (_id, options) => {
+      actors.push(options?.actor)
+      return { ok: true }
+    }
+    expect((await request(created.app, '/api/servers/web', 'DELETE')).status).toBe(200)
+    expect(actors).toEqual(['user'])
+  })
+
   it('resolves a server id within the workspace the request names', async () => {
     const created = await fixture({
       views: [makeView('web')],
@@ -790,6 +840,7 @@ describe('notifications route', () => {
 
   it('reports a refused test message and a refused chat listing as 400s', async () => {
     const created = await fixture()
+    created.notifications.destinations = () => [{ id: 'tg', kind: 'telegram' }] as never
 
     created.notifications.sendTest = async () => ({ ok: false, error: 'no chat id configured' })
     const test = await request(created.app, '/api/notifications/destinations/tg/test', 'POST', {})
@@ -1174,11 +1225,11 @@ describe('backups route: archives', () => {
     }
 
     const response = await request(created.app, '/api/backups', 'POST', {})
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     expect(await response.json()).toMatchObject({ file: { name: 'x.zip' } })
 
     const selected = await request(created.app, '/api/backups', 'POST', { include: ['config', 'data:/srv/a'] })
-    expect(selected.status).toBe(200)
+    expect(selected.status).toBe(201)
     expect(seen.at(-1)).toMatchObject({ include: ['config', 'data:/srv/a'] })
   })
 
@@ -1187,7 +1238,7 @@ describe('backups route: archives', () => {
     const created = await fixture()
 
     const response = await request(created.app, '/api/backups', 'POST', { exclude: ['workspace:default:servers'] })
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     const body = await response.json() as { file: { name: string } }
 
     const names = (await listZip(path.join(created.backups.directory, body.file.name))).map(entry => entry.name)
@@ -1203,7 +1254,7 @@ describe('backups route: archives', () => {
       include: ['global:settings', 'global:secrets'],
       exclude: ['global:secrets'],
     })
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     const body = await response.json() as { file: { name: string } }
 
     const names = (await listZip(path.join(created.backups.directory, body.file.name))).map(entry => entry.name)

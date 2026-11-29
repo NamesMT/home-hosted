@@ -215,7 +215,7 @@ describe('auth routes', () => {
       body: JSON.stringify({ newSecret: 'next password' }),
     })
     expect(missing.status).toBe(400)
-    expect(await missing.json()).toMatchObject({ code: 'CURRENT_PASSWORD_REQUIRED' })
+    expect(await missing.json()).toMatchObject({ code: 'INVALID_INPUT' })
 
     const wrong = await created.app.request('/api/auth/accounts/me/secret', {
       method: 'POST',
@@ -1311,9 +1311,9 @@ describe('openapi document', () => {
     }
 
     const backup = await form(created.app, '/api/backups', 'POST', {})
-    expect(backup.status).toBe(200)
+    expect(backup.status).toBe(201)
     const backupBody = await backup.json() as Record<string, unknown>
-    expect(declaredKeys('/api/backups', 'post')).toEqual([...new Set([...Object.keys(backupBody), 'warnings'])].sort())
+    expect(declaredKeys('/api/backups', 'post', '201')).toEqual([...new Set([...Object.keys(backupBody), 'warnings'])].sort())
 
     const tls = await created.app.request('/api/settings/tls', { method: 'DELETE' })
     expect(tls.status).toBe(200)

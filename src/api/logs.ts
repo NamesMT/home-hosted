@@ -1,4 +1,5 @@
 import type { AppDeps } from '#src/app'
+import type { LogCursor, LogLine } from '#src/shared/contracts'
 import fs, { createReadStream } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -9,18 +10,47 @@ import { unknownServerError } from '#src/helpers/action-result'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
-import { logHistoryQuerySchema, logLinesResponseSchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { logHistoryViewSchema, logPageQuerySchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 
-/** The tail window's top, and the default. The floor lives in `logHistoryQuerySchema`. */
+/** The tail window's top, and the default. The floor lives in `logPageQuerySchema`. */
 const MAX_TAIL = 5000
 const DEFAULT_TAIL = 500
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 // The workspace schema is the `merge` argument, which keeps the result strict.
 const downloadQuery = lazy(() => type({ 'file?': 'string' }).merge(workspaceQuerySchema))
-const historyQuery = lazy(() => logHistoryQuerySchema.merge(workspaceQuerySchema))
+const historyQuery = lazy(() => logPageQuerySchema.merge(workspaceQuerySchema))
+
+interface PositionedLine {
+  line: LogLine
+  position: { ts: number, n: number }
+}
+
+/** Numbers each line within its millisecond and stamps the `<ts>:<n>` cursor a client passes back. */
+function withCursors(lines: LogLine[]): PositionedLine[] {
+  let lastTs = Number.NaN
+  let n = 0
+  return lines.map((line) => {
+    n = line.ts === lastTs ? n + 1 : 0
+    lastTs = line.ts
+    return { line: { ...line, cursor: `${line.ts}:${n}` }, position: { ts: line.ts, n } }
+  })
+}
+
+/**
+ * Orders a cursor against a line's position. A bare millisecond spans every line in it: it sorts
+ * after them as an `after` bound would need and before them as a `before` bound would — so it is
+ * compared as "the whole millisecond", which keeps the older `?since=<ts>` meaning.
+ */
+function compareCursor(cursor: LogCursor | { ts: number, n: number }, position: { ts: number, n: number | null }): number {
+  if (cursor.ts !== position.ts)
+    return cursor.ts - position.ts
+  if (cursor.n === null || position.n === null)
+    return 0
+  return cursor.n - position.n
+}
 
 export function createLogsRoute(deps: AppDeps) {
   return appFactory.createApp()
@@ -33,7 +63,7 @@ export function createLogsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json({
           servers: runtime.supervisor.views().map(server => ({
             serverId: server.id,
@@ -49,61 +79,49 @@ export function createLogsRoute(deps: AppDeps) {
       '/logs/:id',
       describeRoute({
         tags: ['logs'],
-        summary: 'Persisted log lines, with search and a stream filter',
-        responses: { 200: { description: 'Lines', content: jsonBody(logLinesResponseSchema) }, 404: ERROR_RESPONSES[404] },
+        summary: 'Persisted log lines, with search, a stream filter and cursors',
+        description: 'Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`.',
+        responses: { 200: { description: 'Lines', content: jsonBody(logHistoryViewSchema) }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', historyQuery),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
 
         const query = c.req.valid('query')
         const tail = query.tail ?? DEFAULT_TAIL
-
-        const info = runtime.logFiles.info(id)
         const search = query.search?.trim() ?? ''
         const stream = query.stream ?? ''
-
-        // `since`/`before` are cursors: they select which lines, within a window bounded like `tail`.
-        const since = query.since
+        if (query.after !== undefined && query.since !== undefined)
+          throw new DetailedError('`since` is the older name for `after` — send one of them', { statusCode: 400, code: 'INVALID_INPUT' })
+        const after = query.after ?? query.since
         const before = query.before
-        if (since !== undefined && before !== undefined && since >= before) {
-          throw new DetailedError('`since` must be an earlier cursor than `before` — they select opposite halves of one window', {
+        if (after !== undefined && before !== undefined && compareCursor(after, before) >= 0) {
+          throw new DetailedError('`after` must be an earlier cursor than `before` — they select opposite halves of one window', {
             statusCode: 400,
             code: 'INVALID_INPUT',
           })
         }
 
         // A filter reads a wider window than the display tail, or "the last 500 stderr lines" would mean
-        // the stderr lines among the last 500.
-        const filterWindow = search.length > 0 || stream.length > 0 ? Math.max(tail, MAX_TAIL) : tail
-        // A cursor may name any line in the readable history, so it reads the widest window.
-        const window = since !== undefined || before !== undefined ? MAX_TAIL : filterWindow
-
-        let lines = await runtime.logFiles.readTail(id, window)
-        if (stream.length > 0)
-          lines = lines.filter(line => line.stream === stream)
-
-        // What the search actually looked at (the UI prints it), which a short log makes smaller.
-        const windowLines = lines.length
-
-        if (search.length > 0) {
-          const needle = search.toLowerCase()
-          lines = lines.filter(line => line.text.toLowerCase().includes(needle))
-        }
+        // the stderr lines among the last 500; a cursor may name any line in the readable history.
+        const window = after !== undefined || before !== undefined || search.length > 0 || stream.length > 0 ? Math.max(tail, MAX_TAIL) : tail
+        // Positions come from the unfiltered window, so a line's cursor does not depend on the filter.
+        const read = withCursors(await runtime.logFiles.readTail(id, window))
 
         // A cursor older than everything read is refused, not answered short: lines on disk were not
-        // read, and `[]` would claim nothing was logged.
-        const windowFull = windowLines >= window
-        const oldest = lines[0]?.ts
-        if (windowFull && (since !== undefined || before !== undefined)) {
-          const belowWindow = since !== undefined
-            ? since < (oldest ?? Infinity)
-            : before !== undefined && before <= (oldest ?? Infinity)
-          if (belowWindow) {
+        // read, and `[]` would claim nothing was logged. Judged on the unfiltered window — a filter that
+        // matches nothing old must not make a reachable cursor look out of range.
+        const oldestTs = read[0]?.position.ts
+        if (read.length >= window && oldestTs !== undefined) {
+          // A window cut mid-millisecond numbers that millisecond from the cut, so a `<ts>:<n>` cursor
+          // inside it cannot be trusted either.
+          const tooOld = (cursor: LogCursor, inclusive: boolean): boolean =>
+            cursor.ts < oldestTs || (cursor.ts === oldestTs && (inclusive || cursor.n !== null))
+          if ((after !== undefined && tooOld(after, false)) || (before !== undefined && tooOld(before, true))) {
             throw new DetailedError(`the cursor is older than the ${window} lines this route reads — read further back with \`GET /api/logs/${id}/download\`, or read the log file on disk`, {
               statusCode: 400,
               code: 'CURSOR_OUT_OF_RANGE',
@@ -111,38 +129,30 @@ export function createLogsRoute(deps: AppDeps) {
           }
         }
 
-        // Exclusive cursors. Each keeps at most `tail` lines in its paging direction (`since` oldest
-        // first, `before` newest); a full page means "ask again from the new cursor".
-        if (since !== undefined) {
-          lines = lines.filter(line => line.ts > since)
-          return c.json({
-            serverId: id,
-            enabled: info.enabled,
-            sizeBytes: info.sizeBytes,
-            files: info.files.map(file => file.name),
-            searched: search.length > 0 ? windowLines : null,
-            lines: lines.slice(0, tail),
-          })
-        }
-        if (before !== undefined) {
-          lines = lines.filter(line => line.ts < before)
-          return c.json({
-            serverId: id,
-            enabled: info.enabled,
-            sizeBytes: info.sizeBytes,
-            files: info.files.map(file => file.name),
-            searched: search.length > 0 ? windowLines : null,
-            lines: lines.slice(-tail),
-          })
+        let lines = stream.length > 0 ? read.filter(line => line.line.stream === stream) : read
+        // What the search actually looked at (the UI prints it), which a short log makes smaller.
+        const searched = search.length > 0 ? lines.length : null
+        if (search.length > 0) {
+          const needle = search.toLowerCase()
+          lines = lines.filter(line => line.line.text.toLowerCase().includes(needle))
         }
 
+        // Exclusive cursors. Each keeps at most `tail` lines in its paging direction (`after` oldest
+        // first, `before` newest); a full page means "ask again from the new cursor".
+        if (after !== undefined)
+          lines = lines.filter(line => compareCursor(after, line.position) < 0)
+        if (before !== undefined)
+          lines = lines.filter(line => compareCursor(before, line.position) > 0)
+        const page = after !== undefined && before === undefined ? lines.slice(0, tail) : lines.slice(-tail)
+
+        const info = runtime.logFiles.info(id)
         return c.json({
           serverId: id,
           enabled: info.enabled,
           sizeBytes: info.sizeBytes,
           files: info.files.map(file => file.name),
-          searched: search.length > 0 ? windowLines : null,
-          lines: lines.slice(-tail),
+          searched,
+          lines: page.map(entry => entry.line),
         })
       },
     )
@@ -158,7 +168,7 @@ export function createLogsRoute(deps: AppDeps) {
       validate('query', downloadQuery),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -189,7 +199,7 @@ export function createLogsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)

@@ -199,6 +199,23 @@ describe('home-hosted/client events reconnect', () => {
     expect(calls, 'a 401 is not retried').toBe(1)
   })
 
+  it('stops on any permanent 4xx, and retries only 408 and 429', async () => {
+    for (const [status, code, retried] of [[403, 'TOKEN_SCOPE', false], [404, 'UNKNOWN_WORKSPACE', false], [400, 'INVALID_INPUT', false], [429, 'LOGIN_THROTTLED', true], [408, 'HTTP_EXCEPTION', true]] as const) {
+      let calls = 0
+      const client = createClient({
+        baseUrl: 'http://127.0.0.1:3999',
+        fetch: () => {
+          calls += 1
+          return Promise.resolve(new Response(JSON.stringify({ message: 'no', code }), { status: calls >= 3 ? 401 : status, headers: { 'content-type': 'application/json' } }))
+        },
+        retryDelayMs: async () => {},
+      })
+      const failure = await client.events({ reconnect: true }).next().then(() => null).catch((error: unknown) => error)
+      expect(failure, String(status)).toBeInstanceOf(HomeHostedError)
+      expect(calls, `${status} ${retried ? 'is' : 'is not'} retried`).toBe(retried ? 3 : 1)
+    }
+  })
+
   it('does not reconnect unless asked', async () => {
     let calls = 0
     const client = createClient({

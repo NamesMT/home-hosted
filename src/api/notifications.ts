@@ -1,34 +1,35 @@
 import type { AppDeps } from '#src/app'
 import { DetailedError } from '@namesmt/utils'
+import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { forgetBots } from '#src/providers/telegram'
 import { deliveryResultSchema, destinationIdParamSchema, destinationTestSchema, notificationActionSchema, okResponseSchema, telegramChatsSchema, telegramTokenSchema } from '#src/shared/contracts'
+import { lazy } from '#src/shared/lazy'
+
+const tokenStoredSchema = lazy(() => type({ ok: 'boolean', username: 'string | null' }))
 
 /**
  * Notifications belong to a workspace. A destination's credential goes to the workspace's secrets
  * file, keyed by destination id, never into a config.
  */
 export function createNotificationsRoute(deps: AppDeps) {
-  const runtimeFor = (workspace: string | undefined) =>
-    requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), workspace)
-
   return appFactory.createApp()
     .put(
       '/notifications/destinations/:id/token',
       describeRoute({
         tags: ['notifications'],
         summary: 'Store a Telegram destination\'s bot token (verified first)',
-        responses: { 200: { description: 'Stored', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400] },
+        responses: { 200: { description: 'Stored; `username` is the bot\'s, when Telegram names it', content: jsonBody(tokenStoredSchema) }, 400: ERROR_RESPONSES[400] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
       validate('json', telegramTokenSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
         const { botToken } = c.req.valid('json')
         const verified = await runtime.notifications.verifyToken(botToken)
@@ -51,7 +52,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
       (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         runtime.secrets.setTelegramToken(c.req.valid('param').id, null)
         forgetBots()
         return c.json({ ok: true })
@@ -63,17 +64,17 @@ export function createNotificationsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['notifications'],
         summary: 'Send a test message to one destination',
-        responses: { 200: { description: 'Sent or refused', content: jsonBody(deliveryResultSchema) }, 400: ERROR_RESPONSES[400] },
+        responses: { 200: { description: 'Sent', content: jsonBody(deliveryResultSchema) }, 400: ERROR_RESPONSES[400], 404: { description: 'No destination has that id (`UNKNOWN_DESTINATION`)' } },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
       validate('json', notificationActionSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
-        // The code names the transport (`WEBHOOK_SEND_FAILED` vs `TELEGRAM_SEND_FAILED`); an unknown id
-        // keeps the Telegram wording `sendTest` answers.
         const kind = runtime.notifications.destinations().find(destination => destination.id === id)?.kind
+        if (kind === undefined)
+          throw new DetailedError(`no notification destination has the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_DESTINATION' })
         const result = await runtime.notifications.sendTest(id, c.req.valid('json'))
         if (!result.ok) {
           throw new DetailedError(result.error ?? 'the test message failed', {
@@ -96,7 +97,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', destinationTestSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { target, id } = c.req.valid('json')
         const result = await runtime.notifications.testWebhook(target, id)
         if (!result.ok)
@@ -119,7 +120,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('param', destinationIdParamSchema),
       validate('json', notificationActionSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.notifications.detectChats(c.req.valid('param').id, c.req.valid('json'))
         if (!result.ok)
           throw new DetailedError(result.error ?? 'could not list chats', { statusCode: 400, code: 'TELEGRAM_LIST_FAILED' })

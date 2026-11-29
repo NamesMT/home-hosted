@@ -5,13 +5,14 @@ import type { LoginRequest } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
-import { scopeCatalogue } from '#src/config/secrets'
+import { AccountError, scopeCatalogue } from '#src/config/secrets'
 import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { AUTH_REQUIRED_CODE, requestIdentity, SESSION_COOKIE } from '#src/middleware/auth'
+import { requestIdentity, SESSION_COOKIE } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { requestIp } from '#src/middleware/loopback'
 import { tokenAllows } from '#src/middleware/token-scope'
@@ -52,7 +53,9 @@ export function createAuthRoute(deps: AppDeps) {
         responses: {
           200: { description: 'Signed in', content: jsonBody(sessionViewSchema) },
           400: ERROR_RESPONSES[400],
-          401: { description: 'Wrong account id or secret, or locked out (see `Retry-After`)' },
+          401: { description: 'Wrong account id or secret (`LOGIN_FAILED`)' },
+          409: { description: 'No account can sign in yet (`LOGIN_FAILED`)' },
+          429: { description: 'Too many failed attempts (`LOGIN_THROTTLED`); `Retry-After` and `detail.retryAfterMs` say when to try again' },
         },
       }),
       /**
@@ -68,7 +71,12 @@ export function createAuthRoute(deps: AppDeps) {
         if (!outcome.ok) {
           if (outcome.retryAfterMs !== undefined)
             c.header('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)))
-          throw new DetailedError(outcome.error, { statusCode: outcome.status, code: 'LOGIN_FAILED' })
+          // A throttle is its own code: waiting fixes it, retyping does not.
+          throw new DetailedError(outcome.error, {
+            statusCode: outcome.status,
+            code: outcome.status === 429 ? 'LOGIN_THROTTLED' : 'LOGIN_FAILED',
+            ...(outcome.retryAfterMs === undefined ? {} : { detail: { retryAfterMs: outcome.retryAfterMs } }),
+          })
         }
 
         c.header('Set-Cookie', serializeCookie(SESSION_COOKIE, outcome.token, {
@@ -135,8 +143,7 @@ export function createAuthRoute(deps: AppDeps) {
           return c.json({ account: created.account, secret: created.secret }, 201)
         }
         catch (error) {
-          // The refusals a person fixes by typing something else, so they keep their own sentence.
-          throw new DetailedError(error instanceof Error ? error.message : String(error), { statusCode: 409, code: 'ACCOUNT_EXISTS' })
+          throw accountFailure(error)
         }
       },
     )
@@ -160,17 +167,31 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Change an account\'s label, scopes, workspace limit or enabled flag (session required)',
+        description: 'Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`).',
         responses: { 200: { description: 'Updated', content: jsonBody(accountIdBodySchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'Needs a session and the `admin` scope' }, 404: ERROR_RESPONSES[404] },
       }),
       validate('param', accountIdParam),
       validate('json', accountPatchSchema),
       (c) => {
-        requireAdminSession(c, deps, 'changing an account')
+        const identity = requireAdminSession(c, deps, 'changing an account')
         const { id } = c.req.valid('param')
         const body = c.req.valid('json')
-        const updated = deps.auth.updateAccount(id, body)
+        const current = deps.auth.listAccounts().find(entry => entry.id === id)
+        if (current === undefined)
+          throw unknownAccount(id)
+        assertKeepsAWayIn(deps, identity, id, {
+          enabled: body.enabled ?? current.enabled,
+          scopes: body.scopes ?? current.scopes,
+        })
+        let updated
+        try {
+          updated = deps.auth.updateAccount(id, body)
+        }
+        catch (error) {
+          throw accountFailure(error)
+        }
         if (updated === null)
-          throw new DetailedError(`no account with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_ACCOUNT' })
+          throw unknownAccount(id)
         return c.json({ account: updated })
       },
     )
@@ -180,21 +201,16 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Revoke an account, and end its sessions (signed-in session required)',
-        description: 'Refused for the account that is asking, and for the last account that can sign in — either would lock the panel.',
+        description: 'Refused for the account that is asking (`CANNOT_REVOKE_SELF`), the last account that can sign in (`LAST_ACCOUNT`), and the last enabled account with `admin` (`LAST_ADMIN`) — each would lock the panel.',
         responses: { 200: { description: 'Revoked', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'Needs a session and the `admin` scope' }, 404: ERROR_RESPONSES[404] },
       }),
       validate('param', accountIdParam),
       (c) => {
         const identity = requireAdminSession(c, deps, 'revoking an account')
         const { id } = c.req.valid('param')
-        // Revoking the credential you are using is a mistake, not an attack: say so and stop.
-        if (identity.account?.id === id)
-          throw new DetailedError('that is the account you are signed in as — sign in as another one to revoke it', { statusCode: 400, code: 'CANNOT_REVOKE_SELF' })
-        const remaining = deps.auth.listAccounts().filter(entry => entry.id !== id && entry.enabled)
-        if (remaining.length === 0)
-          throw new DetailedError('that is the last account that can sign in — create another first, or the panel would have no way in', { statusCode: 400, code: 'LAST_ACCOUNT' })
+        assertKeepsAWayIn(deps, identity, id, null)
         if (!deps.auth.revokeAccount(id))
-          throw new DetailedError(`no account with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_ACCOUNT' })
+          throw unknownAccount(id)
         return c.json({ ok: true })
       },
     )
@@ -205,18 +221,16 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Set a new secret for the signed-in account (signed-in session required)',
-        responses: { 200: { description: 'Updated', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
+        responses: { 200: { description: 'Updated', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
       }),
       validate('json', accountSecretSchema),
       (c) => {
-        const identity = requireSession(c, deps, 'changing an account secret')
+        const identity = requireSession(c, deps, 'changing an account secret', `${invocation()} account secret <id>`)
         const accountId = identity.account?.id
         if (accountId === undefined)
           throw new DetailedError('a session must belong to an account', { statusCode: 403, code: 'SESSION_REQUIRED' })
         const body = c.req.valid('json')
 
-        if (body.currentSecret === undefined)
-          throw new DetailedError('currentSecret is required to change an existing secret', { statusCode: 400, code: 'CURRENT_PASSWORD_REQUIRED' })
         if (!deps.auth.verifyAccountSecret(accountId, body.currentSecret))
           throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
 
@@ -249,20 +263,8 @@ export function createAuthRoute(deps: AppDeps) {
         responses: { 200: { description: 'Disabled', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'A bearer credential may not turn authentication off' } },
       }),
       (c) => {
-        const identity = requestIdentity(c, deps.auth)
-        if (!identity.authenticated)
-          throw new DetailedError('authentication required', { statusCode: 401, code: AUTH_REQUIRED_CODE })
-
-        /**
-         * A session, not a token: a token that could `DELETE` the password and then `POST` a new one would
-         * bypass the `currentPassword` requirement.
-         */
-        if (identity.method !== 'cookie') {
-          throw new DetailedError(`turning authentication off needs a signed-in session, not a bearer credential — sign in at the panel, or run \`${invocation()} account disable-auth\` on the machine`, {
-            statusCode: 403,
-            code: 'SESSION_REQUIRED',
-          })
-        }
+        // A token that could switch auth off and set a new secret would bypass the `currentSecret` requirement.
+        requireSession(c, deps, 'turning authentication off', `${invocation()} account disable-auth`)
 
         const exposure = checkExposure(deps.panel.settings.control, false)
         if (exposure.exposed) {
@@ -285,23 +287,41 @@ export function createAuthRoute(deps: AppDeps) {
     )
 }
 
-/**
- * A signed-in session, not a bearer credential: a credential managing credentials could escalate
- * past its scopes or make itself permanent. Returns the identity.
- */
-function requireSession(c: Context, deps: AppDeps, what: string): AuthIdentity {
-  const identity = requestIdentity(c, deps.auth)
-  if (!identity.authenticated)
-    throw new DetailedError('authentication required', { statusCode: 401, code: AUTH_REQUIRED_CODE })
-  if (identity.method !== 'cookie')
-    throw new DetailedError(`${what} needs a signed-in session, not an API credential — sign in at the panel, or run \`${invocation()} account\` on the machine`, { statusCode: 403, code: 'SESSION_REQUIRED' })
-  return identity
-}
-
 /** A session whose account holds `admin`. Creating an account is a privilege escalation otherwise. */
 function requireAdminSession(c: Context, deps: AppDeps, what: string): AuthIdentity {
   const identity = requireSession(c, deps, what)
   if (identity.account === undefined || !tokenAllows(identity.account.scopes, 'admin'))
     throw new DetailedError(`${what} needs an account with the \`admin\` scope`, { statusCode: 403, code: 'TOKEN_SCOPE' })
   return identity
+}
+
+function unknownAccount(id: string): DetailedError {
+  return new DetailedError(`no account with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_ACCOUNT' })
+}
+
+/** A store refusal as the API answers it: only a duplicate id is a conflict. */
+function accountFailure(error: unknown): unknown {
+  if (error instanceof AccountError) {
+    return error.code === 'ACCOUNT_EXISTS'
+      ? new DetailedError(error.message, { statusCode: 409, code: 'ACCOUNT_EXISTS' })
+      : new DetailedError(error.message, { statusCode: 400, code: 'INVALID_INPUT' })
+  }
+  return error
+}
+
+/**
+ * Refuses a revoke (`after: null`) or a change that would lock the panel: the caller's own account,
+ * the last account that can sign in, or the last enabled one holding `admin` (accounts could no
+ * longer be managed from the panel).
+ */
+function assertKeepsAWayIn(deps: AppDeps, identity: AuthIdentity, id: string, after: { enabled: boolean, scopes: readonly string[] } | null): void {
+  const removing = after === null || !after.enabled
+  if (removing && identity.account?.id === id)
+    throw new DetailedError('that is the account you are signed in as — sign in as another one to revoke or disable it', { statusCode: 400, code: 'CANNOT_REVOKE_SELF' })
+  const others = deps.auth.listAccounts().filter(entry => entry.id !== id && entry.enabled)
+  if (removing && others.length === 0)
+    throw new DetailedError('that is the last account that can sign in — create another first, or the panel would have no way in', { statusCode: 400, code: 'LAST_ACCOUNT' })
+  const keepsAdmin = after !== null && after.enabled && tokenAllows(after.scopes as never, 'admin')
+  if (!keepsAdmin && !others.some(entry => tokenAllows(entry.scopes, 'admin')))
+    throw new DetailedError('that is the last enabled account with `admin` — grant it to another first, or no one could manage accounts from the panel', { statusCode: 400, code: 'LAST_ADMIN' })
 }

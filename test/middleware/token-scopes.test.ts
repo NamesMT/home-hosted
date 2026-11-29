@@ -54,7 +54,7 @@ describe('an account with only read', () => {
       headers: { ...admin.headers, 'content-type': 'application/json' },
       body: JSON.stringify({}),
     })
-    expect(created201.status).toBe(200)
+    expect(created201.status).toBe(201)
     const { file } = await created201.json() as { file: { name: string } }
 
     const reader = mint(created, ['read'])
@@ -453,7 +453,7 @@ describe('an account limited to one workspace', () => {
       headers: { ...admin.headers, 'content-type': 'application/json' },
       body: JSON.stringify({}),
     })
-    expect(made.status).toBe(200)
+    expect(made.status).toBe(201)
     const { file } = await made.json() as { file: { name: string } }
 
     const limited = mint(created, ['read', 'lifecycle', 'config'], ['staging'])

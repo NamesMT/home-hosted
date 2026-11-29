@@ -4,6 +4,7 @@ import type { ServerConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { deployFailure, writeServerSecrets } from '#src/api/server-ops'
 import { ConfigError } from '#src/config/store'
 import { actionAnswer, actionCode, statusForAction, unknownServerError } from '#src/helpers/action-result'
 import { configFailure } from '#src/helpers/error'
@@ -13,7 +14,7 @@ import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { requestActor } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
@@ -54,7 +55,7 @@ export function createServersRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json({ servers: runtime.supervisor.views() })
       },
     )
@@ -73,7 +74,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', serverCreateSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const server = addServerEntry(runtime.store, c.req.valid('json'))
         return c.json(withWarnings({ server }), 201)
       },
@@ -99,7 +100,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverCreateSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const body = c.req.valid('json')
         // The path names the entry; a body naming a different one is a mistake, not a rename.
@@ -129,7 +130,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
         const result = await runtime.supervisor.stopOrphan(id)
         if (!result.ok) {
@@ -150,7 +151,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({ tags: ['servers'], summary: 'Start every enabled server in a workspace', responses: { 200: { description: 'The servers', content: jsonBody(serversResponse) } } }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         // The caller's actor, never `boot`: history says who brought these up.
         await runtime.supervisor.startAll({ actor: requestActor(c, deps.auth) })
         return c.json({ servers: runtime.supervisor.views() })
@@ -166,7 +167,7 @@ export function createServersRoute(deps: AppDeps) {
       }),
       validate('query', stopAllQuery),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false })
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -178,7 +179,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const server = runtime.supervisor.views().find(entry => entry.id === id)
         if (!server)
@@ -193,7 +194,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', bufferedLogsQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -213,7 +214,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', streamQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -241,7 +242,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.start(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -253,7 +254,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.stop(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -265,7 +266,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.restart(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -277,7 +278,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         // An id that never existed must not answer `{"ok":true}`.
         if (!runtime.store.getServer(id))
@@ -305,7 +306,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const result = await runtime.supervisor.freePort(id)
         if (!result.ok) {
@@ -326,7 +327,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverPatchSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         try {
           return c.json({ server: runtime.store.updateServer(c.req.valid('param').id, c.req.valid('json')) })
         }
@@ -358,7 +359,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', deployQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -374,9 +375,7 @@ export function createServersRoute(deps: AppDeps) {
           const result = await runtime.supervisor.deploy(id)
           if (result.ok)
             return c.json({ ok: true })
-          // The three refusals name themselves, so a script branches on the code and not the English.
-          const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409
-          throw new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
+          throw deployFailure(result)
         })()
       },
     )
@@ -398,55 +397,42 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverSecretsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        const entry = runtime.store.getServer(id)
-        if (!entry)
-          throw unknownServerError(id)
-
-        const body = c.req.valid('json')
-        const declared = new Set(entry.secretEnv)
-        const writing = Object.keys(body.set ?? {})
-        const undeclared = writing.filter(name => !declared.has(name))
-        if (undeclared.length > 0) {
-          throw new DetailedError(
-            `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this server's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the entry first`,
-            { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-          )
-        }
-
-        const clearing = body.unset ?? []
-        if (clearing.length > 0)
-          runtime.secrets.unsetServerEnv(id, clearing)
-        if (writing.length > 0) {
-          // A merge over what is stored: `unset` and `set` in one call is a replace a form can do.
-          const next = { ...runtime.secrets.serverEnv(id) }
-          for (const [name, value] of Object.entries(body.set ?? {}))
-            next[name] = value
-          runtime.secrets.setServerEnv(id, next)
-        }
+        const runtime = workspaceOf(c, deps)
+        writeServerSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
         return c.json({ ok: true })
       },
     )
 
     .delete(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'Stop and remove a server', responses: { 200: { description: 'Removed', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Stop and remove a server',
+        description: 'The entry is removed only once its process is stopped; a stop that fails answers `409` with the lifecycle result, and the entry stays.',
+        responses: {
+          200: { description: 'Removed', content: jsonBody(okResponseSchema) },
+          404: ERROR_RESPONSES[404],
+          409: { description: 'The stop failed (`code` names why, as for `POST /stop`), or the config file was edited on disk (`CONFIG_CHANGED_ON_DISK`)', content: jsonBody(actionResultSchema) },
+        },
+      }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
+        const stopped = await runtime.supervisor.stop(id, { actor: requestActor(c, deps.auth) })
+        // An entry the supervisor does not know (never synced) has nothing to stop; the store decides 404.
+        if (!stopped.ok && statusForAction(stopped) !== 404)
+          return c.json(actionAnswer(stopped), 409)
         try {
-          await runtime.supervisor.stop(id)
           runtime.store.removeServer(id)
-          return c.json({ ok: true })
         }
         catch (error) {
           if (error instanceof ConfigError)
-            throw error.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(error, error.code) : unknownServerError(id)
+            throw error.code === 'UNKNOWN_SERVER' ? unknownServerError(id) : configFailure(error, 'INVALID_SERVER')
           throw error
         }
+        return c.json({ ok: true })
       },
     )
 }
