@@ -454,11 +454,9 @@ export class Supervisor {
       if (deploy.restart !== false && (entry.status === 'running' || entry.status === 'starting')) {
         this.publishServer(entry)
         const restarted = await this.restart(id, { actor: entry.actor })
-        if (!restarted.ok) {
-          // The deploy itself succeeded; saying otherwise would contradict the history event above.
+        // Either way the deploy succeeded; saying otherwise would contradict the history event above.
+        if (!restarted.ok)
           this.log(entry, 'system', `deployed, but the restart was refused: ${restarted.error ?? 'unknown'}`)
-          return { ok: true }
-        }
         return { ok: true }
       }
       this.publishServer(entry)

@@ -45,7 +45,7 @@ import {
   sweepNannySpecs,
   writeNannySpec,
 } from '#src/providers/nanny'
-import { isPortFree, isProcessAlive, listPortHolders } from '#src/providers/port'
+import { isPortFree, isProcessAlive, listPortHolders, terminatePids } from '#src/providers/port'
 import { processCarriesServerId } from '#src/providers/proc'
 import { proxyEngine, proxyEngineInfos } from '#src/providers/proxy'
 import { adminRequest, engineMessage } from '#src/providers/proxy/admin'
@@ -1436,31 +1436,12 @@ export class ProxyService {
         ...(nanny || child ? [state.childPid] : []),
       ].filter((pid): pid is number => pid !== null && pid > 0)
 
-      for (const pid of pids) {
-        if (!isProcessAlive(pid))
-          continue
-        try {
-          process.kill(pid, 'SIGTERM')
-        }
-        catch (error) {
-          logger.warn(`proxy:    could not signal pid ${pid}`, error)
-        }
-      }
-      const deadline = Date.now() + (this.options.stopGraceMs ?? 10_000)
-      while (Date.now() < deadline && pids.some(pid => isProcessAlive(pid)))
-        await new Promise(resolve => setTimeout(resolve, 100))
-      // Every survivor: one left holding :80/:443 after the records are gone could never be stopped.
-      const survivors = pids.filter(isProcessAlive)
-      for (const pid of survivors) {
-        try {
-          process.kill(pid, 'SIGKILL')
-        }
-        catch {
-          // Already gone between the check and the signal.
-        }
-      }
+      // SIGTERM, the grace period, then SIGKILL for whatever is left: one left holding :80/:443 after the
+      // records are gone could never be stopped.
+      const { forced } = await terminatePids(pids, { graceMs: this.options.stopGraceMs ?? 10_000 })
+      const survivors = forced.filter(isProcessAlive)
       // A process that outlived SIGKILL keeps its state file: the only record that can find it.
-      if (survivors.some(isProcessAlive))
+      if (survivors.length > 0)
         logger.warn(`proxy:    pid ${survivors.join(', ')} ignored SIGKILL — keeping ${path.basename(statePath)} so a later boot can still stop it`)
       else
         fs.rmSync(statePath, { force: true })
