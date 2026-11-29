@@ -16,21 +16,13 @@ import { isRecord } from '#src/shared/shape'
 
 export { backupsSchema, controlSchema, ddnsConfigSchema, defaultsSchema, hostSchema, logsSchema, notificationsSchema, proxyConfigSchema, serverSchema }
 
-/**
- * Which release wrote the file, and the config shape it wrote. Optional so a
- * config from before the stamp still reads, and so an archive made by an older
- * release still restores.
- */
+/** Which release wrote the file and its schema; optional so pre-stamp configs and archives still read. */
 export const metaSchema = lazy(() => type({
   writtenBy: 'string = ""',
   schema: 'number.integer >= 1 = 1',
 }).onUndeclaredKey('reject'))
 
-/**
- * `$HHOSTED_HOME/.hh/settings.json`: the settings that belong to the panel
- * itself — its listener, authentication, TLS policy, host vitals, backups and
- * the reverse proxy. Nothing here is per workspace.
- */
+/** `$HHOSTED_HOME/.hh/settings.json`: the panel's own settings, nothing per workspace. */
 export const globalSettingsSchema = lazy(() => type({
   $schema: 'string?',
   meta: metaSchema.optional(),
@@ -69,12 +61,7 @@ export const GLOBAL_SETTINGS_KEYS = ['$schema', 'meta', 'control', 'host', 'back
 export const WORKSPACE_SETTINGS_KEYS = ['$schema', 'meta', 'defaults', 'logs', 'notifications', 'ddns'] as const
 export const SERVERS_FILE_KEYS = ['$schema', 'meta', 'servers'] as const
 
-/**
- * Resolves one entry against the workspace's server defaults. A group (`restart`,
- * `health`, `health.http`, `stop`) merges key by key, so an entry that decides one
- * member does not silently fall back to the *schema* default for the others — which
- * is the whole point of the workspace having defaults at all.
- */
+/** Resolves one entry against the workspace defaults; groups merge key by key, not back to schema defaults. */
 export function mergeDefaults(
   defaults: Record<string, unknown>,
   entry: Record<string, unknown>,

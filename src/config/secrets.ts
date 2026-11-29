@@ -13,14 +13,7 @@ import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength } from '#src/shared/passwor
 import { isRecord } from '#src/shared/shape'
 import { accountIdProblem, credentialFields, generateAccountSecret, migrateLegacyAccounts, readAccounts } from './accounts'
 
-/**
- * The scope names, and which of them a workspace limit cannot narrow.
- *
- * Defined in `#src/shared/api-scopes.ts` and re-exported here: `src/cli.ts` needs the names for its
- * help text and must not import a **state** module (see the note in that file), while the guard and
- * the store need them beside the credential code. One declaration, two entry points — a copy is what
- * let `--scope` keep advertising four scopes after `proxy` existed.
- */
+/** Re-exported from `#src/shared/api-scopes`, which `src/cli.ts` can import without loading state. */
 export { API_TOKEN_SCOPES, type ApiTokenScope, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 
 /** Node's scrypt defaults, pinned so a hash stays verifiable across versions. */
@@ -37,25 +30,13 @@ export interface PasswordRecord {
   updatedAt: number
   /** Set for the boot-time default, so the UI can say so and exposure stays blocked. */
   isDefault?: boolean
-  /**
-   * The generated first-run password, kept in this 0600 file only while it is still in use so
-   * `up`/`status` can show it on the machine. Never sent over the API; gone with the first change.
-   */
+  /** The generated first-run password, kept (0600) only while in use. Never sent over the API. */
   initial?: string
-  /**
-   * The password was shorter than `EXPOSED_PASSWORD_MIN_LENGTH` when it was hashed, so exposure
-   * beyond loopback stays blocked. Recorded at write time because a hash cannot be measured later;
-   * a record without it (written before the flag existed) reads as long enough.
-   */
+  /** Hashed while shorter than `EXPOSED_PASSWORD_MIN_LENGTH`, so exposure stays blocked; absent reads as long enough. */
   short?: boolean
 }
 
-/**
- * An API token for scripts and agents. Tokens are high-entropy randoms, so a
- * plain SHA-256 is the right hash — scrypt would only make every request pay
- * for a slow KDF it does not need. `hint` is the readable head, kept so a human
- * can tell two tokens apart without the file ever holding the whole secret.
- */
+/** Tokens are high-entropy randoms, so plain SHA-256 suffices; `hint` is the readable head. */
 export interface ApiTokenRecord {
   algo: 'sha256'
   hash: string
@@ -65,25 +46,13 @@ export interface ApiTokenRecord {
 
 export { accountIdProblem, generateAccountSecret } from './accounts'
 
-/** One entry of the scope catalogue: the id, whether a workspace limit applies, and what it grants. */
 export interface ScopeInfo {
   scope: ApiTokenScope
-  /**
-   * `false` when a `workspaces` limit cannot narrow this scope, so granting it grants the whole panel.
-   *
-   * A UI marks these with an asterisk and says what it means, rather than letting a person believe a
-   * workspace limit made `admin` safe.
-   */
+  /** `false` when a `workspaces` limit cannot narrow this scope, so granting it grants the whole panel. */
   workspaceLimited: boolean
 }
 
-/**
- * The scope list, as the API publishes it.
- *
- * The description text lives in each UI's own catalogue (stock has nine languages; the panel does not
- * translate), so this carries only what a UI must not re-decide for itself: which scopes a workspace
- * limit can actually narrow. Two UIs deriving that from a hardcoded list is how they drift.
- */
+/** Carries only what a UI must not re-decide: which scopes a workspace limit can narrow. */
 export function scopeCatalogue(): ScopeInfo[] {
   return API_TOKEN_SCOPES.map(scope => ({
     scope,
@@ -91,10 +60,7 @@ export function scopeCatalogue(): ScopeInfo[] {
   }))
 }
 
-/**
- * One named token. `id` is a stable, human-typable handle the API and the UI use to revoke it; the
- * **hash** is the only thing stored that could be used to authenticate, and it never leaves the file.
- */
+/** One named token. Only the hash is stored, and it never leaves the file. */
 export interface NamedApiTokenRecord extends ApiTokenRecord {
   id: string
   name: string
@@ -106,27 +72,14 @@ export interface NamedApiTokenRecord extends ApiTokenRecord {
 }
 
 /**
- * One **account**: a credential that signs in to the panel *and* authenticates the API.
- *
- * It is the union of the password and the API token, which were two credentials with one authority
- * each: an `id` a person types (like a username) plus a `secret` that opens a session cookie in a
- * browser and works as `Authorization: Bearer <id>:<secret>` for a script.
- *
- * **Two hash algorithms, on purpose.** A secret a person chooses is scrypt-stretched, because it may
- * be guessable and an attacker with the file would otherwise brute-force it offline; a generated
- * secret is 256 bits of randomness, so scrypt would only add cost to every request for a search space
- * that cannot be walked. The record says which it is, and verification reads that field.
- *
- * `id` is the salt-adjacent half: not secret, but what makes a stolen file's hashes worthless to
- * replay without the matching id, and what a login attempt is rate-limited on.
+ * One account: signs in to the panel and authenticates the API as `Bearer <id>:<secret>`.
+ * A typed secret is scrypt-stretched (it may be guessable); a generated 256-bit one is SHA-256.
  */
 export interface AccountRecord {
-  /** Stable, typable, unique. Lowercase letters, digits and dashes. */
+  /** Lowercase letters, digits and dashes. */
   id: string
-  /** Shown to a human; defaults to the id. */
   label: string
   algo: 'scrypt' | 'sha256'
-  /** Present for `scrypt`. */
   salt?: string
   hash: string
   keylen?: number
@@ -138,7 +91,6 @@ export interface AccountRecord {
   enabled: boolean
   /** Set while this account holds the panel's boot-generated first-run secret. */
   isDefault?: boolean
-  /** The generated first-run secret, kept only while it is still the one in use. */
   initial?: string
   /** Below the exposure bar, so `checkExposure` can refuse a non-loopback bind. */
   short?: boolean
@@ -147,12 +99,7 @@ export interface AccountRecord {
   lastUsedAt?: number
 }
 
-/**
- * A token as a listing shows it: metadata only, never the hash.
- *
- * `createdAt` is the record's `updatedAt` — the moment it was minted, since nothing updates a token
- * after that. Renamed for the listing because "updated" reads as if it changes.
- */
+/** Metadata only, never the hash. `createdAt` is the record's `updatedAt`. */
 export interface ApiTokenView {
   id: string
   name: string
@@ -162,13 +109,11 @@ export interface ApiTokenView {
   lastUsedAt?: number
 }
 
-/** One account's provider credentials, with the provider they were entered for. */
 export interface DdnsCredentialRecord {
   provider: string
   values: Record<string, string>
 }
 
-/** An account's credentials as they sit on disk: sealed, never plaintext. */
 interface SealedDdnsRecord {
   algo: 'aes-256-gcm'
   iv: string
@@ -176,7 +121,6 @@ interface SealedDdnsRecord {
   data: string
 }
 
-/** Read from a file written before sealing; re-sealed by the next write. */
 interface PlainDdnsRecord {
   plain: true
   provider: string
@@ -185,71 +129,37 @@ interface PlainDdnsRecord {
 
 type StoredDdnsRecord = SealedDdnsRecord | PlainDdnsRecord
 
-/** One derivation per process: the secret is combined with this per-file salt. */
 interface DdnsKdfMeta {
   algo: 'scrypt'
   cost: ScryptCost
   salt: string
 }
 
-/**
- * Which halves of the file a store owns. Global secrets (the password hash and
- * the API token) live above the workspaces, in `.hh/.control-secrets.json`;
- * workspace secrets (the Telegram bot token and DDNS credentials) live in that
- * workspace's own `.secrets.json`. `all` is the shape the pre-workspace file had
- * and is still what a backup archive may carry.
- */
+/** Global secrets live in `.hh/.control-secrets.json`, workspace ones in its `.secrets.json`; `all` is the pre-workspace shape a backup may carry. */
 export type SecretsScope = 'all' | 'global' | 'workspace'
 
 export interface SecretsFile {
-  /**
-   * The accounts. This is the credential model now: one record authenticates a browser and a script.
-   *
-   * The three fields below it are what earlier releases wrote, and they are migrated **on read** — a
-   * file from 0.13 or 0.14 must not lock its owner out.
-   */
+  /** The credential model; the three legacy fields below are migrated into it on read. */
   accounts: AccountRecord[]
   /** Pre-0.15 password, migrated to the `default` account on read. */
   password: PasswordRecord | null
   /** Pre-0.14 single token, migrated to the `default` account on read. */
   apiToken: ApiTokenRecord | null
-  /**
-   * The named tokens of 0.14. Migrated into `accounts` on read — a token becomes an account with the
-   * same id and scopes, so a script keeps working with the same value.
-   */
+  /** The named tokens of 0.14, migrated into `accounts` on read. */
   apiTokens: NamedApiTokenRecord[]
-  /**
-   * Bot tokens by destination id. A map, not a singleton: a workspace may point at more than one
-   * Telegram chat, and each destination carries its own bot.
-   */
+  /** Bot tokens by destination id. */
   telegram: Record<string, string>
-  /** Per-DDNS-account credentials, keyed by the account id in the config. */
   ddns: Record<string, StoredDdnsRecord>
-  /** How the DDNS key is derived; absent until the first sealed write. */
   ddnsKdf: DdnsKdfMeta | null
-  /**
-   * Per-server secret environment values: `{ [serverId]: { [NAME]: value } }`.
-   *
-   * A **workspace** file only. The names are declared on the entry in `servers.config.json`; only the
-   * values live here, because a config is copied into backups, printed by `status` and served over
-   * the API — a value in it is a value published. Plaintext in a 0600 file, like the Telegram bot
-   * tokens beside it: the file's permissions are the protection, and sealing one field here would
-   * make the store's `save` do two different things.
-   */
+  /** Per-server secret env `{ [serverId]: { [NAME]: value } }`, workspace file only; never in the config. */
   serverEnv: Record<string, Record<string, string>>
-  /**
-   * Per-job secret environment values: `{ [jobId]: { [NAME]: value } }`.
-   *
-   * A separate map from `serverEnv`, and that separation is the point: a server and a job are two
-   * different entries that may share an id, and one key space meant a job's value reached the server
-   * of the same id — and that server's own view reported it. Two domains, two maps.
-   */
+  /** Per-job secret env, separate from `serverEnv` because a job and a server may share an id. */
   jobEnv: Record<string, Record<string, string>>
   /** Top-level keys this release does not know, carried through a write so a newer release keeps them. */
   extra?: Record<string, unknown>
 }
 
-/** Owned by this release, plus `version`: retired, and dropped on the next write rather than carried. */
+/** Owned by this release; `version` is retired and dropped on the next write. */
 const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'version'])
 
 function unknownTopLevel(parsed: unknown): Record<string, unknown> {
@@ -258,10 +168,7 @@ function unknownTopLevel(parsed: unknown): Record<string, unknown> {
   return Object.fromEntries(Object.entries(parsed).filter(([key]) => !KNOWN_SECRET_KEYS.has(key)))
 }
 
-/**
- * The id the config migration gives a pre-list Telegram destination, so its stored `{ botToken }`
- * still finds an owner after the upgrade.
- */
+/** The id the config migration gives a pre-list Telegram destination. */
 export const LEGACY_TELEGRAM_ID = 'telegram'
 
 /** So a first run is sealed rather than plaintext; set `HHOSTED_DDNS_SECRET` for real protection. */
@@ -292,7 +199,7 @@ export function hashPassword(password: string, options: { now?: number, isDefaul
   }
 }
 
-/** The pre-0.12 boot password every install shared. Still recognised, never created. */
+/** The pre-0.12 boot password. Still recognised, never created. */
 const LEGACY_DEFAULT_PASSWORD = 'hh'
 
 /** A random first-run password: 12 characters from an unambiguous alphabet, ~60 bits. */
@@ -317,29 +224,16 @@ export function verifyPassword(password: string, record: PasswordRecord): boolea
   return crypto.timingSafeEqual(actual, expected)
 }
 
-/**
- * One throwaway scrypt, so "no such account" costs what "wrong secret" costs.
- *
- * `verifyAccountSecret` answers `false` early for an unknown, disabled or half-written record, which
- * is right for the answer and wrong for the timing: a ~1 ms answer against ~37 ms is a working
- * account-enumeration oracle, the one thing `docs/SECURITY.md` promises the login form is not. The
- * salt is derived from the secret rather than random so this is a pure cost with no per-call
- * allocation to vary, and the result is deliberately discarded.
- *
- * Kept next to `verifyPassword` because it has to stay in step with it: a change to `COST` or
- * `KEYLEN` that this did not follow would reopen the gap it closes.
- */
+/** One throwaway scrypt, so "no such account" costs what "wrong secret" costs (no enumeration oracle). Keep in step with `verifyPassword`. */
 function spendVerifyWork(secret: string): void {
   try {
     const salt = crypto.createHash('sha256').update(secret, 'utf8').digest().subarray(0, SALT_BYTES)
     deriveKey(secret.length === 0 ? 'x' : secret, salt, COST, KEYLEN)
   }
   catch {
-    // A secret scrypt refuses is still an answer of `false`; the cost was the point, not the output.
   }
 }
 
-/** Visible head of a generated token, so a token is recognisable on sight. */
 const API_TOKEN_PREFIX = 'hh_'
 const API_TOKEN_BYTES = 32
 const API_TOKEN_HINT_CHARS = 8
@@ -372,7 +266,6 @@ export function apiTokenRecord(token: string, now = Date.now()): ApiTokenRecord 
   }
 }
 
-/** A field map: strings only, empty values dropped; anything else reads as absent. */
 function readDdnsValues(value: unknown): Record<string, string> {
   if (!isRecord(value))
     return {}
@@ -396,17 +289,10 @@ function isPlainDdns(value: StoredDdnsRecord): value is PlainDdnsRecord {
   return 'plain' in value
 }
 
-/**
- * The bot tokens by destination id.
- *
- * Two shapes read: the map this release writes, and the single `{ botToken }` written before a
- * workspace could have more than one Telegram destination. The old one arrives under the id the
- * config migration gave the destination it came from, so an upgrade keeps a working Telegram.
- */
+/** The bot tokens by destination id; also reads the pre-list `{ botToken }` singleton. */
 function readTelegramTokens(value: unknown): Record<string, string> {
   if (!isRecord(value))
     return {}
-  // The legacy singleton.
   if (typeof value.botToken === 'string')
     return value.botToken.trim().length > 0 ? { [LEGACY_TELEGRAM_ID]: value.botToken.trim() } : {}
   const tokens: Record<string, string> = {}
@@ -417,11 +303,7 @@ function readTelegramTokens(value: unknown): Record<string, string> {
   return tokens
 }
 
-/**
- * Sealed on disk, or `{ provider, values }` waiting for the sealing write. A bare
- * field map — written before the provider was recorded — no longer reads, because
- * there is nothing to say which provider those fields belong to.
- */
+/** Sealed, or `{ provider, values }` awaiting the sealing write. A bare field map no longer reads. */
 function readStoredDdns(value: unknown): Record<string, StoredDdnsRecord> {
   if (!isRecord(value))
     return {}
@@ -441,14 +323,7 @@ function readStoredDdns(value: unknown): Record<string, StoredDdnsRecord> {
   return out
 }
 
-/**
- * A hand-edited `apiTokens` list, read tolerantly — and the **legacy single token migrated in**.
- *
- * A file written by an older release has `apiToken` and no list. That token becomes one named
- * `default` with `admin` and no workspace limit: it *was* full admin, so anything narrower would
- * silently remove access an upgrade never announced. The migration happens on read, and the next
- * write persists the list and drops the legacy field — which is why a revoke cannot resurrect it.
- */
+/** Read tolerantly; the legacy single `apiToken` becomes `default`/`admin` so an upgrade removes no access. */
 function readNamedTokens(value: unknown): NamedApiTokenRecord[] {
   if (!Array.isArray(value))
     return []
@@ -472,8 +347,7 @@ function readNamedTokens(value: unknown): NamedApiTokenRecord[] {
       name: entry.name,
       hash: entry.hash,
       hint: typeof entry.hint === 'string' ? entry.hint : '',
-      // A record with no scopes is a hand-edit that would authenticate for nothing; `read` is the
-      // least it can mean, and an empty list is never what someone intended.
+      // A hand-edit with no scopes would authenticate for nothing; `read` is the least it can mean.
       scopes: scopes.length === 0 ? ['read'] : scopes,
       updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
@@ -483,14 +357,7 @@ function readNamedTokens(value: unknown): NamedApiTokenRecord[] {
   return tokens
 }
 
-/**
- * A hand-edited `serverEnv` block, read tolerantly.
- *
- * A file this release wrote always matches; one a person edited (or a newer release wrote) may hold a
- * non-string value or a nested shape. Anything that is not `{ serverId: { NAME: string } }` is dropped
- * rather than taken as a reason to refuse the whole file — the same rule the other unknown shapes
- * follow, and the reason a typo in one entry cannot lock a person out of their panel.
- */
+/** Read tolerantly: anything not `{ serverId: { NAME: string } }` is dropped, not a reason to refuse the file. */
 function readServerEnv(value: unknown): Record<string, Record<string, string>> {
   if (!isRecord(value))
     return {}
@@ -561,14 +428,7 @@ function openDdns(accountId: string, sealed: SealedDdnsRecord, key: Buffer): Ddn
   }
 }
 
-/**
- * The password hash and the API token are secrets, so they live outside
- * `servers.config.json` (which is tracked) in a 0600 file that is git-ignored.
- *
- * DDNS provider credentials are the one thing here the panel has to replay to a
- * third party, so they are sealed with AES-256-GCM under `HHOSTED_DDNS_SECRET`.
- * Everything else is a one-way hash and needs no key.
- */
+/** Secrets outside the config, in a 0600 file. DDNS credentials are replayed to a third party, so they are sealed with AES-256-GCM under `HHOSTED_DDNS_SECRET`. */
 export class SecretsStore {
   private cache: SecretsFile | null = null
   private cacheKey = ''
@@ -583,13 +443,7 @@ export class SecretsStore {
     this.ddnsSecret = candidate.length > 0 ? candidate : DEFAULT_DDNS_SECRET
   }
 
-  /**
-   * Whether the DDNS credentials are sealed under the built-in key.
-   *
-   * Sealing is what stops a leaked *file* — a backup, a committed state directory — from handing over
-   * the DNS credentials. Under the default the key is the literal `hh`, so anyone holding the file can
-   * open it. The docs say so; this is the same fact for code that wants to say so at runtime.
-   */
+  /** Whether the DDNS credentials are sealed under the built-in key (`hh`), which anyone with the file can open. */
   get usingDefaultDdnsSecret(): boolean {
     return this.ddnsSecret === DEFAULT_DDNS_SECRET
   }
@@ -598,11 +452,7 @@ export class SecretsStore {
     return this.file
   }
 
-  /**
-   * Re-reads whenever the file changes on disk, so a secret set by
-   * `home-hosted account secret` (or another process) takes effect without
-   * restarting `up`.
-   */
+  /** Re-reads whenever the file changes on disk, so another process's write takes effect without a restart. */
   load(): SecretsFile {
     const key = this.statKey()
     if (this.cache !== null && key === this.cacheKey)
@@ -622,13 +472,7 @@ export class SecretsStore {
     }
   }
 
-  /**
-   * The `default` account's password-shaped record, when that account still has one.
-   *
-   * Kept because the exposure checks and the first-run display speak of "the password": there is one
-   * account whose secret a person types at the login screen, and that is this. A panel whose accounts
-   * all hold generated secrets has no such record, and `passwordSet` is still true — see below.
-   */
+  /** The `default` account's password-shaped record, when it still has one. */
   get password(): PasswordRecord | null {
     const record = this.account('default')
     if (record === null || record.algo !== 'scrypt')
@@ -652,7 +496,7 @@ export class SecretsStore {
     return this.account('default')?.updatedAt ?? null
   }
 
-  /** Whether **any** account can sign in — what arms authentication now. */
+  /** Whether any account can sign in. */
   get passwordSet(): boolean {
     return this.anyAccountEnabled
   }
@@ -666,14 +510,7 @@ export class SecretsStore {
     return this.accounts.some(entry => entry.short === true)
   }
 
-  /**
-   * The first configured token, whichever release wrote it.
-   *
-   * It answered about the pre-0.14 singleton when that was the only token there was. With named
-   * tokens, "the token" means the first of them — and the legacy field is migrated into that list, so
-   * this never answers `null` for a home that has one. A caller that needs a *specific* token asks
-   * `findApiToken(value)` or reads `apiTokens`.
-   */
+  /** The first configured token, whichever release wrote it. */
   get apiToken(): ApiTokenRecord | null {
     const contents = this.load()
     if (contents.apiToken !== null)
@@ -681,17 +518,14 @@ export class SecretsStore {
     return this.apiTokens[0] ?? null
   }
 
-  /** Whether **any** token is configured — the legacy field or one of the named ones. */
   get apiTokenSet(): boolean {
     return this.apiToken !== null || this.apiTokens.length > 0
   }
 
-  /** The first token's readable head, or null when none is set. */
   get apiTokenHint(): string | null {
     return this.apiToken?.hint ?? this.apiTokens[0]?.hint ?? null
   }
 
-  /** The bot token for one destination, or null when it has none. */
   telegramToken(id: string): string | null {
     const token = this.load().telegram[id] ?? ''
     return token.length > 0 ? token : null
@@ -706,14 +540,7 @@ export class SecretsStore {
     return Object.keys(this.load().telegram).sort()
   }
 
-  /**
-   * The named tokens, with the pre-0.14 single token migrated in.
-   *
-   * The migration is here rather than in a config migration because this is a **secrets** file, and
-   * it is the only place that can read it: the old token becomes `default`/`admin`, so an upgrade
-   * removes no access. It runs on every read and is persisted by the next write, which drops
-   * `apiToken` — so a revoke cannot resurrect it.
-   */
+  /** The named tokens, with the pre-0.14 single token migrated in (persisted by the next write). */
   get apiTokens(): NamedApiTokenRecord[] {
     const contents = this.load()
     if (contents.apiToken === null)
@@ -728,18 +555,11 @@ export class SecretsStore {
     }, ...contents.apiTokens]
   }
 
-  /** Metadata for the list a settings page shows: ids, names, scopes, workspaces, when last used. */
   listApiTokens(): ApiTokenView[] {
     return this.apiTokens.map(({ hash: _hash, algo: _algo, updatedAt, hint: _hint, ...rest }) => ({ ...rest, createdAt: updatedAt }))
   }
 
-  /**
-   * The token a bearer value names, or `null`. Constant-time against every stored hash.
-   *
-   * Every candidate is compared, not just the first: returning early on a mismatch of the *earlier*
-   * entries would make the number of comparisons a function of which token was presented, which is
-   * the timing signal `timingSafeEqual` exists to remove.
-   */
+  /** Constant-time against every stored hash: every candidate is compared, so timing does not reveal which matched. */
   findApiToken(token: string): NamedApiTokenRecord | null {
     if (token.length === 0)
       return null
@@ -751,13 +571,7 @@ export class SecretsStore {
     return found
   }
 
-  /**
-   * Mints one, returning the token **once**.
-   *
-   * `id` is derived from the name so it is typable in a `DELETE /api/auth/tokens/:id`, and a
-   * duplicate name is refused: two tokens called `monitor` are indistinguishable in a listing, which
-   * is the whole reason tokens are named.
-   */
+  /** Returns the token once. The id is slugged from the name, and a duplicate name is refused. */
   createApiToken(input: { name: string, scopes: ApiTokenScope[], workspaces?: string[] }, now = Date.now()): { token: string, record: NamedApiTokenRecord } {
     const name = input.name.trim()
     if (name.length === 0)
@@ -770,7 +584,6 @@ export class SecretsStore {
 
     const token = generateApiToken()
     const base = apiTokenRecord(token, now)
-    // A slug, then a suffix if that collides — `id` must be unique, `name` is what a person reads.
     const baseId = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'token'
     let id = baseId
     let index = 2
@@ -784,12 +597,11 @@ export class SecretsStore {
       scopes: [...new Set(input.scopes)],
       ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
     }
-    // Persisted, and the legacy field cleared in the same write: the migration is now on disk.
     this.save({ ...this.load(), apiToken: null, apiTokens: [...existing, record] })
     return { token, record }
   }
 
-  /** `true` when it removed one, `false` when no such id — a 404 is the caller's to answer. */
+  /** `false` when no such id. */
   revokeApiToken(id: string): boolean {
     const existing = this.apiTokens
     const next = existing.filter(entry => entry.id !== id)
@@ -799,7 +611,6 @@ export class SecretsStore {
     return true
   }
 
-  /** Records a successful use, so a settings page can show a token nobody uses any more. */
   markApiTokenUsed(id: string, now = Date.now()): void {
     const existing = this.apiTokens
     const index = existing.findIndex(entry => entry.id === id)
@@ -810,18 +621,9 @@ export class SecretsStore {
     this.save({ ...this.load(), apiToken: null, apiTokens: next })
   }
 
-  /**
-   * Writes the pre-0.14 **single** token field, `apiToken`.
-   *
-   * Only tests call this. Nothing in the panel mints the legacy shape any more — accounts replaced it
-   * (`account create`, `POST /api/auth/accounts`) — but the field is still what an upgraded home
-   * arrives with, and the migration in `apiTokens` has to read it, so the state stays representable.
-   * The comment here used to name `set-token`, a command this release removed, which made a test
-   * fixture read as live code.
-   */
+  /** Writes the legacy single-token field. Test-only: the migration still has to read that shape. */
   setApiToken(token: string): ApiTokenRecord {
     const record = apiTokenRecord(token)
-    // The migration rotates `default`: it is the token an upgraded home already had.
     const existing = this.apiTokens
     const index = existing.findIndex(entry => entry.id === 'default')
     const named: NamedApiTokenRecord = index === -1
@@ -836,13 +638,7 @@ export class SecretsStore {
     this.save({ ...this.load(), apiToken: null, apiTokens: this.apiTokens.filter(entry => entry.id !== 'default') })
   }
 
-  /**
-   * Every account, **with the legacy credential models migrated in**.
-   *
-   * The migration runs on read and is persisted by the next write, exactly like the 0.14 token
-   * migration before it: a file written by 0.13 or 0.14 must still authenticate, and the first change
-   * a person makes writes the new shape and drops the old fields.
-   */
+  /** Every account, with the legacy credential models migrated in on read. */
   get accounts(): AccountRecord[] {
     const contents = this.load()
     if (contents.accounts.length > 0)
@@ -850,7 +646,6 @@ export class SecretsStore {
     return migrateLegacyAccounts(contents)
   }
 
-  /** Metadata for a settings page: ids, labels, scopes, whether enabled, when last used. */
   listAccounts(): AccountView[] {
     return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, ...rest }) => ({
       ...rest,
@@ -863,12 +658,7 @@ export class SecretsStore {
     return this.accounts.find(entry => entry.id === id) ?? null
   }
 
-  /**
-   * Creates an account, returning its **secret once**.
-   *
-   * A generated secret is the default because that is what a script wants and what needs no password
-   * policy; a person setting their own passes `secret`, and it is stretched with scrypt instead.
-   */
+  /** Returns the secret once. Generated (sha256) by default; a typed `secret` is scrypt-stretched. */
   createAccount(
     input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean },
     now = Date.now(),
@@ -893,9 +683,7 @@ export class SecretsStore {
       updatedAt: now,
       ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
       ...credentialFields(secret, input.secret === undefined),
-      // The boot-generated first-run account: the login page says so, exposure stays blocked, and the
-      // secret is kept in this 0600 file only while it is still the one in use so `up`/`status` can
-      // show it on the machine.
+      // The boot-generated first-run account; its secret is kept only while it is still in use.
       ...(input.isDefault === true ? { isDefault: true } : {}),
       ...(input.isDefault === true && input.keepInitial === true ? { initial: secret } : {}),
     }
@@ -903,7 +691,6 @@ export class SecretsStore {
     return { account: this.listAccounts().find(entry => entry.id === id)!, secret }
   }
 
-  /** Replaces one account's secret. A secret the panel generates stays `sha256`; a typed one is scrypt. */
   setAccountSecret(id: string, secret: string, now = Date.now()): AccountRecord | null {
     const existing = this.accounts
     const index = existing.findIndex(entry => entry.id === id)
@@ -914,13 +701,9 @@ export class SecretsStore {
       ...credentialFields(secret, false),
       updatedAt: now,
     }
-    // A hand-set secret clears the first-run markers: it is no longer the boot default.
     delete record.isDefault
     delete record.initial
-    // And the length flag is recomputed, not carried: it describes the **current** secret, and a
-    // person who replaces a one-character one with a twelve-character one must stop being told it is
-    // too short. `credentialFields` only ever *sets* it, so the spread of the old record above keeps
-    // a stale `true` — the flag is rebuilt from the new secret alone.
+    // Recomputed from the new secret: the spread above would keep a stale `short: true`.
     const fresh = credentialFields(secret, false)
     if (fresh.short !== true)
       delete record.short
@@ -930,17 +713,9 @@ export class SecretsStore {
     return record
   }
 
-  /**
-   * Whether the secret matches this account, in constant-timeness terms the answer gives nothing away.
-   *
-   * A disabled or unknown account never matches, and a **failed** answer always spends one scrypt
-   * whether the id exists with a typed secret, with a generated (sha256) one, or not at all — otherwise
-   * the fast answer names which ids exist, which `docs/SECURITY.md` promises the login form does not
-   * do. A success needs no cover: it is the answer.
-   */
+  /** A failed answer always spends one scrypt, so timing does not reveal which ids exist. */
   verifyAccountSecret(id: string, secret: string): boolean {
     const record = this.account(id)
-    // No usable record: spend the same scrypt a wrong secret for a real one would, and answer false.
     if (record === null || record.enabled !== true || secret.length === 0) {
       spendVerifyWork(secret)
       return false
@@ -950,7 +725,6 @@ export class SecretsStore {
         spendVerifyWork(secret)
         return false
       }
-      // The verification *is* a scrypt, so a miss has already paid the equalising cost.
       return verifyPassword(secret, {
         algo: 'scrypt',
         salt: record.salt,
@@ -962,13 +736,12 @@ export class SecretsStore {
     }
     if (verifyApiToken(secret, { algo: 'sha256', hash: record.hash, hint: '', updatedAt: record.updatedAt }))
       return true
-    // A miss on a generated record must cost what a miss on an unknown id costs, or the cheap answer
-    // is the oracle.
+    // A miss on a generated record must cost what a miss on an unknown id costs.
     spendVerifyWork(secret)
     return false
   }
 
-  /** `true` when it removed one, `false` when no such id — a 404 is the caller's to answer. */
+  /** `false` when no such id. */
   revokeAccount(id: string): boolean {
     const existing = this.accounts
     const next = existing.filter(entry => entry.id !== id)
@@ -978,7 +751,7 @@ export class SecretsStore {
     return true
   }
 
-  /** Applies the fields a settings page may change. Returns `null` for an unknown id. */
+  /** Returns `null` for an unknown id. */
   updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, enabled?: boolean }, now = Date.now()): AccountRecord | null {
     const existing = this.accounts
     const index = existing.findIndex(entry => entry.id === id)
@@ -1007,7 +780,6 @@ export class SecretsStore {
     return next
   }
 
-  /** Records a successful use, so a settings page can show an account nobody uses any more. */
   markAccountUsed(id: string, now = Date.now()): void {
     const existing = this.accounts
     const index = existing.findIndex(entry => entry.id === id)
@@ -1018,12 +790,10 @@ export class SecretsStore {
     this.writeAccounts(next, { touchUpdatedAt: false })
   }
 
-  /** The first account holding the boot-generated first-run secret, while it is still in use. */
   get initialAccount(): AccountRecord | null {
     return this.accounts.find(entry => entry.isDefault === true && typeof entry.initial === 'string' && entry.initial.length > 0) ?? null
   }
 
-  /** The boot secret while it is still the one in use, for `up`/`status` on this machine. */
   get initialPassword(): string | null {
     const record = this.accounts.find(entry => entry.isDefault === true)
     if (record === undefined)
@@ -1034,7 +804,6 @@ export class SecretsStore {
     return this.verifyAccountSecret(record.id, LEGACY_DEFAULT_PASSWORD) ? LEGACY_DEFAULT_PASSWORD : null
   }
 
-  /** Whether any account can sign in — what arms authentication. */
   get accountCount(): number {
     return this.accounts.length
   }
@@ -1043,12 +812,7 @@ export class SecretsStore {
     return this.accounts.some(entry => entry.enabled)
   }
 
-  /**
-   * Writes the account list, clearing the legacy fields in the same write.
-   *
-   * One writer for every mutation, so no path can leave a stale `password` beside a new `accounts` and
-   * have the migration resurrect a credential somebody revoked.
-   */
+  /** One writer for every mutation, clearing the legacy fields so a migration cannot resurrect a revoked credential. */
   private writeAccounts(accounts: AccountRecord[], options: { touchUpdatedAt?: boolean } = {}): void {
     void options
     this.save({ ...this.load(), accounts, password: null, apiToken: null, apiTokens: [] })
@@ -1073,15 +837,11 @@ export class SecretsStore {
       this.save({ ...this.load(), telegram: next })
   }
 
-  /** Ids that have something stored, whether or not a config still declares them. */
   get ddnsAccountIds(): string[] {
     return Object.keys(this.load().ddns)
   }
 
-  /**
-   * Null when nothing is stored, when the entry belongs to a different provider,
-   * or when the secret cannot open it.
-   */
+  /** Null when nothing is stored, the provider differs, or the secret cannot open it. */
   getDdnsCredentials(accountId: string, provider: string): DdnsCredentialRecord | null {
     const stored = this.load().ddns[accountId]
     if (stored === undefined)
@@ -1092,43 +852,30 @@ export class SecretsStore {
     return record.provider === provider ? record : null
   }
 
-  /**
-   * One server's secret environment, as `{ NAME: value }` — for the spawn, never for a view.
-   *
-   * A caller that renders this is publishing secrets; the view exposes `serverEnvNames()` instead.
-   */
+  /** One server's secret environment, for the spawn only; a view uses `serverEnvNames()`. */
   serverEnv(serverId: string): Record<string, string> {
     return { ...this.load().serverEnv[serverId] ?? {} }
   }
 
-  /** One job's secret environment. A **separate** map from a server's — see `jobEnv` on the file. */
+  /** One job's secret environment, a separate map from a server's. */
   jobEnv(jobId: string): Record<string, string> {
     return { ...this.load().jobEnv[jobId] ?? {} }
   }
 
-  /** The names that have a value, which is all a view may show. Sorted, so the UI is stable. */
+  /** The names that have a value — all a view may show. Sorted. */
   serverEnvNames(serverId: string): string[] {
     return Object.keys(this.load().serverEnv[serverId] ?? {}).sort()
   }
 
-  /**
-   * Replaces one server's secret environment.
-   *
-   * A **replacement**, not a merge: the API answers a `set` and an `unset` in one call, and a merge
-   * would make removing a name possible only through a second request. Every name is validated here
-   * as well as at the schema — this is the last point before a child's environment is built, and a
-   * name no shell can read (`MY-VAR`) would be a variable the process cannot see.
-   */
+  /** A replacement, not a merge. Names are validated again here, the last point before a child's env is built. */
   setServerEnv(serverId: string, values: Record<string, string>): void {
     this.setEnvOf('serverEnv', 'a server', serverId, values)
   }
 
-  /** The same replacement for a job's own names. */
   setJobEnv(jobId: string, values: Record<string, string>): void {
     this.setEnvOf('jobEnv', 'a job', jobId, values)
   }
 
-  /** Removes the named values from one server, leaving the rest. */
   unsetServerEnv(serverId: string, names: readonly string[]): void {
     this.unsetEnvOf('serverEnv', serverId, names)
   }
@@ -1137,24 +884,20 @@ export class SecretsStore {
     this.unsetEnvOf('jobEnv', jobId, names)
   }
 
-  /** Everything for one server, for a removal or a rename. */
   forgetServerEnv(serverId: string): void {
     this.forgetEnvOf('serverEnv', serverId)
   }
 
-  /** Everything for one job, for a removal — the job half of `forgetServerEnv`. */
   forgetJobEnv(jobId: string): void {
     this.forgetEnvOf('jobEnv', jobId)
   }
 
-  /** Moves a removed id's values onto another: a renamed entry keeps its secrets. */
   renameServerEnv(from: string, to: string): void {
     this.renameEnvOf('serverEnv', from, to)
   }
 
   private setEnvOf(map: 'serverEnv' | 'jobEnv', what: string, id: string, values: Record<string, string>): void {
-    // `all` is the shape a pre-workspace file had and what a backup archive carries, so it owns every
-    // field. `global` does not: the panel-wide secrets file must never gain a workspace's values.
+    // The panel-wide secrets file must never gain a workspace's values.
     if (this.scope === 'global')
       throw new Error(`${what}'s secret environment belongs to its workspace — a global secrets file cannot hold one`)
     const clean: Record<string, string> = {}
@@ -1249,7 +992,6 @@ export class SecretsStore {
     return record
   }
 
-  /** One derivation per file salt, cached for the life of the process. */
   private ddnsKey(kdf: DdnsKdfMeta): Buffer {
     if (this.ddnsKeyCache?.salt === kdf.salt)
       return this.ddnsKeyCache.key
@@ -1265,15 +1007,7 @@ export class SecretsStore {
     logger.warn(`ddns: cannot read the credentials for "${accountId}" — ${reason}`)
   }
 
-  /**
-   * A secrets file that exists but cannot be parsed, or null when it is fine (or absent).
-   *
-   * `read()` still returns the empty shape — a corrupt file must not authenticate anyone — but
-   * "unreadable" and "absent" have to stay distinguishable: treated as absent, a truncated
-   * `.control-secrets.json` reads as a fresh install, and `runControlPlane` then writes a
-   * **default-password** file over it, destroying the password hash, the API token and every
-   * Telegram and DDNS credential. Only the caller can refuse the boot, so this is its surface.
-   */
+  /** A file that exists but cannot be parsed; read as absent, a truncated file would be overwritten with defaults. */
   get configError(): string | null {
     this.load()
     return this.error
@@ -1289,7 +1023,6 @@ export class SecretsStore {
       text = readStateFile(this.file)
     }
     catch (error) {
-      // Present but unreadable is not absent: permissions or a directory, say.
       this.error = `cannot read ${this.file}: ${errorMessage(error)}`
       return this.inScope(empty)
     }
@@ -1314,11 +1047,8 @@ export class SecretsStore {
     }
   }
 
-  /** Everything a store does not own is neither read from nor written to its file. */
   private inScope(contents: SecretsFile): SecretsFile {
     if (this.scope === 'global')
-      // A server's environment belongs to its workspace's file: a global store neither reads nor
-      // writes it, so an account write cannot rewrite a workspace's secrets.
       return { ...contents, telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {} }
     if (this.scope === 'workspace')
       return { ...contents, accounts: [], password: null, apiToken: null, apiTokens: [] }
@@ -1326,11 +1056,7 @@ export class SecretsStore {
   }
 
   private save(contents: SecretsFile): void {
-    // Refuse to write over a file this store could not parse. Every writer reaches here
-    // through `load()`, so without this the first `account secret`/`account create` after a bad
-    // edit replaces the user's password hash, API token and credentials with the one field
-    // being set. `runControlPlane` refuses at boot; this is the same rule for every command
-    // that does not boot one.
+    // Refuse to write over a file this store could not parse, or the first write would wipe it.
     if (this.configError !== null)
       throw new Error(`refusing to write ${this.file}: ${this.error}`)
 
@@ -1347,8 +1073,7 @@ export class SecretsStore {
     if (plain.length === 0)
       return contents
 
-    // Warned here rather than at startup: this is the moment credentials exist to protect, so a panel
-    // with no DDNS accounts stays quiet. The condition and the message are asserted in the test.
+    // Warned on write, so a panel with no DDNS accounts stays quiet.
     if (this.usingDefaultDdnsSecret && !this.warnedDefaultSecret) {
       this.warnedDefaultSecret = true
       logger.warn(`ddns: credentials are sealed under the built-in key — set HHOSTED_DDNS_SECRET to protect them if this state directory is ever copied or committed (docs/DDNS.md)`)

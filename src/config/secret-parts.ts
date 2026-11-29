@@ -28,13 +28,8 @@ const KNOWN_SCOPES: Record<string, SecretScope> = {
 const EXTRA_FIELDS: Record<string, string[]> = { ddns: ['ddns', 'ddnsKdf'] }
 
 /**
- * The parts of one scope, in a stable order: the known parts first in the fixed order
- * password, apiToken (global) / telegram, ddns (workspace) — then any other top-level
- * key present in `present`, sorted, as its own part with `fields: [key]`.
- *
- * An unknown key is taken as belonging to the scope being asked about, because the file
- * it was read from is the only evidence of where it lives: this release does not know the
- * key, so classifying it by name would drop a future *global* secret on the floor.
+ * The parts of one scope: known parts first in a fixed order, then any other key present, sorted.
+ * An unknown key belongs to the scope asked about, since its file is the only evidence of where it lives.
  */
 export function secretParts(scope: SecretScope, present: string[]): SecretPart[] {
   const keys = new Set(present)
@@ -42,8 +37,7 @@ export function secretParts(scope: SecretScope, present: string[]): SecretPart[]
   const parts = known
     .filter(key => keys.has(key))
     .map(key => ({ key, fields: EXTRA_FIELDS[key] ?? [key], scope }))
-  // A key another part carries (`ddnsKdf`) is not a secret of its own; it is offered only
-  // when the part that owns it is missing, so nothing in the file becomes unreachable.
+  // A key another part carries (`ddnsKdf`) is offered alone only when its owner is missing.
   const consumed = new Set(parts.flatMap(part => part.fields))
   const rest = [...keys]
     .filter(key => KNOWN_SCOPES[key] === undefined && !known.includes(key) && !consumed.has(key))
@@ -51,18 +45,13 @@ export function secretParts(scope: SecretScope, present: string[]): SecretPart[]
   return [...parts, ...rest.map(key => ({ key, fields: [key], scope }))]
 }
 
-/** The top-level keys of a raw secrets document that hold a non-null value. */
 export function presentSecretKeys(source: Record<string, unknown>): string[] {
   return Object.entries(source)
     .filter(([, value]) => value !== null && value !== undefined)
     .map(([key]) => key)
 }
 
-/**
- * A JSON string carrying only `fields`, taken from `source`. Returns null when `source`
- * carries none of them. Always includes a field whose value is `null` ONLY if it is
- * present as a key and non-null; a null/absent field is omitted.
- */
+/** A JSON string carrying only the non-null `fields` of `source`, or null when it carries none. */
 export function pickSecrets(source: Record<string, unknown>, fields: string[]): string | null {
   const picked: Record<string, unknown> = {}
   for (const field of fields) {
@@ -73,14 +62,7 @@ export function pickSecrets(source: Record<string, unknown>, fields: string[]): 
   return Object.keys(picked).length === 0 ? null : JSON.stringify(picked)
 }
 
-/**
- * Drops `password.initial` — the generated first-run password, which the live file keeps so `up` and
- * `status` can show it on the machine.
- *
- * An archive is a copy *off* the box: unencrypted unless a password was given, and the docs recommend
- * keeping it elsewhere, so carrying the plaintext there hands a reader a working credential the hash
- * beside it exists to avoid. The hash restores a password, which is all a restore needs.
- */
+/** Drops `password.initial`: an archive leaves the box, and the hash alone restores the password. */
 function withoutFirstRunPassword(value: unknown): unknown {
   if (!isRecord(value) || !('initial' in value))
     return value
@@ -88,15 +70,7 @@ function withoutFirstRunPassword(value: unknown): unknown {
   return rest
 }
 
-/**
- * The same removal, applied to a whole secrets **document** rather than one field's value.
- *
- * `pickSecrets` already drops the field, but a backup that selects every secret copies the file
- * whole and so bypassed it. This is that whole-file path: the document keeps every other key —
- * including `null` slots and keys this release does not know — and differs only in that
- * `password.initial` is gone. Returns `null` when the text is not a JSON object, so the caller can
- * fall back to its ordinary copy.
- */
+/** The same removal over a whole secrets document; `null` when the text is not a JSON object. */
 export function withoutInitialPassword(text: string): string | null {
   let parsed: unknown
   try {
@@ -107,9 +81,7 @@ export function withoutInitialPassword(text: string): string | null {
   }
   if (!isRecord(parsed))
     return null
-  // A document with no `password` key is already clean; it is still returned, normalised, so a caller
-  // never has to fall back to copying the original bytes — that fallback is what let a BOM'd file
-  // through with the password intact.
+  // Returned normalised even when clean, so a caller never falls back to copying the original bytes.
   return `${JSON.stringify('password' in parsed ? { ...parsed, password: withoutFirstRunPassword(parsed.password) } : parsed)}\n`
 }
 
@@ -125,11 +97,8 @@ export function parseSecrets(text: string): Record<string, unknown> {
 }
 
 /**
- * Merges `piece` into `current`, changing ONLY the fields in `fields` — every other key
- * of `current` is preserved (this is what stops restoring the Telegram token from wiping
- * the DDNS credentials). A field that is absent from `piece` is also DELETED from the
- * result, so restoring an older archive that predates a secret clears it rather than
- * leaving a stale value. Returns a new object; does not mutate its arguments.
+ * Merges `piece` into `current`, changing only `fields`; a field absent from `piece` is deleted, so an
+ * older archive clears a secret it predates. Does not mutate its arguments.
  */
 export function mergeSecrets(current: Record<string, unknown>, piece: Record<string, unknown>, fields: string[]): Record<string, unknown> {
   const merged = { ...current }

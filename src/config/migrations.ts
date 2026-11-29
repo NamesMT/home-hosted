@@ -1,44 +1,25 @@
 /**
- * The config shape this release understands. It is shared by every file that
- * carries a `meta` stamp (the global settings, each workspace's settings and its
- * servers config), because a migration has to be able to lift any of them.
+ * The config schema this release understands, shared by every `meta`-stamped file. Bump it only for a
+ * change an older release cannot ignore, and add the lifting step to `configMigrations`.
  *
- * Bump it only for a change that an older release cannot simply ignore, and add
- * the step that lifts the previous shape to it in `configMigrations` — then a
- * config that needs it refuses to start until `home-hosted migrate` has run.
- *
- * 1 — the shape that has been in use up to and including 0.6.x, plus the `meta`
- *     block this constant was introduced with. Unstamped files are schema 1.
- * 2 — notifications: one Telegram singleton plus a webhook list became one `destinations`
- *     list of typed entries, and the shared policy moved to `notifications.defaults`.
+ * 1 — up to 0.6.x plus the `meta` block; unstamped files are schema 1.
+ * 2 — notifications became one typed `destinations` list with shared `notifications.defaults`.
  */
 import { LEGACY_TELEGRAM_ID } from '#src/config/secrets'
 
 export const CONFIG_SCHEMA = 2
 
-/**
- * The schema of a file that carries no `meta` stamp at all.
- *
- * A literal, **not** `CONFIG_SCHEMA`: an unstamped file predates the stamp, so reading it as the current
- * shape would skip every migration. An unstamped seed is read the same way, which is safe because every
- * field added since is optional with a default.
- */
+/** A literal, not `CONFIG_SCHEMA`: an unstamped file predates the stamp and must run every migration. */
 export const UNSTAMPED_SCHEMA = 1
 
-/** A settings or servers file, as read: whatever keys it carries. */
 export type RawConfig = Record<string, unknown>
 
-/** The stamped files a migration can apply to. */
 export type ConfigKind = 'global-settings' | 'workspace-settings' | 'servers'
 
 export interface ConfigMigration {
   /** The schema this step produces; steps run in ascending order. */
   to: number
-  /**
-   * The files it changes. A file of another kind is not *pending* this step: a hand-written,
-   * unstamped `servers.config.json` was refused as "needs 1 migration" for a notifications step
-   * that cannot touch it. Such a file is lifted by a restamp alone. Omitted: every kind.
-   */
+  /** The files it changes; a file of another kind is lifted by a restamp alone. Omitted: every kind. */
   kinds?: readonly ConfigKind[]
   /** One line, printed by `migrate` before anything is written. */
   describe: string
@@ -46,21 +27,8 @@ export interface ConfigMigration {
 }
 
 /**
- * The id the pre-list Telegram destination takes.
- *
- * **The one definition**, imported from the secrets reader, because that is where the bot token for
- * it already sits: the two have to agree on the id or the upgrade loses a working Telegram. They
- * were two literals with a comment claiming they were shared, and drifting one was undetected.
- */
-
-/**
- * Schema 1 → 2: `notifications.{telegram, webhooks}` → `notifications.{defaults, destinations}`.
- *
- * The old singleton becomes one `telegram` destination, and each webhook keeps its id, so a
- * destination's cooldown, last-result record and Telegram token all still point at the same thing.
- * `useOwnSettings` is set **true** on every migrated destination: before this schema each one
- * carried its own toggles, and reading one as "inherit" would silently change what it delivers.
- * The old webhook `enabled` default (true) and the Telegram one (false) are preserved as they were.
+ * Schema 1 → 2. Ids are kept so cooldowns, last results and tokens still match, and `useOwnSettings`
+ * is true on every migrated destination because each one carried its own toggles before.
  */
 function notificationsToDestinations(config: RawConfig): RawConfig {
   const notifications = config.notifications
@@ -92,10 +60,7 @@ function notificationsToDestinations(config: RawConfig): RawConfig {
   return { ...config, notifications: next }
 }
 
-/**
- * Every published migration, oldest first. Keep this list small and permanent:
- * a config may arrive from any earlier release, so a step is never removed.
- */
+/** Every published migration, oldest first. A step is never removed. */
 export const configMigrations: ConfigMigration[] = [
   {
     to: 2,
@@ -111,27 +76,17 @@ export interface MigrationPlan {
   steps: ConfigMigration[]
   /** The file was written by a release newer than this one. */
   tooNew: boolean
-  /**
-   * The schema the steps actually reach, which is `to` only when the chain is unbroken.
-   *
-   * A **gap** in `configMigrations` — a step lifting 1→2 published without one lifting 2→3 — leaves the
-   * file part-way while `migrate` stamps it as the current schema anyway: it writes
-   * `schema: CONFIG_SCHEMA` unconditionally. The file then claims a shape it does not have, which is the
-   * same silent corruption the unstamped default caused. This makes the gap detectable.
-   */
+  /** The schema the steps actually reach; differs from `to` when the chain has a gap. */
   reached: number
 }
 
 export interface MigrationOptions {
-  /** Defaults to every migration this release ships. */
   migrations?: ConfigMigration[]
-  /** The schema to reach; defaults to what this release understands. */
   to?: number
   /** The file being planned for; only steps that change that kind are pending. Omitted: every step. */
   kind?: ConfigKind
 }
 
-/** What would have to run to bring `from` up to `to`. */
 export function planConfigMigrations(from: number, options: MigrationOptions = {}): MigrationPlan {
   const to = options.to ?? CONFIG_SCHEMA
   const migrations = options.migrations ?? configMigrations
@@ -144,14 +99,7 @@ export function planConfigMigrations(from: number, options: MigrationOptions = {
   return { from, to, steps, tooNew: from > to, reached: chain.at(-1)?.to ?? from }
 }
 
-/**
- * Applies the plan in order; the caller owns writing the result.
- *
- * The result carries `meta.schema` set to the schema the steps reached, so it is readable by this
- * release's own parser — which refuses a file whose stamp still says an older schema. Without that,
- * `migrate` validated its own output as "needs 1 migration" and refused every config it exists to
- * lift.
- */
+/** Applies the plan in order and stamps `meta.schema` with what it reached; the caller writes the result. */
 export function applyConfigMigrations(config: RawConfig, from: number, options: MigrationOptions = {}): { config: RawConfig, applied: ConfigMigration[] } {
   const plan = planConfigMigrations(from, options)
   let current = config

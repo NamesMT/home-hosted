@@ -20,10 +20,7 @@ export function applyPatch(target: Record<string, unknown>, patch: Record<string
       target[key] = mergeGroup(target[key], value)
       continue
     }
-    // An explicit `null` **removes** the key, exactly as it does inside a group. Setting it instead made the
-    // two paths disagree, and the stored `null` then failed the schema that reads the file:
-    // `servers[0]: label must be a string (was null)`. This was reachable all along — `label` is not in
-    // `SERVER_MERGE_KEYS`, so it took this branch.
+    // An explicit `null` removes the key, as it does inside a group.
     if (value === null) {
       delete target[key]
       continue
@@ -32,12 +29,7 @@ export function applyPatch(target: Record<string, unknown>, patch: Record<string
   }
 }
 
-/**
- * Merges one nested group recursively — `health.http` is a group of its own, and
- * replacing it wholesale would silently reset the siblings a partial patch never
- * mentioned. An explicit `null` removes a key, which is how a schema-optional
- * field is cleared.
- */
+/** Merges one nested group recursively (`health.http` is its own group); `null` removes a key. */
 export function mergeGroup(target: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
   const merged = { ...target }
   for (const [key, value] of Object.entries(patch)) {

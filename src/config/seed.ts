@@ -1,9 +1,4 @@
-/**
- * Written when `$HHOSTED_HOME` has no state yet. Every seed stays empty of
- * servers on purpose: home-hosted ships none, so what a user supervises is
- * theirs to declare. The rest is default policy, which the settings pages can
- * change.
- */
+/** Written when `$HHOSTED_HOME` has no state yet. Seeds never declare servers: home-hosted ships none. */
 
 /** `$HHOSTED_HOME/.hh/settings.json`. */
 export const SEED_GLOBAL_SETTINGS = {

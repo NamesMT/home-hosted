@@ -49,9 +49,7 @@ interface ReadResult {
 function readFile(file: string): ReadResult {
   let text: string
   try {
-    // Not `'utf8'`: a Windows editor saves these files with a BOM, and `JSON.parse` refuses
-    // the invisible character — reporting a file whose JSON is fine as "cannot parse"
-    // (`helpers/config-text.ts`).
+    // A Windows editor saves a BOM, which `JSON.parse` refuses.
     text = readStateFile(file)
   }
   catch (error) {
@@ -68,24 +66,18 @@ function readFile(file: string): ReadResult {
 }
 
 /**
- * One workspace's state: its settings file (`defaults`, `logs`, `notifications`,
- * `ddns`) and its servers file, kept apart because they are written by different
- * pages and read by different parts of the panel.
- *
- * Reads stay tolerant in both: an unknown key is reported and skipped, never
- * fatal, so a file written by a newer release still opens the page that edits it.
- * A file this release cannot even parse never replaces what is already running —
- * neither the resolved config nor the `raw` every write patches.
+ * One workspace's settings file and servers file. Reads are tolerant (unknown keys are reported,
+ * not fatal), and a revision that cannot be parsed never replaces what is already running.
  */
 export class WorkspaceStore {
   private rawSettings: Record<string, unknown> = {}
   private rawServers: Record<string, unknown> = {}
   private liveSettings: unknown = null
   private liveServers: unknown = null
-  /** The bytes behind `liveSettings`/`liveServers`: the last revision that parsed. */
+  /** The last revision that parsed. */
   private liveSettingsText: string | null = null
   private liveServersText: string | null = null
-  /** The bytes behind `rawSettings`/`rawServers`, the objects a save patches: what a save may replace. */
+  /** The bytes a save patches, and so may replace. */
   private trustedSettingsText: string | null = null
   private trustedServersText: string | null = null
   /** The bytes last looked at, so an unchanged file (ours, or a broken edit) is not re-read. */
@@ -115,7 +107,6 @@ export class WorkspaceStore {
     return this.workspaceId
   }
 
-  /** The servers config; the runtime, the watcher and the docs call it that. */
   get path(): string {
     return this.serversFile
   }
@@ -155,13 +146,7 @@ export class WorkspaceStore {
     ].filter(error => error !== null).join('; ') || null
   }
 
-  /**
-   * The files behind `configError`, so a refusal can name the one to edit.
-   *
-   * `configError` concatenates both sides, and the startup guard used to print both paths whatever
-   * had failed — sending a person to edit `settings.json` for a defect that lived in
-   * `servers.config.json`. Empty when `configError` is null.
-   */
+  /** The files behind `configError`, so a refusal can name the one to edit. */
   get brokenConfigFiles(): string[] {
     const broken: string[] = []
     if (this.settingsParseError !== null || this.settingsError !== null)
@@ -180,25 +165,12 @@ export class WorkspaceStore {
   }
 
   /**
-   * The steps a workspace's files need, counting **both** sides.
-   *
-   * The two files are stamped independently — a person may hand-write `servers.config.json`
-   * (which is unstamped, and so reads as schema 1) beside a `settings.json` the panel wrote at
-   * the current schema. `configSchemaVersion` answers `max()` because that is the shape *this
-   * release* understands of the pair, but each file is planned from its **own** version, against
-   * the steps that change its kind — the same question each file's reader asks. Reading `max()`
-   * here reported *no* pending migration while the reader was refusing the file for needing one,
-   * which left the startup branch that says `run migrate` unreachable.
-   *
-   * A file that cannot be **parsed** is not a migration candidate, though: a schema number can only
-   * be read from a file that is JSON, and `migrate` refuses one it cannot read rather than lifting
-   * it. The startup guard prints this list as "run migrate", so a broken file must not appear
-   * here — it belongs in `configError`'s "fix …" advice alone.
+   * Pending steps for both files, each planned from its own schema version. A file that cannot be
+   * parsed is not a candidate: it belongs in `configError` alone.
    */
   get pendingMigrations(): ConfigMigration[] {
     if (this.settingsParseError !== null || this.serversParseError !== null)
       return []
-    // Each file against the steps that change its kind: a servers file has nothing to lift today.
     return [...new Set([
       ...planConfigMigrations(this.settingsSchemaVersion, { kind: 'workspace-settings' }).steps,
       ...planConfigMigrations(this.serversSchemaVersion, { kind: 'servers' }).steps,
@@ -216,7 +188,6 @@ export class WorkspaceStore {
     return () => this.conflictListeners.delete(listener)
   }
 
-  /** How many listeners are attached; a disposed owner must not add to it. */
   get listenerCount(): number {
     return this.listeners.size
   }
@@ -232,15 +203,7 @@ export class WorkspaceStore {
     this.notify()
   }
 
-  /**
-   * The watcher's entry point: re-reads the files only when their bytes changed.
-   *
-   * `changed` means the bytes on disk differ from the last trusted read, `applied`
-   * means that difference produced a usable config. A revision this release cannot
-   * parse is reported in the state frame while the running config is kept, which is
-   * what stops an editor's typo from stopping every server — or from bricking the
-   * next Save, which patches the raw object this method must therefore leave alone.
-   */
+  /** Re-reads only when the bytes changed. An unparseable revision is reported while the running config is kept. */
   reloadFromDisk(): { changed: boolean, applied: boolean, error: string | null } {
     const settings = readFile(this.settingsFile)
     const servers = readFile(this.serversFile)
@@ -271,7 +234,6 @@ export class WorkspaceStore {
           this.settingsParseError = message
         else
           this.serversParseError = message
-        // The live/raw values — and the bytes a save may replace — stay on the last trusted read.
         continue
       }
 
@@ -384,18 +346,14 @@ export class WorkspaceStore {
 
     const notifications = this.parseGroup<NotificationsConfig>(notificationsSchema as unknown as (input: unknown) => unknown, draft.notifications as Record<string, unknown>, 'notifications')
 
-    // The list's ids are its identity: the cooldown and the last-result record are keyed by
-    // one, so two targets sharing it would behave as a single target. Refused here, where the
-    // write lands, because the schema cannot express it (a predicate breaks `toJsonSchema`).
+    // Ids key the cooldown and last result; refused here because a schema predicate breaks `toJsonSchema`.
     const duplicates = duplicateWebhookIds(notifications.destinations)
     if (duplicates.length > 0)
       throw new ConfigError(`notifications: duplicate webhook id ${duplicates.map(id => `"${id}"`).join(', ')}`)
 
-    // An enabled target with no usable URL fails every event it is asked to send, silently and
-    // for ever — the page refuses to save one, but the API is a second door to the same list.
+    // The API is a second door to the list the page already guards.
     for (const target of notifications.destinations) {
-      // Only a webhook has a URL to check; a Telegram destination's failure mode is a missing token,
-      // which is surfaced on the page rather than refused here (the secret may arrive later).
+      // A Telegram destination's token may arrive later, so only a webhook URL is refused here.
       if (target.kind !== 'webhook')
         continue
       const problem = targetProblem(target, { requireUrl: true })
@@ -407,11 +365,7 @@ export class WorkspaceStore {
     return notifications
   }
 
-  /**
-   * The DDNS block merges its two nested groups and **replaces** `accounts` and
-   * `domains`: those are lists, and a key-by-key merge cannot express removing a
-   * hostname. A whole-block patch (the `PUT /api/ddns` route) lands the same way.
-   */
+  /** Merges the nested groups and replaces the `accounts` and `domains` lists whole. */
   updateDdns(patch: DdnsPatch): DdnsConfig {
     const draft = structuredClone(this.rawSettings)
     draft.ddns = { ...(draft.ddns as Record<string, unknown> ?? {}) }
@@ -440,24 +394,14 @@ export class WorkspaceStore {
     return validated
   }
 
-  /**
-   * Creates the entry, or replaces a same-id one outright — "make it so".
-   *
-   * `addServer` refuses a duplicate and `updateServer` only patches an existing entry, so a config
-   * management pass had to GET, diff, then POST or PATCH, and a re-run of an unchanged declaration
-   * got `400 INVALID_SERVER` for its trouble. A replace is what a declarative caller means: the
-   * body is the whole entry, not a patch.
-   *
-   * Returns whether it created or replaced, so the route can answer 201 or 200 honestly.
-   */
+  /** Creates the entry, or replaces a same-id one outright; `created` lets the route answer 201 or 200. */
   putServer(input: Record<string, unknown>): { server: ServerConfig, created: boolean } {
     const draft = structuredClone(this.rawServers)
     const list = (draft.servers as Record<string, unknown>[] | undefined) ?? (draft.servers = [])
     const index = list.findIndex(entry => entry.id === input.id)
     const created = index < 0
 
-    // Replace in place so a re-declared entry keeps its position in the list, which is the order
-    // the panel shows; a create appends.
+    // Replace in place to keep the list order; a create appends.
     if (created)
       list.push(structuredClone(input))
     else
@@ -478,11 +422,7 @@ export class WorkspaceStore {
     this.commitServers(draft)
   }
 
-  /**
-   * Regenerates both JSON schemas for editor autocomplete, beside the files they
-   * describe — derived from this store's own paths, never from a module-level
-   * default, so a store over a custom root cannot write into `$HHOSTED_HOME`.
-   */
+  /** Writes both JSON schemas beside this store's own files, never under a module-level default. */
   writeJsonSchema(): void {
     this.writeSchema(path.join(path.dirname(this.settingsFile), 'settings.schema.json'), workspaceSettingsSchema)
     this.writeSchema(path.join(path.dirname(this.serversFile), `${path.basename(this.serversFile, '.json')}.schema.json`), serversFileSchema)
@@ -502,21 +442,12 @@ export class WorkspaceStore {
     return parsed.value as T
   }
 
-  /**
-   * One entry against the schema **and** the rules a schema cannot state.
-   *
-   * `serverKindProblems` sees the entry's own keys before the workspace defaults are merged in, which
-   * is what lets a job be refused a `health` group the file declares while an untouched entry keeps the
-   * resolved one nobody wrote. Both refusals are `ConfigError`s, so `POST`/`PATCH` answer the same way
-   * (`INVALID_SERVER`) and a save never lands half-valid.
-   */
+  /** One entry against the schema and `serverKindProblems`, which sees the entry's own keys before defaults merge in. */
   private validateServer(entry: Record<string, unknown>, label: string): ServerConfig {
     const parsed = serverSchema(mergeDefaults(this.defaults as unknown as Record<string, unknown>, entry))
     if (parsed instanceof type.errors)
       throw new ConfigError(`${label}: ${parsed.summary}`)
     const server = { ...parsed, port: parsed.port ?? null }
-    // A write that still names a job field is refused here, at the write, so a caller cannot create an
-    // entry whose `kind` would be silently dropped.
     const leftover = entryHasJobFields(entry, invocation())
     if (leftover !== null)
       throw new ConfigError(`${label}: ${leftover}`)
@@ -524,8 +455,7 @@ export class WorkspaceStore {
   }
 
   private commitSettings(draft: Record<string, unknown>): void {
-    // A save patches the last trusted read, so a hand edit not yet loaded — or one that cannot be
-    // loaded at all — would be overwritten.
+    // A save patches the last trusted read, so an unloaded hand edit would be overwritten.
     assertSaveable(this.settingsFile, { trusted: this.trustedSettingsText, seen: this.seenSettingsText, unusable: this.settingsParseError ?? this.settingsError }, this.conflictListeners)
     const stamped = stampConfig(draft)
     const text = `${JSON.stringify(stamped, null, 2)}\n`
@@ -554,8 +484,7 @@ export class WorkspaceStore {
   private apply(): void {
     const settings = parseWorkspaceSettings(this.liveSettings)
     const haveResolved = this.resolvedConfig !== undefined
-    // A settings file that fails the schema keeps the defaults already in force: resolving against
-    // `{}` silently reverted every server to the code defaults while `defaults` still said otherwise.
+    // A settings file that fails the schema keeps the defaults already in force.
     const defaults = settings.config?.defaults ?? (haveResolved ? this.resolvedConfig.defaults : undefined)
     const servers = parseServersFile(this.liveServers, defaults as unknown as Record<string, unknown> ?? {})
 
@@ -586,7 +515,6 @@ export class WorkspaceStore {
       : haveResolved ? this.resolvedConfig.servers : []
     this.resolvedConfig = { ...settingsConfig, servers: nextServers }
 
-    // The raw objects every write patches follow the last trusted read only.
     if (settings.config !== null) {
       this.rawSettings = structuredClone(this.liveSettings) as Record<string, unknown>
       this.trustedSettingsText = this.liveSettingsText

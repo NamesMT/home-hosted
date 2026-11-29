@@ -3,14 +3,8 @@ import { hasLegacyLayout, legacy } from '#src/helpers/paths'
 import { appVersion } from '#src/helpers/version'
 
 /**
- * Refuses a state directory this release cannot use, before any command resolves a
- * path into it.
- *
- * Through 0.7.x this relocated a pre-workspace `$HHOSTED_HOME` automatically. 0.8.0
- * dropped the mover, so an instance that never crossed `.hh` is stopped instead of
- * being read as an empty one — its `servers.config.json` would otherwise sit unread
- * beside a panel supervising nothing, with no error anywhere. The migration itself is
- * unchanged and still shipped: the 0.7 line performs it on its first run.
+ * Refuses a pre-workspace state directory (no `.hh`) before any path resolves into it, rather than
+ * reading it as empty. The 0.7 line performs that migration.
  */
 export function ensureLayout(): void {
   if (!hasLegacyLayout())

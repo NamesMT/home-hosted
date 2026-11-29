@@ -26,7 +26,6 @@ import { isRecord } from '#src/shared/shape'
 export interface ConfigParse<T> {
   /** Null when something made the file unusable; `errors` says why. */
   config: T | null
-  /** Blocking problems: what the panel must not start on. */
   errors: string[]
   /** Keys a newer release wrote that this one does not know, by path. */
   unknownKeys: string[]
@@ -34,13 +33,11 @@ export interface ConfigParse<T> {
   warnings: string[]
   /** The shape the file declares; an unstamped file reads as the current one. */
   schemaVersion: number
-  /** What wrote it, when the file says. */
   writtenBy: string | null
 }
 
 type Validator = (input: unknown) => unknown
 
-/** ArkType reports an unrecognized key with this problem, carrying its path. */
 const UNDECLARED = 'must be removed'
 
 function deleteAtPath(root: Record<string, unknown>, path: readonly (string | number)[]): void {
@@ -60,13 +57,8 @@ function deleteAtPath(root: Record<string, unknown>, path: readonly (string | nu
 }
 
 /**
- * Validates one object against one schema, tolerating keys the schema does not
- * know: a config written by a newer release has to keep working here, and losing
- * the *whole group* to schema defaults would silently reset the listener port,
- * the bind and the auth policy over a single unrecognized key.
- *
- * Only unrecognized keys are dropped, and each one is reported. Anything else is
- * a real problem, returned for the caller to refuse on.
+ * Validates against one schema, dropping and reporting only unrecognized keys, so a newer release's
+ * config still loads instead of losing a whole group to defaults.
  */
 export function parseTolerant(
   value: unknown,
@@ -107,7 +99,6 @@ interface GroupedParse<T> {
   build: (meta: { writtenBy: string, schema: number }, groups: Record<string, unknown>) => T
 }
 
-/** A file's `meta` stamp, and the one gate both readers must answer identically. */
 interface Stamp {
   schemaVersion: number
   writtenBy: string | null
@@ -115,10 +106,7 @@ interface Stamp {
   error: string | null
 }
 
-/**
- * What a file's `meta` says: its schema (an unstamped file is `UNSTAMPED_SCHEMA`) and what wrote it.
- * The one reading of the stamp, for the parsers and for `migrate`.
- */
+/** The one reading of a file's `meta` stamp; an unstamped file is `UNSTAMPED_SCHEMA`. */
 export function readConfigStamp(raw: unknown): { schemaVersion: number, writtenBy: string | null } {
   const meta = isRecord(raw) && isRecord(raw.meta) ? raw.meta : null
   return {
@@ -127,14 +115,7 @@ export function readConfigStamp(raw: unknown): { schemaVersion: number, writtenB
   }
 }
 
-/**
- * Reads `meta`, then refuses a file this release cannot use.
- *
- * Both readers need this and the two messages have to stay in step: a file written by a
- * newer release, and one whose migration has not been applied, are different problems with
- * different fixes (`install that release` vs. `run migrate`). Written once here, so a change
- * to either wording cannot land on one path only.
- */
+/** Reads `meta` and refuses a file this release cannot use; one wording for both readers. */
 function readStamp(raw: Record<string, unknown>, options: MigrationOptions): Stamp {
   const { schemaVersion, writtenBy } = readConfigStamp(raw)
 
@@ -148,10 +129,7 @@ function readStamp(raw: Record<string, unknown>, options: MigrationOptions): Sta
   return { schemaVersion, writtenBy, error: null }
 }
 
-/**
- * Reads one settings file from any release: schema guard, unrecognized keys
- * reported and left on disk, blocking problems returned for the caller to refuse on.
- */
+/** Reads one settings file: unrecognized keys reported and left on disk, blocking problems returned. */
 function parseGrouped<T>(raw: unknown, label: string, definition: GroupedParse<T>, options: MigrationOptions): ConfigParse<T> {
   const unknownKeys: string[] = []
   const errors: string[] = []
@@ -242,10 +220,7 @@ export interface ServersParse {
   writtenBy: string | null
 }
 
-/**
- * `$HHOSTED_HOME/.hh/<id>/servers.config.json`: just the entries, each resolved
- * against the workspace's defaults.
- */
+/** `$HHOSTED_HOME/.hh/<id>/servers.config.json`, each entry resolved against the workspace defaults. */
 export function parseServersFile(raw: unknown, defaults: Record<string, unknown>, options: MigrationOptions = {}): ServersParse {
   const unknownKeys: string[] = []
   const errors: string[] = []
@@ -287,22 +262,14 @@ export function parseServersFile(raw: unknown, defaults: Record<string, unknown>
       errors.push(`${label}: duplicate id "${server.id}"`)
       return
     }
-    /**
-     * A servers file that still declares a job is **refused**, with the move it needs.
-     *
-     * `kind` and `schedule` left this schema when jobs became their own domain, so a 0.15 entry that
-     * carries them would otherwise be read as a service with two unknown keys — a job that quietly
-     * stops running. The migration is `home-hosted migrate`, and the message names it.
-     */
+    // A leftover job entry is refused with the migration it needs, not run as a service.
     const leftover = entryHasJobFields(entry, invocation())
     if (leftover !== null) {
       errors.push(`${label} ("${server.id}"): ${leftover}`)
       return
     }
     seen.add(server.id)
-    // `null` and absent both mean "no label", so they are normalised to one spelling here — the same
-    // treatment `port` gets, and what lets a hand-edited `"label": null` load instead of refusing the
-    // whole config.
+    // `null` and absent both mean "no label".
     const { label: entryLabel, ...rest } = server
     result.servers.push({ ...rest, port: server.port ?? null, ...(entryLabel === null || entryLabel === undefined ? {} : { label: entryLabel }) })
   })
@@ -313,27 +280,17 @@ export function parseServersFile(raw: unknown, defaults: Record<string, unknown>
   return result
 }
 
-/**
- * Config that validates field-by-field but is wrong as a whole.
- *
- * Warned rather than refused, because supervision still runs and a hard failure would take a working
- * panel down over a setting one field away from correct.
- */
+/** Config valid field by field but wrong as a whole: warned, not refused, since supervision still runs. */
 function validateCrossField(servers: ServerConfig[]): string[] {
   const ids = new Set(servers.map(server => server.id))
   const errors: string[] = []
 
   for (const server of servers) {
     const { health } = server
-    // A `HEAD` response carries no body, so the probe skips the assertion — and a health check that
-    // silently stops checking is worse than one that fails, because nothing says it did. Measured with
-    // the real probe: `method: HEAD` plus a body requirement reported a server healthy whose body did
-    // not match. Left as a warning: the entry still runs, and the person is told what to change.
+    // A `HEAD` response carries no body, so the body assertion would silently never run.
     if (health.mode === 'http' && health.http.method === 'HEAD' && health.http.expectBody.length > 0)
       errors.push(`"${server.id}" requires a response body with method HEAD, which has none — the body check is ignored`)
 
-    // `allowInvalidCert` only means anything over TLS; set on a plain-http check it reads as a
-    // setting that is silently in force. Said out loud so it is not mistaken for one.
     if (health.mode === 'http' && health.http.scheme === 'http' && health.http.allowInvalidCert)
       errors.push(`"${server.id}" sets allowInvalidCert on an http probe, where there is no certificate to check`)
 
@@ -362,10 +319,7 @@ function validateCrossField(servers: ServerConfig[]): string[] {
   }
   for (const server of servers) walk(server.id)
 
-  // Two entries on one port: one starts and the other goes `conflict`, and the operator finds out
-  // from a card. A cycle and an unknown dependency id are already warned about here, so this is the
-  // same mechanism rather than a new one — and it is a warning, not an error, because the entries
-  // may be mutually exclusive by design (`onPortConflict` decides who wins).
+  // A warning, not an error: entries sharing a port may be exclusive by design (`onPortConflict`).
   const byPort = new Map<number, string[]>()
   for (const server of servers) {
     // A disabled entry never binds, so it cannot clash with anything.

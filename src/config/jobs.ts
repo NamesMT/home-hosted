@@ -10,35 +10,19 @@ import { cronProblem } from '#src/shared/cron'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * A workspace's jobs, read from `jobs.config.json`.
- *
- * Deliberately **not** a `WorkspaceStore`: that class carries settings, servers, live reload, conflict
- * detection, schema migrations and a migration ladder for two files. A jobs file is a flat list of
- * entries with one shape, and borrowing that machinery would mean inheriting its states (a partially
- * migrated config, a conflict with an outside edit) for a file that has never had a migration.
- *
- * What it does share is the parts that matter for correctness: the same atomic write, the same
- * refuse-to-overwrite-an-unparseable-file rule, and the same validation helper (`jobProblems`) called
- * on every write — so a job cannot be stored in a state this release cannot run.
- *
- * The file is read **per call** rather than cached: a person edits it by hand, and a panel that
- * answered from a stale cache would show a job that no longer exists. It is one small JSON file.
+ * A workspace's jobs, read from `jobs.config.json`. Not a `WorkspaceStore`: a flat list needs no
+ * reload or migration machinery, only the atomic write, the refusal to overwrite an unparseable file
+ * and `jobProblems` on every write. Read per call, since a person edits it by hand.
  */
 export class JobStore {
   constructor(private readonly file: string) {}
 
-  /** Where this store reads and writes. A backup captures exactly this file, not a re-derived name. */
+  /** The exact file a backup captures. */
   get path(): string {
     return this.file
   }
 
-  /**
-   * Every job, in the order the file lists them.
-   *
-   * Throws a `ConfigError` for a file this release cannot use — unparseable JSON, a shape problem, or
-   * a job that fails `jobProblems` — because every caller needs to tell "no jobs" from "this file is
-   * broken", and a silent `[]` would make the panel claim a workspace has no jobs when it has a typo.
-   */
+  /** Every job, in file order. Throws a `ConfigError` for a broken file, so "no jobs" is never a typo. */
   list(): JobConfig[] {
     const raw = this.readDocument()
     const jobs = raw.jobs
@@ -60,12 +44,7 @@ export class JobStore {
     return this.list().find(job => job.id === id) ?? null
   }
 
-  /**
-   * Adds one, refusing a duplicate id.
-   *
-   * A duplicate id is the one mistake worth a distinct answer: a job id names its log file and its
-   * history events, so two would interleave output that cannot be untangled afterwards.
-   */
+  /** Refuses a duplicate id: it names the job's log file and history events. */
   add(input: JobConfig): JobConfig {
     const problems = jobProblems(input)
     if (problems.length > 0)
@@ -77,13 +56,13 @@ export class JobStore {
     return input
   }
 
-  /** Replaces one by id. `null` when no job has it — a 404 is the caller's to answer. */
+  /** `null` when no job has the id. */
   update(id: string, patch: Partial<JobConfig> & { label?: string | null }): JobConfig | null {
     const jobs = this.listOrEmpty()
     const index = jobs.findIndex(job => job.id === id)
     if (index === -1)
       return null
-    // `label: null` clears it, exactly as the servers file does, so a display falls back to the id.
+    // `label: null` clears it, as in the servers file.
     const merged = { ...jobs[index]!, ...patch } as Record<string, unknown>
     if (patch.label === null)
       delete merged.label
@@ -109,21 +88,13 @@ export class JobStore {
     return true
   }
 
-  /** The document as this store writes it: the stamp every config in this repo carries. */
   private readDocument(): { jobs: JobConfig[] } {
     let text: string
     try {
-      /**
-       * `readStateFile`, not a `'utf8'` read: this file is hand-editable, and Windows Notepad writes a
-       * UTF-8 BOM — measured, `jobs.config.json` with one answered *"is not readable JSON (Unexpected
-       * token '\uFEFF')"*, so every job in it silently vanished for anyone who opened it in the editor
-       * the platform ships. `servers.config.json` and `settings.json` already read through this helper;
-       * `jobs.config.json`, added later to the same layer, did not.
-       */
+      // A hand-editable file: Windows Notepad writes a BOM that `JSON.parse` refuses.
       text = readStateFile(this.file)
     }
     catch {
-      // Absent is "no jobs", which `listOrEmpty` answers before reaching here.
       return { jobs: [] }
     }
     let parsed: unknown
@@ -139,12 +110,7 @@ export class JobStore {
     return { jobs: checked.jobs }
   }
 
-  /**
-   * Writes the list, atomically.
-   *
-   * **Refuses to write over a file it cannot parse**: a hand-edit with a typo in it is somebody's work,
-   * and replacing it with a clean list would destroy the entry they were in the middle of adding.
-   */
+  /** Writes atomically, refusing to overwrite a file it cannot parse (someone's unfinished edit). */
   private write(jobs: JobConfig[]): void {
     if (fs.existsSync(this.file))
       this.readDocument()
@@ -157,12 +123,8 @@ export class JobStore {
 }
 
 /**
- * What is wrong with one job, as a list — empty when it is runnable.
- *
- * A schema proves the field *shapes*; these are the relationships a schema cannot express without a
- * `narrow` (which breaks `toJsonSchema`, and every route's OpenAPI document calls it). The cron
- * contents are the important one: `cronExpressionSchema` proves five fields, and `cronProblem` proves
- * that the expression means something.
+ * What is wrong with one job; empty when runnable. Covers what a schema cannot express without a
+ * `narrow` (which breaks `toJsonSchema`), notably whether the cron expression means anything.
  */
 export function jobProblems(job: { id?: string, schedule?: string, secretEnv?: string[] }): string[] {
   const problems: string[] = []

@@ -22,11 +22,7 @@ export type ConfigErrorCode
 
 export class ConfigError extends Error {
   override name = 'ConfigError'
-  /**
-   * The *kind* of config problem, when a caller has to branch on it rather than just report it.
-   * `UNKNOWN_SERVER` lets the servers route answer 404 for a missing id and 400 for an invalid
-   * patch; `CONFIG_CHANGED_ON_DISK` is a save refused because the file moved under it (409).
-   */
+  /** The kind of problem, when a caller branches on it (404 vs 400, 409 for a file changed on disk). */
   readonly code: ConfigErrorCode | undefined
 
   constructor(message: string, code?: ConfigErrorCode) {
@@ -35,23 +31,14 @@ export class ConfigError extends Error {
   }
 }
 
-/**
- * A save that would overwrite an edit the panel has not read yet. The caller is told to retry; the
- * store's conflict listeners are what make the reload happen first.
- */
+/** A save that would overwrite an edit the panel has not read yet. */
 function changedOnDisk(file: string): ConfigError {
   return new ConfigError(`${path.basename(file)} changed on disk since the panel last read it — the panel will reload it; retry the save`, 'CONFIG_CHANGED_ON_DISK')
 }
 
 /**
- * Refuses a save unless the file on disk holds `trusted` — the bytes the object being patched came
+ * Refuses a save unless the file on disk holds `trusted`, the parsed bytes the patched object came
  * from. A missing file is not an edit to keep.
- *
- * Only bytes that parsed (and that the store adopted) ever become `trusted`. Advancing it on a mere
- * read let a hand edit with a JSON typo become the baseline while the patched object stayed on the
- * previous revision, so the next panel save silently replaced the person's file. When the file on
- * disk is the very revision the store already found unusable (`seen` + `unusable`), the refusal
- * says so instead of inviting a retry that cannot succeed.
  */
 export function assertSaveable(
   file: string,
@@ -75,19 +62,14 @@ export function assertSaveable(
   throw changedOnDisk(file)
 }
 
-/**
- * The panel-wide settings file (`$HHOSTED_HOME/.hh/settings.json`): the listener,
- * authentication, TLS policy, host vitals and backups. Nothing here belongs to a
- * workspace, which is why it sits above them.
- */
+/** The panel-wide settings file (`$HHOSTED_HOME/.hh/settings.json`). */
 export class GlobalSettingsStore {
   private raw: Record<string, unknown> = {}
-  /** The bytes behind `raw`, the object every save patches: only a parsed, adopted revision. */
+  /** The bytes every save patches: only a parsed, adopted revision. */
   private trustedText: string | null = null
   /** The bytes last looked at, so an unchanged file (ours, or a broken edit) is not re-read. */
   private seenText: string | null = null
   private resolvedConfig!: ResolvedGlobalConfig
-  /** A schema problem in the file last applied. */
   private error: string | null = null
   /** A JSON parse failure, kept apart from a schema problem so `apply()` cannot clear it. */
   private parseError: string | null = null
@@ -139,16 +121,7 @@ export class GlobalSettingsStore {
     return this.schemaVersion
   }
 
-  /**
-   * Steps that would have to run before this release could use the file.
-   *
-   * A file that cannot be **parsed** has no schema to plan from, and `migrate` refuses one it
-   * cannot read rather than lifting it — so claiming a migration here sends the person to the one
-   * command guaranteed not to help. Measured: a truncated `.hh/settings.json` made `up` say
-   * "needs 1 migration(s)" and `migrate` answer "cannot read … Unexpected end of JSON input". The
-   * workspace pair already excluded the parse failure (`WorkspaceStore.pendingMigrations`); this is
-   * the same rule on the global file, which is the one the startup guard reads first.
-   */
+  /** Steps needed before this release can use the file; none for a file that cannot be parsed. */
   get pendingMigrations() {
     if (this.parseError !== null)
       return []
@@ -170,24 +143,13 @@ export class GlobalSettingsStore {
     return () => this.conflictListeners.delete(listener)
   }
 
-  /**
-   * Reads the file, seeding it when missing. `{ write: false }` is the read-only form: a missing
-   * file reads as the seed without creating one, so a command that only looks (`backup list`)
-   * leaves a fresh home as it found it.
-   */
+  /** Reads the file, seeding it when missing; `{ write: false }` never creates it. */
   load(options: { write?: boolean } = {}): void {
     this.read(options.write !== false)
     this.notify()
   }
 
-  /**
-   * The watcher's entry point: re-reads the file only when its bytes changed, so the panel's own
-   * writes never count as an edit.
-   *
-   * A revision that cannot be parsed, or that `guard` refuses (an edit that would expose the
-   * panel, say), is reported through `configError` while the running settings — and the raw
-   * object every write patches — stay on the last trusted read.
-   */
+  /** Re-reads only when the bytes changed; a refused or unparseable revision keeps the running settings. */
   reloadFromDisk(guard?: (candidate: ResolvedGlobalConfig) => string | null): { changed: boolean, applied: boolean, error: string | null } {
     let text: string
     try {
@@ -231,8 +193,6 @@ export class GlobalSettingsStore {
   }
 
   private read(write = true): void {
-    // Cleared up front so both branches answer the same question: a file that reads cleanly now is
-    // not still "unparseable" from the read before it.
     this.parseError = null
     this.diskError = null
     this.refusedError = null
@@ -264,8 +224,7 @@ export class GlobalSettingsStore {
       return
     }
 
-    // A revision with a schema problem (a newer release's file, say) is reported but never becomes
-    // the baseline a save patches, or the next save rewrites it stamped as this release's schema.
+    // A revision with schema problems never becomes the baseline, or the next save would restamp it.
     if (this.apply(parsed))
       this.trustedText = text
   }
@@ -319,7 +278,6 @@ export class GlobalSettingsStore {
     return proxy
   }
 
-  /** Regenerates `settings.schema.json` for editor autocomplete, beside the file it describes. */
   writeJsonSchema(): void {
     const target = path.join(path.dirname(this.file), 'settings.schema.json')
     const schema = JSON.stringify(globalSettingsSchema.toJsonSchema(), null, 2)
@@ -336,15 +294,13 @@ export class GlobalSettingsStore {
   }
 
   private commit(draft: Record<string, unknown>): void {
-    // A save patches the last trusted read; a hand edit the watcher has not picked up yet would be
-    // overwritten without a word.
+    // A save patches the last trusted read; an unloaded hand edit would be overwritten.
     assertSaveable(this.file, { trusted: this.trustedText, seen: this.seenText, unusable: this.parseError ?? this.refusedError ?? this.error }, this.conflictListeners)
     const stamped = stampConfig(draft)
     const text = `${JSON.stringify(stamped, null, 2)}\n`
     writeFileAtomic(this.file, text)
     this.trustedText = text
     this.seenText = text
-    // The file is now the panel's own write, so no earlier verdict on it still holds.
     this.parseError = null
     this.diskError = null
     this.refusedError = null

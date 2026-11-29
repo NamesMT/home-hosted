@@ -11,22 +11,14 @@ import { newWorkspaceIdSchema, workspaceSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { isRecord } from '#src/shared/shape'
 
-/**
- * The workspace registry: which workspaces exist, in the order the selector shows
- * them. Kept apart from any workspace's own files so it can be read before they
- * are, and so creating or removing one is a single small write.
- */
+/** The workspace registry, kept apart from any workspace's files so it can be read before them. */
 const workspacesFileSchema = lazy(() => type({
   $schema: 'string?',
   meta: metaSchema.optional(),
   workspaces: workspaceSchema.array(),
 }).onUndeclaredKey('reject'))
 
-/**
- * Reads a registry from any release: a key this one does not know — at the top or on an entry — is
- * dropped from the result and listed, never a refusal. A newer panel may add one, and an older panel
- * refused to start on its file. Anything else wrong is still `error`.
- */
+/** Reads a registry from any release: unknown keys are dropped and listed, never a refusal. */
 export function parseWorkspacesFile(raw: unknown): { workspaces: Workspace[] | null, unknownKeys: string[], error: string | null } {
   const unknownKeys: string[] = []
   const parsed = parseTolerant(raw, workspacesFileSchema as unknown as (input: unknown) => unknown, 'workspaces.json', unknownKeys)
@@ -35,39 +27,18 @@ export function parseWorkspacesFile(raw: unknown): { workspaces: Workspace[] | n
   return { workspaces: (parsed.value as typeof workspacesFileSchema.infer).workspaces, unknownKeys, error: null }
 }
 
-/**
- * The *kind* of registry failure, when a caller has to branch on it rather than just report it.
- * The workspaces route answers 404 for an unknown id, 409 for a conflict and 400 otherwise, and it
- * decided that by matching the message text.
- */
+/** The kind of registry failure, for a caller that branches on it (404 / 409 / 400). */
 export type WorkspaceErrorCode = 'UNKNOWN_WORKSPACE' | 'WORKSPACE_EXISTS'
 
 /**
- * The workspace a command acts in when none was named: `default` if the host declares it, else the
- * first one it declares.
- *
- * **The panel already answered this question, and the CLI was answering a different one.** Every
- * workspace-scoped `/api` and `/_hh` route resolves an omitted `?workspace` through
- * `PanelService.requireWorkspace` → `WorkspaceRegistry.defaultId`, i.e. this rule, while the two CLI
- * commands that take a workspace id read `DEFAULT_WORKSPACE_ID` literally — so on a host whose
- * registry lists one workspace that is not called `default`, `start <id>` reached that workspace
- * while `logs <id>` looked in a directory that does not exist, and answered "no output yet" and
- * exited 0 for a log that was on disk.
- *
- * One function, called by every surface that asks, so a third caller cannot re-derive it.
+ * The workspace a command acts in when none was named: `default` if declared, else the first one.
+ * The one rule for the panel and the CLI alike.
  */
 export function defaultWorkspaceId(workspaces: ReadonlyArray<Readonly<{ id: string }>>): string {
   return workspaces.find(entry => entry.id === DEFAULT_WORKSPACE_ID)?.id ?? workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID
 }
 
-/**
- * `defaultWorkspaceId`, for a command that has a registry file and no panel.
- *
- * Tolerant for the same reason the panel's own startup guard is the one that refuses a broken
- * registry: a diagnostic command reading one log must not be the thing that fails loudly about a
- * file it only needed one id from. Missing, unparseable or empty falls back to `default`, which is
- * what the seed declares.
- */
+/** `defaultWorkspaceId` from a registry file with no panel; missing, unparseable or empty means `default`. */
 export function readDefaultWorkspaceId(file: string): string {
   try {
     const { workspaces } = parseWorkspacesFile(JSON.parse(readStateFile(file)) as unknown)
@@ -81,17 +52,8 @@ export function readDefaultWorkspaceId(file: string): string {
 }
 
 /**
- * The workspace ids a registry declares — or `null` when it cannot answer.
- *
- * `readDefaultWorkspaceId`'s sibling for a command that must tell "that workspace does not exist"
- * from "I cannot tell": a diagnostic that answers an empty log for a typo'd `--workspace` is the
- * same false answer as one that answers it for a typo'd server id. `null` keeps the caller silent
- * on a registry it could not read, because unreadable is not "it names none".
- *
- * An **empty** registry is `null` too, for the same reason its sibling falls back to `default`: a
- * registry listing nothing is what a hand-edit or a partially written file looks like, and the panel
- * treats it as `default` rather than as "no workspace exists". Answering `[]` there made `logs <id>`
- * refuse the default workspace that `start` and the panel both serve.
+ * The ids a registry declares, or `null` when it cannot answer (unreadable or empty, which the panel
+ * treats as `default`), so a caller can tell "no such workspace" from "cannot tell".
  */
 export function readWorkspaceIds(file: string): string[] | null {
   try {
@@ -155,7 +117,7 @@ export class WorkspaceRegistry {
     return this.file
   }
 
-  /** Blocking problems; the caller refuses to start on one, exactly as for configs. */
+  /** Blocking problems; the caller refuses to start on one. */
   get configError(): string | null {
     return this.error
   }
@@ -177,7 +139,6 @@ export class WorkspaceRegistry {
     return this.get(id) !== undefined
   }
 
-  /** The id a workspace-scoped request resolves to when none is given. */
   get defaultId(): string {
     return defaultWorkspaceId(this.list)
   }
@@ -227,11 +188,7 @@ export class WorkspaceRegistry {
     this.notify()
   }
 
-  /**
-   * The workspace `create(input)` would register, validated, without writing anything — so the
-   * panel can build its directory and runtime first and register it last. A registry entry whose
-   * directory could not be made broke every later `up`.
-   */
+  /** Validates what `create(input)` would register without writing, so the directory can be built first. */
   prepare(input: { id?: string, label?: string }): Workspace {
     const label = (input.label ?? input.id ?? '').trim()
     const id = input.id ?? slugifyWorkspaceId(label, this.list.map(entry => entry.id))
@@ -280,8 +237,7 @@ export class WorkspaceRegistry {
   }
 
   private commit(next: Workspace[]): void {
-    // What a newer release added — a top-level key, or one on an entry that is still here — is
-    // written back as it was read.
+    // Keys a newer release added are written back as they were read.
     const { $schema: _schema, meta: _meta, workspaces: previous, ...extra } = this.raw
     const before = new Map((Array.isArray(previous) ? previous : [])
       .filter((entry): entry is Record<string, unknown> => isRecord(entry) && typeof entry.id === 'string')

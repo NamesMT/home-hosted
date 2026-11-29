@@ -1,7 +1,3 @@
-/**
- * An account's identity and hashing layer: the record itself, its migrations and the secret shapes
- * are in `secrets.ts`, which owns the two hash algorithms and why there are two.
- */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
 import type { AccountRecord, SecretsFile } from './secrets'
 import crypto from 'node:crypto'
@@ -13,7 +9,6 @@ import { hashApiToken, hashPassword } from './secrets'
 /** An account id: typable, and safe in a URL path and a `Bearer <id>:<secret>` header. */
 const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/
 
-/** Why this id cannot be an account id, or `null` when it can. */
 export function accountIdProblem(id: string): string | null {
   if (id.length === 0)
     return 'an account needs an id'
@@ -31,10 +26,7 @@ export function generateAccountSecret(): string {
   return `${ACCOUNT_SECRET_PREFIX}${crypto.randomBytes(ACCOUNT_SECRET_BYTES).toString('base64url')}`
 }
 
-/**
- * The hash fields for a secret: **scrypt when a person chose it, sha256 when the panel generated it**.
- * `algo` records which. Why two: `secrets.ts`.
- */
+/** scrypt when a person chose the secret, sha256 when the panel generated it; `algo` records which. */
 export function credentialFields(secret: string, generated: boolean): Pick<AccountRecord, 'algo' | 'hash' | 'salt' | 'keylen' | 'cost' | 'short'> {
   if (generated) {
     return {
@@ -85,10 +77,8 @@ export function readAccounts(value: unknown): AccountRecord[] {
       ...(algo === 'scrypt' && typeof entry.salt === 'string' ? { salt: entry.salt } : {}),
       ...(algo === 'scrypt' && typeof entry.keylen === 'number' ? { keylen: entry.keylen } : {}),
       ...(algo === 'scrypt' && isRecord(entry.cost) ? { cost: { N: Number(entry.cost.N), r: Number(entry.cost.r), p: Number(entry.cost.p) } } : {}),
-      // A record with no scopes is a hand-edit that would authenticate for nothing; `read` is the
-      // least it can mean, and an empty list is never what someone intended.
+      // A hand-edit with no scopes would authenticate for nothing; `read` is the least it can mean.
       scopes: scopes.length === 0 ? ['read'] : scopes,
-      // Absent means enabled: a pre-0.15 account could not be disabled, so it was.
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
@@ -103,10 +93,8 @@ export function readAccounts(value: unknown): AccountRecord[] {
 }
 
 /**
- * The accounts a pre-0.15 file implies — the union of the authorities it held, so an upgrade cannot
- * remove access it never announced. `default` carries the password; a token already named `default`
- * is that same account, and every other token becomes its own account with the same id and scopes so
- * its value keeps working as `Bearer <id>:<secret>`.
+ * The accounts a pre-0.15 file implies, so an upgrade removes no access: `default` carries the password,
+ * and every other token becomes an account with the same id and scopes.
  */
 export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
   const accounts: AccountRecord[] = []
@@ -123,7 +111,6 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
       salt: password.salt,
       keylen: password.keylen,
       cost: password.cost,
-      // The password was full admin, so the account it becomes is too.
       scopes: [...API_TOKEN_SCOPES],
       enabled: true,
       ...(password.isDefault === true ? { isDefault: true } : {}),
@@ -137,8 +124,7 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
 
   for (const token of contents.apiTokens) {
     if (taken.has(token.id)) {
-      // A token whose id collides with the password account: keep the token as the secret, because a
-      // token is what a script is holding, and the account it becomes keeps `admin`.
+      // Keep the token as the secret: it is what a script is holding.
       continue
     }
     taken.add(token.id)
