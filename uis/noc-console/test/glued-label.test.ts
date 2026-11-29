@@ -5,27 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { cssRules, templateRegion } from '../../../test/helpers/strip-comments'
 
 /**
- * Two inline elements that belong on one line need a gap the compiler will not eat.
- *
- * The Vue template compiler trims whitespace at a tag boundary, so
- *
- *     <span class="id">{{ server.id }}</span>
- *     <span class="dim"> {{ server.config.label }}</span>
- *
- * renders as `pythonPython server`. Measured in Chromium against a running panel: the gap between
- * the id's right edge and the label's left edge was **0.00 px**, and the text range around the label
- * started at exactly the id's `right` (237.20 = 237.20). The same shape sat in three more places —
- * a job id and its label (`nightlyEdited from browser`), an account id and its label, and a route's
- * host and its id — so it is a class, not one cell.
- *
- * The stock UI already writes the gap at its call sites (`ml-1.5` on a job label, `gap-2` on a
- * notice's hint) and one of its components carries the explanation: *"`ml-1` rather than a space in
- * the markup: the template compiler trims whitespace at a tag boundary, so `> {{ hint }}` rendered as
- * `with.Change`"*. This console spells it as one `.label` utility rather than a margin at each cell,
- * because four cells are one rule.
- *
- * A source scan, because happy-dom has no layout engine and a mount can only read the markup — the
- * space it would find is the one the compiler removes.
+ * The template compiler trims whitespace at a tag boundary, so `<span> {{ x }}</span>` glues to its neighbour.
+ * A source scan: happy-dom has no layout, and a mount reads only the markup.
  */
 const root = path.dirname(fileURLToPath(new URL('.', import.meta.url)))
 const srcDir = path.join(root, 'src')
@@ -41,11 +22,7 @@ function templates(): Array<{ file: string, body: string }> {
   return files.sort().map(file => ({ file: path.relative(root, file), body: templateRegion(fs.readFileSync(file, 'utf8')) }))
 }
 
-/**
- * A `<span>` whose first child is a space, then a mustache, then its close — the whole of what the
- * compiler drops. `<span>{{ x }}</span>` asks for no gap and is fine; the defect is asking for one
- * in the space the compiler trims.
- */
+/** A `<span>` holding only a leading space and a mustache: exactly the gap the compiler drops. */
 const LEADING_SPACE_INTERPOLATION = /<span\b[^>]*>[ \t]+\{\{[^}]*\}\}<\/span>/g
 
 describe('a label set beside a row’s identity is spaced by layout, not by a template space', () => {
@@ -70,10 +47,7 @@ describe('a label set beside a row’s identity is spaced by layout, not by a te
     expect(rule!.body).toMatch(/margin-left:\s*[\d.]+rem/)
   })
 
-  /**
-   * The four cells that carried the defect name the utility, so a refactor that drops the class is
-   * caught even while the markup stays otherwise identical.
-   */
+  /** The four cells that had the defect name the utility, so dropping the class is caught. */
   it.each([
     ['components/ServerList.vue', 'server.config.label'],
     ['views/JobsView.vue', 'job.label'],

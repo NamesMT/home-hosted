@@ -11,11 +11,9 @@ afterEach(async () => {
   for (const created of fixtures.splice(0)) await created.cleanup()
 })
 
-/** A client whose `fetch` is the app itself, authenticated with a real token. */
 async function clientFor(options: Parameters<typeof makeFixture>[0] = {}) {
   const created = await makeFixture({ password: 'a-good-password', ...options })
   fixtures.push(created)
-  // A bearer credential is `<id>:<secret>`, which is what the client sends.
   const secret = generateApiToken()
   new SecretsStore(path.join(created.dir, '.hh', '.control-secrets.json'), undefined, 'global')
     .createAccount({ id: 'script', label: 'script', scopes: ['read', 'lifecycle', 'config', 'admin'], secret })
@@ -29,7 +27,6 @@ async function clientFor(options: Parameters<typeof makeFixture>[0] = {}) {
 }
 
 describe('home-hosted/client', () => {
-  /** The token is full admin: over plain http to another host, anyone on the path reads it. */
   it('refuses to send a token over plain http to another host, unless told to', () => {
     const token = 'hh_x'
     expect(() => createClient({ baseUrl: 'http://192.168.1.10:3999', token })).toThrow(/allowInsecureToken/)
@@ -38,7 +35,6 @@ describe('home-hosted/client', () => {
     expect(() => createClient({ baseUrl: 'http://localhost:3999', token })).not.toThrow()
     expect(() => createClient({ baseUrl: 'http://[::1]:3999', token })).not.toThrow()
     expect(() => createClient({ baseUrl: 'http://192.168.1.10:3999', token, allowInsecureToken: true })).not.toThrow()
-    // No token, nothing to leak: a browser on a LAN address uses its cookie.
     expect(() => createClient({ baseUrl: 'http://192.168.1.10:3999' })).not.toThrow()
   })
 
@@ -86,24 +82,13 @@ describe('home-hosted/client', () => {
     expect(frames).toEqual([{ event: 'log', data: '{"a":1}' }, { event: 'message', data: 'x\ny' }])
   })
 
-  /**
-   * Leaving the loop must close the connection, not merely stop reading it.
-   *
-   * `readEventStream` released its lock in `finally` but never cancelled the body, so the documented
-   * `for await (… of hh.events()) { … break }` left the request open: the panel kept a subscriber
-   * slot, and a Node script could not exit because the live socket held the event loop. Measured
-   * against a real listener — `1 of 1` SSE connections still open after leaving the loop.
-   *
-   * This stream never ends on its own, which is what a real panel's looks like, so only an explicit
-   * `cancel()` can settle it.
-   */
+  /** The stream never ends on its own, like a real panel's, so only an explicit `cancel()` settles it. */
   it('cancels the stream when the consumer stops reading early', async () => {
     let cancelled = false
     let pulls = 0
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
         pulls += 1
-        // The first frame, then silence — exactly what an idle panel sends after its `hello`.
         if (pulls === 1)
           controller.enqueue(new TextEncoder().encode('event: hello\ndata: {"type":"hello"}\n\n'))
         return new Promise<void>(() => {})
@@ -113,8 +98,6 @@ describe('home-hosted/client', () => {
       },
     })
 
-    // Driven by hand rather than `for await`: the point is the early exit, and a loop whose body
-    // always breaks reads as a loop that should not be one.
     const stream = readEventStream(body)
     const first = await stream.next()
     expect(first.done).toBe(false)
@@ -125,31 +108,16 @@ describe('home-hosted/client', () => {
   })
 })
 
-/**
- * `events({ reconnect: true })` survives a dropped connection.
- *
- * A `for await` over `events()` ended the moment the panel restarted or a proxy closed an idle
- * connection, so a script or a TUI lost the feed and had to notice by itself — the same "reconnect
- * with backoff" a UI gets from `live-store`, but on the Node side where there is no `EventSource`.
- *
- * Three things a reconnect has to get right, and each is asserted here:
- *  - **backoff**, not a hot loop against a panel that is down;
- *  - **re-auth**, because a restarted panel answers `401` and a retry that ignores it spins forever;
- *  - **resume**, because every frame carries an `id` and replaying from it is the whole point of
- *    `?since=` — a reconnect that starts over delivers lines the consumer already acted on.
- */
 describe('home-hosted/client events reconnect', () => {
   it('reconnects with backoff and resumes from the last frame id', async () => {
     const seen: Array<{ since: string | null, attempt: number }> = []
     const bodies = [
-      // First connection: one frame, then the connection drops (a panel restart).
       new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('id: 7\nevent: log\ndata: {"type":"log","ts":1,"workspaceId":"default","serverId":"web","lines":[]}\n\n'))
           controller.close()
         },
       }),
-      // Second connection: one frame, then it stays open until the consumer stops.
       new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('id: 8\nevent: log\ndata: {"type":"log","ts":2,"workspaceId":"default","serverId":"web","lines":[]}\n\n'))
@@ -167,7 +135,6 @@ describe('home-hosted/client events reconnect', () => {
         calls += 1
         return Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
       },
-      // Injected so the test does not wait a real backoff.
       retryDelayMs: async () => {},
     })
 
@@ -186,20 +153,9 @@ describe('home-hosted/client events reconnect', () => {
     expect(ids, 'both runs deliver their frames, each with the id the stream assigned').toEqual([7, 8])
   })
 
-  /**
-   * The distinction that makes `reconnect` usable: a **transient** failure is retried, a **credential
-   * refusal** is not. Both were a thrown error before, so "it throws" proves nothing — this asserts
-   * the two behave differently, which is the whole decision.
-   */
   it('stops on a credential refusal instead of retrying it', async () => {
-    // The decision this pins: a `401` is thrown, not retried. A retry loop that ignored it would
-    // call the panel for ever against a token it will never accept, and hide the one fact a caller
-    // needs. (A transient failure reconnecting is covered by the resume test above, whose second
-    // connection is what the first one's drop leads to.)
     let calls = 0
-    // A real abort, which is how a caller stops a feed anyway. The loop re-checks it after every
-    // backoff, so this test cannot hang even if the refusal guard is removed — it fails with
-    // "a 401 must not be retried" instead of a timeout, which is the reason a person needs.
+    // A real abort keeps the test from hanging if the refusal guard is removed: it fails on the count instead.
     const controller = new AbortController()
     const client = createClient({
       baseUrl: 'http://127.0.0.1:3999',
@@ -208,7 +164,6 @@ describe('home-hosted/client events reconnect', () => {
         return Promise.resolve(new Response(JSON.stringify({ message: 'authentication required', code: 'AUTH_REQUIRED' }), { status: 401, headers: { 'content-type': 'application/json' } }))
       },
       retryDelayMs: async () => {
-        // Give up while a retry is being scheduled — exactly the moment a person closes the tool.
         controller.abort()
       },
     })
@@ -218,15 +173,12 @@ describe('home-hosted/client events reconnect', () => {
       .then(() => null)
       .catch((error: unknown) => error)
 
-    // With the guard, the 401 is thrown before any retry; without it, the abort ends the loop and the
-    // call count says a retry happened.
     expect(calls, 'a 401 must not be retried').toBe(1)
     expect(outcome, 'the refusal surfaces to the caller').toBeInstanceOf(HomeHostedError)
     expect(outcome).toMatchObject({ status: 401 })
   }, 10_000)
 
   it('stops when the panel says the credential is gone', async () => {
-    // A restarted panel with a different token: every retry would be another `401`.
     let calls = 0
     const client = createClient({
       baseUrl: 'http://127.0.0.1:3999',
@@ -262,7 +214,6 @@ describe('home-hosted/client events reconnect', () => {
     for await (const frame of client.events())
       frames.push(frame)
     expect(frames).toEqual([])
-    // The documented default stays exactly as it was: one connection, then the loop ends.
     expect(calls).toBe(1)
   })
 })

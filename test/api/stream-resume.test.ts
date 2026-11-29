@@ -3,12 +3,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { makeFixture, makeView } from './fixture'
 
 /**
- * Resumable streams: the `id:` on every frame, `retry:` on open, and what a reconnect is answered with.
- *
- * The contract these pin is the one a UI author reads: every frame carries a monotonic `id`, a
- * reconnecting client sends the last one it saw (`Last-Event-ID`, or `?since=` for a `fetch` reader),
- * and the stream answers with **one current snapshot first, then the replay** of buffered `log` frames
- * published after it. A snapshot is never replayed — that would roll the client's state backwards.
+ * A resumed stream sends one current snapshot first, then the buffered `log` frames after the cursor.
+ * A snapshot is never replayed: that would roll the client's state backwards.
  */
 
 const fixtures: Fixture[] = []
@@ -23,7 +19,6 @@ afterAll(async () => {
   for (const created of fixtures.splice(0).reverse()) await created.cleanup()
 })
 
-/** Reads SSE frames until `done` says stop, or the deadline passes. */
 async function readFrames(reader: ReadableStreamDefaultReader<Uint8Array>, decoder: InstanceType<typeof TextDecoder>, text: string, done: (all: string) => boolean, timeoutMs = 2000): Promise<string> {
   let all = text
   const deadline = Date.now() + timeoutMs
@@ -39,12 +34,10 @@ async function readFrames(reader: ReadableStreamDefaultReader<Uint8Array>, decod
   return all
 }
 
-/** The `id:` values in the order they arrived. */
 function ids(text: string): number[] {
   return [...text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1]))
 }
 
-/** One `log` frame's texts, in arrival order. */
 function logTexts(text: string): string[] {
   return [...text.matchAll(/"text":"([^"]*)"/g)].map(match => match[1]!)
 }
@@ -61,26 +54,15 @@ describe('resumable event stream', () => {
 
     const sequences = ids(text)
     expect(sequences.length, 'the opening snapshot carries an id').toBeGreaterThanOrEqual(1)
-    // `0` is a real cursor: "state as of sequence 0" is a panel that has published nothing yet, and
-    // a client resuming from it is replayed the whole (short) buffer.
     expect(sequences[0], 'the first frame is numbered').toBeGreaterThanOrEqual(0)
     for (let index = 1; index < sequences.length; index++)
       expect(sequences[index]!, 'ids never go backwards').toBeGreaterThanOrEqual(sequences[index - 1]!)
 
-    // `retry:` is on the connection, not every frame: exactly one in what arrived.
     expect([...text.matchAll(/^retry: (\d+)$/gm)]).toHaveLength(1)
   })
 
-  /**
-   * A resumed stream answers with one current snapshot, then the lines the client missed.
-   *
-   * The snapshot is *current*, so its id is at or above every replayed frame's: a client reading in
-   * order sees the fresh state first and log lines that predate it, which is the ordering the docs
-   * promise. Replaying a `state`/`server` frame instead would hand back stale state.
-   */
   it('replays the log frames after ?since=, behind one current snapshot', async () => {
     const created = await fixture()
-    // Two lines the client has, one it does not.
     created.hub.publish({ type: 'log', ts: 1, workspaceId: created.defaultId, serverId: 'web', lines: [{ ts: 1, stream: 'stdout', text: 'seen-1' }] })
     created.hub.publish({ type: 'log', ts: 2, workspaceId: created.defaultId, serverId: 'web', lines: [{ ts: 2, stream: 'stdout', text: 'seen-2' }] })
     const lastSeen = created.hub.lastSeq
@@ -92,10 +74,8 @@ describe('resumable event stream', () => {
     const text = await readFrames(reader, decoder, '', all => all.includes('missed'), 3000)
     await reader.cancel().catch(() => {})
 
-    // The snapshot comes first…
     expect(text.indexOf('event: hello')).toBeGreaterThanOrEqual(0)
     expect(text.indexOf('event: hello')).toBeLessThan(text.indexOf('missed'))
-    // …the missed line is replayed, the seen ones are not.
     const texts = logTexts(text)
     expect(texts).toContain('missed')
     expect(texts, 'a line the client already has is not replayed').not.toContain('seen-1')
@@ -119,13 +99,11 @@ describe('resumable event stream', () => {
     expect(texts).not.toContain('before')
   })
 
-  /** `?since=` wins over the header, and a malformed header never replays the whole buffer. */
   it('prefers ?since= over the header and ignores a malformed Last-Event-ID', async () => {
     const created = await fixture()
     created.hub.publish({ type: 'log', ts: 1, workspaceId: created.defaultId, serverId: 'web', lines: [{ ts: 1, stream: 'stdout', text: 'line-a' }] })
     created.hub.publish({ type: 'log', ts: 2, workspaceId: created.defaultId, serverId: 'web', lines: [{ ts: 2, stream: 'stdout', text: 'line-b' }] })
 
-    // The header says "from the start", the query says "after both": the query is what the caller wrote on purpose.
     const response = await created.app.request(`/api/events?since=${created.hub.lastSeq}`, { headers: { 'Last-Event-ID': '0' } })
     const reader = response.body!.getReader()
     const decoder = new TextDecoder()
@@ -147,8 +125,6 @@ describe('resumable event stream', () => {
     const text = await readFrames(reader, decoder, '', all => all.includes('event: hello'), 2000)
     await reader.cancel().catch(() => {})
 
-    // Unreadable, so it resumes from nothing — not from `NaN`, which replayed the buffer to a client
-    // that asked for no replay at all.
     expect(logTexts(text)).not.toContain('old')
   })
 
@@ -227,21 +203,6 @@ describe('resumable per-server stream', () => {
   })
 })
 
-/**
- * A workspace-limited credential watches only the workspaces it names.
- *
- * The live feed is the one `/api` read `?workspace=` does not narrow on its own: it also carries a
- * `log` frame for **every** workspace, so declared panel-wide it handed an account limited to
- * `staging` the default workspace's output. Measured before this test: a `staging`-limited `read`
- * account opened `/api/events?logs=1` with no query at all and received `DEFAULT-LEAK` from
- * `default`'s `web`, while `GET /api/logs?workspace=default` refused the same account — a limit that
- * held on the polling route and not on the streaming one, which makes the stream the cheap way to
- * watch a workspace you may not read.
- *
- * Naming a workspace the credential may not read is the polling route's refusal (not an empty
- * stream: silence reads as "nothing is happening"), and the panel-wide stream a UI opens with no
- * query still works — it is filtered to the account's own workspaces rather than refused.
- */
 describe('a workspace-limited credential on the live feed', () => {
   async function limitedFixture(): Promise<{ created: Fixture, headers: Record<string, string> }> {
     const created = await makeFixture({ workspaces: [{ id: 'staging' }] })
@@ -274,16 +235,6 @@ describe('a workspace-limited credential on the live feed', () => {
     expect(logTexts(text), 'another workspace is not').not.toContain('DEFAULT-LEAK')
   })
 
-  /**
-   * The **snapshot** frames are narrowed too, not merely the per-frame `workspaceId` ones.
-   *
-   * Filtering on `workspaceId` covered `server` and `log` frames only, and left `hello`/`state` whole
-   * on the reasoning that they are "panel-wide". They are panel-wide in the sense that they carry
-   * every workspace — which is exactly why a limited credential's copy has to be cut down: the state
-   * payload is `workspaces[].servers[]`, the same `ServerView` its polling sibling refuses. Measured
-   * on a fixture whose `default` holds `secret-svc`, a `staging`-limited `read` account's opening
-   * `hello` frame carried `"default"`, the command `node --api-key=SUPERSECRET` and pid `4242`.
-   */
   it('narrows the opening snapshot and every later state frame to its own workspaces', async () => {
     const created = await makeFixture({
       workspaces: [{ id: 'staging' }],
@@ -309,7 +260,6 @@ describe('a workspace-limited credential on the live feed', () => {
     expect(hello, 'nor its command').not.toContain('SUPERSECRET')
     expect(hello, 'nor its live pid').not.toContain('4242')
 
-    // The periodic frame goes through the same narrowing: the hub publishes the whole panel.
     created.panel.getState()
     created.hub.publish({ type: 'state', ts: Date.now(), state: created.panel.getState() })
     const later = await readFrames(reader, decoder, hello, all => all.includes('event: state'), 3000)
@@ -317,7 +267,6 @@ describe('a workspace-limited credential on the live feed', () => {
     expect(later, 'the later frame carries its own workspace').toContain('"staging"')
     expect(later, 'and not another workspace\'s server').not.toContain('secret-svc')
 
-    // An unlimited credential keeps the whole panel.
     const admin = created.globalSecrets.createAccount({ id: 'wide', label: 'wide', scopes: ['read'] })
     const wide = await created.app.request('/api/events', { headers: { authorization: `Bearer wide:${admin.secret}` } })
     const wideReader = wide.body!.getReader()
@@ -327,18 +276,7 @@ describe('a workspace-limited credential on the live feed', () => {
     expect(wideHello).toContain('secret-svc')
   })
 
-  /**
-   * The limit is answered **before** the server id is looked up, so the two cannot be told apart.
-   *
-   * The reverse order made the pair an existence oracle over another workspace's server ids: a
-   * `staging`-limited `read` account asked for one of `default`'s entries and got `403 TOKEN_SCOPE`,
-   * and for an id that does not exist and got `404 UNKNOWN_SERVER` — the second answer says "that one
-   * is not there", which is a fact about a workspace the account may not read. Measured on a scratch
-   * panel: `?serverId=secret-svc` answered `403` and `?serverId=no-such-thing` answered `404`.
-   *
-   * A caller that may not watch the workspace gets the same `403` either way, and its own workspace
-   * still distinguishes a real id from a typo, which is the diagnostic that matters.
-   */
+  /** Answering 404 before the limit would make the pair an existence oracle over another workspace's ids. */
   it('refuses another workspace before it says whether the server id exists', async () => {
     const created = await makeFixture({
       workspaces: [{ id: 'staging', servers: [{ id: 'stg', command: 'node' }] }],
@@ -354,7 +292,6 @@ describe('a workspace-limited credential on the live feed', () => {
       expect(await response.json()).toMatchObject({ code: 'TOKEN_SCOPE' })
     }
 
-    // Its own workspace still answers the useful pair: 404 for a typo, a stream for a real entry.
     expect((await created.app.request('/api/events?workspace=staging&serverId=no-such-thing', { headers })).status).toBe(404)
     const own = await created.app.request('/api/events?workspace=staging&serverId=stg', { headers })
     expect(own.status).toBe(200)

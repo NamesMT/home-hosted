@@ -11,22 +11,15 @@ afterEach(async () => {
 })
 
 /**
- * The upload guards read `Content-Length` with `Number.parseInt`, which looks like the prefix bug
- * fixed in the CLI twice — and a future reader would reasonably "fix" it. It is not: this value is
- * a header Node has already validated, so the only shapes that reach a handler are decimal, and a
- * partial parse cannot make an oversized upload pass. The body is measured afterwards anyway, so
- * the header check is a pre-flight optimisation with the authoritative check behind it.
- *
- * This pins the assumption rather than the code: if a future Node stopped validating the header,
- * the guards would need a real parse and this test would be the thing that says so.
+ * `parseInt` on Content-Length is safe only because Node rejects a non-decimal header first;
+ * this pins that assumption, so do not "fix" the parse without it failing.
  */
 describe('a non-decimal Content-Length never reaches a handler', () => {
   it('is refused by the HTTP parser before routing', async () => {
     const created = await makeFixture({ views: [makeView('web')] })
     fixtures.push(created)
 
-    // Drive the app through a real socket: `app.request` bypasses the HTTP parser entirely, so it
-    // cannot answer this question.
+    // Through a real socket: `app.request` bypasses the HTTP parser, so it cannot answer this.
     const server = http.createServer(async (req, res) => {
       const response = await created.app.request(req.url ?? '/', { method: req.method })
       res.writeHead(response.status)
@@ -47,9 +40,7 @@ describe('a non-decimal Content-Length never reaches a handler', () => {
             return
           settled = true
           const line = data.split('\r\n')[0] ?? ''
-          // A missing reply must not look like a reply. `expect('').not.toContain('400')` would
-          // pass, so the "gets through" assertion below could hold vacuously if the socket were
-          // merely slow — this makes that impossible.
+          // An empty reply must fail here, or the "gets through" assertion below could pass vacuously.
           if (line.length === 0)
             reject(new Error(`no response for Content-Length: ${header}`))
           else
@@ -66,10 +57,9 @@ describe('a non-decimal Content-Length never reaches a handler', () => {
     }
 
     try {
-      // A non-decimal length is a protocol error, answered before any handler sees it.
       expect(await send('1e12')).toContain('400')
       expect(await send('0x20000001')).toContain('400')
-      // A real number gets through to the app (401 here: no credentials on a raw socket).
+      // 401 here: a raw socket carries no credentials.
       expect(await send('10')).not.toContain('400')
     }
     finally {

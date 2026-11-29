@@ -3,12 +3,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { makeFixture } from './fixture'
 
 /**
- * Log cursors: `?since=` and `?before=` on `GET /api/logs/:id`.
- *
- * A cursor is a line's `ts`. The two halves are exclusive, so a client polling forward with `since`
- * and backfilling with `before` never sees a line twice; and a cursor the route cannot reach is
- * **refused**, never answered with a short list — `lines: []` reads as "nothing was logged", which is
- * the one thing a log route must not say when it simply did not read far enough.
+ * Cursors are exclusive, so forward and backward polling never repeat a line; an unreachable cursor
+ * is refused, because `lines: []` would claim nothing was logged.
  */
 
 const fixtures: Fixture[] = []
@@ -23,11 +19,10 @@ afterAll(async () => {
   for (const created of fixtures.splice(0).reverse()) await created.cleanup()
 })
 
-/** `count` lines whose `ts` is their index, so a cursor is easy to name in an assertion. */
 function seedLogs(created: Fixture, count: number): void {
   for (let index = 0; index < count; index++)
     created.logFiles.append('web', { ts: index, stream: index % 2 === 0 ? 'stdout' : 'stderr', text: `line-${index}` })
-  // `append` is buffered on a hot path, so a test has to flush before it can read the file back.
+  // `append` is buffered, so flush before reading the file back.
   created.logFiles.flush()
 }
 
@@ -60,7 +55,6 @@ describe('log cursors', () => {
     const forward = await (await created.app.request('/api/logs/web?since=19&tail=5000')).json() as History
     const backward = await (await created.app.request('/api/logs/web?before=20&tail=5000')).json() as History
     const overlap = forward.lines.map(line => line.ts).filter(ts => backward.lines.some(line => line.ts === ts))
-    // The cursor itself belongs to neither half: `since` is exclusive, `before` is exclusive.
     expect(overlap).toEqual([])
     expect(backward.lines.map(line => line.ts)).not.toContain(20)
     expect(forward.lines.map(line => line.ts)).not.toContain(19)
@@ -103,14 +97,6 @@ describe('log cursors', () => {
     expect(body.searched).toBeNull()
   })
 
-  /**
-   * A cursor the route cannot reach is refused, not answered with a short list.
-   *
-   * The route reads at most `MAX_TAIL` lines. A `since` older than the oldest line it read means
-   * lines are on disk that were not looked at, and answering with what happened to be in the window —
-   * or with `[]` — would tell the caller "nothing was logged in between". The refusal names the way
-   * to read the whole history.
-   */
   it('refuses a cursor older than the window it can read, rather than clamping', async () => {
     const created = await withServer()
     seedLogs(created, 6000)

@@ -10,12 +10,6 @@ import { homeFingerprint } from '#src/helpers/paths'
 import { backupLocalResponseSchema, healthResponseSchema, serverSchema } from '#src/shared/contracts'
 import { makeFixture, makeView } from './fixture'
 
-/**
- * The panel's own surface: the auth guard, the public liveness endpoint, the metrics
- * scrape, the local shutdown channel and the static UI. These are the routes a browser,
- * a monitor and `home-hosted down` all reach without the SPA.
- */
-
 const fixtures: Fixture[] = []
 
 async function fixture(options?: Parameters<typeof makeFixture>[0]): Promise<Fixture> {
@@ -36,20 +30,12 @@ async function form(app: Fixture['app'], url: string, method: string, body: unkn
   })
 }
 
-/**
-/**
- * Give this panel an API account whose secret is `token`, and return the value to send.
- *
- * A token is an account now: the bearer value is `<id>:<secret>`, so this returns that pair rather
- * than the bare secret the old single-token model used.
- */
 function setApiToken(created: Fixture, token: string, id = 'script'): string {
   new SecretsStore(path.join(created.dir, '.hh', '.control-secrets.json'), undefined, 'global')
     .createAccount({ id, label: id, scopes: ['read', 'lifecycle', 'config', 'admin'], secret: token })
   return `${id}:${token}`
 }
 
-/** Signs in and returns the cookie header a browser would send back. */
 async function signIn(created: Fixture, password: string): Promise<string> {
   const response = await form(created.app, '/api/auth/login', 'POST', { id: 'default', secret: password })
   expect(response.status).toBe(200)
@@ -96,8 +82,6 @@ describe('auth guard', () => {
   })
 
   it('refuses a remote caller when auth is on but no password is set', async () => {
-    // Enabled-but-unarmed only trusts this machine, so the same request from the LAN
-    // must not be answered.
     const local = await fixture({ ip: '127.0.0.1' })
     expect((await local.app.request('/api/state')).status).toBe(200)
 
@@ -107,10 +91,6 @@ describe('auth guard', () => {
     expect(await response.json()).toMatchObject({ code: 'AUTH_UNARMED' })
   })
 
-  /**
-   * Auth switched off used to skip every check, so a request a reverse proxy on this machine
-   * relayed (loopback peer, forwarding headers) was full admin for whoever reached that proxy.
-   */
   it('with auth off, refuses anything that is not this machine — including a relayed loopback request', async () => {
     const local = await fixture()
     local.settings.updateControl({ auth: { enabled: false } })
@@ -146,12 +126,7 @@ describe('auth routes', () => {
     expect(response.headers.get('set-cookie')).toBeNull()
   })
 
-  /**
-   * A wrong id and a wrong secret answer identically.
-   *
-   * The answer must not confirm that an id exists — that would turn the login form into an account
-   * enumeration oracle, and the id is the half an attacker can guess cheaply.
-   */
+  /** Confirming that an id exists would make login an account-enumeration oracle. */
   it('answers the same for an unknown id as for a wrong secret', async () => {
     const created = await fixture({ password: 'correct horse' })
     const unknownId = await form(created.app, '/api/auth/login', 'POST', { id: 'ghost', secret: 'correct horse' })
@@ -170,13 +145,11 @@ describe('auth routes', () => {
     const response = await created.app.request('/api/state', { headers: { cookie } })
 
     expect(response.status).toBe(200)
-    // The config path is per workspace now; the default workspace is the one named.
     const state = await response.json() as AppState
     expect(state.dataRoot).toBe(created.dir)
     expect(state.workspaces.map(workspace => workspace.configPath)).toEqual([created.store.path])
   })
 
-  /** An expired session is exactly when the browser most needs to be told to drop its cookie. */
   it('clears the cookie on logout even when the session already expired', async () => {
     const created = await fixture({ password: 'correct horse' })
     const cookie = await signIn(created, 'correct horse')
@@ -204,13 +177,11 @@ describe('auth routes', () => {
     expect(cleared).toContain('hh_session=')
     expect(cleared.toLowerCase()).toContain('max-age=0')
 
-    // The session is gone, so the same cookie no longer opens /api.
     expect((await created.app.request('/api/state', { headers: { cookie } })).status).toBe(401)
   })
 
   it('refuses to turn authentication off while the panel is bound beyond loopback', async () => {
     const created = await fixture({ password: 'correct horse' })
-    // Binding the LAN with no password is exactly what must stay impossible.
     created.settings.updateControl({ host: 'lan', auth: { enabled: false } })
     const cookie = await signIn(created, 'correct horse')
 
@@ -219,11 +190,7 @@ describe('auth routes', () => {
     expect(await response.json()).toMatchObject({ code: 'EXPOSED_WITHOUT_PASSWORD' })
   })
 
-  /**
-   * Clearing the password is a second way authentication disappears, so the proxy's
-   * exposure rule has to hold here as well: a route with `target: "panel"` serves this
-   * control panel on a public hostname, and that guard only runs when a route is written.
-   */
+  /** The proxy exposure guard runs only when a route is written, so clearing the password must check it too. */
   it('refuses to turn authentication off while a proxy route serves the panel', async () => {
     const created = await fixture({ password: 'correct horse' })
     created.settings.updateProxy({
@@ -235,7 +202,6 @@ describe('auth routes', () => {
     const response = await created.app.request('/api/auth/password', { method: 'DELETE', headers: { cookie } })
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED' })
-    // The password is still there: nothing was cleared.
     expect(created.auth.passwordSet).toBe(true)
   })
 
@@ -260,10 +226,6 @@ describe('auth routes', () => {
     expect(await wrong.json()).toMatchObject({ code: 'CURRENT_PASSWORD_WRONG' })
   })
 
-  /**
-   * A short password on an exposed panel would make its next start refuse (`checkExposure` holds
-   * the listener to 12 characters), so the change is refused while the panel is exposed.
-   */
   it('refuses a secret shorter than 12 characters while the panel is exposed', async () => {
     const created = await fixture({ password: 'correct horse' })
     created.settings.updateControl({ host: 'lan' })
@@ -292,7 +254,6 @@ describe('auth routes', () => {
     })
     expect(response.status).toBe(200)
     expect(created.auth.passwordTooShort).toBe(true)
-    // And moving the listener to the LAN is then refused with the reason.
     const moved = await created.app.request('/api/settings', {
       method: 'PATCH',
       headers: { cookie, 'content-type': 'application/json' },
@@ -312,15 +273,11 @@ describe('healthz', () => {
     const body = await response.json() as Record<string, unknown>
     expect(body.status).toBe('ok')
     expect(typeof body.uptimeMs).toBe('number')
-    // Counts and alerts are for a signed-in caller.
     expect('servers' in body).toBe(false)
     expect('hostAlerts' in body).toBe(false)
   })
 
-  /**
-   * A CLI with no `run.json` asks `/healthz` whose panel holds its configured port: two homes may share
-   * one. The answer is a fingerprint, and only for this machine — a relayed or remote caller gets none.
-   */
+  /** A CLI with no `run.json` asks `/healthz` whose panel holds the port: two homes may share one. */
   it('names its home to a loopback caller, and to nobody else', async () => {
     const local = await fixture({ ip: '127.0.0.1' })
     expect((await (await local.app.request('/healthz')).json() as { home?: string }).home).toBe(homeFingerprint())
@@ -342,14 +299,6 @@ describe('healthz', () => {
     expect(await response.json()).toMatchObject({ status: 'degraded' })
   })
 
-  /**
-   * A crash is a crash whoever started it.
-   *
-   * The filter was `autostart && crashed`, so a server started by hand from the panel or the
-   * API could die and `/healthz` still answered `ok` — the one case an external monitor exists
-   * for. The deliberate-stop worry that motivated it does not apply: stopping sets `stopped`,
-   * never `crashed`, which the next test pins.
-   */
   it('reports degraded when a manually-started server has crashed', async () => {
     const created = await fixture({
       views: [makeView('web', { status: 'crashed', config: { id: 'web', command: 'node', autostart: false } as never })],
@@ -361,8 +310,7 @@ describe('healthz', () => {
   })
 
   it('stays ok for a server someone deliberately stopped', async () => {
-    // The reason `autostart` was in the filter; `stopped` already carries it, so the filter
-    // can be dropped without a stopped server holding the panel degraded.
+    // `stopped` already marks a deliberate stop, so it must not hold the panel degraded.
     const created = await fixture({
       views: [makeView('web', { status: 'stopped', config: { id: 'web', command: 'node', autostart: true } as never })],
     })
@@ -370,13 +318,7 @@ describe('healthz', () => {
     expect(await (await created.app.request('/healthz')).json()).toMatchObject({ status: 'ok' })
   })
 
-  /**
-   * The panel's own give-up must degrade too, though the entry is `stopped`.
-   *
-   * `stopped` is the status the guard above pins as never degrading, because an operator's stop is
-   * not a problem. But the panel also *stops* an entry that cannot serve once its health budget is
-   * spent, and that is a broken service — `stoppedByPanel` is the only thing that tells them apart.
-   */
+  /** The panel also stops an entry whose health budget is spent; only `stoppedByPanel` tells that apart. */
   it('reports degraded when the panel itself gave up on a server', async () => {
     const created = await fixture({
       views: [makeView('web', { status: 'stopped', stoppedByPanel: true, config: { id: 'web', command: 'node', autostart: true } as never })],
@@ -387,11 +329,6 @@ describe('healthz', () => {
     expect(await response.json()).toMatchObject({ status: 'degraded' })
   })
 
-  /**
-   * A server that is up but failing its own health check is exactly what an external
-   * monitor cannot otherwise see: nothing crashed, so a crash-only rule answered `ok`
-   * while the service was refusing requests.
-   */
   it('reports degraded when a running server is unhealthy', async () => {
     const created = await fixture({
       views: [makeView('web', { status: 'running', health: 'unhealthy', config: { id: 'web', command: 'node', autostart: true } as never })],
@@ -403,8 +340,7 @@ describe('healthz', () => {
   })
 
   it('stays ok for an unhealthy server that is not running', async () => {
-    // `health` keeps its last value through a stop, so a deliberately stopped server must
-    // not hold the panel degraded forever.
+    // `health` keeps its last value through a stop, so a deliberately stopped server must not stay degraded.
     const created = await fixture({
       views: [makeView('web', { status: 'stopped', health: 'unhealthy', config: { id: 'web', command: 'node', autostart: true } as never })],
     })
@@ -414,15 +350,6 @@ describe('healthz', () => {
     expect(await response.json()).toMatchObject({ status: 'ok' })
   })
 
-  /**
-   * A `conflict` entry is a server that is down, and `/healthz` answered `ok` for it.
-   *
-   * The filter named `crashed`, `stoppedByPanel` and a running-unhealthy entry, but not the status
-   * that means "this entry cannot start because something else holds its port". Measured on a panel
-   * whose only entry was blocked: `GET /healthz` → `200 {"status":"ok"}` while `GET /_hh/usage`
-   * answered `web conflict` and the card drew it in red — so a monitor watching the one endpoint
-   * built for it reported a healthy home with a server down.
-   */
   it('reports degraded for an entry blocked on its port', async () => {
     const created = await fixture({
       views: [makeView('web', { status: 'conflict', config: { id: 'web', command: 'node', autostart: true } as never })],
@@ -433,18 +360,8 @@ describe('healthz', () => {
     expect(await response.json()).toMatchObject({ status: 'degraded' })
   })
 
-  /**
-   * The declared schema must describe **both** answers, not just the 200.
-   *
-   * `healthz` builds its 200 schema inline in the route, and `/openapi/spec.json` publishes it — but
-   * nothing validated the body against it, and the 503 branch shares that response's `content` while
-   * answering a different status. A schema that describes only the happy path is the drift this session
-   * has now found three times (the error envelope's `detail`, six path helpers, a fixture's missing
-   * fields).
-   */
   it('answers a body its own documented schema accepts, on both statuses', async () => {
-    // The route's own schema, not a transcription: a copy here could drift from the published one and
-    // would then assert the wrong thing while looking like it checked the contract.
+    // The route's own schema, not a copy that could drift from the published one.
     const schema = healthResponseSchema
 
     const healthy = await fixture()
@@ -458,15 +375,6 @@ describe('healthz', () => {
     expect(schema(bad) instanceof type.errors, `503 body: ${JSON.stringify(schema(bad))}`).toBe(false)
   })
 
-  /**
-   * The **published spec** has to describe the 503 the same way, not just the route's own schema.
-   *
-   * `finishSpec` stamps the error envelope onto every declared status ≥ 400, and `/healthz` declared
-   * its 503 with a description and no `content` — so the spec told a generated monitor client to
-   * expect `{ message, code }` from the one endpoint whose whole job is machine consumption, while
-   * the body is the health document. A monitor built from the spec would read a degraded-but-working
-   * panel as unparseable.
-   */
   it('declares the health document as the 503 body, not the error envelope', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
@@ -514,9 +422,7 @@ describe('metrics', () => {
 
     const text = await response.text()
     expect(text).toContain('hh_control_up 1')
-    // A count of what is configured now, not a running total: `_total` is absent on purpose.
     expect(text).toContain('hh_servers 2')
-    // A server id repeats across workspaces, so every sample names both.
     expect(text).toContain('hh_server_up{server="web",workspace="default"} 1')
     expect(text).toContain('hh_server_up{server="idle",workspace="default"} 0')
     expect(text).toContain('hh_server_restarts{server="web",workspace="default"} 2')
@@ -524,22 +430,12 @@ describe('metrics', () => {
     expect(text).toContain('hh_server_rss_bytes{server="web",workspace="default"} 1024')
     expect(text).toContain('hh_server_cpu_percent{server="web",workspace="default"} 3.5')
 
-    // No reading means no series at all, not a zero that reads as "healthy".
     expect(text).not.toContain('hh_server_response_ms{server="idle"')
     expect(text).not.toContain('hh_server_rss_bytes{server="idle"')
     expect(text).not.toContain('hh_server_uptime_ratio_24h')
   })
 
-  /**
-   * A `_total` suffix is a promise, and this scrape keeps none of it.
-   *
-   * `hh_server_restarts_total` read as a counter — Prometheus' word for "monotonic since the
-   * process started" — while its value is the budget spent on the *current* crash sequence, which
-   * a start someone asked for resets to `0` (measured `2` → `0`). `rate()` over it therefore saw a
-   * phantom counter reset on every operator touch, and `increase()` answers a number that never
-   * happened. The rename fixed that instance; this is the class: the panel publishes snapshots,
-   * not counters, so **no** series name may end in `_total` and **no** `# TYPE` may say `counter`.
-   */
+  /** The panel publishes snapshots, not counters: no series may end in `_total` or be typed `counter`. */
   it('publishes no series whose name promises a monotonic counter', async () => {
     const created = await fixture({
       views: [makeView('web', {
@@ -549,7 +445,6 @@ describe('metrics', () => {
         resources: { rssBytes: 1024, cpuPercent: 3.5, processes: 1, sampledAt: 0 } as never,
       })],
     })
-    // Publish the host gauges too, so the whole scrape is on the wire, not only its per-server half.
     const view = created.panel.getState().host
     vi.spyOn(created.panel, 'getState').mockReturnValue({
       ...created.panel.getState(),
@@ -558,7 +453,6 @@ describe('metrics', () => {
 
     const text = await (await created.app.request('/api/metrics')).text()
     const names = [...text.matchAll(/^# (?:HELP|TYPE) (\w+)/gm)].map(match => match[1]!)
-    // Anti-vacuity: the scrape has to be the full one for "no counter" to mean anything.
     expect(names.length, `scrape carried no series: ${text}`).toBeGreaterThan(10)
 
     for (const name of names) {
@@ -568,12 +462,6 @@ describe('metrics', () => {
     expect(text).toContain('# TYPE hh_server_restarts gauge')
   })
 
-  /**
-   * The suffix cannot carry the reset, so the HELP has to.
-   *
-   * A dashboard author reads the scrape, not the README: the exposition format puts the contract
-   * beside the number, which is exactly where "a start someone asked for resets it to 0" has to be.
-   */
   it('says in the HELP that a start someone asked for resets the restarts series', async () => {
     const created = await fixture({ views: [makeView('web', { restarts: 2 })] })
     const text = await (await created.app.request('/api/metrics')).text()
@@ -582,23 +470,14 @@ describe('metrics', () => {
     expect(help, 'the renamed series must be published with HELP text').toBeDefined()
     expect(help).toContain('resets')
     expect(help).toContain('0')
-    // The old name is gone from the scrape, not merely beside the new one.
     expect(text).not.toContain('hh_server_restarts_total')
   })
 
-  /**
-   * And here is the fact that makes a `_total` name impossible for it: a manual start moves the
-   * value backwards. The supervisor half is pinned where the reset happens
-   * (`test/services/supervisor.test.ts`); this half pins that the route publishes the value as it
-   * is — no clamping, no counter emulation in the scrape — so a later "make it monotonic here"
-   * fails as well.
-   */
   it('publishes the restarts value as it is when a start someone asked for ends the sequence', async () => {
     const created = await fixture({ views: [makeView('web', { restarts: 2 })] })
     const before = await (await created.app.request('/api/metrics')).text()
     expect(before).toContain('hh_server_restarts{server="web",workspace="default"} 2')
 
-    // What `Supervisor.start()` does for a start someone asked for: `entry.restarts = 0`.
     const views = created.supervisor.views()
     views.splice(0, views.length, makeView('web', { restarts: 0 }))
 
@@ -606,17 +485,7 @@ describe('metrics', () => {
     expect(after).toContain('hh_server_restarts{server="web",workspace="default"} 0')
   })
 
-  /**
-   * A host gauge the panel has never measured must not be published as a reading.
-   *
-   * `HostMonitor` starts from `emptyHostView()`, which reports `sampledAt: null` and every value
-   * at zero, and a panel whose host vitals are switched off keeps that shape forever. A scrape of
-   * it answered `hh_host_memory_used_percent 0` and `hh_host_load1_per_cpu 0.000` — on a real
-   * fresh panel (6604, `host.enabled: false` from boot) measured exactly that. A dashboard reads
-   * a present zero as a healthy reading, so an alert on `> 90` stays silent and the graph says the
-   * box is idle. The per-server gauges already answer "no reading means no series"; the host ones
-   * did not.
-   */
+  /** `emptyHostView()` reports zeros with `sampledAt: null`; published, they would read as a healthy idle host. */
   it('publishes no host gauge before the host has been sampled', async () => {
     const created = await fixture()
     const empty = created.panel.getState().host
@@ -627,15 +496,6 @@ describe('metrics', () => {
       expect(text, name).not.toContain(name)
   })
 
-  /**
-   * The host's own CPU share, which is the number a homelab dashboard actually wants.
-   *
-   * The state has carried `host.cpuUsedPercent` since 0.9.8, but `/api/metrics` never published
-   * it — so the only host CPU figure a scraper could reach was `hh_host_load1_per_cpu`, a **count
-   * of runnable tasks**, and a rule written as "CPU above 90%" against it reads 0.05 on an idle
-   * 24-core box. Measured on a real panel: `hh_host_cpu_used_percent` was absent from the scrape
-   * while `/api/state` reported `cpuUsedPercent: 5.38`.
-   */
   it('publishes the host CPU share, and omits it on a sample with no window yet', async () => {
     const created = await fixture()
     const view = created.panel.getState().host
@@ -644,29 +504,18 @@ describe('metrics', () => {
 
     const text = await (await created.app.request('/api/metrics')).text()
     expect(text).toContain('hh_host_cpu_used_percent 12.50')
-    // The load count is not a percentage, so the per-cpu figure stays its own series.
     expect(text).toContain('hh_host_load1_per_cpu 0.500')
 
-    // The very first sample has no interval to difference, so it answers `null` — and a null is
-    // "no reading", never a zero that reads as idle.
     const first = { ...sampled, cpuUsedPercent: null }
     vi.spyOn(created.panel, 'getState').mockReturnValue({ ...created.panel.getState(), host: first })
     const fresh = await (await created.app.request('/api/metrics')).text()
     expect(fresh).not.toContain('hh_host_cpu_used_percent')
-    // The rest of the sample is real, so it is still published.
     expect(fresh).toContain('hh_host_memory_used_percent 60.00')
   })
 
-  /**
-   * A label value has to be escaped for the exposition format, where only `\\`, `"` and
-   * `\n` are special. `diskPaths` is user config, and a Windows path is the reachable
-   * case: `C:\Users\me` emitted `\U`, not a valid escape, so a scraper rejected the whole
-   * sample. The ids are charset-constrained by their schemas; the paths are not.
-   */
+  /** `diskPaths` is user config, and a Windows path's `\U` is not a valid exposition-format escape. */
   it('escapes a disk path that carries a backslash', async () => {
     const created = await fixture()
-    // The host view's disk paths come from the resolved config, so drive the route the
-    // way a real Windows panel would report it.
     const view = created.panel.getState().host
     const patched = { ...view, sampledAt: 1, disks: [{ path: 'C:\\Users\\me', totalBytes: 100, freeBytes: 50, usedPercent: 50 }] }
     vi.spyOn(created.panel, 'getState').mockReturnValue({ ...created.panel.getState(), host: patched })
@@ -674,13 +523,11 @@ describe('metrics', () => {
     const text = await (await created.app.request('/api/metrics')).text()
     const line = text.split('\n').find(entry => entry.startsWith('hh_host_disk_used_percent'))
     expect(line).toBeDefined()
-    // Every backslash is doubled, so no bare `\U` survives.
     expect(line).toContain('mount="C:\\\\Users\\\\me"')
     expect(line).not.toContain('C:\\Users\\me')
   })
 })
 
-/** A plan body the route can answer with; the fields a caller reads, filled. */
 function restorePlan(overrides: Partial<RestorePlan> = {}): RestorePlan {
   return {
     dryRun: true,
@@ -695,23 +542,6 @@ function restorePlan(overrides: Partial<RestorePlan> = {}): RestorePlan {
   }
 }
 
-/**
- * Backups over the local channel: an operator — or a cron job — needs to take, list and restore an
- * archive without a browser session. These call the same `BackupService` the `/api/backups` routes
- * do, so the archive shape and the allowlist have one implementation.
- */
-/**
- * The selection model is fetched, not framed.
- *
- * `getState()` builds on every tick and on every request, and it used to carry `entries` — a
- * `readFileSync` of the global *and every workspace's* `.secrets.json` — plus `files`, a `statSync`
- * per archive. That made the frame's cost scale with workspaces × archives on a path rebuilt ~13×/s
- * (measured: 396 secrets reads in 8 s). They are `GET /api/backups` now, which a dialog asks for
- * when it opens.
- *
- * Asserted on the response body rather than on a call count, because the count is what a future
- * refactor changes; the wire shape is what a person pays for.
- */
 describe('the state frame carries no backup selection model', () => {
   it('omits `entries` and `files`, and still carries the policy', async () => {
     const created = await fixture()
@@ -721,7 +551,6 @@ describe('the state frame carries no backup selection model', () => {
 
     expect(state.backups).not.toHaveProperty('entries')
     expect(state.backups).not.toHaveProperty('files')
-    // The policy half stays: the settings page renders from the frame.
     expect(state.backups).toMatchObject({ enabled: expect.any(Boolean), keep: expect.any(Number) })
     expect(state.backups).toHaveProperty('includePaths')
   })
@@ -737,12 +566,10 @@ describe('the state frame carries no backup selection model', () => {
     expect(selection.entries.length).toBeGreaterThan(0)
     expect(Array.isArray(selection.files)).toBe(true)
     expect(typeof selection.dir).toBe('string')
-    // …and it is not the policy: a dialog does not read `enabled` from here.
     expect(selection).not.toHaveProperty('enabled')
   })
 })
 
-/** `home-hosted add` and `ls` while the panel is up: the same body and refusals as `/api/servers`. */
 describe('/_hh/servers', () => {
   const token = { 'x-home-hosted-token': 'runtime-token' }
   const json = { ...token, 'content-type': 'application/json' }
@@ -757,7 +584,6 @@ describe('/_hh/servers', () => {
     expect(duplicate.status).toBe(409)
     expect(await duplicate.json()).toMatchObject({ code: 'SERVER_EXISTS' })
 
-    // Undeclared keys are refused, as on /api.
     const typo = await created.app.request('/_hh/servers', { method: 'POST', headers: json, body: JSON.stringify({ id: 'api', command: 'node', prot: 1 }) })
     expect(typo.status).toBe(400)
 
@@ -772,16 +598,7 @@ describe('/_hh/servers', () => {
     expect((await remote.app.request('/_hh/servers', { headers: token })).status).toBe(403)
   })
 
-  /**
-   * The token is checked **before** the body is parsed.
-   *
-   * `assertLocalCall` ran from inside the handler, which is after `validate('json', …)` — and
-   * validating a body means reading it. So an unauthenticated caller decided how much work the panel
-   * did before refusing it: measured, a 2 MB body with no token answered `400 INVALID_INPUT` naming the
-   * offending field (not `403`) and cost ~3 MB of heap to produce that sentence. On a channel whose
-   * only guard is the token, that is pre-auth work proportional to the request, and it told a caller
-   * that had proved nothing what a privileged route's body must look like.
-   */
+  /** A body parsed before the token check is pre-auth work proportional to the request. */
   it('refuses an unauthenticated caller before parsing the body', async () => {
     const created = await fixture()
     const oversized = JSON.stringify({ id: 'web', command: 'node', padding: 'A'.repeat(2_000_000) })
@@ -793,7 +610,6 @@ describe('/_hh/servers', () => {
     expect(refused.status, 'a missing token is 403, not a validation failure').toBe(403)
     expect(await refused.json()).toMatchObject({ code: 'INVALID_TOKEN' })
 
-    // The same on the other body-taking route of the channel.
     const secrets = await created.app.request('/_hh/servers/secrets/web', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -802,7 +618,6 @@ describe('/_hh/servers', () => {
     expect(secrets.status).toBe(403)
     expect(await secrets.json()).toMatchObject({ code: 'INVALID_TOKEN' })
 
-    // A caller that is not on this machine is refused the same way, before the body is read.
     const remote = await fixture({ ip: '10.0.0.5' })
     const offMachine = await remote.app.request('/_hh/servers', {
       method: 'POST',
@@ -836,11 +651,6 @@ describe('/_hh/backups', () => {
     expect(await response.json()).toMatchObject({ code: 'NOT_LOOPBACK' })
   })
 
-  /**
-   * Without `confirm=true` the local channel answers a plan, while its spec promised `{ file, files }`
-   * — a generated client read `file` off a plan and got nothing. The spec now declares both shapes,
-   * and each real body validates against the schema it documents.
-   */
   it('documents both answers of POST /_hh/backups: the default plan, and the confirmed archive', async () => {
     const created = await fixture()
     const plan = await created.app.request('/_hh/backups', { method: 'POST', headers: token })
@@ -872,19 +682,12 @@ describe('/_hh/backups', () => {
 
   it('refuses a restore whose name is not a plain archive in the backup directory', async () => {
     const created = await fixture()
-    // `resolve` is the allowlist: a path traversal never reaches the filesystem.
     const response = await created.app.request('/_hh/backups/restore?name=../../etc/passwd', { method: 'POST', headers: token })
     expect(response.status).toBe(404)
     expect(await response.json()).toMatchObject({ code: 'BACKUP_NOT_FOUND' })
   })
 
-  /**
-   * `from` is a path, and it replaces `name` rather than joining it.
-   *
-   * The CLI resolves the path against *its own* directory, so what arrives here is absolute; a
-   * relative one would be resolved against the panel's cwd, which is a different directory and
-   * therefore a different file than the one the person typed.
-   */
+  /** The CLI sends an absolute path; a relative one would resolve against the panel's cwd, a different file. */
   it('refuses a relative from, naming why', async () => {
     const created = await fixture()
     const response = await created.app.request('/_hh/backups/restore?from=some/archive.zip', { method: 'POST', headers: token })
@@ -910,22 +713,10 @@ describe('/_hh/backups', () => {
     const archive = path.join(created.dir, 'elsewhere', 'carried.zip')
     const response = await created.app.request(`/_hh/backups/restore?from=${encodeURIComponent(archive)}`, { method: 'POST', headers: token })
     expect(response.status).toBe(200)
-    // The path itself, not a name resolved into the backups directory.
     expect(seen).toEqual([archive])
   })
 })
 
-/**
- * A restore that writes `global:secrets` replaces the password and token hashes of the panel doing
- * the restoring, so a token-only caller could hand the panel to itself.
- *
- * Measured end to end before this guard: an attacker archived `global:secrets` from a throwaway
- * home, uploaded it to the victim panel with nothing but the bearer token, and the victim's
- * `.control-secrets.json` came back byte-identical to the attacker's — the owner locked out, the
- * attacker holding the panel. It is the same end the `DELETE`-narrowing closed, reached through a
- * second door, which is why the bar is the same: a session, not a token.
- */
-/** Writes a real archive into the fixture's backup directory, and answers its name. */
 async function archiveName(created: Fixture): Promise<string> {
   const result = await created.backups.create({})
   if (!result.ok || result.file === undefined)
@@ -945,7 +736,6 @@ describe('/api/backups restore and the credential store', () => {
     }
     const name = await archiveName(created)
 
-    // The token does authenticate, so this cannot pass for the wrong reason.
     expect((await created.app.request('/api/state', { headers: { authorization: `Bearer ${bearer}` } })).status).toBe(200)
 
     const response = await created.app.request('/api/backups/restore?confirm=true', {
@@ -956,11 +746,9 @@ describe('/api/backups restore and the credential store', () => {
     expect(response.status).toBe(403)
     const body = await response.json() as { code: string, message: string }
     expect(body.code).toBe('SESSION_REQUIRED')
-    // The message must name a path this person can actually take.
     expect(body.message).toContain('session')
-    // `invocation()` prefixes `home-hosted` with `--home` when one is chosen, so match the subcommand.
+    // `invocation()` may prefix `--home`, so match the subcommand.
     expect(body.message).toContain('backup restore')
-    // Nothing was applied: the service was never reached.
     expect(reached).toEqual([])
   })
 
@@ -976,7 +764,6 @@ describe('/api/backups restore and the credential store', () => {
       headers: { 'authorization': `Bearer ${bearer}`, 'content-type': 'application/json' },
       body: JSON.stringify({ name, exclude: ['global:secrets'] }),
     })
-    // The whole point of `--exclude global:secrets`: a token may restore everything else.
     expect(response.status).toBe(200)
   })
 
@@ -994,19 +781,7 @@ describe('/api/backups restore and the credential store', () => {
     expect(response.status).toBe(200)
   })
 
-  /**
-   * The alias that walked around the guard above.
-   *
-   * `addItem` selected the credential item through its id **or its alias** — `secrets` — while
-   * `selectionWritesCredentials` tested only `global:secrets` and `global:secrets:<field>`. So a
-   * token-only restore naming the alias selected `.control-secrets.json` for writing and skipped the
-   * session bar entirely: the archive's password and token hashes replaced the victim's, and the
-   * remedy the docs name (revoke the leaked token) needs the session that takeover removes.
-   *
-   * Every spelling of the item, and the leaves under it, must reach the same refusal — and the
-   * neighbours the docs let a token restore must still be allowed, which is what keeps this a fix
-   * rather than a lock-out.
-   */
+  /** Every spelling of the credential item (id, alias `secrets`, its leaves) must reach the same refusal. */
   it('refuses a token-only restore naming the credential item by any of its spellings', async () => {
     const created = await fixture({ password: 'correct horse' })
     const token = generateApiToken()
@@ -1027,11 +802,9 @@ describe('/api/backups restore and the credential store', () => {
       expect(response.status, include.join()).toBe(403)
       expect(await response.json(), include.join()).toMatchObject({ code: 'SESSION_REQUIRED' })
     }
-    // And the service was never reached: a refusal after the write would be no refusal at all.
     expect(reached).toEqual([])
   })
 
-  /** The other half of the guard: the neighbours are still restorable with only a token. */
   it('still lets a token restore everything except the credentials, by either spelling', async () => {
     const created = await fixture({ password: 'correct horse' })
     const token = generateApiToken()
@@ -1092,11 +865,7 @@ describe('/_hh/shutdown', () => {
     expect(created.shutdownCalls()).toBe(1)
   })
 
-  /**
-   * `?withPersistent=true` is `down --with-persistent`: a persistent entry survives a shutdown by
-   * design, so only an explicit ask ends it. An absent query must keep the old behaviour, because
-   * every panel that predates this flag calls the bare route.
-   */
+  /** An absent query keeps the old behaviour, because every panel that predates the flag calls the bare route. */
   it('carries withPersistent from the query, and defaults it off', async () => {
     const created = await fixture()
 
@@ -1116,11 +885,6 @@ describe('/_hh/shutdown', () => {
   })
 })
 
-/**
- * The panel's **Free port** button has always been an `/api` route; a CLI-only user had no way to
- * reach it, which is the one situation a headless operator hits. The local channel now carries it,
- * so `free-port` needs run.json's token and nothing else.
- */
 describe('/_hh/servers/:id/free-port', () => {
   const local = { 'x-home-hosted-token': 'runtime-token' }
 
@@ -1142,7 +906,6 @@ describe('/_hh/servers/:id/free-port', () => {
 
   it('answers the refusal with its sentence and a status that says which kind it was', async () => {
     const created = await fixture({ views: [makeView('web')] })
-    // A held port this panel supervises: refused, never signalled.
     created.supervisor.freePort = async () => ({
       ok: false,
       port: 4010,
@@ -1179,7 +942,6 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
       calls.push(`stop ${id}`)
       return { ok: true }
     }
-    // `restart` is the UI's per-server button; the shell reaches it through this route.
     created.supervisor.restart = async (id) => {
       calls.push(`restart ${id}`)
       return { ok: true }
@@ -1195,7 +957,6 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
 
   it('routes a per-server restart, and refuses it without a local token', async () => {
     const created = await fixture({ views: [makeView('web')] })
-    // The workspace pair is what scopes it: two workspaces may both have a "web".
     created.supervisor.restart = async id => ({ ok: true, id })
 
     const allowed = await created.app.request('/_hh/servers/web/restart?workspace=default', { method: 'POST', headers: local })
@@ -1222,14 +983,6 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
 
     const refused = await created.app.request('/_hh/servers/web/start', { method: 'POST', headers: local })
     expect(refused.status).toBe(409)
-    /**
-     * `message`/`code` beside `ok`/`error`, as every other failure carries them.
-     *
-     * The local channel used to answer the bare `{ ok, error }` here while `/api/servers/:id/start`
-     * carried the full envelope, so the same refusal read two ways depending on the channel and a
-     * client of the documented error shape had nothing to branch on. `ok`/`error` stay for older
-     * readers; the additions are optional, so an older client is unaffected.
-     */
     expect(await refused.json()).toEqual({ ok: false, error: 'server "web" is disabled', message: 'server "web" is disabled', code: 'ACTION_FAILED' })
 
     const missing = await created.app.request('/_hh/servers/nope/stop', { method: 'POST', headers: local })
@@ -1237,13 +990,6 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
     expect(await missing.json()).toEqual({ ok: false, error: 'unknown server "nope"', message: 'unknown server "nope"', code: 'UNKNOWN_SERVER' })
   })
 
-  /**
-   * The spec has to declare the statuses these routes actually answer.
-   *
-   * `start`/`stop`/`restart` answer 409 for any refusal that is not a missing id, but their
-   * `describeRoute` listed only 200/403/404, so `finishSpec` never added a body for the 409 and a
-   * client generated from `/openapi/spec.json` had no handler for it at all.
-   */
   it('declares the 409 its lifecycle routes answer', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
@@ -1259,11 +1005,6 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
 })
 
 describe('static UI', () => {
-  /**
-   * Every miss on a JSON surface answers the `{ message, code }` envelope. A non-GET fell past the
-   * GET-only catch-all to Hono's plain-text 404 (the shared client then threw a SyntaxError), and a
-   * GET under `/_hh` or `/openapi` was answered with the SPA's `index.html` and a 200.
-   */
   it('answers every unmatched API-side request with the JSON envelope', async () => {
     const created = await fixture()
     const misses: Array<[string, string]> = [
@@ -1302,8 +1043,7 @@ describe('static UI', () => {
     const created = await fixture()
     const assets = path.join(created.ui.resolveDir(), 'assets')
     fs.mkdirSync(assets, { recursive: true })
-    // A name of the shape a build emits: `[name]-<8 base64url chars>`. An `assets/` file *without*
-    // that shape gets `no-cache` — see `test/api/static.test.ts`, which pins the whole rule.
+    // A build-shaped name (`[name]-<8 base64url chars>`); other `assets/` files get `no-cache`, see static.test.ts.
     fs.writeFileSync(path.join(assets, 'app-1a2b3C4d.js'), 'console.log(1)')
 
     const asset = await created.app.request('/assets/app-1a2b3C4d.js')
@@ -1325,12 +1065,9 @@ describe('static UI', () => {
 
   it('never serves a file outside the UI root, however the path is encoded', async () => {
     const created = await fixture()
-    // A readable secret one level above the served directory.
     fs.writeFileSync(path.join(created.dir, 'secret.txt'), 'do-not-serve-me')
 
-    // The control: a legitimate asset *is* served, so "the secret was not served" cannot be
-    // satisfied by a route that answers 404 to everything — which is what this test asserted
-    // before, and why it could pass while serving nothing at all.
+    // The control: a legitimate asset is served, so a route that 404s everything cannot pass.
     const index = await created.app.request('/')
     expect(index.status).toBe(200)
     expect(await index.text()).not.toBe('')
@@ -1339,9 +1076,7 @@ describe('static UI', () => {
       const response = await created.app.request(url)
       const body = await response.text()
       expect(body, url).not.toContain('do-not-serve-me')
-      // A 200 here is the SPA fallback (the app answers an unknown route with `index.html`), not
-      // the secret: the body is the UI's own index, which is what the length assertion pins so a
-      // 200 cannot be mistaken for a served file.
+      // A 200 here is the SPA fallback, not the secret; the length assertion pins that.
       if (response.status === 200)
         expect(body, url).toBe(await (await created.app.request('/')).text())
     }
@@ -1373,7 +1108,6 @@ describe('openapi document', () => {
 
     expect(spec.paths['/healthz']!.get!.security).toEqual([])
     expect(spec.paths['/api/auth/login']!.post!.security).toEqual([])
-    // Sign-out needs no credential, so an expired session can still clear its cookie.
     expect(spec.paths['/api/auth/logout']!.post!.security).toEqual([])
     expect(spec.paths['/_hh/shutdown']!.post!.security).toEqual([{ localToken: [] }])
     expect(Object.keys(spec.paths).some(route => route.startsWith('/_acme')), 'internal plumbing is not API').toBe(false)
@@ -1391,11 +1125,6 @@ describe('openapi document', () => {
     }
   })
 
-  /**
-   * Responses never reject an undeclared key — a newer panel adds fields, and a client generated from
-   * this document must not refuse them. `POST`/`PUT`/`PATCH /api/servers` answered with the strict
-   * write schema and published `additionalProperties: false` at every depth of the entry.
-   */
   it('never publishes `additionalProperties: false` in a response', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as { paths: Record<string, Record<string, { responses?: unknown }>> }
@@ -1432,45 +1161,18 @@ describe('openapi document', () => {
     ]))
   })
 
-  /**
-   * A generated client cannot authenticate from a spec that never mentions auth.
-   *
-   * Every `/api` route takes `Authorization: Bearer hh_…`, and the document declared no
-   * `securitySchemes` at all — so openapi-typescript, openapi-generator and Scalar's "try it"
-   * all produced clients with no auth hook, while the README tells an agent this document *is*
-   * the API it may call. The workaround was to read the prose and hand-write a client.
-   */
-  /**
-   * The browsable reference must not be an empty page on a box with no internet.
-   *
-   * `/openapi/ui` used to be `Scalar()` alone, whose whole body is a module script importing from
-   * `cdn.jsdelivr.net`. Measured in Chromium with every non-panel request aborted, `#app` had **0
-   * children and 0 characters**: the page a person opens to read the API was blank on the LAN the
-   * docs describe, and `docs/UI_CREATION.md` point 5 says an offline home server should not need a
-   * CDN. The page now renders the route index from `spec.json` itself and treats the CDN browser as
-   * optional enhancement.
-   *
-   * Scalar itself is not the constraint — its standalone bundle renders offline when self-hosted, at
-   * 4.9 MB. Rendering the index here is the cheaper trade, not the only one available.
-   *
-   * Asserted on the document, because whether a CDN is reachable is not something a unit test can
-   * decide: the fallback markup has to be *in the HTML the server sends*, before any script runs.
-   */
+  /** The fallback markup must be in the HTML the server sends: whether a CDN is reachable is not testable here. */
   it('serves an API reference that works with no CDN', async () => {
     const created = await fixture()
     const response = await created.app.request('/openapi/ui')
 
     expect(response.status).toBe(200)
     const html = await response.text()
-    // The index is built client-side from the spec, so the spec URL must be in the served document.
     expect(html).toContain('/openapi/spec.json')
-    // It renders something before any network call, and it names the route index as its own content.
     expect(html).toContain('id="app"')
     expect(html).toContain('Loading the route index')
-    // Enhancement is allowed to fail; the import must be the only CDN reference and it must be caught.
     expect(html).toMatch(/try\s*\{[\s\S]*cdn\.jsdelivr\.net[\s\S]*catch/)
-    // …and it must name a version. A floating `@scalar/api-reference` lets an upstream release change
-    // or break the panel's own page with no commit here; the pinned form is `@scalar/api-reference@1.2.3`.
+    // Must name a version: a floating `@scalar/api-reference` lets an upstream release break the page.
     expect(html).toMatch(/@scalar\/api-reference@\d+\.\d+\.\d+/)
   })
 
@@ -1484,26 +1186,11 @@ describe('openapi document', () => {
     const scheme = spec.components?.securitySchemes?.bearerAuth
     expect(scheme, 'a client generator needs a securitySchemes entry').toBeDefined()
     expect(scheme).toMatchObject({ type: 'http', scheme: 'bearer' })
-    // The cookie is the other credential a `/api` route accepts, and the one the served UI sends:
-    // a browser client generated from the spec had no way to say so before.
     expect(spec.components?.securitySchemes?.sessionCookie).toMatchObject({ type: 'apiKey', in: 'cookie', name: 'hh_session' })
-    // Declared globally, so every operation inherits them without repeating the block.
     expect(spec.security).toEqual([{ bearerAuth: [] }, { sessionCookie: [] }])
   })
 
-  /**
-   * The `400` the document declares is the `400` this server actually sends.
-   *
-   * hono-openapi injects its own default on any operation with a validator that does not name a
-   * `400`: `{ success: false, error: [], data }`. This API has never sent that shape — every failure
-   * is one `DetailedError` envelope, `{ message, code, detail }` (`src/helpers/error.ts`), which is
-   * what AGENTS.md promises and what a client parses. Measured before the fix on **29 operations**
-   * (`GET /api/servers`, every `/_hh` lifecycle route, `GET /api/logs/{id}`, …); the wire body was
-   * always right, so this was a documentation defect that every generated client inherited.
-   *
-   * Walked over every operation rather than sampled, because the default is applied per operation
-   * and a route added tomorrow must not reintroduce it.
-   */
+  /** Walked over every operation: hono-openapi injects its own 400 default per operation that names none. */
   it('declares this API’s own error envelope for every 400, not the library default', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
@@ -1511,11 +1198,7 @@ describe('openapi document', () => {
       paths: Record<string, Record<string, { responses?: Record<string, { content?: Record<string, { schema?: EnvelopeSchema }> }> } | undefined>>
     }
 
-    /**
-     * The 400 body is a `$ref` to the named `ErrorEnvelope` component now (the inline envelope was
-     * one of the shapes a generator needs by name), so the check follows a reference rather than
-     * reading only an inline `properties` — otherwise the lift looks like a wrong envelope.
-     */
+    /** The 400 body may be a `$ref` to `ErrorEnvelope`, so the check follows the reference. */
     interface EnvelopeSchema { $ref?: string, properties?: Record<string, unknown> }
     const propertiesOf = (schema: EnvelopeSchema | undefined): Record<string, unknown> => {
       if (schema === undefined)
@@ -1536,8 +1219,6 @@ describe('openapi document', () => {
           continue
         checked += 1
         const keys = Object.keys(propertiesOf(schema))
-        // The library default is recognizable by `success`/`data`; this API's envelope by
-        // `message`/`code`. Either names the right shape or it is the wrong one.
         if (!keys.includes('message') || !keys.includes('code') || keys.includes('success'))
           wrong.push(`${method.toUpperCase()} ${path}: ${keys.join(',')}`)
       }
@@ -1547,10 +1228,6 @@ describe('openapi document', () => {
     expect(wrong, 'these operations document an envelope the server never sends').toEqual([])
   })
 
-  /**
-   * Every tag an operation uses has to be declared, or a docs renderer dumps it in an
-   * uncategorised bucket. Three (`ddns`, `proxy`, `workspaces`) were used but never listed.
-   */
   it('declares every tag its operations use', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
@@ -1572,22 +1249,13 @@ describe('openapi document', () => {
     expect([...used].filter(tag => !declared.has(tag))).toEqual([])
   })
 
-  /**
-   * A documented success with no schema is a body a client cannot bind to. The lifecycle
-   * routes were the worst case: their failure shape was non-standard *and* their success was
-   * declared as an untyped "Result", so there was nothing to generate either direction from.
-   */
   it('gives every documented 2xx a schema', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
       paths: Record<string, Record<string, { responses?: Record<string, { content?: Record<string, { schema?: unknown }> }> } | undefined>>
     }
 
-    /**
-     * Routes that answer something other than a JSON body, so a JSON schema is the wrong thing
-     * to ask of them. Listed rather than skipped by content-type: the point of the guard is that
-     * adding an untyped JSON route fails it, which needs the exception to be explicit.
-     */
+    /** Listed rather than skipped by content-type, so adding an untyped JSON route fails the guard. */
     const NOT_JSON = new Set([
       'GET /api/events', // SSE stream
       'GET /api/servers/{id}/stream', // SSE stream
@@ -1617,26 +1285,13 @@ describe('openapi document', () => {
     expect(untyped).toEqual([])
   })
 
-  /**
-   * The other half of that promise: a route that *reads* a body must declare one.
-   *
-   * A generated client sends no body when the document declares none, so a POST that needs a `name`
-   * is uncallable — `POST /api/backups/restore` was the only `/api` write route that parsed a JSON
-   * body and declared nothing, and it is the one that takes `{ name }`. A caller following the
-   * README's "this document is the API" got a 400 `MISSING_ARCHIVE` from a client the document
-   * told it to generate.
-   *
-   * The route list is derived from the source rather than hand-kept: every `validate('json', …)`
-   * and every `c.req.json()` belongs to an operation that owes a `requestBody`.
-   */
   it('declares a requestBody for every route that reads one', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
       paths: Record<string, Record<string, { requestBody?: unknown } | undefined>>
     }
 
-    // `parseOrThrow(<schema>, await c.req.json()…)` is the one body read that bypasses `validate`,
-    // so it is named rather than discovered: a grep cannot follow the schema into the handler.
+    // `parseOrThrow(<schema>, await c.req.json())` bypasses `validate`, so it is named rather than discovered.
     const READS_JSON: Array<[method: string, path: string]> = [
       ['post', '/api/backups/restore'],
     ]
@@ -1644,56 +1299,32 @@ describe('openapi document', () => {
     expect(declared, 'a route that parses a JSON body must declare it').toEqual([])
   })
 
-  /**
-   * A schema that describes a body the route never sends is worse than none: a generated client
-   * binds to fields that are always `undefined`, with no error anywhere.
-   *
-   * The guard above only checks a schema *exists*, so it passed while two of them were wrong —
-   * `POST /api/backups` declared an `ok` the handler never sends, and `DELETE /api/settings/tls`
-   * declared the plain `{ok}` envelope while returning the TLS review. This one compares the
-   * declared property names against a real response body, so the description has to be true.
-   */
   it('declares the fields its handlers actually send', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
       paths: Record<string, Record<string, { responses?: Record<string, { content?: Record<string, { schema?: { properties?: Record<string, unknown> } }> }> } | undefined>>
     }
 
-    /** Declared property names for one route's success body. */
     const declaredKeys = (path: string, method: string, status = '200'): string[] => {
       const schema = spec.paths[path]?.[method]?.responses?.[status]?.content?.['application/json']?.schema
       return Object.keys(schema?.properties ?? {}).sort()
     }
 
-    // `POST /api/backups` — the handler sends `{ file, files }`, plus `warnings` only when it has one.
     const backup = await form(created.app, '/api/backups', 'POST', {})
     expect(backup.status).toBe(200)
     const backupBody = await backup.json() as Record<string, unknown>
     expect(declaredKeys('/api/backups', 'post')).toEqual([...new Set([...Object.keys(backupBody), 'warnings'])].sort())
 
-    // `DELETE /api/settings/tls` — the handler sends the review, not `{ ok }`.
     const tls = await created.app.request('/api/settings/tls', { method: 'DELETE' })
     expect(tls.status).toBe(200)
     const tlsBody = await tls.json() as Record<string, unknown>
     expect(declaredKeys('/api/settings/tls', 'delete')).toEqual(Object.keys(tlsBody).sort())
   })
 
-  /**
-   * Every *required* field a schema declares must actually be sent.
-   *
-   * The check above pins two routes by hand, which is why two more drifted: `DELETE
-   * /api/settings/ui` sent `removed` its schema never declared, and `GET /api/logs/{id}` declared
-   * only `lines` while sending six fields. A hand-kept list is the thing `AGENTS.md` warns about —
-   * this walks the whole document instead, so a route added tomorrow is covered without anyone
-   * remembering.
-   *
-   * Only *required* properties are checked: an optional field may legitimately be absent, and a
-   * response schema must not reject a newer panel's extra key.
-   */
+  /** Only required properties are checked: an optional field may be absent, and newer panels add keys. */
   it('declares the fields its handlers send, not only on the two routes above', async () => {
     const created = await fixture()
 
-    /** Declared property names for one route's success body. */
     const declaredKeys = async (path: string, method: string, status = '200'): Promise<string[]> => {
       const spec = await (await created.app.request('/openapi/spec.json')).json() as {
         paths: Record<string, Record<string, { responses?: Record<string, { content?: Record<string, { schema?: { properties?: Record<string, unknown> } }> }> } | undefined>>
@@ -1702,12 +1333,7 @@ describe('openapi document', () => {
       return Object.keys(schema?.properties ?? {}).sort()
     }
 
-    // The two that drifted, each asserted against a real body. `declaredKeys` reads the live
-    // document rather than a hand-kept list, which is what let the first two drift.
-    //
-    // The logs half used to sit inside `if (logs.status === 200)` with a request for a server the
-    // fixture never creates — always 404, so the assertion never ran and undeclaring every log
-    // field left the suite green. The entry is declared here, and the status is asserted.
+    // The entry is declared and the status asserted, so the log assertions cannot be skipped by a 404.
     const withServer = await fixture({
       servers: [{ id: 'web', command: 'node' }],
       views: [makeView('web', { config: { id: 'web', command: 'node' } as never })],
@@ -1717,14 +1343,6 @@ describe('openapi document', () => {
     const logsBody = await logs.json() as Record<string, unknown>
     expect(await declaredKeys('/api/logs/{id}', 'get'), 'GET /api/logs/{id}').toEqual(Object.keys(logsBody).sort())
 
-    /**
-     * The **buffered** log route is the other half, and it was the one still wrong.
-     *
-     * `GET /api/servers/{id}/logs` answers `{ lines }` — no window, no rotation, no search — but it
-     * declared `logLinesResponseSchema`, a copy of the disk shape. So the document promised five
-     * fields the handler never sent, and declared `searched` as an array where the disk route sends
-     * a number. This guard only walked `/api/logs/{id}`, so the sibling was never checked.
-     */
     const buffered = await withServer.app.request('/api/servers/web/logs')
     expect(buffered.status, 'the fixture must reach the route, or this guard checks nothing').toBe(200)
     const bufferedBody = await buffered.json() as Record<string, unknown>
@@ -1739,39 +1357,27 @@ describe('openapi document', () => {
       expect(declared, `DELETE /api/settings/ui sends ${key} but does not declare it`).toContain(key)
   })
 
-  /**
-   * The document is a promise to clients, so the shape it declares has to be the shape
-   * the route actually answers. A write returns the *stored* entry — flat, no `config`
-   * wrapper and no live status — while a read returns a view; declaring the view for both
-   * silently misled a consumer reading `server.config` off a create, which got `undefined`
-   * with no error anywhere.
-   */
   it('declares the flat stored entry for a write, and the view for a read', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
       paths: Record<string, { post?: { responses: Record<string, { content?: Record<string, { schema?: { properties?: Record<string, { properties?: Record<string, unknown>, required?: string[] }> } }> }> } }>
     }
 
-    // What the document says the `server` field is.
     const schema = spec.paths['/api/servers']!.post!.responses['201']!.content!['application/json']!.schema!
     const declared = schema.properties!.server!
     const declaredKeys = Object.keys(declared.properties ?? {})
 
-    // A view declares `config` (the entry nested inside it); the stored entry does not.
     const response = await form(created.app, '/api/servers', 'POST', { id: 'web', command: 'node', args: ['x.js'] })
     expect(response.status).toBe(201)
     const { server } = await response.json() as { server: Record<string, unknown> }
 
-    // The document and the body must agree on which of the two shapes this is.
     expect(declaredKeys.includes('config')).toBe(server.config !== undefined)
-    // …and the body is the flat stored entry, which the write really returns.
     expect(server).not.toHaveProperty('config')
     expect(server).toHaveProperty('command', 'node')
     expect(serverSchema(server) instanceof type.errors, JSON.stringify(serverSchema(server))).toBe(false)
   })
 })
 
-/** Reads SSE frames until `done` says stop, or the deadline passes. */
 async function readFrames(reader: ReadableStreamDefaultReader<Uint8Array>, decoder: InstanceType<typeof TextDecoder>, text: string, done: (all: string) => boolean, timeoutMs = 1500): Promise<string> {
   let all = text
   const deadline = Date.now() + timeoutMs
@@ -1788,11 +1394,6 @@ async function readFrames(reader: ReadableStreamDefaultReader<Uint8Array>, decod
 }
 
 describe('panel event stream', () => {
-  /**
-   * A stream is a route like any other: naming a workspace or a server that does not exist must be the
-   * same 404 the rest of `/api` answers, not a 200 that opens a stream nobody publishes to. A client
-   * that spelled the id wrong read the silence as "nothing is happening".
-   */
   it.each([
     ['?workspace=nope', 'UNKNOWN_WORKSPACE'],
     ['?serverId=ghost', 'UNKNOWN_SERVER'],
@@ -1843,19 +1444,11 @@ describe('panel event stream', () => {
     const rest = await readFrames(reader, decoder, hello, text => text.includes('event: server'))
     await reader.cancel().catch(() => {})
 
-    // The state frame arrives, the log frame never does.
     expect(rest).toContain('event: server')
     expect(rest).not.toContain('event: log')
     expect(rest).not.toContain('too chatty')
   })
 
-  /**
-   * `?logs=` is a flag, and every one of its four spellings means what it says.
-   *
-   * It was a free string compared with `!== '0'`, so `?logs=false` **kept** the log frames — the
-   * opposite of what it asked for — and `?logs=no` did too, silently. Whatever is not a declared
-   * spelling is now refused, so a client cannot be given the inverse of its request.
-   */
   it.each([
     ['0', false],
     ['false', false],
@@ -1903,7 +1496,6 @@ describe('panel event stream', () => {
     expect(rest).not.toContain('not mine')
   })
 
-  /** Reads until the server ends the stream; true when it did within the deadline. */
   async function streamEnds(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs = 1500): Promise<boolean> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
@@ -1919,11 +1511,6 @@ describe('panel event stream', () => {
     return false
   }
 
-  /**
-   * The guard only sees the request that opens a stream. Without a re-check, a stream opened before a
-   * sign-out or a password change kept delivering every frame and log line for as long as it stayed
-   * connected.
-   */
   it.each(['/api/events', '/api/servers/web/stream'])('ends %s when its session signs out', async (url) => {
     const created = await fixture({ password: 'correct horse', servers: [{ id: 'web', command: 'node' }], views: [makeView('web')] })
     const cookie = await signIn(created, 'correct horse')
@@ -1957,7 +1544,6 @@ describe('panel event stream', () => {
     await myStream.cancel().catch(() => {})
   })
 
-  /** A change the panel is not told about — the CLI rewriting the password file — is caught on the next ping. */
   it('ends a stream on the next ping once its credential stopped being valid', async () => {
     const created = await fixture({ password: 'correct horse' })
     const cookie = await signIn(created, 'correct horse')
@@ -1968,7 +1554,7 @@ describe('panel event stream', () => {
       const first = await reader.read()
       expect(new TextDecoder().decode(first.value)).toContain('event: hello')
 
-      // `set-password` in another process: same file, no notification to this one.
+      // Stands in for `set-password` in another process: same file, no notification to this one.
       vi.advanceTimersByTime(5)
       new SecretsStore(path.join(created.dir, '.hh', '.control-secrets.json'), undefined, 'global').setAccountSecret('default', 'rotated elsewhere')
       await vi.advanceTimersByTimeAsync(15_000)
@@ -1994,7 +1580,6 @@ describe('panel event stream', () => {
     await reader.cancel().catch(() => {})
   })
 
-  /** Server ids repeat across workspaces: a bare `serverId` means the default workspace's server, never both. */
   it('scopes ?serverId= without ?workspace= to the default workspace', async () => {
     const created = await fixture({ workspaces: [{ id: 'staging' }], views: [makeView('web')] })
     const reader = (await created.app.request('/api/events?serverId=web')).body!.getReader()
@@ -2042,16 +1627,8 @@ describe('auth: cookies and first-time setup', () => {
   })
 
   /**
-   * The session is an **idle** timeout — `validate()` slides `expiresAt` on every request — and the
-   * login page says so ("each request extends that window"). The cookie did not: `Max-Age` was the
-   * configured lifetime stamped once at login, so the browser deleted it a week after signing in
-   * however busy the panel had been, and the person was signed out mid-use while the server still
-   * held a perfectly good session. Measured against a real panel with `sessionTtlMs: 60000`: a
-   * request every 10 s answered 200 through t=+60 s and 401 at t=+70 s.
-   *
-   * The guard therefore re-issues the cookie whenever the deadline it would hand out has moved by
-   * more than a minute, which keeps the browser's copy in step without a `Set-Cookie` on every
-   * request (an SSE stream opens one and holds it).
+   * The session is an idle timeout, so the cookie's `Max-Age` must follow the sliding deadline;
+   * it is re-issued only when that moves by over a minute, not on every request.
    */
   it('re-issues the session cookie as the sliding deadline moves, so a busy panel stays signed in', async () => {
     vi.useFakeTimers()
@@ -2061,17 +1638,14 @@ describe('auth: cookies and first-time setup', () => {
 
       const cookie = await signIn(created, 'correct horse')
 
-      // A request a third of the lifetime later: the deadline slid, so the browser must be told.
       vi.advanceTimersByTime(40_000)
       const refreshed = await created.app.request('/api/state', { headers: { cookie } })
       expect(refreshed.status).toBe(200)
       const setCookie = refreshed.headers.get('set-cookie')
       expect(setCookie, 'a used session must tell the browser its new deadline').not.toBeNull()
       expect(setCookie!).toContain('hh_session=')
-      // The full 120 s of idle allowance again, not the 80 s left on the original cookie.
       expect(setCookie!).toMatch(/Max-Age=11\d|Max-Age=120/)
 
-      // Moments later it must NOT be re-sent: one `Set-Cookie` per request is noise.
       vi.advanceTimersByTime(5_000)
       const quiet = await created.app.request('/api/state', { headers: { cookie } })
       expect(quiet.status).toBe(200)
@@ -2082,10 +1656,6 @@ describe('auth: cookies and first-time setup', () => {
     }
   })
 
-  /**
-   * The guard now sets this cookie too, so the one thing that must never happen is it re-arming a
-   * cookie that logout just cleared — that would make signing out silently fail.
-   */
   it('does not re-issue the cookie on the logout that clears it', async () => {
     vi.useFakeTimers()
     try {
@@ -2093,18 +1663,16 @@ describe('auth: cookies and first-time setup', () => {
       created.settings.updateControl({ auth: { sessionTtlMs: 120_000 } })
       const cookie = await signIn(created, 'correct horse')
 
-      // Far enough that the guard would refresh on any *other* route.
+      // Far enough that the guard would refresh on any other route.
       vi.advanceTimersByTime(60_000)
       const response = await created.app.request('/api/auth/logout', { method: 'POST', headers: { cookie } })
 
       expect(response.status).toBe(200)
       const setCookie = response.headers.get('set-cookie')
       expect(setCookie).toContain('hh_session=')
-      // Exactly one cookie, and it is the clearing one.
       expect(setCookie!.toLowerCase()).toContain('max-age=0')
       expect(setCookie).not.toMatch(/Max-Age=[1-9]/)
 
-      // And the credential really is gone.
       expect((await created.app.request('/api/state', { headers: { cookie } })).status).toBe(401)
     }
     finally {
@@ -2112,14 +1680,6 @@ describe('auth: cookies and first-time setup', () => {
     }
   })
 
-  /**
-   * Turning the guard off is a **session** action, and it keeps the accounts.
-   *
-   * The old `DELETE /api/auth/password` *deleted* the password, which meant "turn authentication off"
-   * and "destroy the way in" were the same button. They are not: a person who disables auth by
-   * mistake can switch it back on, and the credential model is not collateral damage of a settings
-   * toggle.
-   */
   it('turns the guard off on loopback, and keeps the accounts', async () => {
     const created = await fixture({ password: 'correct horse' })
     const cookie = await signIn(created, 'correct horse')
@@ -2129,31 +1689,22 @@ describe('auth: cookies and first-time setup', () => {
     expect(await response.json()).toEqual({ ok: true })
     expect(created.settings.control.auth.enabled, 'the switch is off').toBe(false)
     expect(created.globalSecrets.listAccounts(), 'but the account is still there').toHaveLength(1)
-    // And the panel is reachable from this machine again without signing in, which is what "off" means.
     expect((await created.app.request('/api/state')).status).toBe(200)
   })
 
-  /**
-   * The measured escalation: a stolen bearer credential must not be able to switch authentication
-   * off, because off is as good as compromised.
-   *
-   * The refusal names the real paths — sign in, or the CLI on this machine — rather than a rule.
-   */
   it('refuses a credential-only DELETE, and names the ways a person can still do it', async () => {
     const created = await fixture({ password: 'correct horse' })
     const bearer = setApiToken(created, generateApiToken())
 
-    // The credential does authenticate — otherwise this would pass for the wrong reason.
+    // The credential does authenticate, so the refusal is not for the wrong reason.
     expect((await created.app.request('/api/state', { headers: { authorization: `Bearer ${bearer}` } })).status).toBe(200)
 
     const response = await created.app.request('/api/auth/password', { method: 'DELETE', headers: { authorization: `Bearer ${bearer}` } })
     expect(response.status).toBe(403)
     const body = await response.json() as { code: string, message: string }
     expect(body.code).toBe('SESSION_REQUIRED')
-    // The message has to name a real path: sign in, or the CLI on this machine.
     expect(body.message).toContain('session')
     expect(body.message).toContain('account')
-    // And nothing changed.
     expect(created.settings.control.auth.enabled).toBe(true)
     expect(created.globalSecrets.listAccounts()).toHaveLength(2)
   })
@@ -2168,18 +1719,9 @@ describe('auth: cookies and first-time setup', () => {
     expect(created.settings.control.auth.enabled).toBe(false)
   })
 
-  /**
-   * An account is created by an **admin session**, or by the CLI — never by an unauthenticated
-   * caller and never by a bearer credential.
-   *
-   * The old first-setup exemption (loopback with no password may set one) is gone with the model it
-   * belonged to: there is no "first password" to set, and a panel with no account is armed by its own
-   * boot rather than by whoever reaches it first.
-   */
   it('refuses to create an account without a session, even on loopback', async () => {
     const created = await fixture()
     const response = await form(created.app, '/api/auth/accounts', 'POST', { id: 'sneaky', scopes: ['admin'] })
-    // Loopback with auth unarmed is trusted for reads, but credential management needs a session.
     expect([401, 403]).toContain(response.status)
     expect(created.globalSecrets.listAccounts()).toHaveLength(0)
   })
@@ -2200,7 +1742,6 @@ describe('auth: cookies and first-time setup', () => {
 
   it('refuses a session whose account lacks admin, because minting one would escalate', async () => {
     const created = await fixture({ password: 'correct horse' })
-    // A second account holding only `read`, signed in as that.
     created.globalSecrets.createAccount({ id: 'viewer', label: 'viewer', scopes: ['read'], secret: 'viewer-secret' })
     const viewer = await created.app.request('/api/auth/login', {
       method: 'POST',
@@ -2219,8 +1760,6 @@ describe('auth: cookies and first-time setup', () => {
   })
 
   it('keeps both exposure guards on the session path too', async () => {
-    // The guard is unchanged: a session that would otherwise be allowed still cannot clear a
-    // password while the panel is exposed. (A token caller never reaches these — refused first.)
     const exposed = await fixture({ password: 'correct horse' })
     exposed.settings.updateControl({ host: 'lan', auth: { enabled: false } })
     const cookie = await signIn(exposed, 'correct horse')
@@ -2248,7 +1787,6 @@ describe('workspace scoping', () => {
     const state = await (await created.app.request('/api/state')).json() as AppState
     expect(state.workspaces.map(workspace => workspace.id)).toEqual(['default', 'staging'])
 
-    // Names the workspace it asked for, never the default's servers.
     const staging = await (await created.app.request('/api/servers?workspace=staging')).json() as { servers: Array<{ id: string }> }
     expect(staging.servers.map(server => server.id)).toEqual(['api'])
     const fallback = await (await created.app.request('/api/servers')).json() as { servers: Array<{ id: string }> }
@@ -2261,12 +1799,6 @@ describe('workspace scoping', () => {
   })
 })
 
-/**
- * A create without `confirm` answers the plan and writes nothing.
- *
- * This is what lets `home-hosted backup create` plan first: a script or a person reads what would be
- * captured before an archive exists. `confirm=true` is the only way to make one.
- */
 describe('/_hh/backups plan mode', () => {
   const token = { 'x-home-hosted-token': 'runtime-token' }
 
@@ -2289,14 +1821,7 @@ describe('/_hh/backups plan mode', () => {
   })
 })
 
-/**
- * `/_hh/usage` is what `home-hosted usage` prints, so the history it carries is the only way a
- * terminal can tell a flapping entry from a quiet one — a live CPU reading is nearly zero for both.
- *
- * Tested at the route rather than through the CLI: the CLI's own test stubs the panel's answer, so
- * it pins the table's shape and says nothing about whether this builder fills it. The first version
- * of this test was written against the stub and passed with the history block deleted.
- */
+/** Tested at the route: the CLI's own test stubs the panel's answer and cannot see this builder. */
 describe('/_hh/usage', () => {
   const token = { 'x-home-hosted-token': 'runtime-token' }
 
@@ -2313,19 +1838,10 @@ describe('/_hh/usage', () => {
     const body = await response.json() as { servers: Array<Record<string, unknown>> }
 
     expect(body.servers[0]).toMatchObject({ id: 'web', crashes: 9, restarts: 4, uptimeRatio: 0.25 })
-    // A reading that was never taken stays absent — `0` on a CPU column reads as "idle".
     expect(body.servers[0]).not.toHaveProperty('cpuPercent')
   })
 })
 
-/**
- * `/healthz` answers its detail to a caller that can prove it belongs here, and "belongs here"
- * includes the local channel's token — the secret `run.json` hands the CLI.
- *
- * Without that, `status` saw `degraded` but not the count while `usage` read the same numbers over
- * `/_hh`: the gap was `status` using a channel that refused it, not the data being unavailable.
- * The status line itself stays public, which is the whole point of a monitor endpoint.
- */
 describe('/healthz detail for the local channel', () => {
   const local = { 'x-home-hosted-token': 'runtime-token' }
 
@@ -2346,7 +1862,6 @@ describe('/healthz detail for the local channel', () => {
     expect(anonymous).not.toHaveProperty('servers')
   })
 
-  /** The local token means "this machine", as on `/_hh`: a leaked copy reads nothing from elsewhere. */
   it('ignores the local token from another machine, or relayed by a proxy', async () => {
     const remote = await fixture({ ip: '10.0.0.5', views: [makeView('web')] })
     expect(await (await remote.app.request('/healthz', { headers: local })).json()).not.toHaveProperty('servers')

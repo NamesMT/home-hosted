@@ -34,24 +34,13 @@ import { UiService } from '#src/services/ui'
 import { serverViewSchema } from '#src/shared/contracts'
 
 /**
- * The whole panel, wired the way `src/services/panel.ts` wires it, over real stores in
- * an explicit temp directory — plus a stand-in supervisor, because these tests are about
- * what the routes answer, not about supervising anything.
- *
- * A real `PanelService` cannot be used here: it builds every path from the module
- * constants in `#src/helpers/paths.ts`, so every fixture in a file would share one `.hh`
- * (and the developer's own). This keeps the same *shape* — one runtime per workspace,
- * panel-wide services on `panel` — over stores whose file paths the fixture chooses.
- *
- * The wrapper around the root app fakes the peer address: srvx sets `req.raw.ip` on a
- * real connection, and the loopback rules (`/_hh/shutdown`, first-time password setup)
- * are exactly what needs exercising.
+ * The whole panel wired as `panel.ts` does, over stores in a temp dir the fixture chooses, with a fake supervisor.
+ * A real `PanelService` would share one `.hh` across fixtures; the wrapper fakes the peer address.
  */
 
 export interface FakeSupervisor {
   views: () => ServerView[]
   getState: () => AppState
-  /** `actor` is what the route passes to the real supervisor; the fake records it. */
   startAll: (options?: { autostartOnly?: boolean, actor?: HistoryActor }) => Promise<void>
   stopAll: (options?: { withPersistent?: boolean }) => Promise<void>
   start: (id: string) => Promise<{ ok: boolean, error?: string, reason?: ActionReason }>
@@ -61,19 +50,11 @@ export interface FakeSupervisor {
   logLines: (id: string, limit?: number) => LogLine[]
   freePort: (id: string) => Promise<FreePortResult>
   deploy: (id: string) => Promise<{ ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
-  /**
-   * Removed with the embedded job path: jobs have their own service and routes now.
-   *
-   * The two docblocks here used to contradict each other — one described how this answers for a service
-   * (`NOT_A_JOB`), the next said it had been removed — and the type still named `NOT_A_JOB`, which nothing
-   * constructs any more. A reader had to work out which half was current.
-   */
   orphans?: () => Array<{ serverId: string, pid: number, startedAt: number | null }>
   stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string }>
   dispose: () => Promise<void>
 }
 
-/** One workspace's runtime, plus the pieces a test reaches for by hand. */
 export interface FixtureWorkspace {
   id: string
   label: string
@@ -89,19 +70,14 @@ export interface FixtureWorkspace {
 export interface Fixture {
   app: Hono
   dir: string
-  /** The panel-wide settings: listener, auth, TLS policy, host vitals, backups. */
   settings: GlobalSettingsStore
   registry: WorkspaceRegistry
   panel: PanelService
-  /** The `?workspace=` id the routes resolve when none is given. */
   defaultId: string
-  /** Every workspace's runtime, keyed by id. */
   workspaces: Map<string, FixtureWorkspace>
-  /** The default workspace's own state; `store.path` is its servers file. */
   store: WorkspaceStore
   secrets: SecretsStore
   auth: AuthService
-  /** The global secrets store, so a test can mint a scoped token. */
   globalSecrets: SecretsStore
   logFiles: LogFiles
   backups: BackupService
@@ -113,22 +89,12 @@ export interface Fixture {
   supervisor: FakeSupervisor
   controlServer: { endpoint: ControlEndpoint, rebind: (next: { host: Bind, port: number }) => Promise<{ ok: boolean, error?: string }>, restart: () => Promise<{ ok: boolean, error?: string }> }
   shutdownCalls: () => number
-  /** The `withPersistent` each shutdown asked for, so the local channel's flag is observable. */
   shutdownOptions: () => Array<{ withPersistent?: boolean } | undefined>
   serverViews: ServerView[]
   cleanup: () => Promise<void>
 }
 
-/** A view carrying every field the panel routes actually read. */
-/**
- * A server view the contract would accept.
- *
- * This used to provide eight of the twenty-one fields and cast the result, so the routes were exercised
- * against a payload the panel never sends — `ServerCard.vue` reads `server.url`, which was simply absent,
- * and the link silently never rendered in any of these tests. Every field `serverViewSchema` requires is
- * now present, and `makeView` asserts its own output so the next omission fails here rather than in a
- * route test that cannot see it.
- */
+/** A server view the contract accepts; `makeView` asserts its own output so an omitted field fails here. */
 export function makeView(id: string, overrides: Partial<ServerView> = {}): ServerView {
   const view = {
     id,
@@ -166,7 +132,6 @@ export function makeView(id: string, overrides: Partial<ServerView> = {}): Serve
     ...overrides,
   } as ServerView
 
-  // A fixture that cannot fail is worse than none: assert the shape the contract requires.
   const parsed = serverViewSchema(view)
   if (parsed instanceof type.errors)
     throw new Error(`makeView produced a view the contract rejects: ${parsed.summary}`)
@@ -174,28 +139,21 @@ export function makeView(id: string, overrides: Partial<ServerView> = {}): Serve
 }
 
 export interface FixtureOptions {
-  /** Raw entries handed to the default workspace's servers file before it is loaded. */
   servers?: Record<string, unknown>[]
-  /** Extra workspaces, each with its own servers file. `default` is always the first. */
   workspaces?: Array<{ id: string, label?: string, servers?: Record<string, unknown>[] }>
   views?: ServerView[]
-  /** Views for one named workspace; the default workspace still uses `views`. */
   workspaceViews?: Record<string, ServerView[]>
   /** Set a real password, which arms the auth guard. */
   password?: string
-  /** Peer address the routes observe. */
   ip?: string | null
-  /** Replaces the DDNS service's outbound fetch, so a pass can be exercised offline. */
   ddnsFetch?: DdnsFetch
 }
 
 function emptySupervisor(
   views: ServerView[] | (() => ServerView[]),
-  /** The declared entry for an id, for the one fake that answers from config (`deploy`). */
   lookup?: (id: string) => { deploy?: unknown } | undefined,
 ): FakeSupervisor {
-  // A function when the views depend on a live store (`secretEnvSet`), so a write shows on the next
-  // request the way it does on a real panel.
+  // A function when views depend on a live store, so a write shows on the next request.
   const current = typeof views === 'function' ? views : () => views
   return {
     views: () => current(),
@@ -208,16 +166,11 @@ function emptySupervisor(
     clearLogs: () => {},
     logLines: () => [],
     freePort: async () => ({ ok: true, port: null, terminated: [], forced: [], skipped: [], free: true }),
-    /**
-     * The route's own refusals are what the API tests assert, so this answers from the entry's config
-     * the way the real supervisor does: no `deploy` block is `NO_DEPLOY`, anything else succeeds.
-     * The real sequence is `test/services/supervisor-deploy.test.ts`.
-     */
+    /** Answers from the entry's config like the real supervisor: no `deploy` block is `NO_DEPLOY`. */
     deploy: async (id: string) => {
       const entry = lookup?.(id)
       if (entry === undefined) {
-        // Not this fake's job to answer a 404 for an undeclared id — the route checks the store
-        // first, so reaching here means the fixture is wrong.
+        // The route checks the store first, so reaching here means the fixture is wrong.
         return { ok: false, error: `unknown server "${id}"`, code: 'UNKNOWN_SERVER' as const }
       }
       if (entry.deploy === undefined || entry.deploy === null)
@@ -258,8 +211,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
 
   const globalSecrets = new SecretsStore(path.join(hhDir, '.control-secrets.json'), undefined, 'global')
   const auth = new AuthService(globalSecrets, () => settings.control.auth)
-  // A fixture that asks for a password is asking for a way in: it becomes the `default` account's
-  // secret, which is what a real panel's first boot does.
   if (options.password !== undefined)
     globalSecrets.createAccount({ id: 'default', label: 'default', scopes: ['read', 'lifecycle', 'config', 'admin'], secret: options.password })
 
@@ -267,11 +218,9 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
   const hub = new EventHub()
 
   const makeWorkspace = (declaration: { id: string, label: string, servers: Record<string, unknown>[] }): FixtureWorkspace => {
-    // A workspace created through the route lands here without its directory yet.
     fs.mkdirSync(workspaceDir(declaration.id), { recursive: true })
     const serversFile = workspaceServersFile(declaration.id)
-    // Stamped as the current schema: an unstamped file reads as the oldest shape, which now has a
-    // migration pending and would be refused.
+    // Stamped as the current schema: an unstamped file reads as the oldest shape and would be refused.
     fs.writeFileSync(serversFile, JSON.stringify({
       $schema: './servers.config.schema.json',
       meta: { writtenBy: 'test', schema: CONFIG_SCHEMA },
@@ -293,10 +242,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     })
 
     const views = options.workspaceViews?.[declaration.id] ?? (declaration.id === 'default' ? options.views ?? [] : [])
-    // Every view a test hands in is backed by a declared entry, because that is the only thing the
-    // panel can produce: a view exists only for an id `servers.config.json` declares, and the store is
-    // what a route checks an id against (`GET /api/events`, `/:id/stream`). A fixture whose views named
-    // entries the store had never heard of exercised routes the panel cannot reach.
+    // Every view is backed by a declared entry: routes check ids against the store, so an undeclared view is unreachable.
     const declared = new Set(declaration.servers.map(server => server.id))
     const undeclared = views.filter(view => !declared.has(view.id))
     if (undeclared.length > 0) {
@@ -308,18 +254,10 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       }, null, 2))
       store.load()
     }
-    // A real `ServerView` carries the workspace that owns it; only id is unique now.
     const tagged = views.map(view => (view.workspaceId === undefined ? { ...view, workspaceId: declaration.id } : view))
-    /** The array `views()` hands out — one identity, so a test's in-place edit survives. */
+    /** One identity, so a test's in-place edit survives. */
     let supervisorViews: ServerView[] = []
-    /**
-     * One array, mutated in place — the shape the fixture always had.
-     *
-     * A test that replaces a row (`views().splice(0, 1, other)`) is how the metrics and state tests
-     * stand in for what the supervisor would have published; handing out a fresh array per call
-     * silently dropped that edit. So the array is built once per request but *shared*, and a row's
-     * `secretEnvSet` is refreshed from the store on each call rather than re-derived wholesale.
-     */
+    /** Built once and shared: tests replace rows in place (`views().splice`), and a fresh array would drop that edit. */
     supervisorViews = tagged
     const supervisor = emptySupervisor(() => {
       for (const view of supervisorViews) {
@@ -342,24 +280,13 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       notifications,
       ddns,
       supervisor: supervisor as unknown as WorkspaceRuntime['supervisor'],
-      /**
-       * A **real** jobs service, not a fake.
-       *
-       * Unlike the supervisor, a jobs service needs nothing the fixture stubs: its store is one file in
-       * this home and its runs are real child processes. Faking it would only assert the fake, and the
-       * routes that create and run a job would then be untested end to end.
-       */
-      // The file is passed explicitly: this fixture's home is a temp dir it hands to the services, and
-      // `dataRoot` (which the default path reads) is resolved once at import, from the real environment.
+      /** A real jobs service; its file is passed explicitly because `dataRoot` is resolved once at import. */
       jobs: new JobsService({
         workspaceId: declaration.id,
         file: path.join(workspaceDir(declaration.id), 'jobs.config.json'),
-        // The real paths the panel uses, under this fixture's home: a job's own log directory, and the
-        // workspace's own `logs` group, so a route that reads one reads what a run wrote.
         logDir: path.join(workspaceDir(declaration.id), '.logs', 'jobs'),
         logs: () => store.logs,
-        // The same reader `src/services/panel.ts` passes: the **job** map, not the server one — a
-        // job and a server may share an id, and sharing one map handed each the other's value.
+        // The job map, not the server one: a job and a server may share an id.
         serverEnv: jobId => secrets.jobEnv(jobId),
       }),
       watches: [],
@@ -384,7 +311,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     return [created.id, created]
   }))
   const defaultWorkspace = workspaces.get('default')!
-  /** The default workspace's views, tagged with the workspace that owns them. */
   const defaultViews = defaultWorkspace.supervisor.views()
 
   const hostMonitor = new HostMonitor(
@@ -393,14 +319,12 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     [...workspaces.values()].map(workspace => workspace.notifications),
   )
 
-  // The panel and the backups service reference each other, so one lazy holder
-  // breaks the cycle without a use-before-define.
+  // The panel and the backups service reference each other; this lazy holder breaks the cycle.
   let panelApi: { backupSources: () => unknown } | undefined
 
   const backups = new BackupService({
     dataRoot: dir,
     getConfig: () => settings.backups,
-    // The real `BackupSources` panel-wide shape; see `PanelService.backupSources()`.
     getSources: () => panelApi!.backupSources() as never,
   })
 
@@ -417,11 +341,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     protocol: 'http',
   }
 
-  /**
-   * Exactly the surface the routes use, backed by the real registry so
-   * `/api/workspaces` CRUD is really exercised. Cast because the class carries
-   * internals (the tick, the state signature) the fixture has no use for.
-   */
+  /** The surface the routes use, backed by the real registry so `/api/workspaces` CRUD is really exercised. */
   const panel = {
     settings,
     workspaces: () => [...workspaces.values()].map(workspace => workspace.runtime),
@@ -473,7 +393,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
           await existing.supervisor.stop(server.id)
         }
         catch {
-          // Mirrors the real panel: a stubborn entry must not block the removal.
         }
       }
       await existing.supervisor.dispose()
@@ -497,7 +416,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       for (const id of ids)
         await workspaces.get(id)?.supervisor.startAll({ autostartOnly: true })
     },
-    // The real `BackupSources` shape: global leaves plus one source per workspace.
     backupSources: () => ({
       globalSettingsPath: settings.path,
       globalSecretsPath: globalSecrets.path,
@@ -509,8 +427,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
         label: workspace.label,
         settingsPath: workspace.store.settingsPath,
         serversPath: workspace.store.path,
-        // The real jobs service's own file, which this fixture passes explicitly — deriving the
-        // name here would capture a path this home does not use.
+        // Passed explicitly: deriving the name here would capture a path this home does not use.
         jobsPath: workspace.runtime.jobs.path,
         secretsPath: workspace.secrets.path,
         servers: workspace.store.servers,
@@ -532,8 +449,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     restart: async () => ({ ok: true }),
   }
 
-  // A real proxy service over this fixture's own directory: the routes under test are
-  // the panel's, and none of these tests start an engine.
   const proxy = new ProxyService({
     settings,
     binDir: path.join(hhDir, '.proxy', 'bin'),
@@ -613,7 +528,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     workspaces,
     store: defaultWorkspace.store,
     secrets: defaultWorkspace.secrets,
-    /** The panel-wide secrets: where the API tokens live. */
     globalSecrets,
     auth,
     logFiles: defaultWorkspace.logFiles,
@@ -635,7 +549,6 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
   }
 }
 
-/** Requests that carry a JSON body, which is most of them. */
 export function jsonRequest(method: string, body?: unknown): RequestInit {
   return {
     method,

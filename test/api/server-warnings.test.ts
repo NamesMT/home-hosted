@@ -2,18 +2,7 @@ import type { Fixture } from './fixture'
 import { afterAll, describe, expect, it } from 'vitest'
 import { makeFixture } from './fixture'
 
-/**
- * A create that will fail at spawn says so **now**, not after burning every retry.
- *
- * `command` is a program, not a command line: it is spawned with no shell, so `"node server.js"`
- * asks for a program of that name. The entry was accepted with `201` and only failed at spawn —
- * then retried `restart.maxRetries` times, each with the same `ENOENT`, before the card read
- * "gave up after 3 retries". The person had already been told it was created.
- *
- * The create still succeeds (a warning is not a refusal: the entry may be valid on another machine,
- * and the panel does not execute anything to find out), and answers an optional `warnings` list — a
- * response field, so absent on an older panel and never required by a client.
- */
+/** A warning, not a refusal: the entry may be valid on another machine, and nothing is executed to check. */
 
 const fixtures: Fixture[] = []
 
@@ -45,7 +34,6 @@ describe('a create warns about an entry that cannot start', () => {
     const body = await response.json() as CreateResponse
     expect(body.warnings, 'the create must say what is wrong with it').toBeDefined()
     expect(body.warnings!.length).toBe(1)
-    // The advice names the config keys, so it is actionable in a config file and in the API.
     expect(body.warnings![0]).toContain('`command`')
     expect(body.warnings![0]).toContain('`args`')
   })
@@ -58,7 +46,6 @@ describe('a create warns about an entry that cannot start', () => {
       body: JSON.stringify({ id: 'web', command: 'node', args: ['server.js'] }),
     })).json() as CreateResponse
 
-    // Absent, not an empty list: a client reading `warnings.length` on every create is noise.
     expect(body).not.toHaveProperty('warnings')
   })
 
@@ -73,7 +60,6 @@ describe('a create warns about an entry that cannot start', () => {
     expect(body.warnings?.[0]).toContain('`args`')
   })
 
-  /** The offline `add` path shares the helper, so the CLI cannot disagree with the API. */
   it('is the one helper both transports use', async () => {
     const { serverWarnings } = await import('#src/helpers/server-create')
     expect(serverWarnings({ command: 'node server.js', args: [] })).toHaveLength(1)

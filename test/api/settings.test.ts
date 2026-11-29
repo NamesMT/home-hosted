@@ -5,12 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { settingsSavedSchema, settingsViewSchema, workspaceSettingsSavedSchema, workspaceSettingsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
 
-/**
- * Two settings surfaces now: `/api/settings` is panel-wide (listener, auth policy,
- * host vitals, backups) and `/api/settings/workspace` is one workspace's own
- * (server defaults, log retention, notifications), resolved by `?workspace=<id>`.
- */
-
 const fixtures: Fixture[] = []
 
 async function app(): Promise<Fixture> {
@@ -96,21 +90,12 @@ describe('global settings route', () => {
     const created = await app()
     const before = fs.readFileSync(created.settings.path, 'utf8')
 
-    // Logs, notifications and DDNS are a workspace's; the global schema rejects them
-    // rather than silently dropping a page's save.
     expect((await patch(created, { logs: { keep: 7 } })).status).toBe(400)
     expect((await patch(created, { notifications: { telegram: { onHost: false } } })).status).toBe(400)
     expect((await patch(created, { ddns: { enabled: true } })).status).toBe(400)
     expect(fs.readFileSync(created.settings.path, 'utf8')).toBe(before)
   })
 
-  /**
-   * A schedule scope may only name what this panel can capture, and the refusal has to happen
-   * where a person is present.
-   *
-   * The opposite mistake is worse than a typo: an unknown `except` id leaves in the archive exactly
-   * what was meant to be dropped, and nobody is watching the pass that writes it.
-   */
   it('refuses a schedule scope that names nothing this panel captures', async () => {
     const created = await app()
     const before = fs.readFileSync(created.settings.path, 'utf8')
@@ -132,7 +117,6 @@ describe('global settings route', () => {
     expect((await patch(created, { backups: { schedule: { scope: { mode: 'only', ids: ['global:settings'] } } } })).status).toBe(200)
     expect(created.settings.backups.schedule.scope).toEqual({ mode: 'only', ids: ['global:settings'] })
 
-    // `null` is the only spelling for "unchoose": an omitted key means "leave it as it is".
     expect((await patch(created, { backups: { schedule: { scope: null } } })).status).toBe(200)
     expect(created.settings.backups.schedule.scope, 'the key is gone, not stored as null').toBeUndefined()
   })
@@ -177,7 +161,6 @@ describe('workspace settings route', () => {
     expect(written.notifications.defaults.onHost).toBe(false)
     expect(created.store.logs.keep).toBe(7)
     expect(created.store.notifications.defaults.onHost).toBe(false)
-    // Never the panel-wide file.
     expect(fs.readFileSync(created.settings.path, 'utf8')).toBe(globalBefore)
   })
 

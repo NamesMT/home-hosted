@@ -2,18 +2,6 @@ import type { Fixture } from './fixture'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeFixture, makeView } from './fixture'
 
-/**
- * A credential limited to one workspace must not reach another — on **every** route.
- *
- * `narrowStateFor` and `narrowProxyFor` each carry a long comment about a specific leak they fixed
- * (`GET /api/proxy` handing a `staging`-limited account `default`'s routes, id, public hostname and
- * upstream included), and `workspaceLimit` is applied per route. What nothing did was check the whole
- * surface at once, so a route added later could be missing its `workspaceLimit` call and no test would
- * notice — the same "guard over the routes somebody remembered" shape as the `windowsHide` scan.
- *
- * This sweeps every workspace-scoped read and every write as a `staging`-only account, and fails if any
- * of them either succeeds or returns `default`'s data.
- */
 const fixtures: Fixture[] = []
 
 async function fixture(): Promise<Fixture> {
@@ -29,7 +17,6 @@ afterEach(async () => {
   for (const created of fixtures.splice(0).reverse()) await created.cleanup()
 })
 
-/** Signs in and returns the cookie header a browser would send back. */
 async function signIn(created: Fixture, id: string, secret: string): Promise<string> {
   const response = await created.app.request('/api/auth/login', {
     method: 'POST',
@@ -47,8 +34,7 @@ describe('a workspace-limited credential cannot reach another workspace', () => 
     const created = await fixture()
     fixtures.push(created)
 
-    // An account confined to `staging`, with every scope — so the only thing refusing these is the
-    // workspace limit, not a missing permission.
+    // Every scope, so the only thing refusing these is the workspace limit.
     const secret = 'limited-secret-123'
     created.globalSecrets.createAccount({ id: 'limited', label: 'limited', scopes: ['read', 'lifecycle', 'config', 'proxy', 'admin'], secret, workspaces: ['staging'] })
     const cookie = await signIn(created, 'limited', secret)
@@ -60,15 +46,7 @@ describe('a workspace-limited credential cannot reach another workspace', () => 
       ['PATCH', '/api/servers/default-web?workspace=default', { label: 'pwned' }],
       ['DELETE', '/api/servers/default-web?workspace=default', undefined],
       ['PATCH', '/api/settings?workspace=default', { notifications: { destinations: [] } }],
-      /**
-       * A route that **names** another workspace is refused; an empty list names none and is allowed.
-       *
-       * `src/api/proxy.ts` states the rule: the rows a credential may not touch are kept in place and a
-       * row naming a workspace outside the limit is refused, while panel-wide knobs (ports, the engine,
-       * certificates) are the panel's and a limit does not reach them. So this case uses a route that
-       * acts on `default`, which is the write the leak was about — a patch *replaces* the list, so a
-       * `staging`-limited account sending its own route deleted every other workspace's.
-       */
+      /** A proxy patch replaces the route list, so a limited account could delete other workspaces' rows. */
       ['PATCH', '/api/proxy', { routes: [{ id: 'pwn', host: 'pwn.example.test', target: 'server', workspace: 'default', server: 'default-web', tls: 'off' }] }],
       ['DELETE', '/api/workspaces/default', undefined],
     ]
@@ -80,7 +58,6 @@ describe('a workspace-limited credential cannot reach another workspace', () => 
         headers: { cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-      // 403 is the refusal; anything under 400 means the write was accepted.
       if (response.status < 400)
         allowed.push(`${method} ${path} → ${response.status}`)
     }
@@ -113,7 +90,6 @@ describe('a workspace-limited credential cannot reach another workspace', () => 
   })
 
   it('carries only the workspaces it may read in the snapshots', async () => {
-    // The panel-wide routes answer 200, so the limit shows up as *narrowing* rather than a refusal.
     const created = await fixture()
     fixtures.push(created)
 
@@ -126,7 +102,6 @@ describe('a workspace-limited credential cannot reach another workspace', () => 
     const body = await state.json() as { workspaces: Array<{ id: string }> }
     expect(body.workspaces.map(workspace => workspace.id), 'the frame named a workspace the credential may not read').toEqual(['staging'])
 
-    // And the proxy view, which is panel-wide with an empty query and once leaked the route table.
     const proxy = await created.app.request('/api/proxy', { headers: { cookie } })
     expect(proxy.status).toBe(200)
     const view = await proxy.json() as { routes?: Array<{ route: { workspace: string } }> }

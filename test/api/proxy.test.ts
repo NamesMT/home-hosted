@@ -11,11 +11,6 @@ import { proxyViewSchema } from '#src/shared/contracts'
 import { hasOpenssl } from '../support/capabilities'
 import { makeFixture } from './fixture'
 
-/**
- * The reverse proxy is panel-wide: no `?workspace=`, one engine, one route table.
- * These tests are about what the routes answer — nothing here starts an engine.
- */
-
 const fixtures: Fixture[] = []
 
 afterEach(async () => {
@@ -42,14 +37,7 @@ interface ProxyBody {
   message?: string
 }
 
-/**
- * A real self-signed pair, the way `tls.test.ts` makes one.
- *
- * Detected at module load, not in a hook: `it.runIf` is evaluated when the suite is collected,
- * before `beforeAll` runs. The previous shape returned early inside each test, which vitest
- * reports as a *pass* — so a machine without hasOpenssl claimed to have exercised the TLS routes.
- * The repo's idiom is `it.runIf`; see the sibling fix in `tls.test.ts` and `routes.test.ts`.
- */
+/** Openssl is detected at module load: `it.runIf` is evaluated at collection, before `beforeAll` runs. */
 
 function certificateFor(host: string): { certificate: string, privateKey: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-proxy-cert-'))
@@ -88,8 +76,6 @@ describe('gET /api/proxy', () => {
 
     expect(response.status).toBe(200)
     const body = await response.json() as ProxyBody
-    // The schema is the contract: a drift here fails loudly rather than in the UI.
-    // See ddns.test.ts: `instanceof Error` is always false for an ArkType result.
     expect(proxyViewSchema(body) instanceof type.errors, JSON.stringify(proxyViewSchema(body))).toBe(false)
     expect(body.config).toMatchObject({ enabled: false, httpPort: 80, httpsPort: 443 })
     expect(body.engine).toMatchObject({ installed: false, version: null })
@@ -109,7 +95,6 @@ describe('pATCH /api/proxy', () => {
       email: 'me@example.com',
       routes: [{ id: 'git', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' }],
     }))
-    // The save happened before the start was attempted, so the reason is the engine.
     expect(refused.status).toBe(400)
     expect((await refused.json() as ProxyBody).code).toBe('ENGINE_MISSING')
 
@@ -130,14 +115,12 @@ describe('pATCH /api/proxy', () => {
     const body = await response.json() as ProxyBody
     expect(body.code).toBe('INVALID_PROXY')
     expect(body.message).toContain('git.example.com')
-    // Nothing was written: the route list is still the empty one it started with.
     expect(fixture.settings.proxy.routes).toEqual([])
   })
 
   it('refuses a route whose DNS account cannot answer a challenge', async () => {
     const fixture = await makeApp()
     const runtime = fixture.workspaces.get(fixture.defaultId)!
-    // A Dynamic DNS password account: it can update an address, not write a TXT record.
     runtime.runtime.store.updateDdns({ accounts: [{ id: 'nc', provider: 'namecheap', label: '' }] })
     runtime.secrets.setDdnsCredentials('nc', 'namecheap', { password: 'pw' })
 
@@ -213,14 +196,7 @@ describe('pATCH /api/proxy', () => {
     expect(body.message).toContain('panel.example.com')
   })
 
-  /**
-   * `tls: "off"` is not a reason to skip the exposure bar — it makes the exposure *worse*.
-   *
-   * The engine dials the panel on `127.0.0.1` (`proxy.ts`), and the `/api` guard treats a loopback
-   * request as local while authentication is enabled but unarmed. So a plain-HTTP panel route with
-   * no password set serves the whole panel to anyone who can reach that hostname. The exposure rule
-   * is the only thing standing between those two facts, and it was filtering such routes out.
-   */
+  /** The engine dials the panel on loopback, so a plain-HTTP panel route with no password serves the whole panel. */
   it('checks a tls:off panel route against exposure too', async () => {
     const fixture = await makeApp()
     fixture.settings.updateControl({ auth: { enabled: true } })
@@ -242,8 +218,6 @@ describe('pATCH /api/proxy', () => {
       routes: [{ id: 'gitea', host: 'gitea.lan', workspace: 'default', server: 'gitea' }],
     }))
 
-    // Nothing is applied while the proxy is off, so the save goes through and the
-    // view is where the missing entry shows up.
     expect(response.status).toBe(200)
     const body = await response.json() as ProxyBody
     expect(body.routes).toHaveLength(1)
@@ -255,8 +229,6 @@ describe('pATCH /api/proxy', () => {
     const response = await fixture.app.request('/api/proxy', patch({ httpPort: 0, unexpected: true }))
 
     expect(response.status).toBe(400)
-    // The code is the one every input rejection shares; it was `DETAILED_ERROR`, which is the fallback
-    // for a `DetailedError` with no code at all rather than a decision.
     expect((await response.json() as ProxyBody).code).toBe('INVALID_INPUT')
   })
 })
@@ -264,9 +236,7 @@ describe('pATCH /api/proxy', () => {
 describe('pOST /api/proxy/engine', () => {
   it('refuses a build for a platform the engine cannot serve', async () => {
     const fixture = await makeApp()
-    // The download is stubbed out by the engine's own platform check only when the
-    // architecture is unknown; a served platform would hit the network, so this test
-    // asserts the route shape without installing anything.
+    // Only an unknown architecture skips the engine download; a served platform would hit the network.
     const response = await fixture.app.request('/api/proxy/start', { method: 'POST' })
     expect(response.status).toBe(400)
     expect((await response.json() as ProxyBody).code).toBe('PROXY_DISABLED')
@@ -283,7 +253,6 @@ describe('pOST /api/proxy/engine', () => {
 describe('pUT /api/proxy/tls', () => {
   it.runIf(hasOpenssl)('keeps a pair while a route still serves it', async () => {
     const fixture = await makeApp()
-    // An uploaded pair, covering the name a manual route will use.
     const pair = certificateFor('manual.example.com')
     const stored = await fixture.app.request('/api/proxy/certificates/mine', {
       method: 'PUT',
@@ -303,7 +272,6 @@ describe('pUT /api/proxy/tls', () => {
     expect(refused.status).toBe(400)
     const body = await refused.json() as ProxyBody
     expect(body.code).toBe('PROXY_TLS_IN_USE')
-    // The route id is named, so the message says which route to change.
     expect(body.message).toContain('"m"')
     expect(fixture.settings.proxy.certificates).toHaveLength(1)
   })
@@ -335,10 +303,7 @@ describe('pUT /api/proxy/tls', () => {
     expect(response.status).toBe(200)
     const body = await response.json() as ProxyBody
     const states = Object.fromEntries(body.routes.map(entry => [entry.route.id, entry.certificate?.state]))
-    // Nothing issued yet, so the public name waits on the CA — and so does the local one,
-    // which the engine's own CA signs rather than the public CA. `local` is a claim that a
-    // leaf exists (it is what `certificateReady` reads), and no leaf exists in a fresh home.
-    // A plain route has no certificate at all.
+    // `local` claims a leaf exists (what `certificateReady` reads), and a fresh home has none.
     expect(states).toEqual({ pub: 'pending', lan: 'pending', plain: 'off' })
   })
 
@@ -357,12 +322,7 @@ describe('pUT /api/proxy/tls', () => {
 })
 
 describe('switching the proxy off', () => {
-  /**
-   * The regression this pins: `status()` calls a disabled proxy "off" by
-   * definition, so a reconcile that asked it whether anything was running never
-   * stopped the engine and the sockets stayed open. The nanny state file is the
-   * handle a stop has, engine or not, so a fake one is enough to prove it.
-   */
+  /** The nanny state file is the handle a stop has, engine or not, so a fake one is enough. */
   it('ends the engine instead of leaving it serving', async () => {
     const fixture = await makeApp()
     fixture.settings.updateProxy({ enabled: true })

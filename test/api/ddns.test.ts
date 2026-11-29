@@ -5,19 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ddnsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
 
-/**
- * Dynamic DNS is workspace-scoped: each workspace keeps its own hostnames,
- * credentials and state, and every route takes `?workspace=<id>` (omitted means the
- * default workspace).
- */
-
 const fixtures: Fixture[] = []
 
 afterEach(async () => {
   for (const created of fixtures.splice(0).reverse()) await created.cleanup()
 })
 
-/** The outbound calls a DDNS pass makes, answered offline. */
 async function makeApp(workspaces: Array<{ id: string }> = []): Promise<Fixture> {
   const created = await makeFixture({
     workspaces,
@@ -33,7 +26,6 @@ async function makeApp(workspaces: Array<{ id: string }> = []): Promise<Fixture>
   return created
 }
 
-/** What the assertions below read out of a DDNS view. */
 interface DdnsBody {
   config: { enabled: boolean, accounts: Array<{ id: string }>, domains: Array<{ host: string }> }
   status: { ipv4: string | null, records: Array<{ host: string, type: string, state: string, ip: string | null }> }
@@ -65,15 +57,13 @@ describe('gET /api/ddns', () => {
 
     const view = await body<DdnsBody>(response)
     expect(view).toMatchObject({ config: { enabled: false }, credentials: [], status: { records: [] } })
-    // `instanceof type.errors`, not `instanceof Error`: ArkType's errors are not Errors, so the
-    // latter is false for a valid *and* an invalid payload — the assertion could never fail.
+    // `instanceof type.errors`, not `Error`: ArkType's errors are not Errors, so that check could never fail.
     expect(ddnsViewSchema(view) instanceof type.errors, JSON.stringify(ddnsViewSchema(view))).toBe(false)
     expect(view.providers.map(provider => provider.id)).toContain('cloudflare')
   })
 
   it('resolves the workspace it names, and 404s one that does not exist', async () => {
     const created = await makeApp([{ id: 'staging' }])
-    // The default workspace's policy is one thing; staging starts empty.
     expect((await body<DdnsBody>(await created.app.request('/api/ddns?workspace=staging'))).config.enabled).toBe(false)
 
     const saved = await created.app.request('/api/ddns?workspace=staging', put(configWithAccount))
@@ -129,7 +119,6 @@ describe('credentials', () => {
     expect((await body<DdnsBody>(response)).credentials).toEqual(['cf'])
     expect(created.secrets.getDdnsCredentials('cf', 'cloudflare')).toEqual({ provider: 'cloudflare', values: { apiToken: 'super-secret' } })
 
-    // The one credential the panel must replay to a registrar is unreadable at rest.
     const sealed = fs.readFileSync(created.secrets.path, 'utf8')
     expect(sealed).not.toContain('super-secret')
     expect(JSON.parse(sealed).ddns.cf.algo).toBe('aes-256-gcm')
@@ -150,7 +139,6 @@ describe('credentials', () => {
   it('accepts credentials for an account that is not saved yet', async () => {
     const created = await makeApp()
 
-    // Exactly the reported flow: the account is still a draft in the UI.
     const response = await created.app.request('/api/ddns/credentials/cf-main', put({ provider: 'cloudflare', credentials: { apiToken: 'draft-token' } }))
     expect(response.status).toBe(200)
     expect((await body<DdnsBody>(response)).credentials).toEqual(['cf-main'])
@@ -176,7 +164,6 @@ describe('credentials', () => {
     const created = await makeApp()
     await created.app.request('/api/ddns', put(configWithAccount))
 
-    // `cf` is a cloudflare account; a namecheap secret under that id is not usable.
     const response = await created.app.request('/api/ddns/credentials/cf', put({ provider: 'namecheap', credentials: { password: 'pw' } }))
     expect((await body<DdnsBody>(response)).credentials).toEqual([])
     expect(created.secrets.getDdnsCredentials('cf', 'cloudflare')).toBeNull()

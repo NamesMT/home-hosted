@@ -2,15 +2,6 @@ import type { Fixture } from './fixture'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeFixture, makeView } from './fixture'
 
-/**
- * `PUT /api/servers/:id/secrets` is write-only, and the value never comes back out.
- *
- * A server's secrets live in the workspace's `.secrets.json`; the names are declared on the entry.
- * The one rule this file exists for: **no response, ever, carries a value**. The view reports which
- * names are set (`secretEnvSet`), a write answers `ok`, and nothing echoes what was written — not in
- * the body, not in `/api/state`, not in the server view, not in a log line.
- */
-
 const fixtures: Fixture[] = []
 
 async function fixture(options: Parameters<typeof makeFixture>[0] = {}): Promise<Fixture> {
@@ -47,7 +38,6 @@ describe('pUT /api/servers/:id/secrets', () => {
     expect(response.status).toBe(200)
     const body = await response.json() as Record<string, unknown>
     expect(body).toMatchObject({ ok: true })
-    // Nothing in the answer may carry the value — the whole point of a write-only route.
     expect(JSON.stringify(body)).not.toContain('postgres://u:p@db/app')
   })
 
@@ -59,7 +49,6 @@ describe('pUT /api/servers/:id/secrets', () => {
       const text = await (await created.app.request(url)).text()
       expect(text, `${url} must not carry a secret value`).not.toContain('postgres://u:p@db/app')
     }
-    // The names are fine — that is what tells a person a value exists.
     expect(await (await created.app.request('/api/servers/web')).text()).toContain('secretEnvSet')
   })
 

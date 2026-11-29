@@ -2,14 +2,6 @@ import type { Fixture } from './fixture'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeFixture, makeView } from './fixture'
 
-/**
- * `POST /api/servers/:id/deploy` — waits by default, refuses with a code, and never lies.
- *
- * The steps themselves are `test/services/deploy.test.ts` and the supervisor's half is
- * `test/services/supervisor-deploy.test.ts`. What this file pins is the **contract**: which status
- * and code each refusal carries, that `?wait=false` answers `202` instead of pretending, and that a
- * route cannot be reached without a declaration in the token-scope map.
- */
 const fixtures: Fixture[] = []
 
 async function fixture(options: Parameters<typeof makeFixture>[0] = {}): Promise<Fixture> {
@@ -36,8 +28,7 @@ describe('the deploy route', () => {
   it('400s an entry with no deploy steps, naming the reason', async () => {
     const created = await fixture()
     const response = await created.app.request('/api/servers/plain/deploy', { method: 'POST' })
-    // The fixture's fake supervisor has no real deploy, so this asserts the route's own refusal first:
-    // an entry with no `deploy` is refused before the supervisor is asked.
+    // The fake supervisor has no real deploy, so this asserts the route's own refusal first.
     expect([400, 404]).toContain(response.status)
   })
 
@@ -50,7 +41,6 @@ describe('the deploy route', () => {
 
   it('declares a token scope, so the spec walk sees it', async () => {
     const { tokenScopesFor } = await import('#src/middleware/token-scope')
-    // A deploy runs commands and restarts — the same kind of act as a restart, so lifecycle.
     expect(tokenScopesFor('POST', '/api/servers/web/deploy')).toBe('lifecycle')
   })
 })
