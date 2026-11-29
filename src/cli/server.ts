@@ -4,15 +4,8 @@ import { defineCommand } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
 
 /**
- * `start`/`stop`/`restart` for one supervised server.
- *
- * The supervisor lives inside the daemon, so a single server cannot be started or
- * stopped without it: these drive the running panel over its local control channel
- * (the same token `down` uses), which needs no session and no API token.
- *
- * `restart` shares the name with the panel's own restart, which is why the id is optional:
- * bare `restart` stays "down, then up", and `restart <id>` is one entry — the same thing the
- * UI's per-server Restart button does, which the shell could not.
+ * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
+ * control channel. `restart`'s id is optional: bare `restart` is the panel's own "down, then up".
  */
 
 export type ServerAction = 'start' | 'stop' | 'restart'
@@ -27,23 +20,15 @@ interface ActionBody {
   dependents?: string[]
 }
 
-/**
- * Asks the running panel to do one thing to one entry, and turns its answer into an exit code.
- *
- * Shared by every per-server command so the "the panel is not running", "it does not know this
- * command" and "it refused, here is why" sentences exist once. Returns the body, so a caller can
- * say more about what happened; a refusal never returns at all.
- */
+/** Asks the running panel to act on one entry and maps its answer to an exit code; a refusal never returns. */
 async function callServerAction(action: string, id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<ActionBody> {
   const { clearRuntime, readRuntime, requestControl, runtimeIsAlive, runtimeIsGone } = await import('#src/helpers/daemon')
 
   const runtime = readRuntime()
   if (runtime === null || !await runtimeIsAlive(runtime)) {
-    // Only a record with nothing behind the pid is deleted — see `runtimeIsGone`.
     if (runtime !== null && await runtimeIsGone(runtime))
       clearRuntime()
-    // A persistent entry outlives the panel, and `stop` is the one action that still has a target
-    // then: its nanny, signalled the way `down --with-persistent` signals it.
+    // A persistent entry outlives the panel, so `stop` still has a target: its nanny.
     if (action === 'stop')
       return stopPersistentWithoutPanel(id, workspace)
     fail(`home-hosted is not running — start it with \`${invocation()} up\``)
@@ -57,14 +42,12 @@ async function callServerAction(action: string, id: string, workspace?: string, 
   const body = (answer.body ?? {}) as ActionBody
   if (body.ok !== true) {
     const reason = body.error ?? body.message
-    // `start --free-port` wants the port free, so "nothing is listening" is the state it asked for;
-    // for `free-port` on its own it is a refusal, because the person asked to free something.
+    // For `start --free-port` a free port is the goal; for `free-port` alone it is a refusal.
     if (options.tolerateFree === true && reason !== undefined && NOTHING_LISTENING.test(reason))
       return { ...body, ok: true }
     if (reason !== undefined)
       fail(reason)
-    // A panel from before this command answers a bare 404: say which release is running
-    // rather than leaving a puzzled person staring at a status code.
+    // A panel from before this command answers a bare 404.
     if (answer.status === 404)
       fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which does not know this command — restart it on this release`)
     fail(`the panel answered ${answer.status}`)
@@ -72,12 +55,7 @@ async function callServerAction(action: string, id: string, workspace?: string, 
   return body
 }
 
-/**
- * `stop <id>` with no panel: stop the persistent entry of that id through its nanny, or say what can.
- *
- * Without a workspace the id is looked up in every workspace, and two matches are refused rather than
- * guessed — a server id is only unique inside its workspace.
- */
+/** `stop <id>` with no panel, through the entry's nanny. Two matches across workspaces are refused. */
 async function stopPersistentWithoutPanel(id: string, workspace?: string): Promise<ActionBody> {
   const { livePersistents, persistentLabel, stopPolicyLookup } = await import('#src/cli/down')
   const live = await livePersistents()
@@ -100,22 +78,13 @@ async function stopPersistentWithoutPanel(id: string, workspace?: string): Promi
   return { ok: true }
 }
 
-/** `workspace/id`, or `id` in the default workspace. */
 function label(id: string, workspace?: string): string {
   return workspace === undefined ? id : `${workspace}/${id}`
 }
 
-/**
- * How long `start` watches the entry before it reports.
- *
- * `start` on the panel returns the instant the process is spawned — right for a click, wrong for a
- * script: an entry whose command exits immediately printed "started" and exited 0, while it was
- * already in its crash-restart loop, so `start x && curl x` raced every boot. One second covers a
- * process that dies on startup without making a healthy start feel hung.
- */
+/** `start` answers on spawn, so it watches this long before reporting, to catch a crash on boot. */
 const START_SETTLE_MS = 1000
 
-/** The view fields `start` reads back to decide whether the entry actually survived. */
 interface StartedView {
   status?: string
   lastError?: string | null
@@ -125,26 +94,16 @@ interface StartedView {
 export async function runServerAction(action: ServerAction, id: string, workspace?: string): Promise<void> {
   const body = await callServerAction(action, id, workspace)
 
-  // Both spawn, so both are verified: `restart <id>` is the same process-start path as `start`, and
-  // an entry that dies on boot reports `ok` from either one.
   if (action === 'start' || action === 'restart')
     await confirmStillRunning(id, workspace)
 
-  // The past tense is the verb: `restart` says "restarted", not "stopped".
   const verb = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'
   process.stdout.write(`${green(verb)} ${label(id, workspace)}\n`)
-  // A single stop does not cascade; the panel only logged who is now running without it.
   if (action === 'stop' && (body.dependents ?? []).length > 0)
     process.stdout.write(`${paint('33', 'note')} still running and depending on this: ${body.dependents!.join(', ')}\n`)
 }
 
-/**
- * Says so when a just-started entry is already gone.
- *
- * `start` answers on spawn, so a command that exits straight away is reported as started. Reading
- * the entry back is the only honest answer, and it is a **refusal** rather than a success line: a
- * deploy chain that continues against a dead process is the failure this exists to stop.
- */
+/** A just-started entry that is already gone is a refusal, so a deploy chain does not continue. */
 async function confirmStillRunning(id: string, workspace?: string): Promise<void> {
   const { readRuntime, requestControl } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
@@ -159,8 +118,7 @@ async function confirmStillRunning(id: string, workspace?: string): Promise<void
     return
 
   const view = (answer.body ?? {}) as StartedView
-  // `running` and `starting` are both alive; `backoff` means it exited and is waiting to retry,
-  // which is the case that used to read as success.
+  // `backoff` means it exited and is waiting to retry.
   if (view.status === 'running' || view.status === 'starting')
     return
 
@@ -172,14 +130,9 @@ async function confirmStillRunning(id: string, workspace?: string): Promise<void
   fail(`server "${label(id, workspace)}" did not stay up — ${why}${tail.length === 0 ? '' : ' — its last output:'}${shown}\nthe whole log: \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\``)
 }
 
-/** How many lines of a crashed entry's own output `start`/`restart` quote. */
 const CRASH_TAIL_LINES = 5
 
-/**
- * The last lines a server wrote, from its JSONL log: stderr when it wrote any, else whatever it
- * wrote last. "It was spawned" told a person nothing; the reason a process dies on boot is almost
- * always in its last few stderr lines.
- */
+/** The last lines a server wrote: stderr when it wrote any, else whatever it wrote last. */
 export function crashTail(raw: string, count = CRASH_TAIL_LINES): string[] {
   const lines: Array<{ stream?: string, text: string }> = []
   for (const row of raw.replace(/\r\n/g, '\n').split('\n')) {
@@ -191,7 +144,6 @@ export function crashTail(raw: string, count = CRASH_TAIL_LINES): string[] {
         lines.push({ stream: typeof parsed.stream === 'string' ? parsed.stream : undefined, text: parsed.text })
     }
     catch {
-      // A torn last write: skipped rather than quoted half-parsed.
     }
   }
   const stderr = lines.filter(line => line.stream === 'stderr')
@@ -225,11 +177,8 @@ async function lastErrorLines(id: string, workspace?: string): Promise<string[]>
 }
 
 /**
- * `free-port` — ask whatever holds this entry's port to stop, then say what actually happened.
- *
- * The panel refuses what it supervises rather than signalling it, so a success is not simply
- * "ok": the report distinguishes the pids that left, the ones that ignored SIGTERM and had to be
- * killed, and any this panel owns that were deliberately left alone.
+ * `free-port` — the report separates pids that left, ones that had to be killed, and ones this panel
+ * supervises and deliberately left alone.
  */
 export async function runFreePort(id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<void> {
   const body = await callServerAction('free-port', id, workspace, { tolerateFree: options.tolerateFree }) as ActionBody & {
@@ -254,10 +203,7 @@ export async function runFreePort(id: string, workspace?: string, options: { tol
   if (skipped.length > 0)
     parts.push(`pid ${skipped.join(', ')} left alone (this panel supervises it)`)
 
-  // `free: false` with nothing signalled is the panel saying "there was nothing to free" — either
-  // the port was already idle (tolerated here, since `start --free-port` wanted exactly that) or a
-  // socket survived and it refused. `free === false` also covers the tolerated answer, which is the
-  // same body with `ok` flipped, so the two callers cannot drift.
+  // `free: false` with nothing signalled: the port was already idle, or a socket survived.
   const idle = terminated.length === 0 && forced.length === 0 && skipped.length === 0
   if (port === null || idle) {
     process.stdout.write(`${green('port is free')} ${where}${port === null ? '' : ` on ${port}`}\n`)
@@ -269,33 +215,19 @@ export async function runFreePort(id: string, workspace?: string, options: { tol
     process.stdout.write(`${green('freed')} port ${port} for ${where} — ${detail}\n`)
     return
   }
-  // The port was taken and still is: a socket that survived SIGTERM. Exit 1, because a caller
-  // scripting this needs to know the server still cannot start.
   fail(`port ${port} is still in use for ${where} — ${detail}`)
 }
 
-/**
- * `start`, and `start --free-port`.
- *
- * `--free-port` frees the port first, then starts — the one sequence a person actually wants after
- * reading "port 4010 is already in use". It is a flag on `start` rather than only a command because
- * the two calls it saves are the common case; `free-port` on its own still exists for when the intent
- * is only to unblock a port.
- */
+/** `start`, and `start --free-port`: free the port first, then start. */
 function serverCommand(action: ServerAction) {
   const withFreePort = action === 'start'
   return defineCommand({
-    // No `description`: `cli.ts` owns the one copy (`SYNOPSIS` + `SUMMARIES`) and renders it through
-    // `commandHelp`, which `main()` intercepts before citty sees `--help`. citty's own usage printer is
-    // the only reader of a subcommand description here and it never runs (`runCommand`, not `runMain`),
-    // so a copy in the module is unreachable text that drifts — `migrate`, `up` and `ui-update` had all
-    // diverged by the time this was noticed.
+    // No `description`: `cli.ts` owns the one copy (`SYNOPSIS` + `SUMMARIES`), and citty's usage printer never runs.
     meta: {
       name: action,
     },
     args: {
-      // `required: false` keeps citty's own refusal out of the way: the message below
-      // names the id and where to find it.
+      // `required: false` so the message below names the id and where to find it.
       id: { type: 'positional', required: false, description: 'the server id from the workspace\'s servers.config.json' },
       workspace: { type: 'string', alias: 'w', description: 'the workspace to act in (default: the panel\'s default workspace)' },
       ...(withFreePort
@@ -307,8 +239,7 @@ function serverCommand(action: ServerAction) {
       if (id.length === 0)
         fail(`${action} needs a server id — see \`${invocation()} status\` or the workspace's servers.config.json`)
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-      // Freeing first is not "free port, ignore the outcome, then start": a port that stays taken
-      // makes the start fail with the same sentence, so stop here with the port's own reason.
+      // A port that stays taken would fail the start anyway; stop here with the port's own reason.
       if (withFreePort && args['free-port'] === true)
         await runFreePort(id, workspace, { tolerateFree: true })
       await runServerAction(action, id, workspace)
@@ -316,7 +247,6 @@ function serverCommand(action: ServerAction) {
   })
 }
 
-/** `free-port <id>` — the panel's Free port button, from a shell. */
 export const freePortCommand = defineCommand({
   meta: { name: 'free-port' },
   args: {
@@ -334,6 +264,4 @@ export const freePortCommand = defineCommand({
 
 export const startCommand = serverCommand('start')
 export const stopCommand = serverCommand('stop')
-// `restart` is deliberately absent: bare `restart` means the *panel*, and `restart <id>` is handled by
-// `cli/restart.ts` through the same `runServerAction`. A `restartServerCommand` used to be exported
-// here — never wired into the command surface, so it read as an entry point nothing could reach.
+// No `restart` here: `restart <id>` is handled in `cli/restart.ts`.

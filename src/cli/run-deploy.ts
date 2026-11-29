@@ -3,16 +3,8 @@ import { defineCommand } from 'citty'
 import { dim, fail, green, invocation } from '#src/cli/io'
 
 /**
- * `home-hosted deploy <id>` — run an entry's deploy steps and report the outcome.
- *
- * **Waits**, and exits 1 on failure: a deploy is an action a script or a person is watching, and a
- * command that answered "accepted" would leave the caller believing it worked. The steps' own output
- * goes to the entry's log (`home-hosted logs <id>`), so this prints the outcome rather than streaming
- * it back.
- *
- * Through the panel when it runs (so its supervisor owns the sequence and its history record), else
- * the same `runDeploy` the panel calls — a deploy is a fact about the config, not about the panel
- * being up.
+ * `home-hosted deploy <id>` — run an entry's deploy steps; waits, and exits 1 on failure. Through the
+ * panel when it runs, else the same `runDeploy` the panel calls.
  */
 
 export const deployArgs = {
@@ -53,7 +45,6 @@ export const deployCommand = defineCommand({
       return
     }
 
-    // Offline: the same service the panel would call, over the workspace's own config.
     const [{ WorkspaceStore }, { readDefaultWorkspaceId }, { workspaceServersPath, workspaceSettingsPath, workspacesPath }] = await Promise.all([
       import('#src/config/store'),
       import('#src/config/workspaces'),
@@ -73,14 +64,7 @@ export const deployCommand = defineCommand({
     const { runDeploy } = await import('#src/services/deploy')
     const { resolveRecord } = await import('#src/helpers/template')
     const { serverTemplateVars } = await import('#src/providers/server-vars')
-    /**
-     * The environment the steps run with, offline: the tracked `env` and `dataEnvs`.
-     *
-     * `envFile` and declared `secretEnv` values are **not** reachable here — the file may be anywhere
-     * and the secrets live in the workspace store this command does not read — so they are missing
-     * and said so, rather than silently absent. With the panel up the same deploy goes through the
-     * panel's supervisor, which resolves the entry's real environment.
-     */
+    // Offline, `envFile` and `secretEnv` values are unreachable; they are reported missing, not silently absent.
     const vars = serverTemplateVars(entry)
     const withFile = entry.envFile.trim().length > 0
     const withSecrets = (entry.secretEnv ?? []).length > 0

@@ -15,16 +15,12 @@ import { installLibreHardwareMonitor, lhmDirectoryWindows, lhmInstalled, probeWs
 export const setupTempArgs = {
   wsl: { type: 'boolean', description: 'read the temperature through the Windows host (WSL2)', default: false },
   clear: { type: 'boolean', description: 'stop using a configured command, and delete its helper when this home runs it', default: false },
-  // No `default`: citty leaves it `undefined` when absent and `false` for `--no-download`, which is
-  // what lets one flag express the three outcomes — ask, install, refuse — instead of needing a
-  // second flag to say "no".
+  // No `default`: absent asks, `--download` installs, `--no-download` refuses.
   download: { type: 'boolean', description: 'download LibreHardwareMonitor without asking; --no-download never does (for a script)' },
 } as const
 
-/** The temperature sources `setup-temp` can install. One today; a flag each as more appear. */
 export type TemperatureSource = 'wsl'
 
-/** Which source a flag names, or null when the invocation asks for no change. */
 export function sourceFromFlags(flags: { wsl?: boolean, clear?: boolean }): TemperatureSource | null {
   if (flags.clear === true)
     return null
@@ -34,15 +30,8 @@ export function sourceFromFlags(flags: { wsl?: boolean, clear?: boolean }): Temp
 }
 
 /**
- * The refusal for a flag set that cannot mean what it says, or `null`.
- *
- * `download` is a **modifier of `--wsl`**, not a command of its own: only the WSL2 branch fetches
- * anything, and the no-flag branch ends before a source is chosen. Left unreachable it was silently
- * dropped — `setup-temp --download` exited 0 having done nothing, which a script reads as
- * "installed" — so the flag is refused instead, naming the one it belongs to.
- *
- * `--clear` is the opposite request, so pairing it with either is refused rather than letting one
- * quietly win.
+ * The refusal for a flag set that cannot mean what it says, or `null`. `--download` only modifies
+ * `--wsl`, and `--clear` conflicts with both.
  */
 export function flagProblem(flags: { wsl?: boolean, clear?: boolean, download?: boolean }): string | null {
   const download = flags.download === undefined ? null : flags.download === true ? '--download' : '--no-download'
@@ -59,15 +48,9 @@ export function flagProblem(flags: { wsl?: boolean, clear?: boolean, download?: 
 }
 
 /**
- * `--clear`: stops using the configured command, and deletes the helper only when **this** home's
- * command is the one that runs it.
- *
- * The helper sits in a machine-wide directory (beside the library, so every account resolves the
- * same file), so another home on this machine may be using it: deleting it whenever it existed broke
- * that home's tile. A settings file this command could not read is refused — it cannot tell whether
- * this home uses the helper, and saving over it is the store's own refusal anyway.
- *
- * `helper` is injected so a test never names the real machine-wide path.
+ * `--clear`: stop using the configured command, and delete the machine-wide helper only when this
+ * home's command runs it — another home may use it. `helper` is injected so a test never names the
+ * real path.
  */
 export function clearTemperatureSource(store: GlobalSettingsStore, helper: string | null): { ok: true, lines: string[] } | { ok: false, error: string } {
   if (store.configError !== null)
@@ -86,9 +69,7 @@ export function clearTemperatureSource(store: GlobalSettingsStore, helper: strin
     lines.push(`${green('temperature command cleared')} — the tile uses the built-in probe again`)
   }
   if (ownsHelper) {
-    // Say what happened, not what was attempted: the file can survive a removal (owned by another
-    // account), and "deleted" over a file that is still there is what made the next setup fail with
-    // a permission error nobody could place.
+    // The file can survive a removal (owned by another account); say what happened.
     const removed = removeWslTemperatureScript(helper)
     lines.push(removed
       ? `  ${dim(`helper ${helper} deleted`)}`
@@ -101,8 +82,6 @@ export function clearTemperatureSource(store: GlobalSettingsStore, helper: strin
 }
 
 export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, download?: boolean }): Promise<void> {
-  // Before any read: a flag this command cannot honour is a mistake in the invocation, not a
-  // property of the machine's config.
   const problem = flagProblem(flags)
   if (problem !== null)
     fail(problem)
@@ -122,7 +101,6 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
   const configured = host.tempCommand.trim().length > 0
   const source = sourceFromFlags(flags)
   if (source === null) {
-    // No flag: say what is going on, so this is the one command a confused person types.
     if (configured) {
       process.stdout.write(`${green('a temperature command is set')}: ${bold(host.tempCommand)}\n`)
       const probe = await probeWslTemperature(host.tempCommand, host.tempCommandTimeoutMs)
@@ -147,9 +125,7 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
     if (scriptPath === null) {
       fail('the Windows drive is not mounted, so the helper cannot be written where powershell.exe can read it')
     }
-    // The helper only prints a number; the sensor comes from LibreHardwareMonitor, a third-party
-    // Windows binary the panel does not ship. Offer to fetch it — someone who just typed this
-    // command has no way to know a library is missing, and the tile only ever says `n/a`.
+    // The sensor comes from LibreHardwareMonitor, which the panel does not ship.
     if (!lhmInstalled())
       await offerLibreHardwareMonitor(flags)
 
@@ -157,13 +133,9 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
     const command = tempCommandFor(scriptPath)
     process.stdout.write(`  helper  ${dim(`${scriptPath}  (${windowsScriptPath(scriptPath)} on Windows)`)}\n`)
 
-    // Probe **before** saving. A command that cannot work must not reach the config: the panel would
-    // run a failing PowerShell on every sample, and the tile would stay `n/a` while the settings page
-    // claimed a source was configured — the one state a person has no way to diagnose.
+    // Probe before saving: a command that cannot work must not reach the config.
     const probe = await probeWslTemperature(command, 5000)
     if (probe.celsius === null) {
-      // One refusal, whole, on stderr. It used to be built as `${fail('not set up')} — …`, and
-      // `fail()` exits before the template is finished, so the reason the probe gave was lost.
       fail(`not set up — the helper did not answer: ${probe.error ?? 'unknown reason'}\n  the script is at ${scriptPath}; the config was left unchanged`)
     }
 
@@ -174,14 +146,10 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
   }
 }
 
-/**
- * Offer the ~6 MB download. A prompt, never a silent fetch: installing software nobody asked for is
- * not a setup command's job, and a non-interactive stdin answers no.
- */
+/** A prompt, never a silent fetch; a non-interactive stdin answers no. */
 async function offerLibreHardwareMonitor(flags: { download?: boolean }): Promise<void> {
   const where = lhmDirectoryWindows() ?? 'C:\\ProgramData\\home-hosted\\LibreHardwareMonitor'
 
-  // `undefined` (absent): ask. `true` (`--download`): install. `false` (`--no-download`): refuse.
   if (flags.download !== true) {
     if (flags.download === false) {
       process.stdout.write(`${dim(`LibreHardwareMonitor is not installed; install it into ${where}, or pass --download`)}\n`)

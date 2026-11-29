@@ -18,16 +18,10 @@ import {
 } from '#src/providers/ui-release'
 
 /**
- * `home-hosted ui-switch` installs the panel's frontend UI without the settings
- * page: a GitHub release asset (the default), a local zip, or an http(s) URL.
- *
- * This module is only ever imported dynamically, after `--home` has been applied,
- * so the modules that read the state directories are imported inside the command
- * rather than at the top. The release-side helpers it shares with `ui-update` are
- * in `#src/providers/ui-release`, and re-exported here so existing importers keep working.
+ * `home-hosted ui-switch` installs a UI from a GitHub release asset (the default), a local zip, or an
+ * http(s) URL. Imported only after `--home` is applied; state-reading modules load inside the command.
  */
 
-/** What the command needs from the CLI that owns the readline prompts and the colours. */
 export interface UiSwitchIo {
   write: (text: string) => void
   prompt: (question: string) => Promise<string>
@@ -89,7 +83,7 @@ export async function uiSwitch(argv: string[], io: UiSwitchIo): Promise<void> {
   if (values.list === true) {
     if (usable.length === 0)
       throw new Error(noAssetsMessage(where, skipped, requestedTag))
-    // One write, so `ui-switch --list | head` does not die on a broken pipe.
+    // One write, so a broken pipe (`| head`) does not kill it.
     const lines = [`${io.style.bold(where)} — ${usable.length} usable UI asset(s)`]
     for (const asset of usable)
       lines.push(`  ${asset.name}`)
@@ -132,8 +126,6 @@ async function chooseAsset(assets: GithubAsset[], values: { asset?: string, yes?
     ].join('\n'))
   }
 
-  // One write, so the listing is complete before the prompt (and a piped stdout
-  // cannot interleave with it).
   io.write(`${[io.style.bold('Available UI assets'), ...assets.map((asset, index) => `  ${index + 1}) ${asset.name}`)].join('\n')}\n`)
 
   for (;;) {
@@ -164,19 +156,13 @@ async function installFromFile(value: string, context: SwitchContext, insecure: 
     await installArchive(source.path, fallbackUiName(source.path), context)
     return
   }
-  // The archive becomes the page every admin session loads: over plain http, anyone on the path can
-  // swap it for one that runs as the panel's own origin.
+  // The archive becomes the page every admin session loads; over plain http anyone on the path can swap it.
   if (new URL(source.url).protocol !== 'https:' && !insecure)
     throw new Error(`refusing to install a UI over plain http (${source.url}) — use https, or pass --insecure if you trust every network in between`)
   await installFromUrl(source.url, fallbackUiName(new URL(source.url).pathname), context)
 }
 
-/**
- * `installedTag` is the release the asset came from, never the one inside the archive:
- * a UI zip is built before its release is cut, so it carries the previous tag at best,
- * and recording that makes the panel re-install the same UI on every boot. A local file
- * or a bare URL names no release, so it has none to record.
- */
+/** Records the release the asset came from, never the stale tag inside the archive; a file or bare URL has none. */
 async function installFromUrl(url: string, fallbackName: string, context: SwitchContext, installedTag?: string, digest?: string | null): Promise<void> {
   const { UiService } = await import('#src/services/ui')
   const { installReleaseAsset } = await import('#src/services/ui-update')
@@ -204,11 +190,7 @@ function report(ui: import('#src/services/ui').UiService, result: import('#src/s
   context.io.write(`refresh the browser to see it\n`)
 }
 
-/**
- * The citty entry. `ui-switch` keeps parsing its own flags (and its own error
- * messages) inside `uiSwitch`; citty dispatches with the argv it was handed, so
- * the invocation changes and the helpers do not.
- */
+/** `ui-switch` parses its own flags inside `uiSwitch`. */
 export const uiSwitchCommand = defineCommand({
   meta: { name: 'ui-switch' },
   run: async ({ rawArgs }) => {

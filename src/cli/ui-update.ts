@@ -19,14 +19,10 @@ import {
 import { formatDateTimeIso } from '#src/shared/ui-format'
 
 /**
- * `home-hosted ui-update` keeps an installed UI in step with the panel it talks to.
- *
- * Three cases, in the order they are decided:
- *   the stock UI is always current by definition — nothing to do;
- *   a UI from our own repo is *paired* with a release, so it is updated to the tag
- *     of the running panel without asking (that pairing is the whole point);
- *   anyone else's UI declares its own `repo`, and the person picks from the releases
- *     that actually carry the asset they are using — newer ones, or `--old` for older.
+ * `home-hosted ui-update` keeps an installed UI in step with the panel:
+ *   the stock UI is always current;
+ *   a UI from our own repo is paired with a release, so it follows the running panel's tag;
+ *   anyone else's UI declares its own `repo`, and the person picks from releases carrying its asset.
  */
 
 interface UpdateContext extends UiSourceContext {
@@ -34,7 +30,6 @@ interface UpdateContext extends UiSourceContext {
   ask: ((question: string) => Promise<string>) | null
 }
 
-/** The identity an installed UI declared about itself, when it declared one. */
 export interface UiIdentity {
   name: string
   version: string | null
@@ -59,11 +54,7 @@ export interface UpdateCandidate {
   asset: string
 }
 
-/**
- * Which of a release list applies to what is installed. A candidate is only offered when
- * its assets carry the asset the person is actually using, so a UI is never swapped for a
- * different flavour by an update.
- */
+/** A candidate is offered only when it carries the asset in use, so an update never swaps flavour. */
 export function usableCandidates(
   releases: Array<{ tag: string, assets: Array<{ name?: string }> }>,
   asset: string,
@@ -90,7 +81,6 @@ export function usableCandidates(
   return found
 }
 
-/** What the asset the UI is using is likely called, when it never declared one. */
 export function impliedAsset(identity: UiIdentity): string | null {
   if (identity.asset !== null && identity.asset.length > 0)
     return identity.asset
@@ -99,10 +89,7 @@ export function impliedAsset(identity: UiIdentity): string | null {
   return null
 }
 
-/**
- * The decision, with no I/O in it: given what is installed and this panel's release,
- * what should `ui-update` do? `releases` is only consulted for someone else's UI.
- */
+/** The decision, with no I/O. `releases` is only consulted for someone else's UI. */
 export function planUiUpdate(
   installed: UiIdentity | null,
   runningTag: string,
@@ -126,7 +113,6 @@ export function planUiUpdate(
   return { kind: 'choice', identity: installed, asset, candidates: usableCandidates(releases, asset, order, installed.tag) }
 }
 
-/** `home-hosted ui-update` — see the module comment for the three cases. */
 export async function uiUpdate(argv: string[], io: { write: (text: string) => void, prompt: (question: string) => Promise<string>, style: { bold: (text: string) => string, dim: (text: string) => string, green: (text: string) => string } }): Promise<void> {
   const { values } = parseArgs({
     args: argv,
@@ -162,7 +148,6 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
     return
   }
 
-  // `--repo` makes a UI that never declared one updateable, without reinstalling by hand.
   if (values.repo !== undefined) {
     const repo = parseRepoSlug(values.repo)
     if (repo === null)
@@ -170,9 +155,7 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
     installed.repo = repoSlug(repo)
   }
 
-  // `--asset` names the flavour to install, and it outranks the one the UI declared: a release
-  // can carry more than one UI, so "the asset in use" is the default, not the rule. Read here so
-  // every path below — `--check`, `--tag`, official and someone else's — asks the same question.
+  // `--asset` outranks the declared one: a release can carry more than one UI.
   if (values.asset !== undefined) {
     const named = values.asset.trim()
     if (named.length === 0)
@@ -183,8 +166,6 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
   const order = values.old === true ? 'older' : 'newer'
   const repo = installed.repo === null ? null : parseRepoSlug(installed.repo)
 
-  // A request to install cannot be honoured without a repo to install from: saying so
-  // beats discarding the flag and printing the "does not say where it came from" notice.
   if ((values.tag !== undefined || values.asset !== undefined) && repo === null) {
     const flag = values.tag !== undefined ? '--tag' : '--asset'
     throw new Error([
@@ -193,9 +174,7 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
     ].join('\n'))
   }
 
-  // `--tag` names the release outright, so nothing has to be listed or chosen. `--check`
-  // outranks it: the flag documents itself as installing nothing, so it must come first
-  // or `--check --tag x` would install x.
+  // `--check` first: it installs nothing, so `--check --tag x` must not install x.
   if (values.check === true && repo !== null) {
     if (isOwnRepo(repo)) {
       const target = values.tag ?? `v${context.version}`
@@ -236,7 +215,6 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
     return
   }
 
-  // Someone else's UI: show what is installed, then what is actually available.
   if (plan.kind !== 'choice')
     return
 
@@ -247,7 +225,7 @@ export async function uiUpdate(argv: string[], io: { write: (text: string) => vo
     const direction = order === 'newer' ? 'newer' : 'older'
     io.write(`no ${direction} releases carry ${plan.asset}\n`)
     if (order === 'newer')
-      // Through `invocation()`: a person running this against `--home` must be told to ask *that* home.
+      // `invocation()` carries `--home`.
       io.write(`  ${io.style.dim(`list older releases with: ${invocation()} ui-update --old`)}\n`)
     return
   }
@@ -265,7 +243,6 @@ function identityOf(meta: UiMeta | null): UiIdentity | null {
   if (meta === null)
     return null
   return {
-    // Both are declared by the author, so neither is ever guaranteed.
     name: meta.name ?? 'custom-ui',
     version: meta.version ?? null,
     repo: meta.repo ?? null,
@@ -339,7 +316,6 @@ async function chooseCandidate(candidates: UpdateCandidate[], context: UpdateCon
   }
 }
 
-/** Fetches one release's asset and installs it, reporting what landed. */
 async function installTag(
   repo: { owner: string, name: string },
   wantedAsset: string | null,
@@ -367,9 +343,7 @@ async function installTag(
   const { UiService } = await import('#src/services/ui')
   const { installReleaseAsset } = await import('#src/services/ui-update')
   const { hhDir: dataRoot } = await import('#src/helpers/paths')
-  // The release being fetched is the tag to record, never the one inside the archive:
-  // a zip is built before its release is cut, so it carries the previous tag at best,
-  // and a panel that records that re-installs the same UI on every boot.
+  // Record the fetched release's tag: a zip is built before its release is cut, so its own tag is stale.
   const result = await installReleaseAsset(new UiService({ dataRoot }), {
     url: assetDownloadUrl(asset),
     fallbackName: assetName,
@@ -387,10 +361,7 @@ async function installTag(
   io.write(`  ${io.style.dim('refresh the browser to see it')}\n`)
 }
 
-/**
- * The citty entry. Like `ui-switch`, the parsing and the messages stay in the plain
- * function so they can be exercised without a terminal.
- */
+/** Parsing and messages stay in the plain function so they can be exercised without a terminal. */
 export const uiUpdateCommand = defineCommand({
   meta: { name: 'ui-update' },
   run: async ({ rawArgs }) => {

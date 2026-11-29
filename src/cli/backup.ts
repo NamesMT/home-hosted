@@ -13,14 +13,7 @@ import { formatDateTimeIso } from '#src/shared/ui-format'
 /**
  * `backup` — take an archive, list them, or restore one, without a browser.
  *
- * The archive is written by the panel, never by this command: it drives the running panel over the
- * same local token `down` and `start` use, so the allowlist, the manifest shape and the retention
- * rules stay in one implementation.
- *
- * `create` and `restore` both **plan first**. Nothing is written unless `--confirm` is given or the
- * person answers yes at a prompt — and a session that cannot be asked is not treated as consent, so
- * it prints the plan and says how to apply it. `--json` prints the same plan as JSON, for a script
- * or an agent that wants to read it rather than apply it.
+ * `create` and `restore` plan first; nothing is written without `--confirm` or a yes at a prompt.
  */
 
 interface BackupFileView {
@@ -36,7 +29,6 @@ interface CreatedBody {
   warnings?: string[]
 }
 
-/** One thing a backup would capture, or a restore would write. */
 interface PlanHook {
   serverId: string
   workspaceId: string
@@ -55,27 +47,16 @@ interface PlanItem {
   items?: Array<{ id: string, label?: string, note?: string | null }>
 }
 
-/** One row of a plan: an id, and what the panel says about it. */
 interface PlanRow {
   id: string
   note?: string | null
 }
 
-/**
- * What a restore plan says beyond its items.
- *
- * `error` is not a warning: the service fills it when it refused to write *anything* — a file that
- * is not a zip, an archive from a newer config schema, a password that is missing or wrong — and the
- * plan is then empty. Filtering that plan to `items` and printing "restored 0 items" made every one
- * of those read as a tidy no-op, on the one command a person runs on a blank host with no other way
- * to check. `skipped` is the same list the UI draws, so a restore that dropped a piece says which.
- */
+/** `error` means the service refused to write anything; the plan is then empty. */
 interface RestoreOutcome {
   items?: PlanItem[]
   skipped?: string[]
-  /** Set by the service when nothing was applied. */
   error?: string
-  /** Set instead of `error` when the archive needs a password that was absent or wrong. */
   needsPassword?: boolean
   hooks?: PlanHook[]
   restartRequired?: boolean
@@ -83,20 +64,9 @@ interface RestoreOutcome {
   replacedUnderRunning?: Array<{ workspaceId: string, serverId: string, path: string }>
 }
 
-/**
- * Render plan ids as the tree they already are.
- *
- * Every id is a colon-separated path, so the hierarchy is in the data and the renderer's only job is
- * to show it: one row per prefix, each one level deeper than its parent. Depth is whatever the id
- * says, not a fixed number of columns — `workspace:default:secrets:telegram` sits three deep, and a
- * renderer that assumed two printed it beside its own parent.
- *
- * Both directions print through this, and so does the "what could I act on" list, so the three read
- * alike. A row's note is the panel's own wording, passed through untouched.
- */
+/** Render plan ids (colon-separated paths) as a tree, one row per prefix. */
 function printPlanTree(rows: PlanRow[], out: (text: string) => void = text => process.stdout.write(text)): void {
   const known = new Set(rows.map(row => row.id))
-  // Every prefix of every id, so a parent that is not itself a row still gets a line to hang under.
   const nodes = new Map<string, { note: string | null, children: Set<string> }>()
   const ensure = (id: string): { note: string | null, children: Set<string> } => {
     const existing = nodes.get(id)
@@ -141,7 +111,6 @@ function human(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** The running panel's record, or a message saying what to do instead. */
 async function livePanel(): Promise<(Runtime & { request: typeof requestControl }) | null> {
   const daemon = await import('#src/helpers/daemon')
   const runtime = daemon.readRuntime()
@@ -153,12 +122,6 @@ async function livePanel(): Promise<(Runtime & { request: typeof requestControl 
   return Object.assign(runtime, { request: daemon.requestControl })
 }
 
-/**
- * Whether to talk to a panel or work on the files directly.
- *
- * Both paths run the same service, so the only question is who owns the state: a live panel is the
- * authority on what is running, and a stopped one has no opinion to disagree with.
- */
 async function usesPanel(): Promise<boolean> {
   const daemon = await import('#src/helpers/daemon')
   const runtime = daemon.readRuntime()
@@ -167,7 +130,6 @@ async function usesPanel(): Promise<boolean> {
   return (await daemon.probeRuntime(runtime)).reachable
 }
 
-/** Exit on a non-200 control answer with the panel's own message, or the status. */
 function failWithAnswer(answer: { status: number, body: unknown }): never {
   const body = answer.body as { message?: string } | null
   if (body?.message !== undefined)
@@ -175,26 +137,12 @@ function failWithAnswer(answer: { status: number, body: unknown }): never {
   fail(`the panel answered ${answer.status}`)
 }
 
-/**
- * What a `create`/`restore` should act on: `'all'`, or an explicit list of ids.
- *
- * There is no "neither flag" case. Reading it as "everything" made the destructive path the default —
- * `backup create --confirm` would archive the whole machine, and a restore would write the whole
- * archive, without anyone naming what they meant. A scope is now required, so silence is refused
- * rather than guessed.
- */
+/** What a `create`/`restore` acts on. There is no "neither flag" case: silence is refused, not read as "all". */
 type Scope = { kind: 'all' } | { kind: 'include', ids: string[] }
 
-/** Where a restore reads its archive from: a name in the backups directory, or a path. */
 type RestoreSource = { kind: 'name', name: string } | { kind: 'from', path: string }
 
-/**
- * The flag combination, as far as it can be judged without asking the panel.
- *
- * `null` means "neither flag", which only the caller can resolve — it lists the available ids, and
- * that needs a panel. Every other case is decided here, before any lookup, so a typo is refused
- * whether or not anything is running.
- */
+/** `null` means "neither flag"; every other combination is decided here, before any panel lookup. */
 function parseScope(all: boolean, raw: string | undefined): Scope | null {
   if (all && raw !== undefined)
     fail('--include and --all are exclusive — pass one or the other')
@@ -208,7 +156,6 @@ function parseScope(all: boolean, raw: string | undefined): Scope | null {
   return { kind: 'include', ids }
 }
 
-/** Flatten a nested plan into the rows the tree renders. */
 function flattenRows(rows: PlanItem[]): PlanRow[] {
   return rows.flatMap(row => [
     { id: row.id, note: row.note ?? null },
@@ -216,21 +163,12 @@ function flattenRows(rows: PlanItem[]): PlanRow[] {
   ])
 }
 
-/**
- * The plan rows a scope selects, and an exclusion drops.
- *
- * `kind` is deliberately not part of this: it is the panel's label for a row, not an id, and every id
- * the plan prints is already prefixed with it (`global:settings`, `workspace:default:servers`).
- */
 function filterEntries<T extends { id: string, items?: Array<{ id: string }> }>(entries: T[], scope: Scope, exclude: string[] | undefined): T[] {
   const unwanted = exclude ?? []
   const excluded = (id: string): boolean => unwanted.some(entry => id === entry || id.startsWith(`${entry}:`))
-  // Upwards too: naming a leaf (`workspace:default:servers`) has to keep its parent entry in the
-  // plan, or the leaf's own file is captured and the plan says "nothing matched".
+  // Upwards too: naming a leaf has to keep its parent entry in the plan.
   const named = (id: string): boolean => scope.kind === 'all'
     || scope.ids.some(entry => id === entry || id.startsWith(`${entry}:`) || entry.startsWith(`${id}:`))
-  // The leaves are filtered too: a plan that lists `workspace:default:servers` while the archive
-  // leaves it out is a plan that describes a different backup from the one it is planning.
   return entries
     .filter(entry => named(entry.id) && !excluded(entry.id))
     .map(entry => (entry.items === undefined
@@ -238,22 +176,10 @@ function filterEntries<T extends { id: string, items?: Array<{ id: string }> }>(
       : { ...entry, items: entry.items.filter(leaf => named(leaf.id) && !excluded(leaf.id)) }))
 }
 
-/**
- * Refuse an id the plan does not have.
- *
- * An id that matches nothing is silently ignored by the service, which is right for an archive that
- * simply does not carry something — and wrong for a typo: `--exclude global:secret` excludes nothing
- * and says nothing, so the archive carries the credentials the person believed they had dropped.
- *
- * `action` decides the hint, because the two directions list their ids from different places: a
- * create plan lists what this host declares, a restore plan lists what the archive holds — and the
- * command that prints that one is a restore, not a create.
- */
+/** Refuse an id the plan does not have: the service silently ignores it, so a typo would exclude nothing. */
 function assertKnown(ids: string[] | undefined, entries: PlanItem[], flag: string, action: 'create' | 'restore'): void {
   if (ids === undefined)
     return
-  // The same rule the settings page applies to a schedule scope, so a typo is refused wherever it
-  // is typed rather than only in the dialog.
   const unknown = unknownBackupIds(ids, entries)
   if (unknown.length > 0) {
     const hint = action === 'create'
@@ -263,7 +189,6 @@ function assertKnown(ids: string[] | undefined, entries: PlanItem[], flag: strin
   }
 }
 
-/** `--exclude` parsed. An empty value is a mistake, not "exclude nothing". */
 function parseExclude(raw: string | undefined): string[] | undefined {
   if (raw === undefined)
     return undefined
@@ -273,23 +198,12 @@ function parseExclude(raw: string | undefined): string[] | undefined {
   return ids
 }
 
-/**
- * Neither flag given. Refused outright — the ids are a *bonus*, not the reason.
- *
- * The refusal must not depend on a panel being up: a mistyped command deserves the flag error, not
- * "home-hosted is not running". So the list is best-effort, and a failure to produce it is silent.
- */
+/** Neither flag given. The id list is best-effort, so the refusal does not depend on a panel being up. */
 async function refuseWithoutScope(action: 'create' | 'restore', suffix: string): Promise<never> {
   const rows = await availableRows(action, suffix).catch(() => [] as PlanItem[])
   if (rows.length === 0)
     fail('name what to act on — pass --include <ids> or --all')
-  // The same tree the plan uses, so all three outputs read alike: a flat list here was the one place
-  // the scopes and the nesting disappeared.
-  //
-  // All of it on stderr, tree included. A `--json` caller reads stdout, and the tree landed there
-  // while the sentence explaining it did not: measured `backup create --json` writing `  global` /
-  // `    - global:settings` to stdout and `error name what to act on` to stderr, so a script got
-  // neither a document nor a reason, and a terminal with stderr filtered got ids with no sentence.
+  // All of it on stderr, tree included: a `--json` caller reads stdout.
   process.stderr.write(`${paint('31', 'error')} name what to act on — pass --include <ids> or --all\n\n`)
   process.stderr.write('available (or narrow it):\n')
   printPlanTree(flattenRows(rows), text => process.stderr.write(text))
@@ -297,23 +211,13 @@ async function refuseWithoutScope(action: 'create' | 'restore', suffix: string):
   process.exit(1)
 }
 
-/**
- * The ids an offline run could act on, read from the state files.
- *
- * The refusal has to name real ids whether or not a panel is up — an empty list is the one answer
- * worse than no list, because it reads as "there is nothing to back up".
- */
 async function availableRowsFromDisk(action: 'create' | 'restore', suffix: string): Promise<PlanItem[]> {
   try {
     const { service } = createOfflineBackup()
     await service.warm()
     if (action === 'create')
       return service.selection().entries as unknown as PlanItem[]
-    // A restore lists what the **archive** holds, not what this host declares. Reading the create
-    // view here named every slot on the machine — including ones the archive never carried — and
-    // marked them "(not set)", which is not a thing a restore can be missing.
-    // The same either/or the restore itself takes: a name resolved against the backups directory,
-    // or a path read where it is.
+    // A restore lists what the archive holds, not what this host declares.
     const query = new URLSearchParams(suffix.startsWith('?') ? suffix.slice(1) : suffix)
     const from = query.get('from')
     const name = query.get('name')
@@ -330,16 +234,8 @@ async function availableRowsFromDisk(action: 'create' | 'restore', suffix: strin
   }
 }
 
-/**
- * The ids this action could be scoped to.
- *
- * `create` asks what the entries declare; `restore` asks what the archive holds. Both come from the
- * panel, so the list in a refusal is the real one rather than a hardcoded guess. A panel that cannot
- * be reached yields no ids — the refusal still fires, it just cannot enumerate.
- */
 async function availableRows(action: 'create' | 'restore', suffix: string): Promise<PlanItem[]> {
-  // Read the record directly rather than through `livePanel()`: a hint must not `fail()` the process
-  // when the panel is down, and the caller turns an empty list into "nothing to list".
+  // Not `livePanel()`: a hint must not `fail()` the process when the panel is down.
   const daemon = await import('#src/helpers/daemon')
   const runtime = daemon.readRuntime()
   if (runtime === null || !await daemon.runtimeIsAlive(runtime))
@@ -349,28 +245,20 @@ async function availableRows(action: 'create' | 'restore', suffix: string): Prom
   if (answer === null || answer.status !== 200)
     return []
   const body = answer.body as { entries?: PlanItem[], items?: PlanItem[] } | null
-  // The rows themselves, not just their ids: a refusal that lists what could be acted on should say
-  // the same things the plan does, `(not set)` included.
   return action === 'create' ? (body?.entries ?? []) : (body?.items ?? [])
 }
 
-/** `?a=b`, or `''`. */
 function suffixOf(query: URLSearchParams): string {
   return query.size === 0 ? '' : `?${query.toString()}`
 }
 
-/** Appends one query parameter, keeping the `?`/`&` right. */
 function withParam(suffix: string, key: string, value: string): string {
   return `${suffix}${suffix === '' ? '?' : '&'}${key}=${encodeURIComponent(value)}`
 }
 
 /**
- * Ask before writing.
- *
- * A session that cannot be asked is refused, exit 1, after the plan: not a silent write, and not a
- * success. Exiting 0 here meant a cron job's `backup create --all` printed a plan every night and
- * never took a backup, with nothing in its exit status to say so. (`--json` without `--confirm` is
- * the explicit "show me the plan" request and still exits 0; it never reaches this.)
+ * Ask before writing. A session that cannot be asked is refused (exit 1), not a silent write or a
+ * success, so a cron job without `--confirm` does not look like it took a backup.
  */
 async function consent(question: string): Promise<boolean> {
   if (process.stdin.isTTY !== true)
@@ -384,13 +272,6 @@ async function consent(question: string): Promise<boolean> {
   return false
 }
 
-/**
- * Run against the panel when one is up, and against the files when it is not.
- *
- * Both run the same `BackupService`, so the archive cannot differ; only the authority on what is
- * running changes. A stopped panel is exactly when someone wants to back up or restore — the services
- * are down because they stopped them on purpose.
- */
 export async function runBackupList(json: boolean): Promise<void> {
   if (await usesPanel()) {
     const runtime = await livePanel()
@@ -422,21 +303,13 @@ function printList(view: { files?: BackupFileView[], dir?: string } | null, json
   const noun = files.length === 1 ? 'archive' : 'archives'
   process.stdout.write(`${bold(String(files.length))} ${noun}${view?.dir === undefined ? '' : ` in ${dim(view.dir)}`}\n`)
   for (const file of files) {
-    // **Local ISO**, the one spelling the whole panel uses. The archive *name* stays UTC — it is the
-    // retention key and `archiveStamp` parses it back — but a column read by a person has to agree with
-    // the clock in front of them: this printed UTC `03:11` for an archive taken at 10:11 +07.
+    // Local time for a person; the archive name stays UTC because it is the retention key.
     const when = file.createdAt == null ? '' : formatDateTimeIso(file.createdAt)
     process.stdout.write(`  ${file.name.padEnd(36)} ${human(file.sizeBytes).padStart(8)}  ${dim(when)}${file.automatic ? dim(' auto') : ''}\n`)
   }
 }
 
-/**
- * Name the entries still running, without blocking.
- *
- * A **persistent** entry keeps running while the panel is stopped, so "panel off" is not "services
- * off" — and its data being captured mid-write is worth knowing before it is relied on. Warned rather
- * than refused: the user may know, and the panel's own backup has always proceeded here.
- */
+/** Name the entries still running: a persistent entry outlives the panel. Warned, not refused. */
 function warnRunning(entries: Array<{ workspaceId?: string, serverId?: string, id?: string }>): void {
   if (entries.length === 0)
     return
@@ -445,13 +318,7 @@ function warnRunning(entries: Array<{ workspaceId?: string, serverId?: string, i
   process.stdout.write(`${dim(`! ${named.length} entr${isOne ? 'y is' : 'ies are'} still running (${named.join(', ')}) — its data may be captured mid-write`)}\n`)
 }
 
-/**
- * One line per running entry whose declared data a restore replaces under it.
- *
- * The service has reported `replacedUnderRunning` for a while, but only `--json` printed it: a person
- * restoring over a live `worker` read "restored 7 items" and kept a process holding the old files
- * open. Grouped by entry — two declared paths of one server are one restart.
- */
+/** One line per running entry whose declared data a restore replaces, grouped by entry. */
 export function replacedUnderRunningLines(list: ReadonlyArray<{ workspaceId: string, serverId: string }>, applied: boolean): string[] {
   const labels = [...new Set(list.map(entry => entry.workspaceId === 'default' ? entry.serverId : `${entry.workspaceId}/${entry.serverId}`))]
   return labels.map(label => applied
@@ -463,7 +330,6 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
   const scope = options.scope
   const online = await usesPanel()
 
-  // The plan: what this archive would capture, from the same source either way.
   const entries = await (async (): Promise<PlanItem[]> => {
     if (online) {
       const runtime = await livePanel()
@@ -481,8 +347,6 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     return service.selection().entries as unknown as PlanItem[]
   })()
 
-  // Checked against the plan the user is looking at, so a typo is refused instead of quietly
-  // excluding nothing.
   assertKnown(options.exclude, entries, '--exclude', 'create')
   assertKnown(scope.kind === 'include' ? scope.ids : undefined, entries, '--include', 'create')
   const wanted = filterEntries(entries, scope, options.exclude)
@@ -498,8 +362,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
       process.stdout.write('  (nothing matched — check --include, or what the entries declare)\n')
       return
     }
-    // From the state files either way: the panel's backup view has no per-entry running flag, and a
-    // persistent entry's nanny rewrites its file whether or not the panel is up.
+    // From the state files either way: the panel's backup view has no per-entry running flag.
     warnRunning(createOfflineBackup().runningNow())
     if (!await consent('Take this backup?'))
       return
@@ -548,14 +411,8 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
 }
 
 /**
- * Why a restore plan is not something to apply, or `null`.
- *
- * The service answers a plan for every archive, including ones it refuses to read: `error` carries
- * the refusal and `items` is empty. A caller that reads only `items` sees a tidy empty restore — and
- * on a blank host, `restored 0 items` printed with exit 0 is the worst possible answer, because
- * nothing distinguishes "this archive was empty" from "this archive could not be opened".
- *
- * `needsPassword` is its own case: it is the one refusal the person can fix from the same command.
+ * Why a restore plan is not something to apply, or `null`. A refused archive answers an empty plan,
+ * which must not read as "restored 0 items".
  */
 function planRefusal(plan: RestoreOutcome | null): string | null {
   if (plan === null)
@@ -574,25 +431,15 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   const online = await usesPanel()
 
   /**
-   * What this restore reads from: an archive **name** in the backups directory, or a **path**.
-   *
-   * A name is an allowlist entry, which is why it is the default. `--from` is for the blank host
-   * where the archive is on a USB stick: it names the file to read, not a directory to write in.
-   * The two are refused together rather than one quietly winning — on the one command that
-   * overwrites live data, a guess about which archive was meant is the wrong default.
-   *
-   * The path is resolved against *this* process's directory; the panel would resolve a relative
-   * one against its own cwd, which is a different directory and so a different file.
+   * A name (an allowlist entry) or a `--from` path, never both. The path is resolved against this
+   * process's cwd, not the panel's.
    */
   const source: RestoreSource = options.from !== undefined
     ? { kind: 'from', path: resolveUserPath(options.from) }
     : { kind: 'name', name: options.name ?? '' }
-  /** What to call it in the plan and the result: the file it read, name or path. */
   const label = source.kind === 'from' ? path.basename(source.path) : source.name
 
-  // Checked here for both paths: when the panel is up *it* reads the file, so letting it answer
-  // "not a home-hosted backup" for a path that simply is not there sends the person to inspect an
-  // archive's contents instead of their typo.
+  // Checked here even when the panel is up, so a missing path reads as a typo, not a bad archive.
   if (source.kind === 'from' && (!fs.existsSync(source.path) || !fs.statSync(source.path).isFile()))
     fail(`no file at ${source.path} — \`--from\` takes the path to an archive on this machine`)
 
@@ -600,19 +447,12 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   if (service !== null)
     await service.warm()
 
-  // The plan is free and always shown: it is the only way to see what a restore would overwrite.
   const plan = await (async (): Promise<RestoreOutcome | null> => {
     if (service !== null) {
-      // `--from` names a file, so there is no allowlist entry to resolve: the path is read, and
-      // everything that decides *where* it may write still comes from the live config.
       if (source.kind === 'from')
         return await service.restore(source.path, { confirm: false, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
       const archive = service.resolve(source.name)
-      // The name is an *allowlist entry*, not a path: `resolve` refuses anything that is not a plain
-      // archive name, so `backup restore /tmp/from-s3.zip` cannot be reached by naming the file.
-      // Say both halves — which directory the name must be in, and that a path is not a name — and
-      // point at `--from`, or the person on a blank host, holding the one archive, is told to run a
-      // command that lists nothing and to try a name they have never seen.
+      // The name is an allowlist entry, not a path; point at `--from` for a file elsewhere.
       if (archive === null)
         fail(`no backup named "${source.name}" in ${service.directory} — a restore takes the archive's file name, not a path; pass --from <path> to read the file where it is, or copy it into that directory (\`${invocation()} backup list\` shows what is there)`)
       return await service.restore(archive, { confirm: false, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
@@ -629,8 +469,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     return answer.body as RestoreOutcome | null
   })()
 
-  // Refused before anything is printed as if it could be applied. A `--json` caller gets the plan
-  // (with the reason in it) *and* a non-zero exit, so a script can branch on either.
+  // A `--json` caller gets the plan (with the reason) and a non-zero exit.
   const refused = planRefusal(plan)
   if (refused !== null) {
     if (options.json)
@@ -638,12 +477,8 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     fail(refused)
   }
 
-  // Every item the archive knows, with `selected` on each — `--include` narrows the selection, not
-  // the list. Reading the list as the selection reported the whole archive either way.
+  // `--include` narrows the selection, not the list.
   const items = (plan?.items ?? []).filter(item => item.selected !== false)
-  // The same typo rule `create` applies, on this direction too: an id the archive does not carry is
-  // a mistake, and `--exclude globalsecrets` excludes nothing while the archive still holds exactly
-  // the credentials the person believed they had dropped.
   const archiveItems = plan?.items ?? []
   if (options.exclude !== undefined)
     assertKnown(options.exclude, archiveItems, '--exclude', 'restore')
@@ -656,9 +491,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   }
 
   if (!options.json) {
-    // With `--confirm` the same run goes on to apply, so the header must not claim nothing was
-    // written — and the plan's skips are not reprinted below, where the applied result says them
-    // again with the same words.
+    // With `--confirm` the header must not claim nothing was written.
     process.stdout.write(options.confirm
       ? `${bold('Plan')} for ${label} — applying it now\n`
       : `${bold('Plan')} for ${label} — nothing has been written yet\n`)
@@ -666,7 +499,6 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     if (!options.confirm) {
       for (const note of (plan?.skipped ?? []))
         process.stdout.write(`  ${dim('!')} ${note}\n`)
-      // With `--confirm` the apply's own line says it once, in the past tense.
       for (const line of replacedUnderRunningLines(plan?.replacedUnderRunning ?? [], false))
         process.stdout.write(`  ${paint('33', line)}\n`)
     }
@@ -679,14 +511,10 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   if (!options.confirm && !await consent(`Restore these ${items.length} item(s) over this host?`))
     return
 
-  // No lock here: `BackupService.restore` takes it on apply, so this path and the panel's both get
-  // it from one place. A second guard here would be the third implementation of the same rule.
+  // No lock here: `BackupService.restore` takes it on apply.
   {
     const outcome = await (async (): Promise<RestoreOutcome> => {
       if (service !== null) {
-        // The plan above already proved this path (or name) reads, so it is reused rather than
-        // resolved twice — and a file that vanished between the two is the service's refusal to
-        // report, not a crash.
         const archive = source.kind === 'from' ? source.path : service.resolve(source.name)!
         const result = await service.restore(archive, { confirm: true, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
         return { ...result, items: (result.items ?? []).filter(item => item.selected !== false) }
@@ -708,8 +536,6 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
       }
     })()
 
-    // The apply can refuse too, and it is the run that actually matters: a wrong password against an
-    // encrypted archive reaches here, and a failure part-way names what already landed.
     const applyRefused = planRefusal(outcome)
     if (applyRefused !== null) {
       if (options.json)
@@ -719,9 +545,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
 
     const applied = (outcome.items ?? []).filter(item => item.selected !== false)
     const hooks = (outcome.hooks ?? []).filter(hook => hook.action === 'load')
-    // The **apply's** skips, not the plan's: a dump staged for an entry with no `load` hook is only
-    // discovered here, and reporting the plan's list dropped that sentence from both outputs. They are
-    // the only thing that says a piece of an otherwise successful restore was left behind.
+    // The apply's skips, not the plan's: a dump with no `load` hook is only discovered here.
     const notes = outcome.skipped ?? []
 
     if (options.json) {
@@ -743,13 +567,10 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     else
       process.stdout.write(`${green('restored')} ${applied.length} ${applied.length === 1 ? 'item' : 'items'} from ${label}\n`)
     for (const hook of hooks)
-      // "staged", not "ran": the hook runs on the entry's next start, and saying it already ran
-      // would leave a person waiting for data that has not been loaded yet.
+      // "staged", not "ran": the hook runs on the entry's next start.
       process.stdout.write(`  ${dim(`load ${hook.serverId}: ${hook.output ?? 'staged'}`)}\n`)
     for (const note of notes)
       process.stdout.write(`  ${dim('!')} ${note}\n`)
-    // The listener moved, so the panel that is up is not the one the archive described. Said here
-    // because the CLI is where a restore from another host is run, and nothing else mentions it.
     if (outcome.restartRequired === true)
       process.stdout.write(`  ${dim(`! the panel's listener changed — restart it so it binds where the archive says (\`${invocation()} restart\`)`)}\n`)
     for (const line of replacedUnderRunningLines(outcome.replacedUnderRunning ?? [], true))
@@ -761,15 +582,8 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   }
 }
 
-/**
- * The restore query both the plan and the apply send.
- *
- * One builder, because the two requests must agree: a password or a selection on the plan and not on
- * the apply made the apply answer about different items than the person approved.
- */
+/** One builder, so the plan and the apply ask about the same items. */
 function restoreQuery(source: RestoreSource, options: { password?: string, exclude?: string[] }, scope: Scope): URLSearchParams {
-  // `from` is read by the panel, so it travels in place of `name`, never as well — the same
-  // either/or the CLI itself enforces on the flags.
   const base = source.kind === 'from'
     ? new URLSearchParams({ from: source.path })
     : new URLSearchParams({ name: source.name })
@@ -785,17 +599,12 @@ function restoreQuery(source: RestoreSource, options: { password?: string, exclu
 type BackupAction = 'list' | 'create' | 'restore'
 type BackupFlag = 'target' | 'from' | 'password' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
 
-/** What each action reads. Anything else given is refused, never parsed and dropped. */
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
   create: new Set(['password', 'include', 'exclude', 'all', 'confirm', 'json']),
   restore: new Set(['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
 }
 
-/**
- * A flag the action cannot honour is refused, not ignored: `backup list --all --include x` listed
- * every archive, and `backup create foo --all` dropped `foo` without a word.
- */
 export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record<BackupFlag, unknown>>): string | null {
   for (const flag of Object.keys(given) as BackupFlag[]) {
     if (given[flag] === undefined || HONOURED[action].has(flag))
@@ -822,8 +631,7 @@ function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<Backup
 export const backupCommand = defineCommand({
   meta: { name: 'backup' },
   args: {
-    // Two positionals: `backup restore <name>`. citty reads them by name, so the first is the
-    // action and the second the archive — the order on the command line is the order here.
+    // citty reads positionals by name, in this order.
     action: { type: 'positional', description: 'list (default) | create | restore', required: false },
     target: { type: 'positional', description: 'the archive name, for restore', required: false },
     from: { type: 'string', description: 'restore from this archive file anywhere on the machine, instead of a name in the backups directory' },
@@ -840,8 +648,6 @@ export const backupCommand = defineCommand({
       if (action !== 'list' && action !== 'create' && action !== 'restore')
         fail(`unknown action "${action}" — use list, create or restore`)
       refuseUnhonouredFlags(action, args)
-      // Validated up front, before any panel lookup: a bad flag combination is refused whether or
-      // not anything is running, which is also what makes it testable without a panel.
       const parsed = action === 'create' || action === 'restore' ? parseScope(args.all === true, args.include) : null
       const exclude = action === 'create' || action === 'restore' ? parseExclude(args.exclude) : undefined
       if (action === 'list') {
@@ -860,23 +666,14 @@ export const backupCommand = defineCommand({
       else {
         const from = args.from !== undefined && args.from.length > 0 ? args.from : undefined
         const name = args.target !== undefined && args.target.length > 0 ? args.target : undefined
-        // Refused before anything is looked up, like every other flag combination here: on the one
-        // command that overwrites live data, choosing one of two named archives is a guess.
         if (from !== undefined && name !== undefined)
           fail('pass an archive name or --from <path>, not both — they name two different archives')
         if (from === undefined && name === undefined)
           fail('restore needs an archive — a name (`backup list` shows them), or --from <path> for a file anywhere on this machine')
-        // The refusal that lists the ids an archive holds needs the archive, so it is named the way
-        // this run names it: a path is read, a name is resolved against the backups directory.
         const suffix = from !== undefined
           ? `?from=${encodeURIComponent(resolveUserPath(from))}`
           : `?name=${encodeURIComponent(name!)}`
-        // A path is a *file* question before it is a scope question: with no `--all`/`--include`,
-        // `restore --from /media/usb` used to answer "name what to act on" to someone who had
-        // already named their archive, hiding the real problem (a directory, a typo). Check the
-        // path first, so the sentence names the thing that is actually wrong.
-        // A *file*, not merely something that exists: a directory is the case this is for, and
-        // `existsSync` alone says yes to it.
+        // A file question before a scope question; `existsSync` alone says yes to a directory.
         if (from !== undefined && parsed === null && !(fs.existsSync(resolveUserPath(from)) && fs.statSync(resolveUserPath(from)).isFile()))
           fail(`no file at ${resolveUserPath(from)} — \`--from\` takes the path to an archive on this machine`)
         const scope = parsed ?? await refuseWithoutScope('restore', suffix)

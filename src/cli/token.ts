@@ -5,15 +5,8 @@ import { API_TOKEN_SCOPES } from '#src/config/secrets'
 import { formatDateTimeIso } from '#src/shared/ui-format'
 
 /**
- * `token create|ls|revoke` — the named, scoped API tokens, from a terminal.
- *
- * The offline path writes the global secrets file directly, through the same `SecretsStore` the panel
- * uses. The online path would need a session — which a terminal does not have — so a `create` while
- * the panel runs goes through `/_hh` (the local channel's own token is the credential there, and the
- * panel picks the new token up at once).
- *
- * **A token value is printed once and never again**: only its hash is stored, so there is nothing to
- * print a second time, and `ls` says so rather than looking broken.
+ * `token create|ls|revoke` — named, scoped API tokens. Writes go through `/_hh` while the panel runs,
+ * else the secrets file via `SecretsStore`. A token value is printed once: only its hash is stored.
  */
 
 export const tokenArgs = {
@@ -36,13 +29,11 @@ function parseScopes(raw: string | undefined): string[] {
   return [...new Set(scopes)]
 }
 
-/** A listing, from the panel when it runs (so its store is the authority) else the file. */
 async function listTokens(): Promise<Array<{ id: string, name: string, scopes: string[], workspaces?: string[], createdAt: number, lastUsedAt?: number }>> {
   const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
   const recorded = readRuntime()
   if (recorded !== null && await runtimeIsAlive(recorded)) {
-    // `/_hh` has no token listing: it is the local channel, and its own token is the credential.
-    // Reading the file is the honest answer — the panel holds the same one.
+    // `/_hh` has no token listing; the file is the same one the panel holds.
   }
   const { SecretsStore } = await import('#src/config/secrets')
   const { globalSecretsPath } = await import('#src/helpers/paths')
@@ -91,7 +82,6 @@ export const tokenCommand = defineCommand({
       return
     }
 
-    // create
     const name = typeof args.name === 'string' ? args.name.trim() : ''
     if (name.length === 0)
       fail(`what should it be called? \`--name monitor\``)

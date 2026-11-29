@@ -12,42 +12,17 @@ import { NANNY_COMMAND } from './helpers/runtime'
 import { appVersion } from './helpers/version'
 
 /**
- * The command line, and nothing else. Two things happen before citty is asked
- * anything: `--home`/`--project` are peeled off and applied (because
- * `#src/helpers/paths.ts` resolves at import time), and the curated surface —
- * `help`, `version`, `unknown command`, and the `-p 4000` shorthand for `up` —
- * is decided. The command modules are then resolved lazily by citty, so their
- * own `#src` imports are safe: by the time one is imported, the directories are
- * already in the environment.
- *
- * The only static imports here are node builtins, citty, and the path-free local
- * modules the pre-pass needs (`helpers/runtime.ts` only names the hidden nanny
- * command); every command (and so every state-reading module) is a dynamic import
- * behind `subCommands`.
+ * The command line. Before citty sees anything, `--home`/`--project` are applied (because
+ * `#src/helpers/paths.ts` resolves at import time) and the curated surface is decided. Only node
+ * builtins, citty and path-free modules are imported statically; every command is a lazy import.
  */
 
 const CLI_ENTRY = fileURLToPath(import.meta.url)
 
-/**
- * The curated prose, kept here because citty cannot generate it. One named
- * piece per command, so the full reference and a single command's help are
- * composed from the same lines and can never drift apart. Every section lays
- * its left column out at the same width, so the two views read alike.
- */
-
-/**
- * The four scopes, spelled here rather than imported.
- *
- * This module may import only **path-free** code, because it is evaluated before `applyDirFlags()`:
- * a module that reaches `#src/helpers/paths.ts` resolves `dataRoot` once at import, so `--home` would
- * be silently ignored by every command that prints a path. The scope names come from
- * `#src/shared/api-scopes.ts`, which is names only — a copy here is what let `--scope` keep
- * advertising four scopes after `proxy` was added.
- */
+/** The curated prose: one piece per command, so the full reference and `<command> --help` share lines. */
 
 const HEADER = 'home-hosted — a control panel for the processes on your home server'
 
-/** The one line the full reference lists for a command. */
 const SYNOPSIS: Record<string, string> = {
   'up': 'home-hosted up [options]',
   'down': 'home-hosted down [--with-persistent]',
@@ -104,22 +79,18 @@ const SUMMARIES: Record<string, string> = {
   'account': 'the panel\'s accounts: create, list, set a secret, revoke',
 }
 
-/** One option line, as the left column and the description that follows it. */
 type OptionLine = [left: string, right: string]
 
-/** A heading and the option lines under it. */
 interface OptionSection {
   heading: string
   lines: OptionLine[]
 }
 
-/** Every section lays its left column out at this width, so the two views align. */
 const OPTION_WIDTH = 21
 
 const UP_SECTION: OptionSection = {
   heading: 'Options for up',
   lines: [
-    // Both are saved to settings.json, so the next plain `up` binds the same way.
     ['-p, --port <port>', 'control panel port (default: 3999); saved to settings.json'],
     ['--host <bind>', 'local | lan | an ipv4 address (default: local); saved to settings.json'],
     ['--open', 'open the panel in a browser once it is up'],
@@ -177,7 +148,6 @@ const SERVER_SECTION: OptionSection = {
   ],
 }
 
-// Only `start` takes the flag: freeing a port before stopping a server means nothing.
 const START_SECTION: OptionSection = {
   heading: 'Arguments for start',
   lines: [
@@ -187,10 +157,6 @@ const START_SECTION: OptionSection = {
   ],
 }
 
-// `restart <id>` acts on one entry; bare `restart` acts on the panel, so the id is optional
-// and reads under `up`'s heading alongside its flags.
-// `down` had no options at all until `--with-persistent`, so its section is new rather than
-// an addition to someone else's: the flag exists on both commands and must read the same.
 const PERSISTENT_LINE: OptionLine = ['--with-persistent', 'stop the persistent entries too (default: leave them running)']
 
 const DOWN_SECTION: OptionSection = {
@@ -201,8 +167,7 @@ const DOWN_SECTION: OptionSection = {
 const RESTART_SECTION: OptionSection = {
   heading: 'Options for restart (and every option of up)',
   lines: [
-    // Its own section, not `UP_SECTION`: `restart` takes an id and `up` does not, and
-    // advertising one there would document a flag `up` rejects.
+    // Its own section: `restart` takes an id and `up` does not.
     ['<id>', 'restart just this server, leaving the panel up (optional)'],
     ['-w, --workspace <id>', 'the workspace to act in, with an id'],
     PERSISTENT_LINE,
@@ -392,16 +357,11 @@ const ENVIRONMENT_SECTION: OptionSection = {
   ],
 }
 
-/**
- * The command name a typo most likely meant, or null when nothing is close. The candidates are
- * `SYNOPSIS`, the same source the reference renders, so a suggestion cannot name a command the CLI
- * does not have.
- */
+/** The command a typo most likely meant, from `SYNOPSIS`, or null. */
 export function suggestCommand(input: string): string | null {
   return nearestWord(input, Object.keys(SYNOPSIS))
 }
 
-/** The command list of the full reference, aligned as it always was. */
 function renderCommandList(): string {
   const width = Math.max(...Object.values(SYNOPSIS).map(synopsis => synopsis.length))
   return Object.keys(SYNOPSIS)
@@ -419,7 +379,6 @@ function renderSection(section: OptionSection): string {
   return `${heading(section.heading)}\n${lines}`
 }
 
-/** The trailer every command shares: the global flags, the alias and the environment. */
 const SHARED_TRAILER = [
   renderSection(EVERYWHERE_SECTION),
   '',
@@ -429,7 +388,6 @@ const SHARED_TRAILER = [
   '',
 ].join('\n')
 
-/** Each command's own options; a command missing here takes none. */
 const SECTIONS: Record<string, OptionSection> = {
   'up': UP_SECTION,
   'down': DOWN_SECTION,
@@ -457,11 +415,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'job': JOB_SECTION,
 }
 
-/**
- * The full reference: every command, then every command's options in the same order, then the
- * trailer. Built from `SECTIONS`, the same map `<command> --help` reads, so a command cannot be
- * listed without its options (logs, usage, backup, setup-temp and ui-update once were).
- */
+/** The full reference, built from `SECTIONS` so a command cannot be listed without its options. */
 const USAGE = [
   dim(HEADER),
   '',
@@ -473,18 +427,12 @@ const USAGE = [
   SHARED_TRAILER,
 ].join('\n')
 
-/**
- * `home-hosted <command> --help`: the usage line, that command's own options,
- * and the shared trailer. A command with no options says so instead of printing
- * an empty heading.
- */
 export function commandHelp(command: string): string {
   const synopsis = SYNOPSIS[command]
   if (synopsis === undefined)
     return USAGE
 
   const section = SECTIONS[command]
-  // `restart` is `up` behind the scenes, so it lists up's options after its own.
   const options = section === undefined
     ? dim('no options')
     : [renderSection(section), ...(command === 'restart' ? ['', renderSection(UP_SECTION)] : [])].join('\n')
@@ -504,10 +452,7 @@ function version(): void {
   process.stdout.write(`${appVersion()}\n`)
 }
 
-/**
- * citty owns dispatch and argument parsing. Each entry is a lazy import, so a
- * command's `#src` modules are only evaluated once `applyDirFlags()` has run.
- */
+/** Lazy imports, so a command's `#src` modules load only after `applyDirFlags()`. */
 const COMMANDS = {
   'up': () => import('#src/cli/up').then(module => module.upCommand(CLI_ENTRY)),
   'down': () => import('#src/cli/down').then(module => module.downCommand),
@@ -547,27 +492,13 @@ const rootCommand = defineCommand({
 
 const commandNames = Object.keys(COMMANDS)
 
-/**
- * The **runtime** floor, checked before anything else runs.
- *
- * `package.json`'s `engines` is advisory: npm warns, and `npx`/`pnpm dlx` do not check it at all — so
- * `npx home-hosted …` on an older Node used to get however far the syntax allowed and then fail somewhere
- * unhelpful. The README promised *"the CLI refuses to start on an older one and says which version it
- * found"*, which was not true of any code in this file.
- *
- * Runs first because the check itself must not depend on the rest: no `#src` import that might already use
- * a newer syntax, no colour, no flag parsing — plain `process` and `process.stdout`.
- */
+/** `engines` is advisory (`npx` ignores it), so the floor is checked first, with no `#src` import. */
 function assertNodeFloor(): void {
   const required = 24
   const found = Number(process.versions.node.split('.')[0])
   if (Number.isFinite(found) && found >= required)
     return
-  /**
-   * Worded so it is not mistaken for a **command hint** — the guards in `test/scripts/cli-commands-exist`
-   * and `test/shared/commands-in-copy` read `home-hosted <word>` as a command the release must have, and
-   * the tool name followed by "needs" is not one. Saying "This CLI" keeps both guards happy.
-   */
+  // Not "home-hosted <word>": the command-hint guards in tests would read that as a command.
   process.stderr.write(
     `This CLI needs Node ${required} or newer, and this is Node ${process.versions.node}.\n`
     + `  install a newer one (https://nodejs.org), then run the command again.\n`,
@@ -578,8 +509,7 @@ function assertNodeFloor(): void {
 async function main(): Promise<void> {
   assertNodeFloor()
 
-  // Before the first byte is written: a reader that hangs up (`| head -1`, `grep -q`) closes the pipe,
-  // and an unhandled EPIPE would print an engine stack trace and exit 1. One install, every command.
+  // An unhandled EPIPE (`| head -1`) would print a stack trace and exit 1.
   treatClosedReaderAsDone()
 
   const dirFlags = extractDirFlags(process.argv.slice(2))
@@ -587,9 +517,7 @@ async function main(): Promise<void> {
     fail(dirFlags.error)
   applyDirFlags(dirFlags)
 
-  // The persistent-entry nanny is spawned by the panel, never typed by a person, so
-  // it is dispatched before the curated surface and stays out of it: no synopsis, no
-  // unknown-command interplay, and citty owns its own `--help`.
+  // The nanny is spawned by the panel, never typed, so it bypasses the curated surface.
   if (dirFlags.rest[0] === NANNY_COMMAND) {
     const { nannyCommand } = await import('#src/cli/nanny')
     try {
@@ -620,19 +548,11 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
-  // A state directory this release cannot use is refused before any command
-  // resolves a path into it. It throws one sentence naming the fix, which is the
-  // same shape as every other CLI failure below.
   const { ensureLayout } = await import('#src/config/layout')
   ensureLayout()
 
-  // citty parses permissively, so the refusal of a mistyped flag is asked of
-  // citty's own definitions first; a command that declares none (ui-switch) keeps
-  // its own parseArgs, which is strict already.
-  //
-  // `flagTarget`, not `command.args`: a group (`job`) declares its flags on its subcommands, so
-  // reading the group's own (absent) definition accepted every spelling — `job ls --jsn` printed the
-  // human table while a script parsed it as a JSON document.
+  // citty parses permissively, so a mistyped flag is checked against `flagTarget` (a group declares its
+  // flags on its subcommands).
   const sub = COMMANDS[invocation.argv[0]! as keyof typeof COMMANDS]
   const command = typeof sub === 'function' ? await sub() : sub
   const target = await flagTarget(invocation.argv.slice(1), command as CommandShape | undefined)
@@ -640,10 +560,7 @@ async function main(): Promise<void> {
   if (problem !== null)
     fail(problem)
 
-  // `runCommand`, not `runMain`: citty's `runMain` prints its own usage and
-  // `console.error`s the message before `process.exit(1)`, so a wrapper can never
-  // turn a failure back into `fail()`'s red `error <message>`. Letting the error
-  // out keeps every failure on the one shape this CLI has always had.
+  // `runCommand`, not `runMain`: `runMain` prints its own usage and error, bypassing `fail()`.
   try {
     await runCommand(rootCommand, { rawArgs: invocation.argv })
   }

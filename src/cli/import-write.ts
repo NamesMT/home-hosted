@@ -2,14 +2,8 @@ import { invocation } from '#src/cli/io'
 import { addServerEntry } from '#src/helpers/server-create'
 
 /**
- * One entry through the same path `home-hosted add` uses.
- *
- * Deliberately not a second writer: `add` already answers "through `/_hh` when the panel runs, else
- * the workspace's own store, through the same validation". A `POST /api/servers` with an existing id
- * answers `409 SERVER_EXISTS`, and the offline store refuses it the same way, so an import over an
- * existing id fails one entry and keeps going — which is what a re-run of an import should do.
- *
- * The entry is validated against the panel's schema by the caller, before anything is written.
+ * One entry through `add`'s own path, so an existing id fails that entry (`409 SERVER_EXISTS`) and the
+ * import keeps going. The caller validates against the schema first.
  */
 export async function addServerEntryOffline(entry: Record<string, unknown>, workspace?: string): Promise<void> {
   const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')

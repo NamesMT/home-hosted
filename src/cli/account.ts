@@ -6,11 +6,8 @@ import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/
 import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
 /**
- * `account` — the panel's credentials, without the API.
- *
- * One account is one credential: it signs in to the panel with `id` + `secret`, and the same pair
- * works as `Authorization: Bearer <id>:<secret>`. That is what replaced `set-password` and
- * `set-token`, which each managed half of a credential that had one authority.
+ * `account` — the panel's credentials, without the API. One account is one credential: `id` + `secret`
+ * signs in, and the same pair works as `Authorization: Bearer <id>:<secret>`.
  */
 
 export const accountArgs = {
@@ -104,8 +101,7 @@ export const accountCommand = defineCommand({
       process.stdout.write(`  ${created.secret}\n`)
       process.stdout.write(`${dim('  shown once — only a hash is kept, so copy it now')}\n`)
       process.stdout.write(`${dim(`  sign in as ${created.account.id} with it, or send it as \`Authorization: Bearer ${created.account.id}:<secret>\``)}\n`)
-      // The next step names the command *and* this home, so a person running against a project's own
-      // state is not pointed at the default one.
+      // The hint carries this home's `--home`.
       process.stdout.write(`${dim(`  otherwise: \`${invocation()} account secret ${created.account.id}\` to set your own, \`${invocation()} account ls\` to list them`)}\n`)
       return
     }
@@ -154,7 +150,6 @@ export const accountCommand = defineCommand({
     }
 
     if (command === 'reset') {
-      // The recovery path: a person locked out with no session, on the machine that runs the panel.
       const existing = store.listAccounts()
       const target = id.length > 0 ? id : (existing.find(account => account.enabled)?.id ?? 'default')
       const secret = generateAccountSecret()

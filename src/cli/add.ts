@@ -6,10 +6,8 @@ import { errorMessage } from '#src/shared/error-message'
 /**
  * `add <id> [--port N] [--cwd DIR] [--workspace W] [--persistent] [--autostart] -- <command> [args…]`
  *
- * Declares an entry without hand-editing JSON. Through the running panel's `/_hh` channel when it is
- * up (so the panel's own store writes it, and the panel sees it at once), otherwise into the
- * workspace's `servers.config.json` through the same `WorkspaceStore` and the same validation, written
- * atomically. Either way the entry is not started: `autostart` means "comes up with the panel".
+ * Through the running panel when it is up, otherwise into `servers.config.json` with the same
+ * validation. The entry is not started.
  */
 
 export const addArgs = {
@@ -27,14 +25,10 @@ export interface AddInput {
   cwd?: string
   persistent?: boolean
   autostart?: boolean
-  /** Everything after `--`. */
   command: string[]
 }
 
-/**
- * The create body for these flags, or the one sentence that refuses them. The schema itself is the
- * panel's (`serverCreateSchema`), checked by the caller; this only turns flags into fields.
- */
+/** The create body for these flags, or the sentence that refuses them; the caller checks the schema. */
 export function buildServerEntry(input: AddInput): { entry: Record<string, unknown> } | { error: string } {
   const id = input.id?.trim() ?? ''
   if (id.length === 0)
@@ -66,25 +60,14 @@ export function buildServerEntry(input: AddInput): { entry: Record<string, unkno
   }
 }
 
-/** The words after the first `--`, which citty would otherwise read as its own. */
 export function commandAfterDashes(rawArgs: readonly string[]): string[] {
   const index = rawArgs.indexOf('--')
   return index === -1 ? [] : rawArgs.slice(index + 1)
 }
 
 /**
- * The words before the first `--` — the part that declares *which* server, as opposed to what it runs.
- *
- * `add <id> -- <command>` is the documented shape, and the `--` is what separates the declaration
- * from the payload. citty does not make that separation: its positional filler reads the whole argv,
- * so `add -- node server.js` bound `id = "node"` — the **program name** — and created a server called
- * `node` running `node server.js`, exiting 0. `add --port 4000 -- node server.js` then failed with
- * `server "node" already exists`, which is how a person discovers it. The refusal
- * ("add needs a server id") was written and correct; the argument it was given never reached it.
- *
- * Everything citty gets right is kept: the flags before `--` are the ones it parsed (a `--port` after
- * the separator belongs to the command, not to `add`), and `commandAfterDashes` still owns the
- * payload.
+ * The words before the first `--`. citty's positional filler reads the whole argv, so without this
+ * `add -- node server.js` would bind `id = "node"`.
  */
 export function declarationAfterDashes(rawArgs: readonly string[]): string[] {
   const index = rawArgs.indexOf('--')
@@ -98,7 +81,6 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
   const { entry } = built
   const id = String(entry.id)
 
-  // The panel's own schema, before anything is sent or written, so both paths refuse alike.
   const { serverCreateSchema } = await import('#src/shared/contracts')
   const { type } = await import('arktype')
   const checked = serverCreateSchema(entry)
@@ -133,7 +115,6 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
     process.stdout.write(`${dim(`the panel is not running — \`${invocation()} up\`${entry.autostart === true ? ` starts it with ${id}` : `, then \`${invocation()} start ${id}${flag}\``}`)}\n`)
 }
 
-/** Writes the entry through the workspace's own store; returns the workspace it landed in. */
 async function addOffline(entry: Record<string, unknown>, workspace?: string): Promise<string> {
   const { readDefaultWorkspaceId, WorkspaceRegistry } = await import('#src/config/workspaces')
   const { WorkspaceStore } = await import('#src/config/store')
@@ -174,12 +155,8 @@ export const addCommand = defineCommand({
   args: addArgs,
   run: async ({ args, rawArgs }) => {
     const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-    // The id comes from the declaration, never from citty's whole-argv fill: `add -- node server.js`
-    // bound the program name as the id and created a server called `node`. Flags are still citty's
-    // (`args.port` and the rest); only the positional is ambiguous without the separator, and it is
-    // re-parsed from the pre-`--` words **with the same flag definitions** — declaring only `id` here
-    // made `--port 4000`'s own value the positional, and `add --port 4000 -- node server.js` created a
-    // server called `4000`.
+    // The id comes from the pre-`--` words, re-parsed with the same flag definitions so a flag's value is
+    // not taken as the positional.
     const declared = parseArgs(declarationAfterDashes(rawArgs), addArgs)
     await runAdd({
       id: typeof declared.id === 'string' ? declared.id : undefined,
