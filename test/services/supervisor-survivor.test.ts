@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanups, freePort, httpServerConfig, makeSupervisor, portAccepts, runCleanups, view } from '../support/supervisor-harness'
+import { cleanups, freePort, httpServerConfig, isAlive, makeSupervisor, portAccepts, runCleanups, view, waitFor } from '../support/supervisor-harness'
 
 /**
  * Liveness is the seam: `immortal` pids read as alive whatever happens, `recycled` as born after their run.
@@ -53,6 +53,26 @@ async function adoptedEntry(): Promise<{ supervisor: Awaited<ReturnType<typeof m
   return { supervisor: harness.supervisor, successorPid, history: harness.history }
 }
 
+describe('an adopted pid the OS recycled', () => {
+  it('is never signalled by a stop', async () => {
+    const { supervisor, successorPid } = await adoptedEntry()
+    recycled.add(successorPid)
+
+    const result = await supervisor.stop('web')
+    expect(result.ok).toBe(true)
+    expect(isAlive(successorPid), 'the stranger now holding the pid survives the stop').toBe(true)
+    expect(supervisor.logLines('web').some(line => line.text.includes(`pid ${successorPid} belongs to another process now`))).toBe(true)
+  })
+
+  it('stops being watched once the tick reads its birth', async () => {
+    const { supervisor, successorPid } = await adoptedEntry()
+    recycled.add(successorPid)
+
+    await waitFor(() => supervisor.logLines('web').some(line => line.text.includes(`pid ${successorPid} belongs to another process now`)), 10000)
+    expect(isAlive(successorPid)).toBe(true)
+  })
+})
+
 describe('a process that survives its stop', () => {
   it('is a conflict for a non-persistent entry too, never "stopped"', async () => {
     const { supervisor, successorPid } = await adoptedEntry()
@@ -61,6 +81,7 @@ describe('a process that survives its stop', () => {
     const result = await supervisor.stop('web')
     expect(result.ok).toBe(false)
     expect(result.error).toContain(`pid ${successorPid} survived the stop`)
+    expect(result.reason, 'callers decide from the code, not the text').toBe('survivor')
     expect(view(supervisor, 'web').status).toBe('conflict')
   })
 

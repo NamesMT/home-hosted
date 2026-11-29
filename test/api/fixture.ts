@@ -51,7 +51,7 @@ export interface FakeSupervisor {
   freePort: (id: string) => Promise<FreePortResult>
   deploy: (id: string) => Promise<{ ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
   orphans?: () => Array<{ serverId: string, pid: number, startedAt: number | null }>
-  stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string }>
+  stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string, reason?: 'gone' | 'survivor' }>
   dispose: () => Promise<void>
 }
 

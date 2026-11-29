@@ -45,7 +45,7 @@ import {
   sweepNannySpecs,
   writeNannySpec,
 } from '#src/providers/nanny'
-import { isPortFree, isProcessAlive, listPortHolders } from '#src/providers/port'
+import { isPortFree, isProcessAlive, listPortHolders, terminatePids } from '#src/providers/port'
 import { processCarriesServerId } from '#src/providers/proc'
 import { proxyEngine, proxyEngineInfos } from '#src/providers/proxy'
 import { adminRequest, engineMessage } from '#src/providers/proxy/admin'
@@ -65,6 +65,8 @@ const SYNC_RETRY_MAX_MS = 5 * 60_000
 const SYNC_MAX_FAILURES = 8
 
 const READY_TIMEOUT_MS = 20_000
+/** How long the engine facts the state frame reads stay trusted; every lifecycle step drops them. */
+const ENGINE_FACTS_TTL_MS = 5_000
 const READY_POLL_MS = 250
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -164,6 +166,20 @@ export interface ProxyServiceOptions {
  * The panel-wide reverse proxy, run under a nanny so a panel restart never drops the public socket.
  * Configuration goes through the atomic `POST /load`, so one that fails leaves the running one.
  */
+/** What `status()` and `engineStatus()` read from disk, held for `ENGINE_FACTS_TTL_MS`: the frame asks every second. */
+interface EngineFacts {
+  at: number
+  installed: boolean
+  binary: { isFile: boolean, size: number } | null
+  record: EngineRecord | null
+  applied: { httpPort: number | null, httpsPort: number | null } | null
+  state: ReturnType<typeof readNannyState>
+  nannyAlive: boolean
+  /** The admin socket `adminPresent` answers for; another one is read afresh. */
+  adminPath: string | null
+  adminPresent: boolean
+}
+
 export class ProxyService {
   private nanny: ChildProcess | null = null
   private admin: ProxyAdminTransport | null = null
@@ -492,7 +508,8 @@ export class ProxyService {
 
     // The ports the engine bound, not the configured ones. No record falls back to config; a `null` port
     // advertises no URL, since the page links these.
-    const applied = this.readApplied()
+    const facts = this.facts()
+    const applied = facts.applied
     const boundPortsNow = (port: number | null | undefined, configured: number): number | null =>
       port === undefined ? configured : port
     // 127.0.0.1, not `localhost`: a resolver answering ::1 first makes a working engine look dead.
@@ -505,11 +522,11 @@ export class ProxyService {
       urls.push(`https://127.0.0.1:${httpsPort}`)
     // The engine's own CA is excluded: its leaves are always hours from expiry.
     const certExpiryDays = this.certificates.certSnapshot().days
-    if (!this.installed())
+    if (!facts.installed)
       return { ...base, state: 'stopped', urls, certExpiryDays, lastError: 'the proxy engine is not installed' }
 
-    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
-    if (state === null || state.serverId !== PROXY_ID || state.nannyPid <= 0 || !isProcessAlive(state.nannyPid)) {
+    const state = facts.state
+    if (state === null || state.serverId !== PROXY_ID || state.nannyPid <= 0 || !facts.nannyAlive) {
       const lastExit = state?.lastExit
       const detail = lastExit === undefined
         ? null
@@ -525,7 +542,7 @@ export class ProxyService {
       return { ...base, state: 'starting', urls, ...identity, lastError: this.lastError }
     // A nanny that outlived its child leaves a state file behind for a moment; the
     // admin endpoint is the thing we would actually talk to.
-    if (this.admin.kind === 'unix' && !fs.existsSync(this.admin.path))
+    if (this.admin.kind === 'unix' && !this.facts(this.admin.path).adminPresent)
       return { ...base, state: 'error', urls, ...identity, lastError: this.lastError ?? 'the engine is not answering on its admin endpoint' }
 
     return { ...base, state: 'running' as ProxyRunState, urls, ...identity, lastError: this.lastError }
@@ -537,6 +554,11 @@ export class ProxyService {
   private nextSyncAttemptAt = 0
   private syncFailures = 0
   private lastSyncError: string | null = null
+  /** The sync pass in flight; a second caller joins it rather than counting its failure twice. */
+  private syncing: Promise<void> | null = null
+  private engineFacts: EngineFacts | null = null
+  /** The tail of the engine work queue (see `exclusive`). */
+  private engineQueue: Promise<void> = Promise.resolve()
 
   recordError(message: string | null): void {
     this.lastError = message
@@ -553,7 +575,11 @@ export class ProxyService {
    * Makes the engine ask the CA again for one name, without restarting it. Caddy keeps a pair until the
    * name leaves its config, so the name is reloaded out (its stored pair dropped) and back in.
    */
-  async retryCertificate(routeId: string): Promise<void> {
+  retryCertificate(routeId: string): Promise<void> {
+    return this.exclusive(() => this.retryCertificateNow(routeId))
+  }
+
+  private async retryCertificateNow(routeId: string): Promise<void> {
     const route = this.config.routes.find(entry => entry.id === routeId)
     if (route === undefined)
       throw new DetailedError(`unknown route "${routeId}"`, { statusCode: 404, code: 'PROXY_ROUTE_UNKNOWN' })
@@ -565,7 +591,7 @@ export class ProxyService {
     if (this.status().state !== 'running') {
       // Nothing is serving the certificate, so there is nothing to make it let go of.
       this.forgetCertificates(route.host)
-      await this.apply({ force: true })
+      await this.applyNow({ force: true })
       return
     }
 
@@ -583,7 +609,7 @@ export class ProxyService {
     await this.postConfiguration(staged)
     this.forgetCertificates(route.host)
     try {
-      await this.apply({ force: true })
+      await this.applyNow({ force: true })
     }
     catch (error) {
       // The engine is still on the staged config, which leaves this name dark: put back what it
@@ -619,8 +645,22 @@ export class ProxyService {
     }
   }
 
+  /**
+   * Runs engine work one at a time: `apply`, `start`, `stop`, `revert` and a certificate retry each post
+   * to the engine or rewrite its files, and two interleaved would apply out of order.
+   */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.engineQueue.then(work)
+    this.engineQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   /** Renders the current route table and applies it; the engine keeps serving on failure. */
-  async apply(options: { force?: boolean } = {}): Promise<void> {
+  apply(options: { force?: boolean } = {}): Promise<void> {
+    return this.exclusive(() => this.applyNow(options))
+  }
+
+  private async applyNow(options: { force?: boolean } = {}): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     // Resolve first: publishing a route on a guess about where it dials is what the exposure rule prevents.
@@ -759,6 +799,7 @@ export class ProxyService {
   }
 
   private rememberApplied(httpPort: number | null, httpsPort: number | null): void {
+    this.forgetEngineFacts()
     writeFileAtomic(path.join(this.options.stateDir, 'applied.json'), `${JSON.stringify({ httpPort, httpsPort, at: Date.now() })}\n`, { mode: 0o600 })
   }
 
@@ -772,8 +813,17 @@ export class ProxyService {
       .join('|')
   }
 
-  /** Re-applies when what the config was built from moved (a new certificate, an upstream up or down). */
-  async sync(): Promise<void> {
+  /** Re-applies when what the config was built from moved (a new certificate, an upstream up or down). A call during a pass joins it. */
+  sync(): Promise<void> {
+    if (this.syncing === null) {
+      this.syncing = this.syncNow().finally(() => {
+        this.syncing = null
+      })
+    }
+    return this.syncing
+  }
+
+  private async syncNow(): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     if (this.status().state !== 'running')
@@ -811,7 +861,11 @@ export class ProxyService {
   }
 
   /** Puts back the last applied configuration and keeps the rejected one as previous, so a revert is revertible. */
-  async revert(): Promise<void> {
+  revert(): Promise<void> {
+    return this.exclusive(() => this.revertNow())
+  }
+
+  private async revertNow(): Promise<void> {
     if (!fs.existsSync(this.options.previousConfigPath)) {
       throw new DetailedError('there is no earlier engine configuration to go back to', { statusCode: 400, code: 'PROXY_NO_PREVIOUS' })
     }
@@ -1024,22 +1078,49 @@ export class ProxyService {
       bytes: null,
       error: null,
     }
-    let stats: fs.Stats
-    try {
-      stats = fs.statSync(path_)
-    }
-    catch {
+    const { binary, record } = this.facts()
+    if (binary === null)
       return base
-    }
-    const record = this.readEngineRecord()
     return {
       ...base,
-      installed: stats.isFile(),
+      installed: binary.isFile,
       version: record?.version ?? null,
-      source: record?.source ?? (stats.isFile() ? 'custom' : null),
+      source: record?.source ?? (binary.isFile ? 'custom' : null),
       path: path_,
-      bytes: record?.bytes ?? stats.size,
+      bytes: record?.bytes ?? binary.size,
     }
+  }
+
+  /** Read on their own clock, never per frame; `adminPath` re-reads when the admin socket moved. */
+  private facts(adminPath: string | null = null): EngineFacts {
+    const cached = this.engineFacts
+    if (cached !== null && Date.now() - cached.at < ENGINE_FACTS_TTL_MS && (adminPath === null || cached.adminPath === adminPath))
+      return cached
+    let binary: EngineFacts['binary'] = null
+    try {
+      const stats = fs.statSync(this.enginePath)
+      binary = { isFile: stats.isFile(), size: stats.size }
+    }
+    catch {}
+    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
+    const socket = adminPath ?? (this.admin?.kind === 'unix' ? this.admin.path : null)
+    this.engineFacts = {
+      at: Date.now(),
+      installed: this.installed(),
+      binary,
+      record: binary === null ? null : this.readEngineRecord(),
+      applied: this.readApplied(),
+      state,
+      nannyAlive: state !== null && state.nannyPid > 0 && isProcessAlive(state.nannyPid),
+      adminPath: socket,
+      adminPresent: socket !== null && fs.existsSync(socket),
+    }
+    return this.engineFacts
+  }
+
+  /** Drops the engine facts, so the next frame reads what a lifecycle step just changed. */
+  forgetEngineFacts(): void {
+    this.engineFacts = null
   }
 
   /**
@@ -1123,6 +1204,7 @@ export class ProxyService {
     }
     writeFileAtomic(path.join(this.options.binDir, 'engine.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
     this.moduleCache = null
+    this.forgetEngineFacts()
     logger.info(`proxy:    installed ${engine.info.label} ${record.version} (${Math.round(bytes / 1024 / 1024)} MB)`)
     this.options.onStateChange()
     return this.engineStatus()
@@ -1224,7 +1306,11 @@ export class ProxyService {
 
   // -------------------------------------------------------------------- start/stop
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    return this.exclusive(() => this.startNow())
+  }
+
+  private async startNow(): Promise<void> {
     const config = this.config
     if (!config.enabled)
       throw new DetailedError('the reverse proxy is switched off', { statusCode: 400, code: 'PROXY_DISABLED' })
@@ -1243,7 +1329,7 @@ export class ProxyService {
         throw new DetailedError('the engine is already running but its admin endpoint is unknown — stop it first', { statusCode: 409, code: 'ENGINE_ALREADY_RUNNING' })
       }
       this.admin = admin
-      await this.apply()
+      await this.applyNow()
       return
     }
 
@@ -1298,6 +1384,7 @@ export class ProxyService {
       // A stale admin.json would have the next apply() reach for a dead socket.
       this.admin = null
       fs.rmSync(this.options.adminPath, { force: true })
+      this.forgetEngineFacts()
       this.options.onStateChange()
     }
     nanny.on('error', (error: Error) => {
@@ -1311,7 +1398,7 @@ export class ProxyService {
     if (!ready) {
       // The specific cause wins: a nanny that never spawned already recorded why.
       const failure = this.nannyError ?? `the engine did not answer on its admin endpoint within ${Math.round(READY_TIMEOUT_MS / 1000)}s: ${this.logTail()}`
-      await this.stop().catch(() => undefined)
+      await this.stopNow().catch(() => undefined)
       if (servedBefore === null)
         fs.rmSync(this.options.configPath, { force: true })
       else
@@ -1324,12 +1411,17 @@ export class ProxyService {
     this.recordApplied(rendered)
     this.certificateSignature = signature
     this.lastError = null
+    this.forgetEngineFacts()
     logger.info(`proxy:    ${this.engine.info.label} serving on :${this.config.httpPort} and :${this.config.httpsPort}`)
     this.options.onStateChange()
   }
 
   /** Stops the engine; the nanny holds its pipes, so the child is signalled by pid first. */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    return this.exclusive(() => this.stopNow())
+  }
+
+  private async stopNow(): Promise<void> {
     const statePath = nannyStatePath(this.options.stateDir, PROXY_ID)
     const state = readNannyState(statePath)
 
@@ -1344,31 +1436,12 @@ export class ProxyService {
         ...(nanny || child ? [state.childPid] : []),
       ].filter((pid): pid is number => pid !== null && pid > 0)
 
-      for (const pid of pids) {
-        if (!isProcessAlive(pid))
-          continue
-        try {
-          process.kill(pid, 'SIGTERM')
-        }
-        catch (error) {
-          logger.warn(`proxy:    could not signal pid ${pid}`, error)
-        }
-      }
-      const deadline = Date.now() + (this.options.stopGraceMs ?? 10_000)
-      while (Date.now() < deadline && pids.some(pid => isProcessAlive(pid)))
-        await new Promise(resolve => setTimeout(resolve, 100))
-      // Every survivor: one left holding :80/:443 after the records are gone could never be stopped.
-      const survivors = pids.filter(isProcessAlive)
-      for (const pid of survivors) {
-        try {
-          process.kill(pid, 'SIGKILL')
-        }
-        catch {
-          // Already gone between the check and the signal.
-        }
-      }
+      // SIGTERM, the grace period, then SIGKILL for whatever is left: one left holding :80/:443 after the
+      // records are gone could never be stopped.
+      const { forced } = await terminatePids(pids, { graceMs: this.options.stopGraceMs ?? 10_000 })
+      const survivors = forced.filter(isProcessAlive)
       // A process that outlived SIGKILL keeps its state file: the only record that can find it.
-      if (survivors.some(isProcessAlive))
+      if (survivors.length > 0)
         logger.warn(`proxy:    pid ${survivors.join(', ')} ignored SIGKILL — keeping ${path.basename(statePath)} so a later boot can still stop it`)
       else
         fs.rmSync(statePath, { force: true })
@@ -1383,6 +1456,7 @@ export class ProxyService {
     fs.rmSync(nannySpecPath(this.options.stateDir, PROXY_ID), { force: true })
     fs.rmSync(this.options.adminPath, { force: true })
     fs.rmSync(path.join(this.options.stateDir, 'applied.json'), { force: true })
+    this.forgetEngineFacts()
     this.options.onStateChange()
   }
 

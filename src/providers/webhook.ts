@@ -20,6 +20,7 @@ export interface NotificationEventBody {
   reason: string
   serverId: string
   label: string
+  workspaceId?: string
 }
 
 export interface WebhookPayload {
@@ -30,6 +31,8 @@ export interface WebhookPayload {
   reason: string
   server: string | null
   label: string | null
+  /** Absent for a test send; a server id is unique only inside its workspace. */
+  workspaceId?: string
   at: number
 }
 
@@ -45,6 +48,7 @@ function webhookPayload(event: NotificationEventBody, now = Date.now()): Webhook
     reason: event.reason,
     server: event.serverId.length > 0 ? event.serverId : null,
     label: event.label.length > 0 ? event.label : null,
+    ...(event.workspaceId === undefined ? {} : { workspaceId: event.workspaceId }),
     at: now,
   }
 }

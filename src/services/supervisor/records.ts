@@ -222,11 +222,31 @@ export async function scanOrphans(
   return found
 }
 
-/** Stops one orphan; its record is cleared only once the pid is gone, so a survivor stays findable. */
-export async function stopOrphanProcess(nannyDir: string, orphan: ServerOrphan): Promise<{ ok: true, forced: number[] } | { ok: false, error: string }> {
+/** Why an orphan stop refused: nothing (any more) to stop, or a process that outlived SIGKILL. */
+export type OrphanStopRefusal = 'gone' | 'survivor'
+
+/**
+ * Stops one orphan; its record is cleared only once the pid is gone, so a survivor stays findable.
+ * Liveness is read fresh, never from the scan's cache: a pid that exited and was reused is a stranger.
+ */
+export async function stopOrphanProcess(
+  nannyDir: string,
+  orphan: ServerOrphan,
+  options: { readBirth?: (pid: number) => Promise<ProcessBirth | null> } = {},
+): Promise<{ ok: true, forced: number[] } | { ok: false, error: string, reason: OrphanStopRefusal }> {
+  const liveness = orphan.startedAt === null
+    ? (isProcessAlive(orphan.pid) ? 'unknown' : 'gone')
+    : await processLiveness(orphan.pid, orphan.startedAt, { readBirth: options.readBirth })
+  if (liveness === 'gone' || liveness === 'recycled') {
+    // The orphan is gone either way; what holds the pid now is not ours to signal.
+    clearEntryState(entryStatePath(nannyDir, orphan.serverId))
+    return liveness === 'gone'
+      ? { ok: false, error: `pid ${orphan.pid} is not running any more`, reason: 'gone' }
+      : { ok: false, error: `pid ${orphan.pid} belongs to another process now — not signalled`, reason: 'gone' }
+  }
   const { forced } = await terminatePids([orphan.pid], { graceMs: 5000 })
   if (isProcessAlive(orphan.pid))
-    return { ok: false, error: `pid ${orphan.pid} survived the stop — kill it from a shell, its record is kept` }
+    return { ok: false, error: `pid ${orphan.pid} survived the stop — kill it from a shell, its record is kept`, reason: 'survivor' }
   clearEntryState(entryStatePath(nannyDir, orphan.serverId))
   return { ok: true, forced }
 }

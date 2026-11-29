@@ -4,6 +4,8 @@ export const UNKNOWN_SERVER: unique symbol = Symbol('hh.unknownServer')
 
 /** Why a lifecycle action was refused, as a kind; it selects the wire code. `unknown` becomes `ACTION_FAILED`. */
 export type ActionReason = 'disabled' | 'busy' | 'port-in-use' | 'dependency-failed'
+  /** A stop that left something running: a pid that outlived SIGKILL, or a compose stack's containers. */
+  | 'survivor' | 'lingering-stack'
 
 export interface ActionOutcome {
   ok: boolean

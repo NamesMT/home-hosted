@@ -1,6 +1,11 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import process from 'node:process'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GlobalSettingsStore } from '#src/config/settings'
+import { nannyStatePath, writeNannyState } from '#src/providers/nanny'
+import { ProxyService } from '#src/services/proxy'
 
 /** Scans call sites rather than timing: a page-cached per-frame read costs microseconds and no timer sees it. */
 const root = path.resolve(import.meta.dirname, '..', '..')
@@ -62,5 +67,80 @@ describe('the state frame does no filesystem work', () => {
     expect(view, 'the per-frame view must stay policy-only').not.toMatch(DISK_READ)
 
     expect(source('src/services/backups.ts'), 'the read this test forbids must exist somewhere').toMatch(DISK_READ)
+  })
+})
+
+describe('the proxy\'s part of the frame', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A running engine with an uploaded pair, a manual route, an automatic one and a log: every read `view()` used to make per frame. */
+  function runningProxy(): ProxyService {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-frame-proxy-'))
+    dirs.push(dir)
+    const settingsFile = path.join(dir, 'settings.json')
+    fs.writeFileSync(settingsFile, '{"control":{}}\n')
+    const settings = new GlobalSettingsStore(settingsFile)
+    settings.load()
+    settings.updateProxy({
+      enabled: true,
+      certificates: [{ id: 'mine', label: 'Mine' }],
+      routes: [
+        { id: 'pinned', host: 'pinned.example.com', target: 'external', url: 'http://10.0.0.5:3000', tls: 'manual' },
+        { id: 'auto', host: 'auto.example.com', target: 'external', url: 'http://10.0.0.5:3001' },
+      ],
+    })
+    const stateDir = path.join(dir, 'state')
+    const logDir = path.join(dir, 'logs')
+    const service = new ProxyService({
+      settings,
+      binDir: path.join(dir, 'bin'),
+      engineDir: path.join(dir, 'engine'),
+      configPath: path.join(dir, 'engine', 'current.json'),
+      previousConfigPath: path.join(dir, 'engine', 'previous.json'),
+      stateDir,
+      adminPath: path.join(stateDir, 'admin.json'),
+      challengeAuthPath: path.join(stateDir, 'challenge.json'),
+      logDir,
+      tlsDir: path.join(dir, 'tls'),
+      control: () => ({ host: 'local', port: 3999, bindHost: '127.0.0.1', url: 'http://127.0.0.1:3999', protocol: 'http' }),
+      resolveServer: () => null,
+      exposureBlocked: () => null,
+      onStateChange: () => undefined,
+    })
+    fs.mkdirSync(path.dirname(service.enginePath), { recursive: true })
+    fs.writeFileSync(service.enginePath, '')
+    fs.writeFileSync(path.join(dir, 'bin', 'engine.json'), '{}')
+    fs.mkdirSync(stateDir, { recursive: true })
+    fs.writeFileSync(path.join(stateDir, 'applied.json'), JSON.stringify({ httpPort: 80, httpsPort: 443, at: Date.now() }))
+    writeNannyState(nannyStatePath(stateDir, 'proxy'), {
+      serverId: 'proxy',
+      nannyPid: process.pid,
+      childPid: process.pid,
+      startedAt: Date.now(),
+      logFile: path.join(logDir, 'proxy.log'),
+      heartbeatAt: Date.now(),
+    })
+    fs.mkdirSync(logDir, { recursive: true })
+    fs.writeFileSync(path.join(logDir, 'proxy.log'), '')
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: path.join(stateDir, 'admin.sock') }
+    return service
+  }
+
+  it('view() and status() read nothing from disk once warm', () => {
+    const service = runningProxy()
+    service.view()
+
+    const reads = (['readFileSync', 'statSync', 'existsSync', 'readdirSync', 'openSync'] as const)
+      .map(name => [name, vi.spyOn(fs, name)] as const)
+    for (let frame = 0; frame < 5; frame++) {
+      service.view()
+      service.status()
+    }
+    for (const [name, spy] of reads)
+      expect(spy.mock.calls.map(call => String(call[0])), `fs.${name} on the frame path`).toEqual([])
   })
 })

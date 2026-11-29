@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
-import type { ActionReason } from '#src/helpers/action-result'
+import type { ActionReason, UNKNOWN_SERVER } from '#src/helpers/action-result'
 import type { ComposeTarget } from '#src/providers/docker'
 import type { SpawnInfo } from '#src/providers/identity'
 import type { ControlEndpoint } from '#src/services/control-server'
@@ -23,6 +23,8 @@ export interface SupervisorOptions {
   nannyDir: string
   /** Declared secret names to values, read fresh each time so a value written elsewhere lands. */
   serverEnv?: (serverId: string) => Record<string, string>
+  /** The stored secret names alone, for the per-frame view: no values copied. */
+  serverEnvNames?: (serverId: string) => string[]
   /** Drops that id's stored secret values when the entry goes, so a re-created id inherits none. */
   forgetServerEnv?: (serverId: string) => void
   /** The other workspaces' running servers, so a port they hold is recognised as the panel's own. */
@@ -55,6 +57,8 @@ export interface StartResult {
   error?: string
   /** Why it was refused, when the API names the reason; `action-result.ts` maps it to the wire `code`. */
   reason?: ActionReason
+  /** "No such entry" rather than a refusal; see `missingServer()`. */
+  [UNKNOWN_SERVER]?: true
 }
 
 export interface SiblingServer {

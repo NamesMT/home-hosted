@@ -15,6 +15,7 @@ import path from 'node:path'
 import { SecretsStore } from '#src/config/secrets'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceError } from '#src/config/workspaces'
+import { UNKNOWN_SERVER } from '#src/helpers/action-result'
 import { logger } from '#src/helpers/logger'
 import {
   dataRoot,
@@ -95,6 +96,7 @@ export class PanelService {
   private readonly removing = new Set<string>()
   private readonly timer: NodeJS.Timeout
   private disposed = false
+  private ticking = false
   private lastStateSignature = ''
   private stateScheduled = false
   private readonly settingsWatch: ConfigWatch
@@ -115,8 +117,16 @@ export class PanelService {
     this.settingsWatch.start()
     this.options.settings.onConflict(() => this.settingsWatch.check())
 
+    // One tick at a time: a slow proxy sync (DNS, a port lookup, the admin post) must not be overtaken.
     this.timer = setInterval(() => {
-      void this.tick().catch((error: unknown) => logger.error('the panel tick failed', error))
+      if (this.ticking)
+        return
+      this.ticking = true
+      void this.tick()
+        .catch((error: unknown) => logger.error('the panel tick failed', error))
+        .finally(() => {
+          this.ticking = false
+        })
     }, TICK_MS)
     this.timer.unref()
   }
@@ -312,14 +322,17 @@ export class PanelService {
 
     try {
       for (const server of runtime.store.servers) {
-        const stopped = await runtime.supervisor.stop(server.id).catch((error: unknown) => {
-          logger.warn(`could not stop ${server.id} while removing workspace "${id}"`, error)
-          return { ok: true, error: undefined } as Awaited<ReturnType<typeof runtime.supervisor.stop>>
-        })
-        // A pid that survived SIGKILL is findable only through its nanny state under `workspaceDir(id)`;
-        // deleting that would orphan the process, so refuse.
-        if (!stopped.ok && stopped.error?.includes('survived the stop'))
-          throw new WorkspaceError(`cannot remove "${id}": ${stopped.error} — stop it first, or the workspace would be deleted while that process is still running and unreachable from here`)
+        let stopped: Awaited<ReturnType<typeof runtime.supervisor.stop>>
+        try {
+          stopped = await runtime.supervisor.stop(server.id)
+        }
+        catch (error) {
+          stopped = { ok: false, error: errorMessage(error) }
+        }
+        // Anything a failed stop left running (a pid, a container) is findable only through the state
+        // under `workspaceDir(id)`; deleting that would orphan it, so any failed stop refuses.
+        if (!stopped.ok && stopped[UNKNOWN_SERVER] !== true)
+          throw new WorkspaceError(`cannot remove "${id}": ${server.id} did not stop (${stopped.error ?? 'the stop failed'}) — stop it first; removing the workspace now would delete the only record that can find what is still running`)
       }
 
       // The registry first: a refusal there leaves the runtime, its watchers and its files intact.
@@ -460,7 +473,7 @@ export class PanelService {
     const secrets = new SecretsStore(workspaceSecretsPath(id), undefined, 'workspace')
     const logFiles = new LogFiles(workspaceLogsDir(id), () => store.logs)
     const history = new HistoryStore(workspaceHistoryPath(id))
-    const notifications = new NotificationService(secrets, () => store.notifications)
+    const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1)
     const ddns = new DdnsService({
       getConfig: () => store.ddns,
       getCredentials: (accountId, provider) => secrets.getDdnsCredentials(accountId, provider)?.values ?? null,
@@ -482,6 +495,7 @@ export class PanelService {
       siblingServers: async () => this.siblingServers(id),
       // Read per spawn, so values written by the CLI or a restore apply without a restart.
       serverEnv: serverId => this.runtimes.get(id)?.secrets.serverEnv(serverId) ?? {},
+      serverEnvNames: serverId => this.runtimes.get(id)?.secrets.serverEnvNames(serverId) ?? [],
       forgetServerEnv: serverId => this.runtimes.get(id)?.secrets.forgetServerEnv(serverId),
     })
 
@@ -557,6 +571,7 @@ export class PanelService {
     runtime.history.dispose()
     runtime.ddns.dispose()
     runtime.jobs.dispose()
+    runtime.notifications.dispose()
   }
 
   private reportWorkspaceErrors(id: string): void {

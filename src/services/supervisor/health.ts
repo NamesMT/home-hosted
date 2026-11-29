@@ -307,12 +307,14 @@ export function shouldForceRestart(ctx: SupervisorContext, entry: Entry, now: nu
   return true
 }
 
-/** Whether this entry's health budget is spent, so the tick should stop it. */
-export function healthBudgetSpent(entry: Entry): boolean {
+/** Whether this entry stayed unhealthy past `forceRestartAfterMs` with its health budget spent, so the tick should stop it. */
+export function healthBudgetSpent(entry: Entry, now: number): boolean {
   const { port, health, restart } = entry.config
   if (port === null || entry.status !== 'running' || entry.health !== 'unhealthy')
     return false
   if (!health.enabled || entry.unhealthySince === null || health.forceRestartAfterMs <= 0)
+    return false
+  if (now - entry.unhealthySince < health.forceRestartAfterMs)
     return false
   return !restart.enabled || entry.healthRestarts >= restart.maxRetries
 }

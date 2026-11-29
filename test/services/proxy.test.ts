@@ -67,6 +67,11 @@ function makePair(host: string): { certificate: string, privateKey: string } {
   }
 }
 
+/** Drops the certificate snapshot, which otherwise refreshes on its own 15 s clock. */
+function expireCertificates(service: ProxyService): void {
+  (service as unknown as { certificates: { invalidate: () => void } }).certificates.invalidate()
+}
+
 function brokenPair(): { certificate: string, privateKey: string } {
   return { certificate: 'not a certificate', privateKey: 'not a key' }
 }
@@ -1443,6 +1448,7 @@ describe('proxyService', () => {
     expect(service.routeViews()[0]?.certificate?.message).toContain('rejectedIdentifier')
 
     fs.appendFileSync(path.join(options.logDir, 'proxy.log'), line({ logger: 'tls.obtain', msg: 'certificate obtained successfully', identifier: 'git.example.com', issuer: 'acme-v02.api.letsencrypt.org-directory' }))
+    expireCertificates(service)
     expect(service.routeViews()[0]?.certificate?.message).not.toContain('rejectedIdentifier')
   })
 
@@ -1529,6 +1535,7 @@ describe('proxyService', () => {
     expect(service.routeViews()[0]?.status).toBe('ok')
 
     writePair(options.tlsDir, 'p', brokenPair())
+    expireCertificates(service)
     expect(service.certificateViews()[0]?.error).not.toBeNull()
     expect(service.routeViews()[0]?.status).toBe('error')
   })
@@ -1583,7 +1590,7 @@ describe('the failure-log cache', () => {
   const failureLine = (identifier: string, error: string): string =>
     `${JSON.stringify({ ts: 1, stream: 'stderr', text: JSON.stringify({ logger: 'tls.obtain', msg: 'could not get certificate from issuer', identifier, error }) })}\n`
 
-  it('reads the log once while it is unchanged, and again once it moves', async () => {
+  it('reads the log once per snapshot, and again once the snapshot is due', async () => {
     const { service, options, settings } = await harness()
     settings.updateProxy({ routes: [
       { id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' },
@@ -1593,19 +1600,42 @@ describe('the failure-log cache', () => {
     const logFile = path.join(options.logDir, 'proxy.log')
     fs.writeFileSync(logFile, failureLine('a.example.com', 'first failure'))
 
-    const readSpy = vi.spyOn(fs, 'readFileSync')
+    const openSpy = vi.spyOn(fs, 'openSync')
     try {
       for (let i = 0; i < 10; i++)
         service.routeViews()
-      const logReads = readSpy.mock.calls.filter(([target]) => String(target) === logFile).length
-      expect(logReads, `read the log ${logReads} times for an unchanged file`).toBe(1)
+      const logReads = openSpy.mock.calls.filter(([target]) => String(target) === logFile).length
+      expect(logReads, `opened the log ${logReads} times inside one snapshot`).toBe(1)
 
       fs.appendFileSync(logFile, failureLine('b.example.com', 'second failure'))
+      expireCertificates(service)
       const after = service.routeViews()
       expect(after.find(view => view.route.id === 'b')?.certificate?.message).toContain('second failure')
     }
     finally {
-      readSpy.mockRestore()
+      openSpy.mockRestore()
+    }
+  })
+
+  it('reads only the end of a large log', async () => {
+    const { service, options, settings } = await harness()
+    settings.updateProxy({ routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] })
+    fs.mkdirSync(options.logDir, { recursive: true })
+    const logFile = path.join(options.logDir, 'proxy.log')
+    const filler = `${JSON.stringify({ ts: 1, stream: 'stderr', text: 'x'.repeat(200) })}\n`
+    fs.writeFileSync(logFile, filler.repeat(10_000) + failureLine('a.example.com', 'the latest failure'))
+
+    const wholeReads = vi.spyOn(fs, 'readFileSync')
+    const tailReads = vi.spyOn(fs, 'readSync')
+    try {
+      expect(service.routeViews()[0]?.certificate?.message).toContain('the latest failure')
+      expect(wholeReads.mock.calls.filter(([target]) => String(target) === logFile), 'the whole log is never read').toEqual([])
+      const bytes = tailReads.mock.results.reduce((sum, result) => sum + (result.value as number), 0)
+      expect(bytes).toBeLessThanOrEqual(64 * 1024)
+    }
+    finally {
+      wholeReads.mockRestore()
+      tailReads.mockRestore()
     }
   })
 
@@ -1620,6 +1650,7 @@ describe('the failure-log cache', () => {
 
     fs.renameSync(logFile, `${logFile}.1`)
     fs.writeFileSync(logFile, failureLine('a.example.com', 'after rotation'))
+    expireCertificates(service)
 
     expect(service.routeViews()[0]?.certificate?.message).toContain('after rotation')
   })
@@ -1869,6 +1900,44 @@ describe('re-applying when a certificate arrives', () => {
   })
 })
 
+describe('engine work that overlaps', () => {
+  it('runs one apply at a time, so a second one sees what the first applied', async () => {
+    const { service, settings } = await harness()
+    settings.updateProxy({ enabled: true, routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    stubPortPreflight()
+    let inFlight = 0
+    let most = 0
+    const post = vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async () => {
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 50))
+        inFlight -= 1
+      })
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+
+    await Promise.all([service.apply(), service.apply(), service.revert().catch(() => undefined)])
+    expect(most).toBe(1)
+    expect(post, 'the second apply finds the configuration already in place').toHaveBeenCalledTimes(1)
+  })
+
+  it('joins a sync already in flight instead of counting its failure twice', async () => {
+    const { service } = await harness()
+    vi.spyOn(service, 'config', 'get').mockReturnValue(config({ enabled: true, routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] }))
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    const apply = vi.spyOn(service, 'apply').mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      throw new Error('engine busy')
+    })
+
+    await Promise.all([service.sync(), service.sync()])
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect((service as unknown as { syncFailures: number }).syncFailures).toBe(1)
+  })
+})
+
 describe('applying while the exposure rule refuses the panel routes', () => {
   it('leaves the panel-serving routes out, says why, and serves them again once allowed', async () => {
     let blocked: string | null = 'no password is set'
@@ -1985,7 +2054,8 @@ describe('retrying a certificate when the re-apply fails', () => {
     const loads: unknown[] = []
     vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
       .mockImplementation(async (rendered) => { loads.push(rendered) })
-    vi.spyOn(service, 'apply').mockRejectedValue(new Error('port 443 is already in use'))
+    // The retry holds the engine queue, so it re-applies through the unqueued body.
+    vi.spyOn(service as unknown as { applyNow: () => Promise<void> }, 'applyNow').mockRejectedValue(new Error('port 443 is already in use'))
 
     await expect(service.retryCertificate('retry')).rejects.toThrow('port 443 is already in use')
     expect(loads).toHaveLength(2)

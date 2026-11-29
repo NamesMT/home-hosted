@@ -79,7 +79,9 @@ covers every service other than Telegram:
 | **anything else** | your URL | either | whatever it needs |
 
 The JSON body carries the event under several names (`text`, `content`, `title`, `message`, `reason`,
-`server`, `label`, `at`), so a receiver reads whichever it knows. `format: text` sends the message
+`server`, `label`, `at`), so a receiver reads whichever it knows. `workspaceId` names the workspace the
+server or job belongs to (absent on a test send). With more than one workspace, the message names the
+server as `workspace/server`. `format: text` sends the message
 alone, which is what ntfy expects.
 
 Headers are `Name: value` per line, split on the **first** colon. `${ENV}` expands in the URL and the

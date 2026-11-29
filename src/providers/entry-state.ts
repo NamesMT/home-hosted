@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
+import { logger } from '#src/helpers/logger'
 import { entryStateSchema } from '#src/shared/contracts'
 
 /**
@@ -24,12 +25,23 @@ export function readEntryState(file: string): EntryState | null {
   }
 }
 
-export function writeEntryState(file: string, state: EntryState): void {
+/** `path:code` pairs already warned about, so a read-only disk logs once per file, not once per save. */
+const warned = new Set<string>()
+
+/** Best effort, like history: no state file must never stop supervision. False when the write failed. */
+export function writeEntryState(file: string, state: EntryState): boolean {
   try {
     writeFileAtomic(file, `${JSON.stringify(state)}\n`)
+    return true
   }
-  catch {
-    // Best effort, like history: no state file must never stop supervision.
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown'
+    const key = `${file}:${code}`
+    if (!warned.has(key)) {
+      warned.add(key)
+      logger.warn(`could not save ${path.basename(file)} (${code}): the retry budget and pending load will not survive a panel restart`)
+    }
+    return false
   }
 }
 

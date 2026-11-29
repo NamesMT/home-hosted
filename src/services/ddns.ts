@@ -118,6 +118,11 @@ export class DdnsService {
   private readonly stopped = new Map<string, StoppedEntry>()
   private persisted: DdnsStateFile
   private running = false
+  /** Bumped by `refresh()`: a pass that began before it must not write back what it learned with the old config or credentials. */
+  private generation = 0
+  private pass: Promise<DdnsStatus> | null = null
+  /** A forced pass asked for while another ran, started once that one ends. */
+  private queuedForce: Promise<DdnsStatus> | null = null
   private disposed = false
   /** Null until the first pass, so a fresh panel looks immediately. */
   private lastStartedAt: number | null = null
@@ -179,6 +184,7 @@ export class DdnsService {
    * new credentials may reach another provider account.
    */
   refresh(options: { account?: string } = {}): void {
+    this.generation += 1
     this.lastStartedAt = null
     this.stopped.clear()
     if (options.account !== undefined) {
@@ -204,11 +210,33 @@ export class DdnsService {
     })
   }
 
-  /** Runs one pass now; `force` re-sends addresses the cache already knows. */
-  async run(options: { force?: boolean } = {}): Promise<DdnsStatus> {
-    if (this.running || this.disposed)
-      return this.view
+  /**
+   * Runs one pass now; `force` re-sends addresses the cache already knows. During a pass, a plain run
+   * joins it and a forced one runs right after it.
+   */
+  run(options: { force?: boolean } = {}): Promise<DdnsStatus> {
+    if (this.disposed)
+      return Promise.resolve(this.view)
+    if (this.pass !== null) {
+      if (options.force !== true)
+        return this.pass
+      this.queuedForce ??= this.pass.then(() => {
+        this.queuedForce = null
+        return this.run({ force: true })
+      })
+      return this.queuedForce
+    }
+    const pass = this.runPass(options).finally(() => {
+      if (this.pass === pass)
+        this.pass = null
+    })
+    this.pass = pass
+    return pass
+  }
+
+  private async runPass(options: { force?: boolean }): Promise<DdnsStatus> {
     this.running = true
+    const generation = this.generation
 
     const config = this.deps.getConfig()
     // One deadline per request; the pass-wide one is only a backstop.
@@ -306,6 +334,9 @@ export class DdnsService {
           this.stopped.delete(key)
 
           const result = await update(record, { credentials: credentials ?? {}, fetch: fetchImpl, signal: requestSignal() })
+          // A refresh landed during the request: this answer is for the old config or credentials.
+          if (this.generation !== generation)
+            continue
           if (result.ok) {
             this.persisted.records[key] = {
               ip: address,

@@ -12,6 +12,8 @@ export interface NotificationEvent {
   label: string
   reason: NotificationReason
   detail: string
+  /** The workspace the server or job belongs to: a server id is unique only inside it. */
+  workspaceId?: string
 }
 
 const REASON_LABEL: Record<NotificationReason, string> = {
@@ -98,7 +100,15 @@ export class NotificationService {
   constructor(
     private readonly secrets: SecretsStore,
     private readonly getConfig: () => NotificationsConfig,
+    /** Whether the text names the workspace: only when the panel has more than one. */
+    private readonly showWorkspace: () => boolean = () => false,
   ) {}
+
+  /** Cancels the held trailing sends, so a removed workspace sends nothing later. */
+  dispose(): void {
+    for (const held of this.trailing.values()) clearTimeout(held.timer)
+    this.trailing.clear()
+  }
 
   defaults(): NotificationDefaults {
     return { ...this.getConfig().defaults }
@@ -256,7 +266,8 @@ export class NotificationService {
     const armed = new Map(targets.map(target => [target.id, this.armCooldown(target, event)]))
 
     const title = TITLE[event.reason]
-    const message = `${event.label} (${event.serverId}) ${REASON_LABEL[event.reason]}\n${event.detail}`
+    const name = event.workspaceId !== undefined && this.showWorkspace() ? `${event.workspaceId}/${event.serverId}` : event.serverId
+    const message = `${event.label} (${name}) ${REASON_LABEL[event.reason]}\n${event.detail}`
     // One destination failing must not stop the others, so each is settled on its own.
     const results = await Promise.all(targets.map(target => this.deliver(target, title, message, event, armed.get(target.id) ?? 0)))
     return results.includes(true)
@@ -266,7 +277,7 @@ export class NotificationService {
     try {
       const result = target.kind === 'telegram'
         ? await this.sendTelegram(target, title, message)
-        : await sendWebhook(target, { title, message, reason: event.reason, serverId: event.serverId, label: event.label })
+        : await sendWebhook(target, { title, message, reason: event.reason, serverId: event.serverId, label: event.label, workspaceId: event.workspaceId })
       this.remember(target.id, result.ok ? 'sent' : result.error ?? 'send failed')
       if (!result.ok)
         this.releaseCooldown(target, event, armed)

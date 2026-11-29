@@ -79,6 +79,19 @@ describe('the force restart with the health probe off', () => {
     entry.unhealthySince = 0
     const { ctx } = makeCtx()
     expect(shouldForceRestart(ctx, entry, 60_000)).toBe(false)
-    expect(healthBudgetSpent(entry)).toBe(false)
+    expect(healthBudgetSpent(entry, 60_000)).toBe(false)
+  })
+})
+
+describe('the health budget with restarts off', () => {
+  it('waits out forceRestartAfterMs before stopping an unhealthy entry', () => {
+    const entry = makeEntry(true, {} as ChildProcess)
+    entry.config.restart.enabled = false
+    entry.status = 'running'
+    entry.health = 'unhealthy'
+    entry.unhealthySince = 10_000
+    expect(healthBudgetSpent(entry, 10_000), 'the moment it turns unhealthy').toBe(false)
+    expect(healthBudgetSpent(entry, 10_999)).toBe(false)
+    expect(healthBudgetSpent(entry, 11_000)).toBe(true)
   })
 })
