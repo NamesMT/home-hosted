@@ -50,6 +50,9 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   chosen secret for the human login.
 - **Sessions** live in memory only, with an *idle* timeout that each request slides. Rotating an
   account's secret signs out that account's other sessions; revoking or disabling it ends them all.
+- **Global settings → Accounts → Edit** changes an account's label, scopes and workspace limit
+  (`PATCH /api/auth/accounts/{id}`); a refusal (such as the last admin dropping `admin`) shows beside
+  the form.
 - **"Last used"** is the latest sign-in or bearer request with that account, whichever came last.
 - **Managing credentials needs a session.** Creating, editing or revoking an account requires a
   signed-in session whose account holds `admin` (`403 SESSION_REQUIRED` / `TOKEN_SCOPE`); so do

@@ -882,7 +882,7 @@ async function revertUi(): Promise<void> {
               </button>
             </div>
 
-            <AccountsSection />
+            <AccountsSection :workspaces="workspaces" />
 
             <!--
               A note, and **no controls**: the table above creates, lists and revokes tokens. These

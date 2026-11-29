@@ -20,6 +20,8 @@ import { t } from '@/i18n'
 const props = defineProps<{
   view: ControlView | null
   dirty: boolean
+  /** Passed through to Accounts, for its workspace limit. */
+  workspaces?: ReadonlyArray<{ id: string, label: string }>
 }>()
 
 const emit = defineEmits<{ reset: [] }>()
@@ -137,7 +139,7 @@ async function clearPasswordValue(): Promise<void> {
     <NumberField v-model="lockout" :label="t('settings.auth.lockout')" :min="1" />
   </FieldGroup>
 
-  <AccountsSection />
+  <AccountsSection :workspaces="props.workspaces" />
 
   <div class="space-y-2">
     <Notice v-if="usingDefault" tone="warn" :title="t('settings.auth.defaultPasswordTitle')">

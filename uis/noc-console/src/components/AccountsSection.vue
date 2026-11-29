@@ -2,6 +2,7 @@
 import type { AccountRow } from '@shared/api-client'
 import { computed, onMounted, ref } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import * as api from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
@@ -15,16 +16,26 @@ import { formatDateTime } from '@/lib/format'
  * Two refusals make the page safe, and both come back as a sentence: you cannot revoke the account
  * you are signed in as, and you cannot revoke the last one that can sign in.
  */
+const props = withDefaults(defineProps<{
+  /** The workspaces an account may be limited to. */
+  workspaces?: ReadonlyArray<{ id: string, label: string }>
+}>(), { workspaces: () => [] })
+
 const accounts = ref<AccountRow[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 const busy = ref(false)
 
+/** One form for both: `creating` names a new account, `editing` the id of an existing one. */
 const creating = ref(false)
+const editing = ref<string | null>(null)
 const id = ref('')
 const label = ref('')
 const scopes = ref<string[]>(['read'])
-const workspaces = ref('')
+const workspaceMode = ref<string>('every')
+const picked = ref<string[]>([])
+/** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
+const formError = ref<string | null>(null)
 const minted = ref<{ id: string, secret: string } | null>(null)
 
 const SCOPE_HINTS: Record<string, string> = {
@@ -73,29 +84,97 @@ function toggleScope(value: string): void {
     : [...scopes.value, value]
 }
 
-async function create(): Promise<void> {
-  if (id.value.trim().length === 0 || scopes.value.length === 0)
+function togglePicked(value: string): void {
+  picked.value = picked.value.includes(value) ? picked.value.filter(entry => entry !== value) : [...picked.value, value]
+}
+
+/** Every workspace the panel has, plus any id the account names that no longer exists. */
+const workspaceChoices = computed(() => {
+  const known = props.workspaces.map(workspace => ({ id: workspace.id, label: workspace.label }))
+  const extra = picked.value.filter(entry => !known.some(workspace => workspace.id === entry)).map(entry => ({ id: entry, label: entry }))
+  return [...known, ...extra]
+})
+
+function resetForm(): void {
+  id.value = ''
+  label.value = ''
+  scopes.value = ['read']
+  workspaceMode.value = 'every'
+  picked.value = []
+  formError.value = null
+}
+
+function openCreate(): void {
+  resetForm()
+  editing.value = null
+  creating.value = true
+}
+
+function openEdit(account: AccountRow): void {
+  resetForm()
+  creating.value = false
+  editing.value = account.id
+  label.value = account.label
+  scopes.value = [...account.scopes]
+  workspaceMode.value = account.workspaces === undefined ? 'every' : 'selected'
+  picked.value = [...(account.workspaces ?? [])]
+}
+
+function closeForm(): void {
+  creating.value = false
+  editing.value = null
+  formError.value = null
+}
+
+const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
+const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
+const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
+const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
+
+async function saveEdit(): Promise<void> {
+  const target = accounts.value.find(account => account.id === editing.value)
+  if (target === undefined || !canSave.value)
     return
   busy.value = true
-  error.value = null
+  formError.value = null
   try {
-    const limited = workspaces.value.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
+    const trimmed = label.value.trim()
+    await api.updateAccount(target.id, {
+      ...(trimmed.length > 0 && trimmed !== target.label ? { label: trimmed } : {}),
+      scopes: scopes.value,
+      workspaces: workspaceLimit.value,
+    })
+    closeForm()
+    await refresh()
+  }
+  catch (caught) {
+    formError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function create(): Promise<void> {
+  if (!canCreate.value)
+    return
+  busy.value = true
+  formError.value = null
+  try {
+    const limit = workspaceLimit.value
     const created = await api.createAccount({
       id: id.value.trim(),
       ...(label.value.trim().length === 0 ? {} : { label: label.value.trim() }),
       scopes: scopes.value,
-      ...(limited.length === 0 ? {} : { workspaces: limited }),
+      ...(limit === null ? {} : { workspaces: limit }),
     })
     minted.value = { id: created.account.id, secret: created.secret }
-    creating.value = false
-    id.value = ''
-    label.value = ''
-    scopes.value = ['read']
-    workspaces.value = ''
+    closeForm()
+    resetForm()
     await refresh()
   }
   catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
+    formError.value = caught instanceof Error ? caught.message : String(caught)
   }
   finally {
     busy.value = false
@@ -140,7 +219,6 @@ function when(ms: number | undefined): string {
 }
 
 const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
-const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.length > 0)
 </script>
 
 <template>
@@ -185,7 +263,9 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
             </th>
             <th>scopes</th>
             <th>workspaces</th>
-            <th>last used</th>
+            <th title="the latest sign-in or API request made with this account">
+              last used
+            </th>
             <th class="tbl__actions">
               <span class="sr-only">actions</span>
             </th>
@@ -208,6 +288,9 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
             </td>
             <td class="tbl__actions">
               <span class="actions">
+                <button type="button" class="btn btn--sm btn--ghost" :disabled="busy" @click="openEdit(account)">
+                  edit
+                </button>
                 <!-- Disabling ends that account's sessions, so it confirms; enabling does not. -->
                 <ConfirmButton
                   v-if="account.enabled"
@@ -241,8 +324,11 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
       no accounts yet
     </p>
 
-    <div v-if="creating" class="group">
-      <label class="field">
+    <div v-if="creating || editing !== null" class="group">
+      <p v-if="editing !== null" class="group__title">
+        edit {{ editing }}
+      </p>
+      <label v-if="creating" class="field">
         <span class="field__label">account id</span>
         <input v-model="id" placeholder="admin" autocapitalize="none" spellcheck="false" aria-label="account id">
         <span class="field__hint">lowercase letters, digits, - and _, at most 40 characters — this is what you type to sign in</span>
@@ -264,22 +350,38 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
           *: this scope is always panel-wide — a workspace limit cannot narrow it
         </p>
       </div>
-      <label class="field">
-        <span class="field__label">limit to workspaces</span>
-        <input v-model="workspaces" placeholder="default, staging">
-        <span class="field__hint">comma-separated ids; empty means every workspace</span>
-      </label>
+      <div class="field">
+        <span class="field__label">workspaces</span>
+        <SegmentedControl
+          v-model="workspaceMode"
+          label="workspaces"
+          :options="[{ value: 'every', label: 'every workspace' }, { value: 'selected', label: 'only these' }]"
+        />
+        <template v-if="workspaceMode === 'selected'">
+          <label v-for="workspace in workspaceChoices" :key="workspace.id" class="field field--check">
+            <input type="checkbox" :checked="picked.includes(workspace.id)" @change="togglePicked(workspace.id)">
+            <span class="field__label">{{ workspace.label }} <span v-if="workspace.label !== workspace.id" class="mono faint">{{ workspace.id }}</span></span>
+          </label>
+        </template>
+        <span v-if="!limitValid" class="field__hint warn">pick at least one workspace, or choose every workspace</span>
+      </div>
+      <p v-if="formError" class="note note--error" role="alert">
+        {{ formError }}
+      </p>
       <div class="actions">
-        <button type="button" class="btn btn--sm" @click="creating = false">
+        <button type="button" class="btn btn--sm" @click="closeForm">
           cancel
         </button>
-        <button type="button" class="btn btn--sm btn--primary" :disabled="busy || !canCreate" @click="create">
+        <button v-if="creating" type="button" class="btn btn--sm btn--primary" :disabled="busy || !canCreate" @click="create">
           create account
+        </button>
+        <button v-else type="button" class="btn btn--sm btn--primary" :disabled="busy || !canSave" @click="saveEdit">
+          save account
         </button>
       </div>
     </div>
     <div v-else class="actions">
-      <button type="button" class="btn btn--sm" @click="creating = true">
+      <button type="button" class="btn btn--sm" @click="openCreate">
         create account
       </button>
     </div>

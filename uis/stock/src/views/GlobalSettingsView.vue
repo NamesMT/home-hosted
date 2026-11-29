@@ -306,6 +306,7 @@ function resetTls(): void {
         v-model:auth="form.auth"
         :view="controlView"
         :dirty="authDirty"
+        :workspaces="control.workspaces.value"
         @reset="resetAuth"
       />
     </SettingsSection>

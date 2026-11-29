@@ -6,6 +6,7 @@ import Notice from '@/components/settings/Notice.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import CopyButton from '@/components/ui/CopyButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
+import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import TextField from '@/components/ui/TextField.vue'
 import { t } from '@/i18n'
 import * as api from '@/lib/api'
@@ -23,17 +24,27 @@ import { formatDateTime } from '@/lib/format'
  * the last account that can sign in (that would leave the panel with no way in). Both are answered
  * with a sentence that says so, not a greyed-out button that does not explain itself.
  */
+const props = withDefaults(defineProps<{
+  /** The workspaces an account may be limited to. */
+  workspaces?: ReadonlyArray<{ id: string, label: string }>
+}>(), { workspaces: () => [] })
+
 const accounts = ref<AccountRow[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 const busy = ref(false)
 
-/** The create form. */
+/** One form for both: `creating` names a new account, `editing` the id of an existing one. */
 const creating = ref(false)
+const editing = ref<string | null>(null)
 const id = ref('')
 const label = ref('')
 const scopes = ref<string[]>(['read'])
-const workspaces = ref('')
+/** `every` sends no limit; `selected` sends `picked`. */
+const workspaceMode = ref<'every' | 'selected'>('every')
+const picked = ref<string[]>([])
+/** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
+const formError = ref<string | null>(null)
 /** The minted secret, held only while the dialog is open. */
 const minted = ref<{ id: string, secret: string } | null>(null)
 
@@ -85,30 +96,98 @@ function toggleScope(value: string): void {
     : [...scopes.value, value]
 }
 
-async function create(): Promise<void> {
-  if (id.value.trim().length === 0 || scopes.value.length === 0)
+function togglePicked(value: string): void {
+  picked.value = picked.value.includes(value) ? picked.value.filter(entry => entry !== value) : [...picked.value, value]
+}
+
+/** Every workspace the panel has, plus any id the account names that no longer exists. */
+const workspaceChoices = computed(() => {
+  const known = props.workspaces.map(workspace => ({ id: workspace.id, label: workspace.label }))
+  const extra = picked.value.filter(entry => !known.some(workspace => workspace.id === entry)).map(entry => ({ id: entry, label: entry }))
+  return [...known, ...extra]
+})
+
+function resetForm(): void {
+  id.value = ''
+  label.value = ''
+  scopes.value = ['read']
+  workspaceMode.value = 'every'
+  picked.value = []
+  formError.value = null
+}
+
+function openCreate(): void {
+  resetForm()
+  editing.value = null
+  creating.value = true
+}
+
+function openEdit(account: AccountRow): void {
+  resetForm()
+  creating.value = false
+  editing.value = account.id
+  label.value = account.label
+  scopes.value = [...account.scopes]
+  workspaceMode.value = account.workspaces === undefined ? 'every' : 'selected'
+  picked.value = [...(account.workspaces ?? [])]
+}
+
+function closeForm(): void {
+  creating.value = false
+  editing.value = null
+  formError.value = null
+}
+
+const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
+const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
+const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
+const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
+
+async function saveEdit(): Promise<void> {
+  const target = accounts.value.find(account => account.id === editing.value)
+  if (target === undefined || !canSave.value)
     return
   busy.value = true
-  error.value = null
+  formError.value = null
   try {
-    const limited = workspaces.value.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
+    const trimmed = label.value.trim()
+    await api.updateAccount(target.id, {
+      ...(trimmed.length > 0 && trimmed !== target.label ? { label: trimmed } : {}),
+      scopes: scopes.value,
+      workspaces: workspaceLimit.value,
+    })
+    closeForm()
+    await refresh()
+  }
+  catch (caught) {
+    formError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function create(): Promise<void> {
+  if (!canCreate.value)
+    return
+  busy.value = true
+  formError.value = null
+  try {
+    const limit = workspaceLimit.value
     const created = await api.createAccount({
       id: id.value.trim(),
       ...(label.value.trim().length === 0 ? {} : { label: label.value.trim() }),
       scopes: scopes.value,
-      ...(limited.length === 0 ? {} : { workspaces: limited }),
+      ...(limit === null ? {} : { workspaces: limit }),
     })
     // Held only while this dialog is open: the panel cannot show it again.
     minted.value = { id: created.account.id, secret: created.secret }
-    creating.value = false
-    id.value = ''
-    label.value = ''
-    scopes.value = ['read']
-    workspaces.value = ''
+    closeForm()
+    resetForm()
     await refresh()
   }
   catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
+    formError.value = caught instanceof Error ? caught.message : String(caught)
   }
   finally {
     busy.value = false
@@ -159,8 +238,6 @@ function when(ms: number | undefined): string {
     return t('settings.accounts.neverUsed')
   return formatDateTime(ms)
 }
-
-const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.length > 0)
 </script>
 
 <template>
@@ -214,7 +291,7 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
               <th class="py-1.5 pr-2 font-medium">
                 {{ t('settings.accounts.workspaces') }}
               </th>
-              <th class="py-1.5 pr-2 font-medium">
+              <th class="py-1.5 pr-2 font-medium" :title="t('settings.accounts.lastUsedHint')">
                 {{ t('settings.accounts.lastUsed') }}
               </th>
               <th class="py-1.5 font-medium">
@@ -245,6 +322,9 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
               </td>
               <td class="py-1.5 text-right">
                 <div class="flex justify-end gap-1">
+                  <AppButton size="xs" variant="ghost" :disabled="busy" @click="openEdit(account)">
+                    {{ t('common.edit') }}
+                  </AppButton>
                   <!--
                   Disabling ends that account's sessions, so it is a destructive act and confirms —
                   the repo's rule. **Enabling** is not: it hands access back and needs no ceremony.
@@ -283,8 +363,11 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
         {{ t('settings.accounts.empty') }}
       </p>
 
-      <div v-if="creating" class="mt-3 space-y-2 rounded-control border border-line-soft p-2.5">
-        <TextField v-model="id" :label="t('settings.accounts.id')" :placeholder="t('settings.accounts.idPlaceholder')" :hint="t('settings.accounts.idHint')" />
+      <div v-if="creating || editing !== null" class="mt-3 space-y-2 rounded-control border border-line-soft p-2.5">
+        <p v-if="editing !== null" class="text-xs font-semibold text-ink">
+          {{ t('settings.accounts.editTitle', { id: editing }) }}
+        </p>
+        <TextField v-if="creating" v-model="id" :label="t('settings.accounts.id')" :placeholder="t('settings.accounts.idPlaceholder')" :hint="t('settings.accounts.idHint')" />
         <TextField v-model="label" :label="t('settings.accounts.label')" :placeholder="t('settings.accounts.labelPlaceholder')" />
         <div>
           <p class="mb-1 text-2xs font-medium text-muted">
@@ -309,23 +392,47 @@ const canCreate = computed(() => id.value.trim().length > 0 && scopes.value.leng
             {{ t('settings.accounts.panelWideNote') }}
           </p>
         </div>
-        <TextField
-          v-model="workspaces"
-          :label="t('settings.accounts.workspaceLimit')"
-          :placeholder="t('settings.accounts.workspacePlaceholder')"
-          :hint="t('settings.accounts.workspaceHint')"
-        />
+        <div class="flex flex-col gap-1.5">
+          <p class="text-2xs font-medium text-muted">
+            {{ t('settings.accounts.workspaceLimit') }}
+          </p>
+          <SegmentedControl
+            v-model="workspaceMode"
+            class="self-start"
+            :label="t('settings.accounts.workspaceLimit')"
+            :options="[
+              { value: 'every', label: t('settings.accounts.workspaceEvery') },
+              { value: 'selected', label: t('settings.accounts.workspaceSelected') },
+            ]"
+          />
+          <div v-if="workspaceMode === 'selected'" class="flex flex-wrap gap-x-3 gap-y-1">
+            <label v-for="workspace in workspaceChoices" :key="workspace.id" class="flex cursor-pointer items-center gap-1.5 text-2xs">
+              <input type="checkbox" :checked="picked.includes(workspace.id)" @change="togglePicked(workspace.id)">
+              <span class="text-ink">{{ workspace.label }}</span>
+              <span v-if="workspace.label !== workspace.id" class="font-mono text-faint">{{ workspace.id }}</span>
+            </label>
+          </div>
+          <p v-if="!limitValid" class="text-2xs text-warn">
+            {{ t('settings.accounts.workspacePickOne') }}
+          </p>
+        </div>
+        <p v-if="formError" class="text-2xs text-danger" role="alert">
+          {{ formError }}
+        </p>
         <div class="flex gap-1.5">
-          <AppButton size="xs" variant="primary" :loading="busy" :disabled="!canCreate" @click="create">
+          <AppButton v-if="creating" size="xs" variant="primary" :loading="busy" :disabled="!canCreate" @click="create">
             {{ t('settings.accounts.create') }}
           </AppButton>
-          <AppButton size="xs" variant="ghost" @click="creating = false">
+          <AppButton v-else size="xs" variant="primary" :loading="busy" :disabled="!canSave" @click="saveEdit">
+            {{ t('settings.accounts.save') }}
+          </AppButton>
+          <AppButton size="xs" variant="ghost" @click="closeForm">
             {{ t('common.cancel') }}
           </AppButton>
         </div>
       </div>
       <div v-else class="mt-3">
-        <AppButton size="xs" variant="secondary" @click="creating = true">
+        <AppButton size="xs" variant="secondary" @click="openCreate">
           {{ t('settings.accounts.create') }}
         </AppButton>
       </div>
