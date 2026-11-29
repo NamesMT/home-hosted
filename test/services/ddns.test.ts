@@ -221,6 +221,63 @@ describe('ddnsService', () => {
   })
 })
 
+describe('a pass that overlaps a save or a forced run', () => {
+  /** Holds every provider request until `release()`, so a test can act while a pass is in flight. */
+  function gate(service: DdnsService): { release: () => void, waiting: () => boolean } {
+    const deps = (service as unknown as { deps: { fetchImpl: DdnsFetch } }).deps
+    const original = deps.fetchImpl
+    let open!: () => void
+    const opened = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let waiting = false
+    deps.fetchImpl = async (url, init) => {
+      if (url.includes('api.cloudflare.com')) {
+        waiting = true
+        await opened
+      }
+      return original(url, init)
+    }
+    return { release: () => open(), waiting: () => waiting }
+  }
+
+  async function until(probe: () => boolean): Promise<void> {
+    while (!probe())
+      await new Promise(resolve => setTimeout(resolve, 5))
+  }
+
+  it('does not write back what a pass learned with credentials a save replaced', async () => {
+    const { service, calls } = await harness(baseConfig())
+    const held = gate(service)
+    const pass = service.run()
+    await until(held.waiting)
+    service.refresh({ account: 'cf' })
+    held.release()
+    await pass
+
+    const before = providerCalls(calls).length
+    await service.run()
+    expect(providerCalls(calls).length, 'the new credentials must reach the provider').toBeGreaterThan(before)
+  })
+
+  it('runs a forced pass asked for during another one, once that one ends', async () => {
+    const { service, calls } = await harness(baseConfig())
+    await service.run()
+    const start = providerCalls(calls).length
+    await service.run({ force: true })
+    const onePass = providerCalls(calls).length - start
+    const held = gate(service)
+    const first = service.run({ force: true })
+    await until(held.waiting)
+    const before = providerCalls(calls).length
+    const forced = service.run({ force: true })
+    held.release()
+    await Promise.all([first, forced])
+    const afterFirst = providerCalls(calls).length
+    expect(afterFirst - before, 'two forced passes, not one').toBe(2 * onePass)
+  })
+})
+
 describe('a permanent provider refusal', () => {
   async function noip(reply: string): Promise<{ service: DdnsService, updates: () => number, config: DdnsConfig, credentials: Record<string, Record<string, string>> }> {
     const dir = await tempDir()
