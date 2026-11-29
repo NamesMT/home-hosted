@@ -4,17 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 
 /**
- * The Logs page must not offer a download the panel will refuse.
- *
- * `GET /api/logs/:id/download` answers `404 UNKNOWN_LOG_FILE` for a name that is not in the entry's
- * file list. The header's link was gated on `enabled` — the workspace's `logs.persist` setting — and
- * named `<id>.log` by convention, so a workspace with persistence on and no file written yet
- * rendered "download python.log" for a URL that always fails. Measured against the running dev panel
- * at 1280 px: the link was a visible 126×24 control, `/api/logs` reported `files: []` for the same
- * server, and fetching the link answered **404**.
- *
- * Mounted rather than unit-tested, because the defect was the *gate* — a correct helper that the
- * page consults for the wrong reason would look fixed.
+ * The download link shows only for a file the panel lists: `<id>.log` may not exist yet and answers 404.
+ * Mounted because the defect was the gate, not the helper.
  */
 const servers = ref<Array<Record<string, unknown>>>([])
 
@@ -34,7 +25,7 @@ vi.mock('@/composables/useControlPlane', () => ({
 }))
 vi.mock('@/composables/useUi', () => ({ selectedId: ref('python'), flash: () => {}, useUi: () => ({ selectedId: ref('python') }) }))
 // Keep the module's own exports and stub only the two that register against the real shell:
-// a hand-written object loses every new export, which is how `useKeyHints` broke these three.
+// a hand-written mock loses every new export.
 vi.mock('@/composables/useKeymap', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/composables/useKeymap')>()),
   useKeyHandler: () => {},
@@ -66,7 +57,6 @@ beforeEach(() => {
 
 describe('the log download link', () => {
   it('is absent when persistence is on but no file exists', async () => {
-    // The exact state the defect needed: `enabled` true, `files` empty.
     servers.value = [entry([])]
     const LogsView = (await import('@/views/LogsView.vue')).default
     const wrapper = mount(LogsView)

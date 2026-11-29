@@ -2,19 +2,7 @@ import type { ProxyDnsAccountView } from '@shared/contracts'
 import { describe, expect, it } from 'vitest'
 import { dnsAccountOptions } from '../src/lib/proxy'
 
-/**
- * The DNS account picker shows which zones an account holds, and marks one with none.
- *
- * `zones` arrived with the change that made "Automatic" use an account **only** for names inside one
- * of them: without it in the picker, an account whose zones do not cover the route read as a normal
- * choice, and a person picked it and then found the challenge had fallen back to HTTP-01 with
- * nothing on the page saying why. An account with no zones covers nothing automatic, which is a fact
- * worth stating where the choice is made.
- *
- * Both UIs share the rule (`uis/stock/src/lib/proxy.ts` and `uis/noc-console/src/lib/proxy.ts` are
- * per-UI because the wording is, the shape is not); this asserts the second one so the pair has a
- * check on each side.
- */
+/** An account with no zones covers nothing automatic, so the picker says so where the choice is made. */
 function account(overrides: Partial<ProxyDnsAccountView> = {}): ProxyDnsAccountView {
   return {
     workspace: 'default',

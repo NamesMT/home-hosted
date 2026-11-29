@@ -3,31 +3,17 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 
-/**
- * "searched n lines" describes the last *disk* search, and must not outlive it.
- *
- * The tail, stream and search controls are all `disabled` in live mode because they apply only
- * to the persisted window — but the label had no such guard, so it stayed on screen in live mode
- * describing a filter that was not active, and returning to disk could show a count from a
- * request that was no longer the current one.
- */
+/** "searched n lines" describes the last disk search, so it must not show in live mode or outlive its request. */
 const pending: Array<{ resolve: (value: unknown) => void }> = []
 const selectedId = ref<string | null>('alpha')
 
-/**
- * `activeId` is a *computed* over the workspace list in the real composable, and the view watches
- * it — so a mock that returns a plain ref which changes identity wipes the server list and there
- * is nothing left to render. Modelled as the real one derives it.
- */
+/** `activeId` is a computed over the workspace list, as in the real composable; a changing ref wipes the list. */
 const workspaces = ref([{ id: 'default', label: 'Default', servers: [] }])
 const selectedWorkspaceId = ref('default')
 
 vi.mock('@/lib/api', () => ({
   fetchLogHistory: () => new Promise((resolve) => { pending.push({ resolve }) }),
-  // `enabled: false` keeps the header's download link out of the tree. That link reads
-  // `api.logDownloadUrl` off the mocked module namespace, and Vue's ref-unwrapping throws on a
-  // mock object ("No __v_isRef export is defined on the @/lib/api mock") — aborting the render
-  // before the sidebar exists. The download link is not what this test is about.
+  // `enabled: false` keeps the download link out: it reads `api.logDownloadUrl` off the mock, which Vue throws on.
   fetchLogServers: async () => [{
     serverId: 'alpha',
     label: 'alpha',
@@ -45,7 +31,7 @@ vi.mock('@/composables/useControlPlane', () => ({
 }))
 vi.mock('@/composables/useUi', () => ({ selectedId, flash: () => {}, useUi: () => ({ selectedId }) }))
 // Keep the module's own exports and stub only the two that register against the real shell:
-// a hand-written object loses every new export, which is how `useKeyHints` broke these three.
+// a hand-written mock loses every new export.
 vi.mock('@/composables/useKeymap', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/composables/useKeymap')>()),
   useKeyHandler: () => {},
@@ -77,7 +63,6 @@ describe('the searched label', () => {
     await flushPromises()
     expect(wrapper.text(), 'disk mode should report how much was searched').toContain('searched 5000 lines')
 
-    // Switch to live: the search box is disabled there, so its label must go too.
     const source = wrapper.findAll('select').find(node => node.attributes('title') === 'source')
     expect(source, 'no source control').toBeDefined()
     await source!.setValue('live')

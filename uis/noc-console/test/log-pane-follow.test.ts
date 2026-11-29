@@ -5,10 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { nextTick, reactive } from 'vue'
 import LogPane from '../src/components/LogPane.vue'
 
-/**
- * Auto-follow watched the line count, and the live buffer is capped at 1000: once full, a batch
- * keeps the length while the content moves on, so follow stopped while the pane still said "live".
- */
+/** The live buffer is capped at 1000, so follow must track content, not the line count. */
 function line(text: string): LogLine {
   return { ts: 1, stream: 'stdout', text }
 }

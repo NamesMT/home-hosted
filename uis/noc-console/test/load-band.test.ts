@@ -6,15 +6,8 @@ import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 /**
- * The load colour is a verdict on the threshold the panel itself notifies on.
- *
- * `HostVitals`' own docstring says the bands "follow the configured alert threshold (default
- * 2/cpu), which is the number the panel itself notifies on" — and the body compared against the
- * literals `2` and `1.4`, as did `HostRail`. Both surfaces read the state frame, which carried no
- * threshold, so raising `host.loadPerCpu` to 4 in Settings left the tile painting a healthy box
- * `danger` at 2.5 while the notification that threshold governs stayed silent.
- *
- * Pinned by driving the real component: the frame it is given is exactly what `/api/state` sends.
+ * The load colour follows the alert threshold carried on the frame, not literals.
+ * Drives the real component with exactly what `/api/state` sends.
  */
 
 const host = ref<HostView | null>(null)

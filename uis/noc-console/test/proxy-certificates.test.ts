@@ -64,12 +64,7 @@ describe('the certificate list', () => {
   })
 })
 
-/**
- * `v-model.number` writes an empty **string** when a port box is cleared — not a number and
- * not null. That string reached `patchProxy`'s own `proxyPatchSchema`, which rejected the
- * whole patch with "httpPort must be a number (was a string)" before sending anything, so
- * clearing one port to retype it lost every other pending proxy edit. Ordinary editing.
- */
+/** `v-model.number` writes `''` for a cleared port box, and `proxyPatchSchema` refused the whole patch. */
 describe('keepPort', () => {
   it('keeps the last valid port while the box is empty', () => {
     expect(keepPort('', 80)).toBe(80)
@@ -93,7 +88,6 @@ describe('keepPort', () => {
   })
 
   it('produces a body the client-side schema accepts', () => {
-    // This is the point: the draft is validated by `proxyPatchSchema` before the request.
     const draft = { httpPort: keepPort('', 80), httpsPort: keepPort('8080', 443) }
     expect(draft).toEqual({ httpPort: 80, httpsPort: 8080 })
     expect(proxyPatchSchema(draft) instanceof type.errors).toBe(false)

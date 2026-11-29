@@ -5,14 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { nextTick, reactive } from 'vue'
 import ServerFormFields from '../src/components/ServerFormFields.vue'
 
-/**
- * The shared server form, mounted.
- *
- * `server-form.test.ts` pins the catalogue as data; this pins the *wiring*, which is what
- * the extraction actually risked. A catalogue nobody renders, or a field whose edit never
- * reaches the form object, would pass every pure-module check and leave the dialog unable
- * to create a server.
- */
+/** Pins the wiring; the catalogue itself is pinned as data in `server-form.test.ts`. */
 function mountForm(variant: 'sheet' | 'page', over: Record<string, string | boolean> = {}) {
   const form = reactive<Record<string, string | boolean>>(over)
   const wrapper = mount(ServerFormFields, {
@@ -22,11 +15,7 @@ function mountForm(variant: 'sheet' | 'page', over: Record<string, string | bool
   return { wrapper, form }
 }
 
-/**
- * The field a label belongs to. `within` scopes the search, because the form legitimately
- * shows the same word twice — a process `command` and a bootstrap `command` — and grabbing
- * the first would silently test the wrong one.
- */
+/** `within` scopes the search: `command` labels both the process and the bootstrap field. */
 function fieldInput(wrapper: VueWrapper, label: string, within?: DOMWrapper<Element>) {
   const root = within ?? (wrapper as unknown as DOMWrapper<Element>)
   const field = root.findAll('label').find(node => node.find('.field__label').exists() && node.text().includes(label))
@@ -39,16 +28,12 @@ describe('the shared server form', () => {
   it('renders the sheet’s fields, with the lifecycle slot where the dialog wants it', () => {
     const { wrapper } = mountForm('sheet', { id: '', label: '', command: '', bootstrapEnabled: false, logBufferLines: '' })
     expect(wrapper.find('input').exists()).toBe(true)
-    // The dialog's `id` box, which only this variant has.
     expect(wrapper.text()).toContain('id')
     expect(wrapper.find('.lifecycle-slot').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  /**
-   * The dialog's shell is a leading grid of the everyday fields, then a folded half. The
-   * fold is part of the sheet's shape, not of the field catalogue, so nothing else pins it.
-   */
+  /** The fold is part of the sheet's shape, not the field catalogue, so nothing else pins it. */
   it('keeps the everyday grid outside the fold, in the dialog’s own order', () => {
     const { wrapper } = mountForm('sheet', { id: '', label: '', command: '', bootstrapEnabled: false, logBufferLines: '' })
     const root = wrapper.element as HTMLElement
@@ -81,7 +66,6 @@ describe('the shared server form', () => {
     expect(wrapper.findAll('.pane').length).toBeGreaterThan(0)
     const readout = fieldInput(wrapper, 'live bind address')
     expect(readout.find('input').attributes('disabled')).toBeDefined()
-    // The `id` box belongs to the dialog alone.
     expect(fieldInput(wrapper, 'live bind address')).toBeTruthy()
     wrapper.unmount()
   })
@@ -100,19 +84,6 @@ describe('the shared server form', () => {
     wrapper.unmount()
   })
 
-  /**
-   * A `check` field is a tick and its label — one control, not a control and a text box.
-   *
-   * The renderer's `textarea`/`select`/`readonly`/else chain had no `check` branch, so a checkbox
-   * fell through to the final `v-else` and every toggle was drawn **beside a text input bound to the
-   * same boolean**. Measured in Chromium on the config page: `enabled` was a 13 px tick, then a
-   * 154 px box reading `true`; `persistent`'s hint was squeezed into the 41 px left over and wrapped
-   * to thirteen lines inside a 1084 px row, and the add-server sheet's two toggles interleaved with
-   * each other's labels. The stray box also *accepted* typing (`oops`) into a field the schema types
-   * as a boolean, so it was an editable dead end, not just clutter.
-   *
-   * Counted rather than sniffed: one input for a check, and no input whose `type` is text.
-   */
   it('draws a checkbox field as one tick, with no second input beside it', () => {
     const { wrapper } = mountForm('page', { enabled: true, autostart: false })
     for (const label of ['enabled', 'autostart with up']) {
@@ -124,19 +95,12 @@ describe('the shared server form', () => {
     wrapper.unmount()
   })
 
-  /**
-   * A checkbox field that carries a hint keeps it, and the hint gets the row rather than a column.
-   *
-   * The hint is the reason the stray input was worse than ugly: a flex row with a 13 px tick, a
-   * label, a 154 px input and a hint leaves the hint 41 px of a 1084 px line.
-   */
   it('keeps a checkbox field’s hint, after the label', () => {
     const { wrapper } = mountForm('sheet', { backupIgnoreGenerated: true })
     const field = fieldInput(wrapper, 'ignore known generated files')
     const hint = field.find('.field__hint')
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toContain('nothing restores from them')
-    // The hint follows the label, and no input sits between them.
     const order = [...field.element.children].map(node => node.className)
     expect(order.indexOf('field__hint')).toBeGreaterThan(order.indexOf('field__label'))
     wrapper.unmount()
@@ -172,12 +136,7 @@ describe('the shared server form', () => {
     wrapper.unmount()
   })
 
-  /**
-   * The dialog puts the caret in its `id` box when it opens, as it did before the
-   * extraction. The mount is attached to the document because a detached one cannot hold
-   * focus at all — the first version of this test failed against working code for that
-   * reason.
-   */
+  /** Attached to the document: a detached mount cannot hold focus. */
   it('moves focus to the field an entry point asks for', async () => {
     const form = reactive<Record<string, string | boolean>>({ id: '', label: '', command: '' })
     const wrapper = mount(ServerFormFields, {
@@ -192,14 +151,7 @@ describe('the shared server form', () => {
     wrapper.unmount()
   })
 
-  /**
-   * A layout slot is drawn by the block that **anchors** it, directly after that field.
-   *
-   * This is the secret-values block: it belongs under the `secretEnv` names that declare it, in the
-   * same pane. Rendered as an ordinary sibling section it landed after every pane on the page —
-   * measured 1897 px below the field it explains, which is the whole defect the move was meant to
-   * fix. The failure is positional, so nothing but a positional assertion catches it.
-   */
+  /** The secret-values block must sit under the `secretEnv` names; the failure is positional, so is the assertion. */
   it('draws an anchored slot right after its field, in that field’s own grid', () => {
     const form = reactive<Record<string, string | boolean>>({ label: '', command: '', dataEnvs: '', secretEnv: '', backupPaths: '' })
     const wrapper = mount(ServerFormFields, {
@@ -210,14 +162,12 @@ describe('the shared server form', () => {
     const slot = wrapper.find('.secret-values-slot')
     expect(slot.exists(), 'the page must render the anchored slot').toBe(true)
 
-    // The slot shares a grid with the field it follows, and sits immediately after it.
     const anchor = fieldInput(wrapper, 'secret env names')
     const grid = anchor.element.parentElement!
     expect(grid.classList.contains('grid')).toBe(true)
     expect(slot.element.parentElement).toBe(grid)
     expect([...grid.children].indexOf(anchor.element) + 1).toBe([...grid.children].indexOf(slot.element))
 
-    // And it is inside the `process` pane, where the names are — not after the page's last pane.
     const panes = wrapper.findAll('.pane')
     const processPane = panes.find(pane => pane.find('.pane__title').text() === 'process')!
     expect(processPane.element.contains(slot.element)).toBe(true)

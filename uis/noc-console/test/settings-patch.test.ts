@@ -2,14 +2,7 @@ import type { AuthStatus, BackupsView, ControlView } from '@shared/contracts'
 import { describe, expect, it } from 'vitest'
 import { authConfig, buildGlobalPatch, repairGlobalForm, toWireTrustProxy } from '../src/lib/settingsPatch'
 
-/**
- * The panel-wide settings patch, which used to live inside a 1496-line view.
- *
- * `buildGlobalPatch` decides what a Save writes, and nothing exercised it: the view reads its
- * settings from a composable rather than a prop, so mounting the page was the only route in — and no
- * test mounted it. Two of the bugs below were found by writing these tests, not by reading the code:
- * an edited block writing another client's change back, and a cleared box refusing the whole body.
- */
+/** `buildGlobalPatch` decides what a Save writes; extracted so it can be tested without mounting the view. */
 
 /** A control view with only the fields the patch reads. */
 function controlView(overrides: Partial<ControlView> = {}): ControlView {
@@ -42,7 +35,6 @@ function controlView(overrides: Partial<ControlView> = {}): ControlView {
   } as ControlView
 }
 
-/** The `auth` status the view hands to `authConfig`. */
 function authStatus(overrides: Partial<AuthStatus> = {}): AuthStatus {
   return { ...controlView().auth, ...overrides } as AuthStatus
 }
@@ -101,12 +93,11 @@ function formFrom(view: ControlView, backups = backupsView()) {
 
 describe('toWireTrustProxy', () => {
   it('reads each of the three states', () => {
-    // The select holds a string; the wire holds `boolean | 'loopback'`. Comparing the two shapes
-    // without translating reported a change nobody made on every save.
+    // The select holds a string and the wire `boolean
+    // 'loopback'`; comparing them untranslated reports a change.
     expect(toWireTrustProxy('any')).toBe(true)
     expect(toWireTrustProxy('off')).toBe(false)
     expect(toWireTrustProxy('loopback')).toBe('loopback')
-    // A status already in wire form passes through unchanged.
     expect(toWireTrustProxy(true)).toBe(true)
     expect(toWireTrustProxy(false)).toBe(false)
   })
@@ -120,8 +111,7 @@ describe('authConfig', () => {
   })
 
   it('carries only the fields the form edits', () => {
-    // `passwordSet`, `updatedAt` and the rest are derived: putting one in the form makes the diff
-    // see a field no box can clear.
+    // Derived fields such as `passwordSet` stay out of the form, or the diff sees a field no box can clear.
     const form = authConfig(authStatus())
     expect(Object.keys(form).sort()).toEqual([
       'cookieSecure',
@@ -142,7 +132,6 @@ describe('an untouched form', () => {
       form: formFrom(view, backups),
       view,
       configured: { host: hostConfig(), backups },
-      // Filled from live state and never edited.
       snapshots: {
         control: formFrom(view, backups).control,
         auth: formFrom(view, backups).auth,
@@ -176,8 +165,7 @@ describe('an edited block', () => {
   })
 
   it('does not write back another client\'s change to a block it left alone', () => {
-    // The page was filled when `allowedHosts` was empty; another tab added a host; this save must not
-    // remove it. Diffing against *live* state instead of the snapshot is exactly how that happened.
+    // Another tab added a host after the page was filled; the diff is against the snapshot, so it is not removed.
     const filled = controlView({ allowedHosts: [] })
     const live = controlView({ allowedHosts: ['panel.example.com'] })
     const backups = backupsView()
@@ -191,20 +179,16 @@ describe('an edited block', () => {
       snapshots: { control: formFrom(filled, backups).control, auth: formFrom(filled, backups).auth },
     })
     expect(patch.control).toEqual({ label: 'renamed here' })
-    // The host the other client added is untouched, and not re-sent as a removal.
     expect(patch.control).not.toHaveProperty('allowedHosts')
   })
 })
 
 describe('a cleared number box', () => {
   it('falls back to the live value instead of refusing the whole body', () => {
-    // A cleared `<input type="number">` reports `''`; the patch schema rejects a string for the
-    // whole body, which took every other pending edit with it. `repairGlobalForm` puts the live
-    // value back, so the field simply drops out of the diff.
+    // A cleared number box reports `''`; `repairGlobalForm` puts the live value back so the field drops out.
     const view = controlView()
     const backups = backupsView()
     const form = formFrom(view, backups)
-    // What the box writes when someone clears it to retype.
     ;(form.host as unknown as Record<string, unknown>).loadPerCpu = ''
 
     repairGlobalForm(form, view, hostConfig(), backups)
@@ -216,7 +200,6 @@ describe('a cleared number box', () => {
       configured: { host: hostConfig(), backups },
       snapshots: {},
     })
-    // A repaired field equals what was filled, so it is not a change.
     expect(patch.host).toBeUndefined()
   })
 })
@@ -224,7 +207,6 @@ describe('a cleared number box', () => {
 describe('the schedule', () => {
   it('sends an interval when the hours box changes on an enabled schedule', () => {
     const view = controlView()
-    // A schedule that is on, so the hours box is the field that means something.
     const backups = backupsView({ schedule: { intervalMs: 3_600_000, keep: 7 } })
     const filled = formFrom(view, backups)
     const form = formFrom(view, backups)
@@ -240,8 +222,7 @@ describe('the schedule', () => {
   })
 
   it('sends nothing when the hours change while the schedule is off', () => {
-    // The switch and the hour count are one stored field (`intervalMs`), so editing hours on an off
-    // schedule decides nothing: `0` is the file's spelling for off either way.
+    // The switch and the hours are one stored field (`intervalMs`), so hours on an off schedule decide nothing.
     const view = controlView()
     const backups = backupsView()
     const filled = formFrom(view, backups)

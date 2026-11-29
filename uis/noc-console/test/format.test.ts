@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { briefBytes, clamp, formatAgo, formatBytes, formatDuration, formatMs, formatRatio, pct, relativeFrom, sparkSegments } from '../src/lib/format'
 
-/**
- * `lib/format.ts` renders every number this UI shows, and had no test.
- *
- * `formatRatio` was the one function of its five siblings without a `Number.isFinite` guard, so it
- * rendered the literal `NaN%` where the others render the em-dash that means unknown. The type is
- * `number | null`, which permits a NaN, so the divergence was one producer change away from showing.
- */
 describe('unknown is always the em-dash, never a literal NaN', () => {
   it('treats null and NaN alike, in every formatter that takes a nullable number', () => {
-    // The siblings already agreed; `formatRatio` now does too (it rendered `NaN%`).
     for (const [name, fn] of [
       ['formatRatio', formatRatio],
       ['formatBytes', formatBytes],
@@ -68,8 +60,7 @@ describe('formatAgo and relativeFrom', () => {
   })
 
   it('relativeFrom counts *forward* to a future timestamp', () => {
-    // It is a countdown to an expiry, not a signed offset: a moment already past clamps to "now"
-    // rather than reporting a negative time.
+    // A countdown to an expiry: a moment already past clamps to "now".
     expect(relativeFrom(1_000, 1_000)).toBe('now')
     expect(relativeFrom(500, 1_000), 'a past moment is now, not negative').toBe('now')
     expect(relativeFrom(5_000, 1_000)).toBe('in 4s')

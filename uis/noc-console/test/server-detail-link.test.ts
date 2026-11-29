@@ -6,14 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 /**
- * The detail header's link must be reachable from where the viewer is.
- *
- * A `lan` entry is reported at this machine's LAN address, which nobody arriving over a public
- * hostname or a tunnel can route to. The rule is pinned purely in `test/shared/server-url.test.ts`;
- * this mounts the component, because the defect was the *wiring* — a correct rule the header did not
- * use would have looked fixed.
- *
- * happy-dom serves the suite from `localhost`, so each case sets the page URL explicitly.
+ * A `lan` address is unreachable from a public hostname; mounted because the defect was the wiring.
+ * happy-dom serves from `localhost`, so each case sets the page URL explicitly.
  */
 
 /** The detail pane opens a log stream on mount; the suite only needs the header. */
@@ -87,7 +81,6 @@ describe('the server detail link', () => {
     const link = await mountDetail()
 
     expect(link.attributes('href')).toBe('http://evox1.isthe.top:4991')
-    // The visible text is the link, so it must not keep the unreachable address either.
     expect(link.text()).toBe('http://evox1.isthe.top:4991')
   })
 

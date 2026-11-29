@@ -7,18 +7,8 @@ import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 /**
- * One probe latency, one verdict — in the tile's number, its sparkline, and the list row.
- *
- * `responseMs` was painted three times with two answers. The number used `toneClass(responseMs, 300,
- * 1000)`; the sparkline under it called its own `probeColor()` holding a *second* copy of the same
- * `300`/`1000`; and the list row tested `>= 1000` alone, painting `warn` where the pane painted
- * nothing. So `1500 ms` read `danger` in the pane and only `warn` in the row, and `500 ms` read
- * `warn` in one and plain in the other. `probeColor()` also read `responseMs ?? 0`, so a probe that
- * had never run — a stopped entry — was painted `--ok`: a healthy verdict for no reading at all.
- *
- * The cpu tile needed the same repair, and its guard proved the shape: a helper test cannot see a
- * component restating the rule, so this drives the real components and reads the painted class and
- * stroke off them.
+ * One probe latency, one verdict in the tile's number, its sparkline and the list row.
+ * Drives the real components: a helper test cannot see a component restating the rule.
  */
 
 class FakeEventSource {
@@ -127,7 +117,6 @@ async function mountProbeCell(responseMs: number | null) {
 
 describe('the probe latency has one verdict', () => {
   it('paints a slow probe the same colour in the number, the sparkline and the row', async () => {
-    // 1500 ms is past the danger threshold, so all three must call it dangerous.
     const { wrapper, value, line } = await mountProbeTile(1500)
     expect(value.classes(), 'the tile number').toContain('metric__v--danger')
     expect(line?.attributes('stroke'), 'the tile sparkline').toBe('var(--danger)')
@@ -139,7 +128,6 @@ describe('the probe latency has one verdict', () => {
   })
 
   it('calls a warn-band probe warn in the row, not plain', async () => {
-    // The row tested `>= 1000` only, so this reading was uncoloured one click from a warn tile.
     const { wrapper, value, line } = await mountProbeTile(500)
     expect(value.classes()).toContain('metric__v--warn')
     expect(line?.attributes('stroke')).toBe('var(--warn)')
@@ -164,10 +152,6 @@ describe('the probe latency has one verdict', () => {
     list.wrapper.unmount()
   })
 
-  /**
-   * The one the third copy hid completely: `probeColor()` read `responseMs ?? 0`, so an entry that
-   * had never been probed got `--ok` beside a `—`. A missing reading is not a healthy one.
-   */
   it('paints a probe that never ran as absent, never as healthy', async () => {
     const { wrapper, value, line } = await mountProbeTile(null)
     expect(value.classes(), 'the number').toContain('metric__v--dim')

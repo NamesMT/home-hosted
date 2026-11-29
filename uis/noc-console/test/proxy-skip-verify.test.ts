@@ -3,16 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { cloneRoutes, toProxyRoutes } from '../src/lib/proxy'
 
 /**
- * The upstream certificate opt-out, on noc-console's side.
- *
- * `upstreamSkipVerify` is what makes a route to a **self-signed** https backend work: https upstreams
- * are verified unless a route opts out. Both UIs gained a control for it; this pins the contract the
- * control relies on — the field survives the clone a dialog fills its form from, and the wire carries
- * it only when it is set, so a verifying route never tells an older panel about a key it has not got.
- *
- * The stock UI's rendered control is `uis/stock/test/proxy-route-dialog.test.ts`; this file is the
- * data half both UIs share, asserted from the second UI so "the UIs move together" has a check on
- * both sides.
+ * `upstreamSkipVerify` survives the dialog's clone and is sent only when set, so older panels never see it.
+ * The stock UI's rendered control is in `uis/stock/test/proxy-route-dialog.test.ts`.
  */
 function route(overrides: Partial<RouteDraft> = {}): RouteDraft {
   return {

@@ -7,16 +7,8 @@ import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 /**
- * The number and the sparkline in one tile answer the same question, so they must not disagree.
- *
- * `cpuPercent` is summed over a process tree, so it counts cores. `ServerDetail`'s chart was fixed to
- * scale with `cpus × 100`; the number beside it was not, and kept the per-core `toneClass(cpu, 40,
- * 80)`. Measured on a 24-core host: a server at `1000%` — a sixth of the box — painted its number
- * `--danger` while the sparkline directly beneath it stayed `--accent`, and the list row one click
- * away agreed with the sparkline. Two renderings of one reading, two verdicts.
- *
- * A helper test cannot see a component restating the rule, so this drives the real component and
- * reads the two class bindings off the rendered tile.
+ * The number and the sparkline in one tile must agree: `cpuPercent` counts cores, so both scale with `cpus x 100`.
+ * Drives the real component: a helper test cannot see the component restating the rule.
  */
 
 /** The detail pane opens a log stream on mount; this only needs the metric tile. */
@@ -26,7 +18,6 @@ class FakeEventSource {
 }
 
 const hostCpus = ref<number | null>(24)
-/** A sample series, so the sparkline has a run to draw and its stroke can be read. */
 const cpuSeries = ref<(number | null)[]>([null, null])
 
 vi.mock('@/composables/useControlPlane', () => ({
@@ -86,7 +77,7 @@ function entry(cpuPercent: number | null): ServerView {
   } as unknown as ServerView
 }
 
-/** The cpu tile: the one whose label is `cpu`, not the probe tile above it. */
+/** The tile labelled `cpu`, not the probe tile above it. */
 async function mountCpuTile(cpuPercent: number | null, series: number | null = cpuPercent) {
   cpuSeries.value = [series, series]
   const ServerDetail = (await import('../src/components/ServerDetail.vue')).default
@@ -117,7 +108,6 @@ describe('the cpu tile agrees with itself', () => {
     // 1000% of 2400% is the warn band — a sixth of the box, not an emergency.
     expect(value.classes(), 'the number').toContain('metric__v--warn')
     expect(value.classes(), 'the number').not.toContain('metric__v--danger')
-    // The sparkline beside it reads the same scale, which is what makes this one verdict.
     expect(line?.attributes('stroke')).toBe('var(--warn)')
     wrapper.unmount()
   })

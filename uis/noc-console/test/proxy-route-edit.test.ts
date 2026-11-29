@@ -2,11 +2,7 @@ import type { RouteDraft } from '../src/lib/proxy'
 import { describe, expect, it } from 'vitest'
 import { applyRouteDraft, cloneRoutes } from '../src/lib/proxy'
 
-/**
- * A state frame arriving while the route dialog is open re-clones the list, and
- * `cloneRoutes` mints a fresh `key` for every row. Matching the edited row by `key` then
- * found nothing, so the edit was silently dropped and the dialog closed as if it had saved.
- */
+/** A live frame re-clones the list with fresh row keys, so the edited row is matched by id. */
 function route(id: string, host: string, key: string): RouteDraft {
   return {
     id,
@@ -50,7 +46,6 @@ describe('applying a route dialog result', () => {
     expect(applied.map(entry => entry.id)).toEqual(['media'])
   })
 
-  /** What makes the bug reachable: a re-clone always produces new keys. */
   it('re-keys every row on a clone, which is why the id has to be the key', () => {
     const first = cloneRoutes([route('gitea', 'git.example.com', 'row-1')])
     const second = cloneRoutes([route('gitea', 'git.example.com', 'row-1')])

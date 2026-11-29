@@ -4,15 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
 /**
- * The job sheet, mounted: the secret **value** boxes sit directly under the names that declare them.
- *
- * The layout anchors the slot (`JOB_FORM_LAYOUT[].slots`), and this asserts the position, because the
- * failure is positional and silent: rendered as an ordinary sibling section the block lands after the
- * whole form, which is the 1897 px defect the server form's anchor exists to prevent. A test that only
- * read the catalogue would pass with the renderer ignoring the anchor.
- *
- * The sheet is mounted with a stand-in for the secret block — the block itself has its own test and a
- * masked input per name, and what is under test here is *where* the entry point's markup lands.
+ * Asserts the position, since a renderer ignoring the anchor would still pass a catalogue test.
+ * The secret block is stubbed: only where its markup lands is under test.
  */
 async function mountSheet() {
   const JobSheet = (await import('../src/components/JobSheet.vue')).default
@@ -46,12 +39,10 @@ describe('the job sheet', () => {
     const slot = wrapper.find('.secret-values-slot')
     expect(slot.exists(), 'the slot must be rendered').toBe(true)
 
-    // The slot shares the group's grid with the field it follows, and sits immediately after it.
     const grid = names!.element.parentElement!
     expect(slot.element.parentElement).toBe(grid)
     expect([...grid.children].indexOf(names!.element) + 1).toBe([...grid.children].indexOf(slot.element))
 
-    // And it is inside the secret-environment group, not after the form's last block.
     const group = wrapper.findAll('.group').find(node => node.find('.group__title').text() === 'secret environment')!
     expect(group.element.contains(slot.element), 'the slot belongs in the names’ own group').toBe(true)
 

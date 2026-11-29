@@ -6,14 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-/**
- * The config page, end to end: what it hands the control plane when Save is pressed.
- *
- * It read every box with `Number(...)`, so a cleared `grace (ms)` saved `0` — an instant SIGKILL on
- * the next stop — and it diffed against live state, refilling (and wiping) a half-typed form
- * whenever another client saved the same entry. It also could not edit the `dump`/`load` hooks
- * the stock editor offers.
- */
+/** Asserts what Save sends: a cleared box must not save `0`, and another client's save must not refill the form. */
 
 const saved: unknown[] = []
 const live = ref<ServerConfig>(config())
@@ -90,7 +83,6 @@ describe('the server config page', () => {
 
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    // Only this page's own edit travels: the other client's `command` is not written back.
     expect(saved).toEqual([{ label: 'mine' }])
     wrapper.unmount()
   })

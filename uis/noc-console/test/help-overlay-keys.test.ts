@@ -2,17 +2,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /**
- * The help overlay is the console's reference for its own keyboard, so a key it omits is a key a
- * person has no way to discover — and one it invents is worse, because the overlay is what they
- * trust over trying it.
- *
- * It listed every `g` destination except jobs: the nav rail shows `g j`, pressing `g` then `j`
- * navigates (`/w/default/servers` → `/w/default/jobs`, verified in Chromium), and the help
- * overlay — the one place listing all seven — had six. Nothing failed, because the overlay's rows
- * were a hand-written array with nothing comparing them to the keymap they describe.
- *
- * These read both sides from source: the shell's `GOTO` map and the overlay's own rows. That makes
- * the file the contract, which is what catches the *next* destination someone adds.
+ * The overlay is the only place a key can be discovered, so both sides are read from source:
+ * the shell's `GOTO` map and the overlay's rows.
  */
 
 const SHELL = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')

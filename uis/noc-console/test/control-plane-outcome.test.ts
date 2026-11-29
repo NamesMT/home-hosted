@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * `run()` and `ensureState()` against a panel that does not answer.
- *
- * A deep link opened while the panel restarted rethrew out of the router guard and left a blank
- * page; and a save whose follow-up state read failed was reported as a failed save.
- */
 const fetchState = vi.fn<() => Promise<unknown>>()
 const patchServer = vi.fn<() => Promise<unknown>>()
 const fetchSession = vi.fn<() => Promise<unknown>>()

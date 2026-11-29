@@ -6,15 +6,7 @@ import { type } from 'arktype'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
-/**
- * The add dialog's payload, end to end.
- *
- * The extraction moved the form's fields into a shared component, so the risk is not that a
- * helper computes the wrong thing — that is pinned in `server-form.test.ts` — but that the
- * dialog's *wiring* stopped feeding it: a field rendered from the catalogue that never
- * reaches `form`, or a payload that no longer validates. This drives the real dialog and
- * reads the body it hands the control plane.
- */
+/** Drives the real dialog and reads the body it sends, so a field the form never receives shows up here. */
 
 const created: unknown[] = []
 const defaults = ref<ServerDefaults | null>(null)
@@ -65,8 +57,7 @@ describe('the add-server dialog', () => {
     const payload = created[0] as Record<string, unknown>
     expect(payload.id).toBe('web')
     expect(payload.command).toBe('node')
-    // This variant gives `args` a single line, so the whole line is one argument — the
-    // page variant is the one that splits them one per line.
+    // This variant reads `args` as one line, so the whole line is one argument.
     expect(payload.args).toEqual(['-p {port}'])
     wrapper.unmount()
   })
@@ -96,12 +87,8 @@ describe('the add-server dialog', () => {
     await vi.waitFor(() => expect(created).toHaveLength(1))
 
     const payload = created[0] as Record<string, unknown>
-    // A schema-valid body, which is the contract the panel will accept.
     expect(serverCreateSchema(payload) instanceof type.errors).toBe(false)
-    // Only what was decided. Every other field equals what the entry would inherit — a blank
-    // `cwd` is the inherited `.`, and the empty `args`/`env`/`dataEnvs` maps are the
-    // inherited empties — so all of them drop out of the diff. Writing them would freeze
-    // today's defaults into the entry instead of leaving them inherited.
+    // Only what was decided: every other field equals what the entry would inherit, so it drops out of the diff.
     expect(Object.keys(payload).sort()).toEqual(['command', 'id'])
     wrapper.unmount()
   })
@@ -133,8 +120,7 @@ describe('the add-server dialog', () => {
     // The bootstrap `command` and `timeout` are the second fields of those names.
     const commandFields = wrapper.findAll('label').filter(node => node.text().includes('command'))
     await commandFields[1]!.find('input').setValue('./install.sh')
-    // Scoped to the bootstrap group: the health pane also has a timeout box, and a form-wide
-    // search silently fills in the wrong one. The hook's is in seconds (its floor is 1000 ms).
+    // Scoped to the bootstrap group: the health pane also has a timeout box. The hook's is in seconds.
     const bootstrap = wrapper.findAll('.group').find(node => node.text().includes('once per up session'))!
     const timeout = bootstrap.findAll('label').find(node => node.find('.field__label').text() === 'timeout (s)')!
     await timeout.find('input').setValue('5')

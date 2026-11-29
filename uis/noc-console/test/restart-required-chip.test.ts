@@ -6,16 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-/**
- * noc-console renders the panel's `restartRequired` badge — and only when the panel says so.
- *
- * `PUT`/`PATCH /api/servers/:id` writes config only, so a person who changed the program and read "saved"
- * would otherwise believe the change is live. The badge is the whole correction.
- *
- * Mounted rather than scanned: `ServerDetail.vue` takes its server as a prop, so the field can be set
- * both ways and the badge's *presence and absence* both asserted. A source scan can only check that the
- * string appears somewhere in the file, which is true of a badge that never renders.
- */
+/** Mounted, not scanned: a scan finds the badge's string even when it never renders. */
 
 vi.mock('@/composables/useControlPlane', () => ({
   unwatchLogs: () => {},

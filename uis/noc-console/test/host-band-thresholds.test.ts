@@ -6,18 +6,8 @@ import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 /**
- * Every host band is a verdict on the threshold the panel itself notifies on.
- *
- * The per-cpu load got this treatment first. The other three kept literals: `HostRail` banded swap
- * at `50`/`80` while `hostSchema` defaults the swap alert to **50**, so a box the panel was actively
- * notifying about sat at `warn` — the rail contradicting its own notification. And `tempCelsius`
- * defaulted to 85 in the schema but was hardcoded to `85` in the rail and to a `70`/`85` pair in
- * `HostVitals`, so raising `host.tempCelsius` to 95 left a 90 °C box painted `danger` for a
- * notification that could never arrive.
- *
- * A surface cannot follow a number it is never given, so the thresholds travel on the frame and one
- * predicate (`percentageBand`, `src/shared/host-readings.ts`) decides each band. This drives the
- * real components against exactly what `/api/state` sends.
+ * Every host band is a verdict on the threshold the panel notifies on, carried on the frame.
+ * Drives the real components against exactly what `/api/state` sends.
  */
 
 const host = ref<HostView | null>(null)
@@ -30,7 +20,6 @@ vi.mock('@/composables/useControlPlane', () => ({
   }),
 }))
 
-/** A sampled frame whose readings sit at the given percentages, with the panel's thresholds. */
 type Thresholds = Pick<HostView, 'memoryUsedPercentAlert' | 'swapUsedPercentAlert' | 'tempCelsiusAlert'>
 
 function frame(values: { memory?: number, swap?: number, temp?: number }, thresholds: Thresholds = {}): HostView {
@@ -76,10 +65,6 @@ afterEach(() => {
 })
 
 describe('a percentage band follows the alert threshold', () => {
-  /**
-   * The shipped defaults alone are enough to show the defect: the swap alert fires at 50 in
-   * `hostSchema`, and the rail painted that number `warn` because it had hardcoded 80 as danger.
-   */
   it('paints danger at the swap threshold the panel notifies on, out of the box', async () => {
     const wrapper = await mountRail(frame({ swap: 52 }, { swapUsedPercentAlert: 50 }))
     expect(railBar(wrapper, 'swap').classes(), 'the panel notifies at 50, so 52 is a breach').toContain('rail__bar--danger')
@@ -87,8 +72,7 @@ describe('a percentage band follows the alert threshold', () => {
   })
 
   it('does not call a reading a breach when the panel would not notify', async () => {
-    // 90 °C against a threshold a person raised to 95: close enough to be `warn`, but no alert
-    // fires, so `danger` here is a verdict the panel does not agree with.
+    // 90 °C against a raised 95 threshold: no alert fires, so the band must not be `danger`.
     const wrapper = await mountRail(frame({ temp: 90 }, { tempCelsiusAlert: 95 }))
     const bar = railBar(wrapper, 'temp')
     expect(bar.classes(), 'a box a person raised the threshold on').not.toContain('rail__bar--danger')
@@ -96,7 +80,6 @@ describe('a percentage band follows the alert threshold', () => {
   })
 
   it('warns well below the threshold, the approach band the load bar already had', async () => {
-    // 70% of the threshold: far enough away to be no alert, close enough to be worth a colour.
     const wrapper = await mountRail(frame({ temp: 40 }, { tempCelsiusAlert: 95 }))
     expect(railBar(wrapper, 'temp').classes()).not.toContain('rail__bar--warn')
     wrapper.unmount()
@@ -109,7 +92,7 @@ describe('a percentage band follows the alert threshold', () => {
   })
 
   it('keeps the default band for a panel that sends no threshold', async () => {
-    // An older panel alerted on the schema defaults, and those are what the band assumes.
+    // An older panel sends no thresholds, so the band assumes the schema defaults.
     const wrapper = await mountRail(frame({ swap: 52 }))
     expect(railBar(wrapper, 'swap').classes()).toContain('rail__bar--danger')
     wrapper.unmount()

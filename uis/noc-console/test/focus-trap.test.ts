@@ -5,10 +5,6 @@ import { defineComponent, h, nextTick, ref, withDirectives } from 'vue'
 import { vFocusTrap } from '../src/composables/useFocusTrap'
 import { closeTopLayer, useModalLayer } from '../src/composables/useModalLayer'
 
-/**
- * Only one of the console's modal panels set `aria-modal`, none kept focus inside, and closing one
- * left focus on `<body>`. Escape also closed a modal and the drawer under it in one press.
- */
 function tab(shift = false): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true })
   document.activeElement!.dispatchEvent(event)

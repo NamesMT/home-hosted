@@ -7,12 +7,7 @@ import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { runKeyHandlers } from '../src/composables/useKeymap'
 
-/**
- * The noc-console swallowed action failures: the enabled/autostart toggles and the bind select said
- * nothing and stayed flipped, "buffered logs cleared" was reported whatever happened, and start-all /
- * stop-all ignored their result. Every action now resolves to its own outcome, and the shortcuts
- * neither repeat on a held key nor stack on a server whose action is still running.
- */
+/** Every action resolves to its own outcome; shortcuts neither repeat on a held key nor stack on a running action. */
 
 const failure = { ok: false as const, error: 'the panel refused' }
 const flash = vi.fn()

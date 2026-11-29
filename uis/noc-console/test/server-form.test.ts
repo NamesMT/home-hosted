@@ -5,16 +5,8 @@ import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { blankSharedForm, FIELD_CATALOG_PARTS, FIELD_SPECS, fieldSpec, FORM_LAYOUT, inheritBaseline, rssBytesFromForm, rssMegabytesFromConfig, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '../src/lib/serverForm'
 
-/**
- * The shared server form, pinned field by field.
- *
- * `AddServerDialog.vue` and `ServerConfigView.vue` render the same form, and the point of
- * moving it into `src/lib/serverForm.ts` is that the two can no longer disagree about a
- * label, a hint or a default. A test that only mounted one of them would not notice the
- * other losing a field, so this pins the catalogue itself.
- */
+/** Both entry points render this catalogue, so it is pinned as data: a mount of one would miss the other. */
 
-/** The policy defaults the dialog used to spell out as its own `SCHEMA_*` literals. */
 const LITERAL_RESTART: RestartConfig = { enabled: true, maxRetries: 3, baseDelayMs: 1000, factor: 2, maxDelayMs: 30000, resetAfterMs: 60000 }
 const LITERAL_HEALTH: HealthConfig = {
   enabled: true,
@@ -29,11 +21,7 @@ const LITERAL_HEALTH: HealthConfig = {
 const LITERAL_STOP: StopConfig = { signal: 'SIGTERM', killGroup: true, graceMs: 5000, killPortHolders: false }
 
 describe('the schema defaults', () => {
-  /**
-   * Read from the contract rather than re-typed, so a default that moves in
-   * `src/shared/contracts.ts` cannot leave this form diffing against a stale value — the
-   * failure that would write the old default into `servers.config.json`.
-   */
+  /** Read from the contract, so a moved default cannot leave the form diffing against a stale value. */
   it('matches the literals the dialog used to carry', () => {
     expect(SCHEMA_RESTART).toEqual(LITERAL_RESTART)
     expect(SCHEMA_HEALTH).toEqual(LITERAL_HEALTH)
@@ -98,11 +86,7 @@ describe('inheritBaseline', () => {
 })
 
 describe('blankSharedForm', () => {
-  /**
-   * The three fields the two entry points deliberately differ on. The sheet writes them
-   * blank so its placeholder can say what will be inherited; the page shows the value it
-   * is editing and starts from the panel default.
-   */
+  /** The sheet leaves these blank so its placeholder names the inherited value; the page shows the panel default. */
   it('leaves the sheet blank where the page shows an inherited value', () => {
     const sheet = blankSharedForm('sheet', null)
     const page = blankSharedForm('page', null)
@@ -130,7 +114,6 @@ describe('blankSharedForm', () => {
   })
 })
 
-/** Every field key the catalogue resolves, taken from the catalogue rather than restated. */
 function allFields(): FieldKey[] {
   return Object.keys(FIELD_SPECS.sheet) as FieldKey[]
 }
@@ -159,14 +142,7 @@ describe('the field catalogue', () => {
       expect(FIELD_SPECS.page[key], `page lost ${key}`).toBeTruthy()
   })
 
-  /**
-   * The split into a common map and two variant maps must be total **and** disjoint.
-   *
-   * Totality is a compile error (`Record<DifferingKey, FieldSpec>` refuses a variant that
-   * omits a field). Disjointness is not, and it is the half that rots quietly: a field left
-   * in the common map that both variants also declare never renders, yet it reads as that
-   * field's definition — so the next person edits the copy nobody uses.
-   */
+  /** Totality is a compile error; disjointness is not: a field in both maps reads as its definition but never renders. */
   it('splits the catalogue with no field declared in both a variant and the common map', () => {
     const { common, sheet, page } = FIELD_CATALOG_PARTS
     const shared = Object.keys(common)
@@ -175,11 +151,9 @@ describe('the field catalogue', () => {
     const shadowed = shared.filter(key => overridden.includes(key))
     expect(shadowed, 'a common entry both variants override is dead weight').toEqual([])
 
-    // The two variants override the same set, which is what makes the split total: a key
-    // only one of them declares would leave the other resolving it from the common map.
+    // Both variants override the same set; a key only one declares would resolve from the common map in the other.
     expect(Object.keys(sheet).sort()).toEqual(Object.keys(page).sort())
 
-    // Anti-vacuity: the parts are non-empty and really do resolve to the same fields.
     expect(shared.length).toBeGreaterThan(0)
     expect(Object.keys(sheet).length).toBeGreaterThan(0)
     for (const key of allFields())
@@ -189,8 +163,6 @@ describe('the field catalogue', () => {
   })
 
   it('disagrees between the variants only where it means to', () => {
-    // Exactly the override set the two files worded differently: a field that "differs" only
-    // because one side lost it would appear here as a surprise.
     const differing = allFields()
       .filter(key => JSON.stringify(FIELD_SPECS.sheet[key]) !== JSON.stringify(FIELD_SPECS.page[key]))
       .sort()
@@ -210,8 +182,6 @@ describe('the field catalogue', () => {
   })
 
   it('keeps the labels and controls each entry point showed', () => {
-    // Spot-checks of the fields the two files genuinely worded differently, which is why the
-    // catalogue carries per-variant overrides at all.
     expect(fieldSpec('sheet', 'args').label).toBe('args — space separated')
     expect(fieldSpec('page', 'args').label).toBe('args — one per line, placeholders allowed')
     expect(fieldSpec('sheet', 'args').control).toBe('text')
@@ -236,14 +206,9 @@ describe('the MiB round-trip', () => {
     expect(rssBytesFromForm('64')).toBe(64 * 1024 * 1024)
     expect(rssMegabytesFromConfig(0)).toBe('')
     expect(rssMegabytesFromConfig(64 * 1024 * 1024)).toBe('64')
-    // A byte count that is not a whole MiB rounds, as the two forms always did.
     expect(rssMegabytesFromConfig(1500 * 1024)).toBe('1')
   })
 
-  /**
-   * The reason the helpers exist: the value they produce has to survive the schema the
-   * dialog validates with, or the whole create request is refused.
-   */
   it('produces a resource group the server patch schema accepts', () => {
     const parsed = serverPatchSchema({ resources: { maxRssBytes: rssBytesFromForm('128') } })
     expect(parsed).not.toBeInstanceOf(type.errors)

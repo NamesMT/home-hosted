@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { resetLogs, unwatchLogs, watchLogs } from '../src/composables/useControlPlane'
 
-/**
- * Each per-server stream replays the panel's last 200 lines on connect, and `watchLogs` never cleared:
- * every browser reconnect appended the same tail again. The pane's array is now emptied on every open.
- */
+/** Each stream replays the last 200 lines on connect, so the pane's array is emptied on every open. */
 class FakeEventSource {
   static instances: FakeEventSource[] = []
   readyState = 0
@@ -53,7 +50,6 @@ describe('noc-console live log buffers', () => {
     source.onopen?.()
     source.emitLines(['a', 'b'])
     await nextTick()
-    // The same array the pane holds, cleared and refilled.
     expect(lines.map(line => line.text)).toEqual(['a', 'b'])
 
     resetLogs('w', 'web')

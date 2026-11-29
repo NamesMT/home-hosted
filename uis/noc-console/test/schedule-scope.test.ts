@@ -5,13 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import ScheduleScope from '../src/components/ScheduleScope.vue'
 
-/**
- * The automatic-scope dialog, round-tripped.
- *
- * `uis/stock` has the same dialog over its own capture tree; this one runs over noc-console's flat
- * leaf list, so the seeding rule is what differs and what is worth pinning. A scope that does not
- * survive the round trip narrows a schedule on an ordinary Save, with nothing on screen to show it.
- */
+/** Seeding runs over noc-console's flat leaf list; a scope that fails the round trip narrows a schedule on Save. */
 
 const selection: BackupSelection = {
   dir: '/tmp/.backups',
@@ -27,8 +21,6 @@ const selection: BackupSelection = {
       items: [
         { id: 'workspace:default:settings', label: 'Settings', kind: 'settings', included: true, note: null },
         { id: 'workspace:default:servers', label: 'Servers', kind: 'servers', included: true, note: null },
-        // A job is its own leaf, so a schedule can be told to keep a workspace's scheduled work
-        // without keeping its servers — or the other way round.
         { id: 'workspace:default:jobs', label: 'Jobs', kind: 'jobs', included: true, note: null },
       ],
     },

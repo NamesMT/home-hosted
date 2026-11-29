@@ -7,13 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { isLiveConfigChange, repairNumbers, secondsOf } from '../src/lib/forms'
 
 /**
- * `v-model.number` writes an empty **string** when an `<input type="number">` is cleared —
- * not a number and not `null`. The patch schema validates the *whole* body before it is sent,
- * so clearing one box refused an entire save with a raw "must be a number (was a string)" and
- * no field hint. There are 31 such inputs across this UI's views.
- *
- * The repair is central on purpose: the alternative is 31 bindings each needing its own
- * guard, and a newly added field would silently re-open the bug.
+ * `v-model.number` writes `''` when a number input is cleared, and the patch schema refuses the whole save.
+ * Repaired centrally so a newly added field cannot reopen it.
  */
 const EMPTY = '' as never
 
@@ -23,7 +18,6 @@ describe('repairNumbers', () => {
     repairNumbers(form, { port: 3999, intervalMs: 15000, diskUsedPercent: 90 })
 
     expect(form.port).toBe(3999)
-    // A field the person did type is left exactly as typed.
     expect(form.intervalMs).toBe('15000')
     expect(form.diskUsedPercent).toBe(90)
   })
@@ -56,12 +50,10 @@ describe('repairNumbers', () => {
 
     expect(form.restart).toEqual({ maxRetries: 3, factor: 2 })
     expect(form.health.intervalMs).toBe(15000)
-    // The sub-object one level deeper is the one that shipped broken.
     expect(form.health.http.expectStatusBelow).toBe(400)
   })
 
   it('leaves a value with no live counterpart alone', () => {
-    // A field the running config does not carry has nothing to fall back to.
     const form = { newField: EMPTY }
     repairNumbers(form, {})
     expect(form.newField).toBe('')
@@ -82,7 +74,6 @@ describe('repairNumbers', () => {
   })
 
   it('produces bodies both settings schemas accept', () => {
-    // The point of the whole exercise: the client validates these before sending.
     const control = { port: EMPTY, label: 'mine' }
     repairNumbers(control, { port: 3999, label: 'home-hosted' })
     const global = settingsPatchSchema({ control })
@@ -95,11 +86,7 @@ describe('repairNumbers', () => {
   })
 })
 
-/**
- * The DDNS panel publishes its own patch, and `saveDdns` has no client-side schema to catch a
- * bad value first — the server's `ddnsConfigSchema` is what rejects it. `intervalMs` and `ttl`
- * are required numbers there, so an emptied box (`''` from `v-model.number`) refused the save.
- */
+/** `saveDdns` has no client schema and the server requires `intervalMs` and `ttl`, so an emptied box refused the save. */
 describe('the DDNS draft', () => {
   it('repairs the two required numbers against the live config', () => {
     const draft = {
@@ -124,14 +111,7 @@ describe('the DDNS draft', () => {
   })
 })
 
-/**
- * The live-config guard, which `ServerConfigView` uses to decide whether a state frame may
- * replace what the user has typed.
- *
- * `uis/stock`'s editor pins both of its behaviours, but that component takes its config as a
- * prop while this view reads a composable — so noc's guard had no test at all. The logic is
- * extracted here to make it testable without mounting the whole view.
- */
+/** The guard deciding whether a state frame may replace what the user typed, extracted to test without the view. */
 describe('isLiveConfigChange', () => {
   const live = { label: 'web', port: 3000, restart: { maxRetries: 3 } }
 
@@ -145,7 +125,6 @@ describe('isLiveConfigChange', () => {
   })
 
   it('ignores a null or absent config rather than reloading on it', () => {
-    // A frame before the server is known must not clear the form.
     expect(isLiveConfigChange(null, clonePlain(live))).toBe(false)
     expect(isLiveConfigChange(undefined, clonePlain(live))).toBe(false)
   })
@@ -157,12 +136,7 @@ describe('isLiveConfigChange', () => {
 })
 
 describe('the snapshot the guard compares against', () => {
-  /**
-   * The guard's snapshot must not alias live state. If it did, a store that mutated a config in
-   * place would move the snapshot with it and `isLiveConfigChange` would answer `false` for a
-   * real change — the form would silently stop following the server. `uis/stock` detaches for
-   * the same reason, and AGENTS.md records the aliasing trap.
-   */
+  /** A snapshot that aliased live state would move with an in-place mutation and hide a real change. */
   it('returns a copy that does not move with the original', () => {
     const original = { label: 'web', restart: { maxRetries: 3 } }
     const snapshot = clonePlain(original)
@@ -172,19 +146,9 @@ describe('the snapshot the guard compares against', () => {
   })
 })
 
-/**
- * An emptied label must send `null`, and both UIs must agree on it.
- *
- * `label ?? id` and `v-if="config.label"` both read an empty string as "no name", and neither falls back
- * to the id — so storing `label: ''` removed an entry's name from the card and made a notification read
- * ` (web) crashed`. `null` removes the key, which is the only spelling the display treats as "use the id".
- *
- * Checked across both UIs because one was fixed and the other was not: this ran in `uis/stock` first and
- * `noc-console` kept writing the empty string.
- */
+/** `label ?? id` reads `''` as no name without falling back to the id; only `null` removes the key. */
 describe('clearing the label', () => {
   it('sends null, in both UIs', () => {
-    // The payload is built once, in the shared form both editors read.
     const shared = readFileSync(new URL('../../../src/shared/server-form.ts', import.meta.url), 'utf8')
     expect(shared, 'the shared form must send null for an emptied label').toMatch(/label: .*\? null :/)
     expect(shared, 'the shared form must not send a bare blank label').not.toMatch(/label: form\.label\.trim\(\),/)
@@ -195,13 +159,7 @@ describe('clearing the label', () => {
   })
 })
 
-/**
- * The DDNS panel's published patch, which the page's count and change list read.
- *
- * This UI counted the whole block it hands to `/api/ddns`, so one IPv6 toggle reported 9 fields.
- * `uis/stock` has the mounted page test; this pins the same predicate on the same data shape, so a
- * change to one UI's count cannot land without the other.
- */
+/** Counts only the fields that changed (one IPv6 toggle is one field), matching `uis/stock`'s page test. */
 describe('the DDNS patch', () => {
   /** Parsed through the schema, so this fixture is the shape the route actually receives. */
   const live = ddnsConfigSchema({
@@ -229,14 +187,7 @@ describe('the DDNS patch', () => {
   })
 })
 
-/**
- * A seconds box hands its value back as a number, and a cleared one as `NaN`.
- *
- * `Number('')` is `0`, so reading an emptied input naively stores "every 0 seconds" for a field
- * whose floor is a minute, and silently *disables* the notification throttle whose off sentinel is
- * also `0` — two different wrong answers from one empty box. `NaN` is the shape both callers
- * already treat as "nothing was decided here".
- */
+/** `Number('')` is `0`, which would store "every 0 seconds" or disable a throttle whose off sentinel is `0`. */
 describe('secondsOf', () => {
   const fromValue = (value: string): Event => ({ target: { value } }) as unknown as Event
 

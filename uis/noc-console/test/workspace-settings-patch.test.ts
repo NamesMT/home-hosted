@@ -9,14 +9,7 @@ import {
   repairWorkspaceForm,
 } from '../src/lib/workspaceSettingsPatch'
 
-/**
- * The workspace settings patch, which used to live inside `SettingsView.vue`.
- *
- * The rule that decides what a workspace Save writes was reachable only by mounting a 1000-line
- * route, and no test mounted it — so an emptied number box refusing the whole body, or an edited
- * block writing a concurrent change back, could only be found by hand. These tests are the reason
- * the extraction was worth doing.
- */
+/** `buildWorkspacePatch` decides what a workspace Save writes; extracted so it can be tested without a mount. */
 
 function defaults(): ServerDefaults {
   return {
@@ -87,8 +80,7 @@ function formFrom(source = live()) {
 
 describe('policyConfig', () => {
   it('reads an absent onDdns as on', () => {
-    // A panel from before DDNS sends no flag; treating absent as "off" would silently disable a
-    // notification the panel is still sending.
+    // A panel from before DDNS sends no flag; absent must not read as "off".
     expect(policyConfig({ ...destination(), onDdns: undefined } as never).onDdns).toBe(true)
     expect(policyConfig({ ...destination(), onDdns: false } as never).onDdns).toBe(false)
   })
@@ -98,7 +90,6 @@ describe('destinationConfig', () => {
   it('resolves the nullable columns a Telegram row carries', () => {
     const telegram = destination({ kind: 'telegram', url: null, method: null, format: null, headers: null, chatId: '42' })
     const draft = destinationConfig(telegram)
-    // The form has one shape for both kinds, so a null must become the value a save would store.
     expect(draft.url).toBe('')
     expect(draft.method).toBe('POST')
     expect(draft.format).toBe('json')
@@ -109,8 +100,7 @@ describe('destinationConfig', () => {
 
 describe('destinationWire', () => {
   it('writes the policy columns only for a destination that owns its settings', () => {
-    // An inheriting destination sends no policy: writing it would make the config say something the
-    // page does not mean, and every untouched row would look edited to the diff.
+    // An inheriting destination sends no policy, or every untouched row would look edited.
     const inheriting = destinationWire({ ...destinationConfig(destination({ useOwnSettings: false })) })
     expect(inheriting).not.toHaveProperty('onCrash')
     expect(inheriting).not.toHaveProperty('cooldownMs')
@@ -121,7 +111,6 @@ describe('destinationWire', () => {
   })
 
   it('never writes the derived tokenSet', () => {
-    // `tokenSet` is read off the status; putting it in a patch compares a field no box can clear.
     expect(destinationWire(destinationConfig(destination()))).not.toHaveProperty('tokenSet')
   })
 })
@@ -164,7 +153,7 @@ describe('the destination list', () => {
     const form = formFrom(source)
     const filled = form.notifications.destinations.map(entry => ({ ...entry }))
 
-    // Untouched: the list is not re-sent, or a merge would rewrite it in its reduced form.
+    // An untouched list is not re-sent; removing one must travel, since a merge cannot express an absence.
     const untouched = buildWorkspacePatch({
       form,
       defaults: defaults(),
@@ -173,7 +162,6 @@ describe('the destination list', () => {
     })
     expect(untouched.notifications).toBeUndefined()
 
-    // Removing one travels, because a merge cannot express an absence.
     form.notifications.destinations = []
     const removed = buildWorkspacePatch({
       form,
@@ -185,8 +173,6 @@ describe('the destination list', () => {
   })
 
   it('keeps a destination another client added while the page was open', () => {
-    // The form was filled with one destination; another tab added a second. A save that only knows
-    // the form's list must not delete the one it never saw.
     const filledWith = live()
     const form = formFrom(filledWith)
     const filled = form.notifications.destinations.map(entry => ({ ...entry }))
@@ -201,14 +187,13 @@ describe('the destination list', () => {
       snapshots: { notifications: { policy: { ...form.notifications.policy }, destinations: filled } },
     })
     const sent = (patch.notifications as { destinations?: Array<{ id: string }> } | undefined)?.destinations ?? []
-    // `mergeReplacedList` reconciles: the other client's entry survives, and the local one arrives.
     expect(sent.map(entry => entry.id).sort()).toEqual(['added-elsewhere', 'added-here', 'ops'])
   })
 })
 
 describe('filledDestinations', () => {
   it('reports undefined for a block that was never filled', () => {
-    // Absent is not "nothing was there": the second reading makes every save a deletion of everything.
+    // Absent is not empty: reading it as `[]` would make every save delete every destination.
     expect(filledDestinations(undefined)).toBeUndefined()
     expect(filledDestinations({})).toBeUndefined()
     expect(filledDestinations({ destinations: 'nope' })).toBeUndefined()
