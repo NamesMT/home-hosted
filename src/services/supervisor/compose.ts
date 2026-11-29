@@ -3,12 +3,8 @@ import { isComposeCommand, stopComposeContainers } from '#src/providers/docker'
 import { detectCompose, resolveSpawn } from '#src/services/supervisor/spawn'
 
 /**
- * Stops the running containers of a compose entry. Its server is the containers, which are not the
- * wrapper's descendants: a reboot, a `compose up -d` from a shell or a panel crash leaves them up with
- * no child to signal, and "stopped" would be a lie.
- *
- * `null` means "no compose stack, or docker could not be asked" — the caller then reports only what
- * it can see, never a stack it did not confirm is gone.
+ * Stops a compose entry's running containers, which are not the wrapper's descendants. `null` means
+ * no stack or docker could not be asked, so the caller never reports a stack it did not confirm gone.
  */
 export async function stopComposeStack(ctx: SupervisorContext, entry: Entry): Promise<{ stopped: string[], survivors: string[] } | null> {
   // An entry this panel never started has no detected target yet; resolve it rather than skip the stack.

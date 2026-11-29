@@ -34,13 +34,7 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpaw
 
   const expansionVars: Record<string, string | undefined> = { ...process.env, ...fileEnv }
   const dataEnvs = resolveRecord(entry.config.dataEnvs, vars)
-  /**
-   * The entry's declared secrets, and nothing else from the store.
-   *
-   * `secretEnv` on the config is the **consent**: a value whose name the entry did not declare is
-   * never passed, even when the workspace holds one for a former entry of the same id. That is what
-   * makes a removed entry's leftovers harmless.
-   */
+  // Only declared secret names are passed: `secretEnv` is the consent, so a removed entry's leftovers stay harmless.
   const declared = new Set(entry.config.secretEnv)
   const secretEnv: Record<string, string> = {}
   if (declared.size > 0 && ctx.options.serverEnv !== undefined) {
@@ -57,9 +51,7 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpaw
     ...fileEnv,
     // Data envs win: their value is the directory that gets backed up.
     ...expandEnvRecord(dataEnvs, expansionVars),
-    // Then the declared secrets, which are the most specific statement a person can make about one
-    // variable — and the only layer stored where a backup carries it. Precedence, lowest first:
-    // `env` < `envFile` < `dataEnvs` < `secretEnv`.
+    // Then declared secrets. Precedence, lowest first: `env` < `envFile` < `dataEnvs` < `secretEnv`.
     ...secretEnv,
     HHOSTED_SERVER_ID: entry.config.id,
     HHOSTED_CONTROL_PORT: String(ctx.options.control.port),
@@ -88,11 +80,7 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpaw
   }
 }
 
-/**
- * Whether this entry runs a compose stack, read from what it would actually spawn. `null` is the
- * common case; a shell that happens to run docker is not detectable, and guessing would attribute a
- * stranger's containers (limits in `src/providers/docker.ts`).
- */
+/** Whether this entry runs a compose stack, read from what it would spawn; a shell running docker is not guessed at. */
 export function detectCompose(entry: Entry, resolved: ResolvedSpawn): void {
   entry.compose = composeTarget({ command: resolved.command, args: resolved.args, cwd: resolved.cwd, env: resolved.env })
 }
@@ -102,13 +90,7 @@ export function killBootstrap(entry: Entry): void {
     forceKillTree(entry.bootstrapChild)
 }
 
-/**
- * Ends the deploy step in flight, and its whole process group with it.
- *
- * A deploy step is not the entry's own process, so nothing else would stop it: a `pnpm install` would
- * keep writing to the tree for its full timeout after the entry was stopped. Same shape as
- * `killBootstrap` because it is the same problem — a child the supervisor owns for a phase.
- */
+/** Ends the deploy step in flight with its whole process group; nothing else would stop it. */
 export function killDeployStep(entry: Entry): void {
   if (entry.deployChild !== null)
     forceKillTree(entry.deployChild)

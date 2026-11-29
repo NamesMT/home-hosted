@@ -14,10 +14,7 @@ import { isPersistentRun } from '#src/services/supervisor/entry'
 export type RecordedChild
   = | { kind: 'none' }
     | { kind: 'adopt', pid: number, startedAt: number | null }
-    /**
-     * It was recorded, so it was running when that panel died, and it is not there now. The caller
-     * reports it: a run that ended while nobody watched is a crash, never a clean stop.
-     */
+    /** Recorded, so it was running when that panel died, and gone now: the caller reports a crash. */
     | { kind: 'gone', pid: number, startedAt: number | null, recycled: boolean }
     | { kind: 'blocked', error: string, reason: ActionReason }
 
@@ -39,17 +36,8 @@ export function persistEntryState(nannyDir: string, entry: Entry): void {
 }
 
 /**
- * The child this entry's state file recorded, when it is still that same process.
- *
- * A non-persistent child is detached and survives a panel killed hard; `preflight` cannot find a
- * portless one. Birth time and the marker decide, never liveness alone, and a pid this platform
- * cannot place is never adopted on a guess. The record is cleared only once its process is known gone
- * or to be somebody else.
- *
- * A record whose process is **gone** is reported, not silently dropped. The file exists only because
- * this entry was running when its panel died, so its absence is the end of that run — and a run that
- * ended while nobody was watching is a crash. Returning `{ kind: 'none' }` made it a clean stop, so a
- * child that dies with the panel was invisible for ever.
+ * The child this entry's state file recorded, when it is still that same process. Birth time and the
+ * marker decide, never liveness alone; a pid this platform cannot place is never adopted on a guess.
  */
 export async function resolveRecordedChild(ctx: SupervisorContext, entry: Entry): Promise<RecordedChild> {
   const recorded = entry.lastChild
@@ -66,7 +54,6 @@ export async function resolveRecordedChild(ctx: SupervisorContext, entry: Entry)
   // An older file has no birth stamp, and 0 would read as recycled, so liveness is all it can be judged by.
   const liveness = await pidLiveness(recorded.pid, recorded.startedAt)
   if (liveness === 'gone' || liveness === 'recycled') {
-    // The record goes here, as it always did; the *reason* is now the caller's to report.
     const pid = recorded.pid
     const startedAt = recorded.startedAt > 0 ? recorded.startedAt : null
     entry.lastChild = null
@@ -100,21 +87,9 @@ export function forgetRecordedChild(ctx: SupervisorContext, entry: Entry, pid: n
 }
 
 /**
- * Reports a recorded child that is gone, as the end of a run rather than as "nothing happened".
- *
- * The record exists only because this entry was running when its panel died, so its absence is that
- * run's end. It is always an exit; at **boot** it is also a crash, with the reason kept, because a
- * person has to be told that the thing the panel was supposedly keeping alive is not there. A Start
- * someone asked for afterwards is answered by its own outcome, the same rule a persistent entry's
- * `resume({ reportAway })` follows.
- *
- * No `runtimeMs`: the child died at an instant nothing recorded, and `now - startedAt` would charge
- * the panel's whole downtime to the server's uptime.
- *
- * The status becomes `crashed` — that is load-bearing, not decoration: `needsAttention` reads it, so
- * without it `/healthz` still answered `200 ok` and the panel's own "anything wrong" count stayed
- * zero. A caller that is about to spawn a fresh child overwrites it a moment later, which is right:
- * the crash is history and the notification has already gone out.
+ * Reports a recorded child that is gone as the end of a run: always an exit, and at boot also a crash.
+ * No `runtimeMs` (the panel's downtime is not the server's uptime). `crashed` is load-bearing:
+ * `needsAttention` and `/healthz` read it.
  */
 export function reportRecordedChildGone(
   ctx: SupervisorContext,
@@ -143,12 +118,8 @@ export function reportRecordedChildGone(
 }
 
 /**
- * The record of a child that was running when a previous panel died, when that process is gone —
- * cleared as it is read, so the start that follows cannot report the same run twice.
- *
- * `resolveRecordedChild` answers the same question as part of a start, but it also blocks the entry
- * when the pid is alive and unattributable. This is the boot sweep's narrower question, asked of the
- * entries a boot will *not* start, and it never touches a pid that cannot be proven gone.
+ * The boot sweep's narrower `resolveRecordedChild`: a gone record, cleared as it is read so it is not
+ * reported twice. Never touches a pid that cannot be proven gone.
  */
 export async function takeGoneRecordedChild(ctx: SupervisorContext, entry: Entry): Promise<Extract<RecordedChild, { kind: 'gone' }> | null> {
   const recorded = entry.lastChild
@@ -171,17 +142,9 @@ export async function takeGoneRecordedChild(ctx: SupervisorContext, entry: Entry
 }
 
 /**
- * The liveness of a pid a record describes, normalised in the one place both verdicts read it.
- *
- * A birth stamp decides `'recycled'`; a record written before `startedAt` was stored has only
- * `isProcessAlive` to go on, and answers `'unknown'` (alive) or `'gone'`. Callers then say which
- * verdicts matter to them — a **record** is gone on `'gone'`/`'recycled'`, a **survivor** still runs
- * on `'live'`/`'unknown'` — because collapsing the two rules is what let a recycled pid be reported
- * as a live survivor and a dead child as a clean stop.
- *
- * Not for a 1 Hz death poll: `processLiveness` costs a `ps` on macOS and a PowerShell call on
- * Windows, so the tick's adopted-process check stays on `isProcessAlive` and lets a probe or the
- * restart policy catch a recycled pid.
+ * A recorded pid's liveness: a birth stamp decides `'recycled'`, an old record without one gets
+ * `'unknown'` (alive) or `'gone'`. A record is gone on `'gone'`/`'recycled'`; a survivor runs on
+ * `'live'`/`'unknown'`. Not for a 1 Hz poll: a birth read spawns a process on macOS and Windows.
  */
 export function pidLiveness(pid: number, startedAt: number): Promise<ProcessLiveness> {
   return startedAt > 0
@@ -192,19 +155,12 @@ export function pidLiveness(pid: number, startedAt: number): Promise<ProcessLive
 /** How long an orphan's birth check is trusted before it is read again. */
 const ORPHAN_BIRTH_RECHECK_MS = 15_000
 
-/**
- * The birth verdicts of earlier scans, keyed by `(pid, startedAt)`. A birth read is a `ps` (or a
- * PowerShell call on Windows) per pid, and the scan runs every second.
- */
+/** Birth verdicts of earlier scans, keyed by `(pid, startedAt)`: a birth read costs a process spawn on some platforms. */
 export type OrphanLivenessCache = Map<string, { liveness: ProcessLiveness, at: number }>
 
 /**
- * Processes this panel started that no configured entry claims any more (renamed or removed while the
- * panel was down), read from the state directory so an earlier panel's files count too.
- *
- * A readdir plus one cheap signal-0 per record each call; the birth check, which costs a process
- * spawn on macOS and Windows, is cached per `(pid, startedAt)` and repeated only every
- * `ORPHAN_BIRTH_RECHECK_MS`. A pid that dies is still seen on the next scan.
+ * Processes this panel started that no configured entry claims any more, read from the state
+ * directory. Birth checks are cached for `ORPHAN_BIRTH_RECHECK_MS`; death is seen on the next scan.
  */
 export async function scanOrphans(
   nannyDir: string,

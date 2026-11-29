@@ -11,7 +11,6 @@ import { entryStatePath, readEntryState } from '#src/providers/entry-state'
 import { LogBuffer } from '#src/services/log-buffer'
 
 export interface SupervisorOptions {
-  /** The workspace this supervisor supervises; every view is tagged with it. */
   workspaceId: string
   configPath: string
   /** Live listener info, mutated by the control server when it rebinds. */
@@ -21,58 +20,27 @@ export interface SupervisorOptions {
   notifications: NotificationService
   /** Signals a state change; the panel owns and publishes the aggregate frame. */
   onStateChange: () => void
-  /** Where a persistent entry's nanny keeps its state. */
   nannyDir: string
-  /**
-   * The workspace's secrets, for `secretEnv` — a server's declared secret names to their values.
-   *
-   * A function rather than the store, so a re-read picks up a value written by `account secret`, a
-   * restore or an offline CLI without the supervisor holding a stale cache. Optional: a unit harness
-   * that declares no `secretEnv` needs nothing.
-   */
+  /** Declared secret names to values, read fresh each time so a value written elsewhere lands. */
   serverEnv?: (serverId: string) => Record<string, string>
-  /**
-   * Drops that id's stored secret values when the entry goes.
-   *
-   * Every other per-id artifact is reclaimed in `sync()` (log lines, crash history, nanny state,
-   * transport files), and a `serverEnv` map keyed by the id is one more: without this, an entry
-   * removed and re-created under the same id inherits the **old** values — its view answers
-   * `secretEnvSet: ['STALE_KEY']` and the next spawn hands the previous tenant's value to the new
-   * child. The declared-name consent rule stops a name the entry does not declare, which is why this
-   * is not exploitable by itself; it is still a value outliving the entry that owned it.
-   */
+  /** Drops that id's stored secret values when the entry goes, so a re-created id inherits none. */
   forgetServerEnv?: (serverId: string) => void
-  /**
-   * The *other* workspaces' running servers, so a port they hold is recognized as the panel's own.
-   * The pair travels with the pid because a refusal has to say **where** the holder lives. A lone
-   * supervisor (a unit harness) has no siblings.
-   */
+  /** The other workspaces' running servers, so a port they hold is recognised as the panel's own. */
   siblingServers?: () => Promise<SiblingServer[]>
-  /**
-   * When a schedule next comes due, asked of the scheduler that owns the clock.
-   *
-   * A function rather than the service, so a unit harness with no scheduler simply omits it and the
-   * view reports `nextRunAt: null`. The view runs many times per second; the scheduler's search is
-   * cheap but it is still its question, not the view's.
-   */
+  /** When a schedule next comes due, asked of the scheduler; absent in a harness with no scheduler. */
   nextRunAt?: (schedule: string | undefined) => number | null
 }
 
-/**
- * One run of a job, in flight. `startedAt` is when the child was spawned (the duration's start) and
- * `cancelled` is set by a stop so an interrupted run reports "stopped", not a failure it did not have.
- */
+/** One run of a job, in flight. */
 export interface JobRun {
   child: ChildProcess
   startedAt: number
   pid: number | null
   /** Set by `stop()`: the exit that follows is this run's end, not a failure. */
   cancelled: boolean
-  /** Resolves when the child has exited and its outcome has been recorded. */
   done: Promise<JobOutcome>
 }
 
-/** How one job run ended: its exit code, how long it took, and whether it was cut short. */
 export interface JobOutcome {
   /** `null` when a signal killed it (or a stop interrupted it), which is not an exit status. */
   exitCode: number | null
@@ -85,14 +53,10 @@ export interface JobOutcome {
 export interface StartResult {
   ok: boolean
   error?: string
-  /**
-   * Why it was refused, when the reason is one the API names — `disabled`, `busy`, `port-in-use`,
-   * `dependency-failed`. Internal: `src/helpers/action-result.ts` turns it into the wire `code`.
-   */
+  /** Why it was refused, when the API names the reason; `action-result.ts` maps it to the wire `code`. */
   reason?: ActionReason
 }
 
-/** One running server in another workspace: the identity a cross-workspace refusal has to name. */
 export interface SiblingServer {
   pid: number
   workspaceId: string
@@ -116,10 +80,7 @@ export interface Entry {
   child: ChildProcess | null
   pid: number | null
   startedAt: number | null
-  /**
-   * The last non-persistent child this panel spawned — the only trace of a detached child that
-   * outlived a panel killed hard. Always null for a persistent entry: its nanny's state file is the record.
-   */
+  /** The last non-persistent child this panel spawned, the only trace of one that outlived a hard-killed panel. */
   lastChild: { pid: number, startedAt: number } | null
   exitCode: number | null
   exitSignal: string | null
@@ -131,21 +92,14 @@ export interface Entry {
   retryTimer: NodeJS.Timeout | null
   healthFailures: number
   unhealthySince: number | null
-  /**
-   * A force restart whose outcome is still owed, with its cause. Remembered rather than inferred from
-   * `health`, because the restart resets health and the `unhealthy -> healthy` transition never happens.
-   */
+  /** A force restart whose outcome is still owed; the restart resets health, so it cannot be inferred. */
   pendingRestart: { cause: string } | null
   lastProbeAt: number
   lastOccupancyProbeAt: number
   probing: boolean
   /** The running process is a detached successor we adopted, not a child we spawned. */
   adopted: boolean
-  /**
-   * Whether the current run is a nanny's, fixed when it begins; null with no run. `persistent` takes
-   * effect at the next start, so a save that flips it must not change how *this* run is stopped,
-   * reaped or recorded. Read it through `isPersistentRun`.
-   */
+  /** Whether the current run is a nanny's, fixed when it begins: a save flipping `persistent` must not change how this run ends. */
   runPersistent: boolean | null
   /** The panel stopped this entry because it could not serve — not the operator. */
   stoppedByPanel: boolean
@@ -154,60 +108,36 @@ export interface Entry {
   /** A start is in flight (set synchronously, unlike `status`). */
   starting: boolean
   stopping: boolean
-  /**
-   * Bumped by every stop and by the end of every run, so a start or a probe that awaited across one
-   * can tell its work no longer belongs to the entry.
-   */
+  /** Bumped by every stop and run end, so async work that awaited across one knows it is stale. */
   runToken: number
-  /**
-   * The restart-relevant fields of the config **this run started from**, recorded at spawn/adopt.
-   *
-   * `null` while nothing runs. Recorded per run rather than compared against the previous file: a
-   * second edit would move that baseline out from under the first, and the answer has to be "what is
-   * this process actually running", which only the value at spawn can say.
-   */
+  /** The restart-relevant config this run started from (`null` while nothing runs). */
   startedFrom: Pick<ServerConfig, 'command' | 'args' | 'cwd' | 'env' | 'envFile' | 'secretEnv' | 'port' | 'bind' | 'persistent' | 'stop' | 'dataEnvs'> | null
   /** The start in flight, which a stop waits out once it has cancelled it. */
   startTask: Promise<StartResult> | null
-  /**
-   * The stop in flight. Two stops on one entry join this instead of each running a tail — a second
-   * tail would clear `stopping` mid-teardown and publish `stopped` over a start it never saw.
-   */
+  /** The stop in flight; a second stop joins it rather than running its own tail. */
   stopTask: Promise<StartResult> | null
   bootstrapChild: ChildProcess | null
   /** A deploy is running right now: a second one answers `DEPLOY_RUNNING`. */
   deploying: boolean
   /** The step's process, so a stop can kill its whole group. `null` between steps. */
   deployChild: ChildProcess | null
-  /** When the last deploy finished, and how it went — what the view reports. */
   deployLastAt: number | null
   deployLastOutcome: 'ok' | 'failed' | null
   deployLastError: string | null
-  /**
-   * The job run in flight, if any — a run-to-completion child whose exit *is* the outcome.
-   *
-   * Kept apart from `child`/`pid`, which mean "a service this entry supervises": a job's process is
-   * never probed, never restarted and never adopted, and putting it in those fields would make every
-   * health and liveness path treat a finished run as a crashed service.
-   */
+  /** The job run in flight; kept apart from `child`/`pid` so no health or liveness path sees a finished run as a crash. */
   job: JobRun | null
-  /** When the scheduler last started this job and how it ended, kept in memory by the scheduler. */
   jobLastExitCode: number | null
   jobLastRunAt: number | null
   jobLastOverlapAt: number | null
   /** Who asked for the start in flight, recorded on its history event. */
   actor: HistoryActor
-  /**
-   * Who asked for the stop in flight, or `null` when nothing did (a self-exit, a policy restart, a
-   * removed entry's teardown, a boot sweep). Read once, by the exit it causes, and cleared there.
-   */
+  /** Who asked for the stop in flight, or `null`; read and cleared by the exit it causes. */
   stopActor: HistoryActor | null
   /** The config dropped this entry: the stop that follows must not recreate its reclaimed logs or history. */
   removed: boolean
   bootstrapDone: boolean
   /** A staged dump this entry still has to load, run once its process is answering. */
   pendingLoad: string | null
-  /** A load is running right now, so a second `start` must not run it again. */
   loadingPending: boolean
   logs: LogBuffer
   /** Lines this panel wrote into a persistent entry's log file, so the relay does not push them twice. */
@@ -222,7 +152,6 @@ export interface Entry {
   historyCache: { revision: number, at: number, summary: ServerView['history'] } | null
 }
 
-/** What the extracted modules need from the supervisor that owns an entry. */
 export interface SupervisorContext {
   readonly options: SupervisorOptions
   log: (entry: Entry, stream: LogStream, text: string) => void
@@ -236,8 +165,7 @@ export function delay(ms: number): Promise<void> {
 }
 
 export function createEntry(config: ServerConfig, nannyDir: string): Entry {
-  // The retry budget, the bootstrap flag and the last child must outlive the panel: in memory alone a
-  // crash loop got a fresh budget on every boot, and a detached child that survived became a twin.
+  // Persisted so a crash loop's budget and a surviving detached child outlive a panel restart.
   const persisted = readEntryState(entryStatePath(nannyDir, config.id))
   const lastPid = persisted?.lastPid ?? null
   return {

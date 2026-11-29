@@ -27,7 +27,6 @@ const PERSISTENT_BACKFILL_LINES = 200
 /** Echoes are read within a poll or two of being written; a bounded set is plenty. */
 const ECHOED_LINE_LIMIT = 100
 
-/** One line's exact identity: a timestamp this panel minted, its stream and its text. */
 function echoedKey(line: LogLine): string {
   return `${line.ts}\u0000${line.stream}\u0000${line.text}`
 }
@@ -38,7 +37,6 @@ export function rememberEchoedLine(set: Set<string>, line: LogLine): void {
     set.delete(set.values().next().value as string)
 }
 
-/** True when this line is this panel's own echo, so it is only ever reported once. */
 function forgetEchoedLine(set: Set<string>, line: LogLine): boolean {
   return set.delete(echoedKey(line))
 }
@@ -111,15 +109,12 @@ export class PersistentEntries {
   }
 
   /**
-   * Follows the entry's log file. The backfill is read *through* the tailer, the only owner of the
-   * offset. `attach` means "already running, and its history is new to this panel" — the buffer cannot
-   * tell, because spawn, adopt and reattach all log a line first — and an empty buffer is still
-   * required so a second attach cannot replay older lines.
+   * Follows the entry's log file, backfilled through the tailer. `attach` means "already running, its
+   * history is new to this panel"; an empty buffer is still required so a second attach cannot replay.
    */
   follow(entry: Entry, attach = false): void {
     const id = entry.config.id
     const { logFiles } = this.ctx.options
-    // `logs.persist: false` means that history is not served, and the backfill follows suit.
     const backfill = attach && entry.logs.size === 0 && logFiles.config.persist
       ? PERSISTENT_BACKFILL_LINES
       : 0
@@ -167,11 +162,8 @@ export class PersistentEntries {
   }
 
   /**
-   * Reattaches to a nanny that is still running, or reports how it ended while nobody was watching.
-   * Never starts anything — that is `start()`'s job.
-   *
-   * Only boot (`reportAway`) calls an unclean ending a crash, with its history and notification: a
-   * person pressing Start or Stop later is not told the panel was away, and their action is the news.
+   * Reattaches to a nanny still running, or reports how it ended while nobody watched; never starts
+   * anything. Only boot (`reportAway`) calls an unclean ending a crash.
    */
   async resume(entry: Entry, current: () => boolean = () => true, reportAway = false): Promise<boolean> {
     const id = entry.config.id
@@ -236,13 +228,11 @@ export class PersistentEntries {
     this.drain(entry)
   }
 
-  /** Lines read back from the log file, into the same buffer and SSE frame a piped entry uses. */
   private ingest(serverId: string, lines: LogLine[]): void {
     const entry = this.ctx.entry(serverId)
     if (entry === undefined || !entry.config.persistent || lines.length === 0)
       return
 
-    // This panel's own lines live in that file too: an echo is not news.
     const kept = lines.filter(line => !forgetEchoedLine(entry.echoed, line))
     if (kept.length === 0)
       return

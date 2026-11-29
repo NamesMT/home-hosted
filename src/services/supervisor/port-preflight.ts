@@ -29,11 +29,8 @@ export interface PortContext extends SupervisorContext {
 }
 
 /**
- * The whole process *tree* of every entry, plus the panel itself. A persistent entry's server is a
- * nanny's child and a wrapper's is one generation down, so a descendant mistaken for a stranger is
- * one `free-port` away from being killed. Sibling workspaces' roots join before the walk so their
- * descendants are covered by the same rule. The panel's own tree is *not* walked: "ours" must mean a
- * process a server owns.
+ * The whole process tree of every entry (and sibling workspaces), plus the panel itself: a server is
+ * often a nanny's or wrapper's descendant. The panel's own tree is not walked.
  */
 export async function supervisedPids(
   workspaceId: string,
@@ -87,7 +84,6 @@ export async function portAccepts(entry: Entry, port: number, timeoutMs: number)
   return results.some(Boolean)
 }
 
-/** Whether the port is free on all of the entry's addresses. */
 function portFreeOnAll(entry: Entry, port: number): () => Promise<boolean> {
   const hosts = occupancyHosts(entry)
   return async () => {
@@ -305,10 +301,7 @@ export async function preflight(ctx: PortContext, entry: Entry): Promise<Preflig
   return { kind: 'free' }
 }
 
-/**
- * Stops the listed holders and reports whether the port came free. `kill` and `reclaim` share it so
- * neither can spawn onto a listener that is still there.
- */
+/** Stops the listed holders and reports whether the port came free (`kill` and `reclaim`). */
 async function stopPortHolders(ctx: PortContext, entry: Entry, pids: number[], port: number, word: string, freeOnAll: () => Promise<boolean>): Promise<PreflightConflict> {
   const { forced } = await terminatePids(pids, { graceMs: entry.config.stop.graceMs })
   if (forced.length > 0)

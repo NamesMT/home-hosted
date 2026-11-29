@@ -16,8 +16,7 @@ function summarizeHistory(entry: Entry, history: HistoryStore): ServerView['hist
   if (cached !== null && cached.revision === revision && now - cached.at < HISTORY_CACHE_MS)
     return cached.summary
 
-  // Any live run, not only one this panel spawned: a reattached persistent entry or an adopted
-  // process has no child handle, and read 0% up for as long as it ran.
+  // Any live run, not only a spawned child: a reattached or adopted process has no child handle.
   const live = entry.child !== null || (entry.adopted && entry.pid !== null)
   const runningSince = live && entry.startedAt !== null ? entry.startedAt : null
   const summary = history.summarize(entry.config.id, HISTORY_WINDOW_MS, now, runningSince)
@@ -60,9 +59,7 @@ export function buildView(
     history: summarizeHistory(entry, history),
     responseMs: entry.responseMs,
     resources: entry.resources,
-    // Omitted when false, like every other optional flag on the view.
     ...(restartRequired ? { restartRequired: true } : {}),
-    // What a deploy is doing, and how the last one went — absent for an entry with no `deploy`.
     ...(config.deploy === undefined || config.deploy === null
       ? {}
       : {
@@ -73,8 +70,6 @@ export function buildView(
             ...(entry.deployLastError === null ? {} : { lastError: entry.deployLastError }),
           },
         }),
-    // Which declared names are actually set. A name the entry declares but that has no value is
-    // simply absent here, which is exactly what the editor needs to show "set" or "not set".
     ...(secretEnvSet.length === 0 ? {} : { secretEnvSet: [...secretEnvSet] }),
   }
 }
