@@ -93,10 +93,10 @@ Open **<http://127.0.0.1:3999>** and sign in with what `up` printed — `sign in
 account id `default`, that secret. Set your own under **Global settings → Accounts**. Then supervise something — **➕ Add server** in the panel, or:
 
 ```bash
-npx home-hosted add web --port 4000 -- node server.js   # declare it (panel up or not)
-npx home-hosted start web                               # and start it
+npx home-hosted add web --port 4000 --secret-env DATABASE_URL -- node server.js   # declare it (panel up or not)
+npx home-hosted secret set web DATABASE_URL             # its secret, prompted without echo
+npx home-hosted start web                               # start it; waits until it answers on 4000
 npx home-hosted ls                                      # what this workspace declares
-npx home-hosted secret set web DATABASE_URL             # a secret, prompted (name declared in `secretEnv`)
 ```
 
 <sub>Needs Node 24+; the CLI refuses an older one and names the version it found. `pnpm dlx home-hosted …`

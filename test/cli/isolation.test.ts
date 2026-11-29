@@ -24,7 +24,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'set-password': new Set(['passwordLengthVerdict']),
   'set-token': new Set(),
   'setup-temp': new Set(['flagProblem', 'sourceFromFlags', 'clearTemperatureSource', 'setupTempArgs']),
-  'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes']),
+  'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),
 }

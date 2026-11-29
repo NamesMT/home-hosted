@@ -24,6 +24,8 @@ export interface CliRunOptions {
   env?: Record<string, string | undefined>
   /** Bounds a hung child; a sync spawn cannot be interrupted by the test's own timeout. */
   timeout?: number
+  /** Written to the child's stdin (`secret set … --stdin`). */
+  input?: string
 }
 
 /** The executable and its arguments — exported so a test can pin what is spawned and how. */
@@ -44,6 +46,7 @@ export function runCli(args: string[], options: CliRunOptions = {}): CliRun {
     cwd: root,
     encoding: 'utf8',
     timeout: options.timeout ?? 120_000,
+    ...(options.input === undefined ? {} : { input: options.input }),
     env: {
       ...process.env,
       ...(options.home === undefined ? {} : { HHOSTED_HOME: options.home }),

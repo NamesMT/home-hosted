@@ -92,6 +92,7 @@ credential, so a leaked one cannot mint another; revoke one that may have leaked
 home-hosted add web --port 4000 -- node server.js            # everything after -- is the command
 home-hosted add api --cwd ./api --autostart -- pnpm start    # --cwd relative to --project
 home-hosted add db -w media --persistent -- ./start-db.sh
+home-hosted add app --secret-env DATABASE_URL,API_KEY -- node app.js   # declares the names only
 home-hosted ls                                               # ID STATUS PORT COMMAND
 home-hosted ls -w media --json
 ```
@@ -99,12 +100,15 @@ home-hosted ls -w media --json
 With the panel up, `add` and `ls` go through it, with the same validation as **➕ Add server**. With it
 down they read and write the workspace's `servers.config.json` directly; `ls` then shows no status. An
 added entry is **not started**, `autostart` or not — run `start <id>`. An id the workspace already has
-is refused, and `add` never creates a workspace.
+is refused, and `add` never creates a workspace. An id is lowercase letters, digits, `-` and `_`,
+starting with a letter or digit. The command is a program, not a shell line: `-- node server.js`, not
+`-- "node server.js"` (`add` warns about a space in it). `--secret-env NAME` (repeatable, or
+comma-separated) declares a secret's name, so `secret set` works straight after.
 
 ## Secret environment
 
 Only a secret's **name** goes in an entry, in `secretEnv`; the value lives in the workspace's secrets
-file. Declare the name first, then:
+file. Declare the name first (`add … --secret-env NAME`, the panel's form, or the config), then:
 
 ```bash
 home-hosted secret set app DATABASE_URL          # prompts without echo

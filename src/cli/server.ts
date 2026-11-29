@@ -35,7 +35,7 @@ async function unknownServer(runtime: Runtime, reason: string, id: string, works
   const ids = answer?.status === 200 ? ((answer.body as { servers?: Array<{ id: string }> } | null)?.servers ?? []).map(entry => entry.id) : []
   const nearest = nearestWord(id, ids)
   const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
-  fail(`${reason}${nearest === null ? '' : ` — did you mean \`${nearest}\`?`} \`${invocation()} ls${flag}\` lists them`)
+  fail(`${reason}${nearest === null ? '' : ` — did you mean \`${nearest}\`?`} (\`${invocation()} ls${flag}\` lists them)`)
 }
 
 /** Asks the running panel to act on one entry and maps its answer to an exit code; a refusal never returns. */
