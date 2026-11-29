@@ -10,16 +10,9 @@ import { downPersistentFixture } from '../support/down-persistent'
 
 const { home, runCli, spawned, spawnStub, writePersistent } = downPersistentFixture()
 
-/** The no-panel cases of `down --with-persistent`, and why they use real processes, are in `down-persistent.test.ts`. */
 describe('down --with-persistent', () => {
   it('stops through a running panel, which is the path that must report what it stopped', async () => {
-    // The panel path is what `restart --with-persistent` relies on to know what to start back:
-    // when it stopped the entry but reported nothing, the restart left down the thing it was
-    // asked to restart (measured on a real host). This pins both halves — the request carrying
-    // the flag, and the entry still being reported as stopped once the panel has ended it.
-    //
-    // Through a **spawned** CLI with its own home: calling `runDown` in-process would inherit
-    // this machine's `HHOSTED_HOME` and drive whichever panel is really running.
+    // Through a spawned CLI with its own home: an in-process `runDown` inherits `HHOSTED_HOME` and drives a real panel.
     const pid = spawnStub()
     writePersistent('default', 'keep', pid)
 
@@ -28,8 +21,7 @@ describe('down --with-persistent', () => {
       seen.push(`${request.method} ${request.url ?? ''}`)
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({ ok: true }))
-      // A real panel exits once its shutdown is answered; the record's pid has to go with it,
-      // or `down` waits out its 20s force-stop window before this test can assert anything.
+      // A real panel exits once shutdown is answered; the pid must go too, or `down` waits out its 20 s window.
       if (request.url === '/_hh/shutdown')
         process.kill(pid, 'SIGTERM')
     })
@@ -39,8 +31,7 @@ describe('down --with-persistent', () => {
     fs.mkdirSync(path.dirname(runFile), { recursive: true })
     fs.writeFileSync(runFile, JSON.stringify({
       version: '0.10.0',
-      // A live pid the record itself vouches for: started just now, so `startedAt` matches and
-      // the CLI does not read it as a recycled pid.
+      // Started just now, so `startedAt` matches and the CLI does not read the pid as recycled.
       pid,
       url: `http://127.0.0.1:${port}`,
       probeUrl: `http://127.0.0.1:${port}`,
@@ -58,8 +49,6 @@ describe('down --with-persistent', () => {
     try {
       const result = await runCli(['down', '--with-persistent'])
       expect(result.stderr, 'the CLI failed').toBe('')
-      // The flag rides the shutdown call, so the panel ends the entries itself while it is still
-      // alive to record the stop. A bare `/_hh/shutdown` here would leave them running.
       expect(seen).toContain('POST /_hh/shutdown?withPersistent=true')
       expect(result.stdout).toContain('stopped persistent default/keep')
     }
@@ -70,15 +59,8 @@ describe('down --with-persistent', () => {
     }
   })
 
-  // Windows has no catchable SIGINT: `process.kill(pid, 'SIGINT')` terminates the process instead
-  // of raising a handler, so the marker this test reads is never written. The product path is
-  // `signalPid`'s win32 branch, which cannot express a POSIX signal at all — a platform limitation,
-  // stated here rather than asserted as if it worked (`RELEASING.md`: use `it.runIf`, computed at
-  // module load).
+  // Windows has no catchable SIGINT: `process.kill(pid, 'SIGINT')` terminates the process instead of running a handler.
   it.runIf(process.platform !== 'win32')('honours the entry’s own stop policy instead of a hard-coded grace period', async () => {
-    // The nanny forwards the entry's `stop.signal` to the child it owns, so the signal this
-    // sends is the one the config asked for. A hard-coded SIGTERM here would stop a service
-    // with a signal its author deliberately did not choose.
     const script = `
       const fs = require('node:fs')
       process.on('SIGINT', () => {
@@ -91,7 +73,6 @@ describe('down --with-persistent', () => {
       })
       setInterval(() => {}, 1000)
     `
-    // A nanny that traps SIGTERM and does nothing: only the config's SIGINT may stop it.
     const marker = path.join(home, 'signal.txt')
     const child = spawn(process.execPath, ['-e', script], { detached: true, stdio: 'ignore', env: { ...process.env, MARKER: marker } })
     child.unref()
@@ -108,9 +89,7 @@ describe('down --with-persistent', () => {
   })
 
   it('keeps the record of an entry the stop could not end', async () => {
-    // `SIGKILL` is not survivable, so the survivor cannot be produced with a real pid: the
-    // terminator is the seam. Everything else in the sweep is the shipped code, and what it
-    // must not do is delete the record of a process it did not end.
+    // SIGKILL is not survivable, so the survivor comes from the terminator seam; the sweep itself is shipped code.
     const pid = spawnStub()
     const stateFile = writePersistent('default', 'keep', pid)
 
@@ -119,8 +98,7 @@ describe('down --with-persistent', () => {
     expect(handles.map(handle => handle.serverId)).toEqual(['keep'])
 
     const results = await stopPersistentEntries(handles, {
-      // A terminator that reports success and leaves the process alive: the one shape a real
-      // EPERM produces, and the one the record must survive.
+      // Reports success and leaves the process alive: the shape a real EPERM produces.
       terminate: async () => 'exited',
     })
 
@@ -130,50 +108,16 @@ describe('down --with-persistent', () => {
   })
 
   it('a survivor makes the command exit 1 rather than claim the host is down', async () => {
-    // The exit code is the contract a script reads: a stop that left a server running is a
-    // failed stop, and "down" printing exit 0 over it is the empty-success defect.
-    // A pure function over its argument: it reads no state directory, so importing it here
-    // cannot reach a real host the way an in-process `runDown` could.
+    // Pure over its argument and reads no state dir, so importing it cannot reach a real host.
     const { exitCodeForStops } = await import('#src/cli/down')
     expect(exitCodeForStops([{ stopped: true }])).toBe(0)
     expect(exitCodeForStops([{ stopped: true }, { stopped: false }])).toBe(1)
   })
 
-  /**
-   * A forced stop that does not work is a failure, not a quiet success.
-   *
-   * The forced branch printed "stopped (forced)", exited 0 and then `clearRuntime()` deleted the
-   * record — for a panel that was still alive and still holding its port, so `down && up` in a
-   * deploy script carried on against it. `forceStop` cannot report its own failure (`signal`
-   * swallows every error, `taskkill`'s status is never read), and the branch discarded
-   * `waitForExit`'s answer. The graceful branch above already asked before clearing; this pins the
-   * forced one.
-   *
-   * pid 1 is the only safe unsignalable process on a test host: `kill -9 1` is EPERM for every
-   * non-root user, which is exactly the state the bug needed, and signalling it cannot harm
-   * anything. The record names it with its real start time, so `runtimeLiveness` reads `live`
-   * rather than `recycled` — that is what makes `down` take the signal path at all.
-   */
-  /**
-   * A forced stop that does not work is a failure, not a quiet success.
-   *
-   * The forced branch printed "stopped (forced)", exited 0 and then `clearRuntime()` deleted the
-   * record — for a panel that was still alive and still holding its port, so `down && up` in a
-   * deploy script carried on against it. `forceStop` cannot report its own failure (`signal`
-   * swallows every error, `taskkill`'s status is never read), and the branch discarded
-   * `waitForExit`'s answer. The graceful branch above already asked before clearing; this pins the
-   * forced one.
-   *
-   * Linux only, because the *fixture* is: pid 1 is the one process a non-root user can never signal
-   * (`kill -9 1` is EPERM), and the birth time the record must agree with comes from
-   * `/proc/1/stat`. There is no portable equivalent — on macOS pid 1 is `launchd`, which this user
-   * also cannot signal, but its start time needs `sysctl` or `ps`; on Windows there is no pid 1.
-   * The branch under test is not platform-specific, so the guard is the fixture's, not the fix's.
-   */
+  /** Linux only for the fixture: pid 1 is unsignalable for a non-root user, and its birth time comes from /proc/1/stat. */
   it.runIf(process.platform === 'linux')('reports a forced stop that failed, keeps the record, and exits 1', async () => {
     const runFile = path.join(home, '.hh', 'run.json')
 
-    /** A live, unsignalable pid with the start time the record has to agree with. */
     function pidOneStartedAt(): number {
       const ticks = Number(fs.readFileSync('/proc/1/stat', 'utf8').split(') ')[1]!.split(' ')[19])
       const hz = 100
@@ -203,14 +147,10 @@ describe('down --with-persistent', () => {
       const result = await runCli(['down'])
 
       expect(result.status, `a stop that failed must not exit 0\n${result.stderr}`).toBe(1)
-      // The refusal and its remedy are one message on one stream, and that stream is stderr.
-      // Printed to stdout, a script reading `down`'s output saw the failure where success goes.
       expect(result.stderr, 'the refusal belongs on stderr').toContain('could not stop pid 1')
       expect(result.stderr, 'the remedy is part of the refusal').toContain('kill -9 1')
       expect(result.stdout, 'stdout carries only an answer, and this is not one').not.toContain('could not stop pid 1')
-      // The claim has to be withdrawn: no "stopped" on the success path.
       expect(result.stdout).not.toContain('stopped (forced)')
-      // The record is the only handle on a panel that is still alive — deleting it was the harm.
       expect(fs.existsSync(runFile), 'the record of a live panel must be kept').toBe(true)
       expect(isProcessAlive(1), 'pid 1 was never killable, so it is still alive').toBe(true)
     }

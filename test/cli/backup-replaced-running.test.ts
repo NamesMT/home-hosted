@@ -22,10 +22,6 @@ afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-/**
- * A restore over a running entry's data was reported only in `--json` (`replacedUnderRunning`): the
- * text output said "restored 7 items" and the process kept the old files open.
- */
 describe('a restore over a running entry', () => {
   it('names each entry once, in the plan and after the apply', () => {
     const list = [

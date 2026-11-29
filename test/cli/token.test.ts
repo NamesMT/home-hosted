@@ -4,15 +4,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runCli } from '../support/run-cli'
 
-/**
- * `home-hosted token create|ls|revoke` — the scoped tokens, from a terminal.
- *
- * The offline path writes the global secrets file through the same store the panel uses. What this
- * file guards: the value is printed **once** and never by `ls`; a revoked token is gone; and an
- * unknown scope is refused rather than silently dropped, because a token with fewer scopes than its
- * owner asked for fails later in a way nobody connects back to this command.
- */
-
 const dirs: string[] = []
 
 afterEach(async () => {
@@ -27,7 +18,6 @@ async function home(): Promise<string> {
   return dir
 }
 
-/** The token ids on disk, so a test can revoke one without parsing the create output. */
 function idsOnDisk(home: string): string[] {
   const file = path.join(home, '.hh', '.control-secrets.json')
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { apiTokens?: Array<{ id: string }> }
@@ -46,7 +36,6 @@ describe('home-hosted token', () => {
     expect(listed.status).toBe(0)
     expect(listed.stdout).toContain('monitor')
     expect(listed.stdout).toContain('read')
-    // The whole point of a hash-only store: `ls` cannot show it.
     expect(listed.stdout).not.toContain(value!)
     expect(listed.stdout).toMatch(/shown once|not stored/)
   })

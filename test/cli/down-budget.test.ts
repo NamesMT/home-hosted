@@ -8,15 +8,10 @@ import { stopSchema } from '#src/shared/contracts'
 // `#src/cli/down` resolves state paths at import time; keep it off the real home.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-down-budget-'))
 process.env.HHOSTED_HOME = home
-// Swept, not leaked: a full run leaves one of these per execution.
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 
 const { forceStopCommand, shutdownBudgetMs } = await import('#src/cli/down')
 
-/**
- * `down` forces the panel once its wait runs out, so that wait has to cover the stops the panel is
- * still doing: a fixed 20s SIGKILLed a panel whose entry had a 30s grace, mid-shutdown.
- */
 function entry(overrides: { command?: string, args?: string[], persistent?: boolean, stop?: Record<string, unknown> } = {}) {
   return {
     command: overrides.command ?? 'node',
@@ -66,23 +61,12 @@ describe('the forced stop', () => {
   })
 })
 
-/**
- * A config `down` cannot read makes the stop budget *unknowable*, not empty.
- *
- * `WorkspaceStore.load()` reports a broken `servers.config.json` in `configError` rather than
- * throwing, so a reader built on it returned `servers: []` — and `shutdownBudgetMs([])` is the 20 s
- * floor. That reinstated, through a different door, the fixed 20 s wait this whole change replaced:
- * an entry with a 120 s grace was SIGKILLed mid-shutdown whenever its file happened to be malformed.
- * The widened wait is the safe direction: too long costs a slower `down`, too short kills a panel
- * still inside a grace the person configured.
- */
 describe('a config the CLI cannot read', () => {
   it('widens the budget to the ceiling instead of collapsing to the floor', async () => {
     const { serversReader } = await import('#src/cli/down') as unknown as {
       serversReader: () => Promise<(id: string) => { servers: unknown[], complete: boolean }>
     }
     const read = await serversReader()
-    // The scratch home has no config at all: nothing declared is a real answer, so this is complete.
     expect(read('default')).toEqual({ servers: [], complete: true })
   })
 
@@ -100,16 +84,6 @@ describe('a config the CLI cannot read', () => {
   })
 })
 
-/**
- * The other door to the same SIGKILL: a **valid** config whose grace lives in the workspace's
- * `defaults` block.
- *
- * The panel resolves a `servers.config.json` through `WorkspaceStore`, which passes the workspace
- * settings' `defaults` into `parseServersFile`. `down` passed `{}`, so it saw only each entry's own
- * `stop` — a workspace declaring `defaults.stop.graceMs: 120000` with an entry that spells none
- * measured a 20 s budget against the 132 s the panel needed. Same failure as the malformed case
- * above, reached through a config that is perfectly good.
- */
 describe('a grace declared in the workspace defaults', () => {
   it('reaches the budget, so down does not SIGKILL a panel mid-grace', async () => {
     const id = 'defaults-grace'
@@ -135,15 +109,6 @@ describe('a grace declared in the workspace defaults', () => {
     expect(shutdownBudgetMs(result.servers, false), 'and the budget covers it').toBeGreaterThan(120_000)
   })
 
-  /**
-   * The other half: a settings file that cannot be read must widen the budget, not shrink it.
-   *
-   * `workspaceDefaults` answered `{}` for a malformed settings file *and* reported `complete: true`,
-   * so a `defaults.stop.graceMs: 120000` the CLI could not parse became the 20 s floor — the exact
-   * SIGKILL-mid-grace this whole change exists to prevent, moved from the servers file to the
-   * settings file. A defaults value this release rejects is the same fact as unparseable JSON: the
-   * grace it names is invisible, and invisible is not zero.
-   */
   it('reports an unreadable settings file as incomplete, so the budget widens', async () => {
     const { serversReader } = await import('#src/cli/down') as unknown as {
       serversReader: () => Promise<(id: string) => { servers: unknown[], complete: boolean }>

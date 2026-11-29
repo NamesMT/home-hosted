@@ -7,15 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { testPort } from '../support/ports'
 
-/**
- * `up --port` / `-p` move the listener. The port is also persisted for the next
- * boot, but the running server must bind what the command asked for — building it
- * from the file on disk instead would silently ignore the flag, which is exactly
- * the regression this pins.
- *
- * Ports come from the 6xxx range: the suite must not depend on the shipped 3999
- * default being free while a dev or installed panel may hold it.
- */
+/** Ports come from the 6xxx range: a dev or installed panel may hold the shipped 3999 default. */
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const homes: string[] = []

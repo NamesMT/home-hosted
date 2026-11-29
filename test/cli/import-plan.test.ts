@@ -1,19 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { composeEntry, parseMemoryLimit, planPm2Apps, slugifyId, splitArgs } from '#src/cli/import-plan'
 
-/**
- * The pure half of `import`: pm2's fields onto this panel's, and the refusals.
- *
- * Every case here is a decision a person would notice. The mapping is where an import either carries
- * a setup faithfully or silently changes how it runs, so each field is pinned against the container
- * it claims — and each thing pm2 has that this panel does not is a **reported** warning, never a
- * silent drop.
- */
-
 describe('the pm2 mapping', () => {
   it('runs the interpreter with the script as its first argument', () => {
-    // pm2 runs `node server.js`; this panel spawns `command` with `args`, so the script has to move
-    // into the args or the entry asks for a program named `server.js`.
     const { entries } = planPm2Apps([{ name: 'api', script: 'server.js', interpreter: 'node' }])
     expect(entries[0]).toMatchObject({ id: 'api', command: 'node', args: ['server.js'] })
   })
@@ -40,7 +29,6 @@ describe('the pm2 mapping', () => {
     }])
     expect(entries[0]).toMatchObject({
       cwd: '/srv/api',
-      // A numeric env value becomes a string: the child's environment is text.
       env: { NODE_ENV: 'production', PORT: '4000' },
       restart: { enabled: false, maxRetries: 5 },
       resources: { maxRssBytes: 512 * 1024 * 1024 },
@@ -79,15 +67,12 @@ describe('the small parsers', () => {
     expect(slugifyId('My App')).toBe('my-app')
     expect(slugifyId('  api/worker  ')).toBe('api-worker')
     expect(slugifyId('already-fine_1')).toBe('already-fine_1')
-    // A name that is all punctuation still needs an id, and `app` is the honest placeholder.
     expect(slugifyId('***')).toBe('app')
   })
 
   it('splits pm2 args on whitespace and flags a quoted one', () => {
     expect(splitArgs('--port 4000 --verbose')).toEqual({ args: ['--port', '4000', '--verbose'], quoted: false })
     expect(splitArgs('   ')).toEqual({ args: [], quoted: false })
-    // Quoting is reported rather than guessed: a shell parse is where an import silently changes a
-    // program's arguments.
     expect(splitArgs('--msg "hello world"').quoted).toBe(true)
   })
 
@@ -117,17 +102,6 @@ describe('the small parsers', () => {
     })
   })
 
-  /**
-   * A secret-looking `env` value is a **name** in the config, not a value.
-   *
-   * `AGENTS.md`: *"Secrets never enter a config file; secret files are 0600"*. Importing an ecosystem file
-   * carried every `env` entry across verbatim — measured against a real import, `API_KEY: "secret-value"`
-   * landed in `servers.config.json` in the clear. `secretEnv` is the mechanism that exists for it: the
-   * names stay in the config, the values go to the workspace's `.secrets.json`.
-   *
-   * The detection is by name and deliberately conservative. A false positive costs nothing (the value
-   * still works, it just lives in the 0600 file); a false negative puts a credential in the config.
-   */
   it('routes a secret-looking env value to secretEnv instead of env', () => {
     const [entry] = planPm2Apps([{
       name: 'api',
@@ -137,7 +111,6 @@ describe('the small parsers', () => {
 
     expect(entry!.secretEnv, 'a key and a password must be names, not values').toEqual(['API_KEY', 'DATABASE_PASSWORD'])
     expect(entry!.env, 'an ordinary value stays in the config').toEqual({ NODE_ENV: 'production', PORT: '8080' })
-    // The value itself must appear nowhere in the plan — that is the whole point.
     expect(JSON.stringify(entry)).not.toContain('secret-value')
     expect(JSON.stringify(entry)).not.toContain('hunter2')
   })

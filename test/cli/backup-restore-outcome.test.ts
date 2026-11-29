@@ -6,33 +6,12 @@ import { runCli } from '../support/run-cli'
 
 afterEach(cleanScratch)
 
-/**
- * A restore that writes nothing must not read as a restore that worked.
- *
- * `runBackupRestore` filtered the plan down to the items marked selected and reported
- * "restored 0 items", but it never read `plan.error` — the field the service fills for an
- * archive that is not a backup, one whose config schema this release cannot read, or one whose
- * password is missing or wrong. Measured on a real home:
- *
- *     $ home-hosted backup restore fake.zip --all --confirm
- *     Plan for fake.zip — nothing has been written yet
- *       (nothing to restore — check --include, or what this host declares)
- *     $ echo $?
- *     0
- *
- * So the one command a person runs at 3am, on a fresh machine, exited success while the archive was
- * never applied — and `--json` said `{"apply": true, "items": []}`, which a script reads as a clean,
- * empty restore. The online path had the same hole: the local control channel answers the plan
- * verbatim with `error` riding along, and the CLI dropped it.
- */
-
 describe('a restore that applied nothing', () => {
   it('fails, and names the reason, when the archive is not a backup', () => {
     const { home, backups } = makeHome()
     fs.writeFileSync(path.join(backups, 'fake.zip'), 'not a zip at all\n')
 
     const result = runCli(['backup', 'restore', 'fake.zip', '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
-    // The service's own words; the CLI must not swallow them and exit 0.
     expect(result.status, result.stderr).toBe(1)
     expect(result.output).toContain('not a home-hosted backup')
   }, 60_000)
@@ -55,7 +34,6 @@ describe('a restore that applied nothing', () => {
     const name = fs.readdirSync(backups).find(entry => entry.endsWith('.zip'))!
 
     const result = runCli(['backup', 'restore', name, '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
-    // A missing password is a prompt, not a silent success.
     expect(result.status, result.stderr).toBe(1)
     expect(result.output).toContain('--password')
   }, 90_000)

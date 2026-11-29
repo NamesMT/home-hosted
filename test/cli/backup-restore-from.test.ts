@@ -6,17 +6,9 @@ import { runCli } from '../support/run-cli'
 
 afterEach(cleanScratch)
 
-/**
- * `restore --from <path>`: the archive is wherever the person put it.
- *
- * The blank-host move used to be "copy it into the backups directory first". `--from` reads that
- * one file, through the **same** gates the multipart upload route uses (`admitArchive`), and then
- * plans the restore — so a path changes where the bytes are read from, never where they may land.
- */
 describe('restore --from', () => {
   it('restores from an archive outside the backups directory', () => {
     const { home } = makeHome()
-    // Take it on this host, then move it off: the copy a person carries to a dead box.
     const name = takeArchive(home)
     const carried = scratch('hh-from-carry-')
     const elsewhere = path.join(carried, name)
@@ -26,7 +18,6 @@ describe('restore --from', () => {
     const result = runCli(['backup', 'restore', '--from', elsewhere, '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
     expect(result.status, result.output).toBe(0)
     expect(result.output).toMatch(/restored \d+ items?/)
-    // Named by the file it actually read, not by a name it never had.
     expect(result.output).toContain(path.basename(elsewhere))
   }, 90_000)
 
@@ -37,7 +28,6 @@ describe('restore --from', () => {
 
     const result = runCli(['backup', 'restore', '--from', notAnArchive, '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
     expect(result.status, result.stderr).toBe(1)
-    // The service's own wording — one implementation, so the two doors cannot drift apart.
     expect(result.output).toContain('not a home-hosted backup')
   }, 90_000)
 
@@ -61,7 +51,6 @@ describe('restore --from', () => {
 
     const result = runCli(['backup', 'restore', '--from', missing, '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
     expect(result.status, result.stderr).toBe(1)
-    // "not a home-hosted backup" would send someone to inspect an archive that is simply absent.
     expect(result.output).toContain('no file at')
     expect(result.output).not.toContain('not a home-hosted backup')
   }, 60_000)

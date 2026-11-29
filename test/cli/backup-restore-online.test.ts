@@ -9,22 +9,11 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
-/**
- * `restore --from` against a **running** panel.
- *
- * With a panel up, the CLI does not read the archive: it hands the path over the local control
- * channel and the panel reads it. That makes the path a piece of wire input, and the thing worth
- * pinning is that it travels *in place of* `name` — a request carrying both would be refused by the
- * route, and one carrying `name` instead would restore the wrong archive.
- *
- * `spawn`, never `spawnSync`: the stub panel is a listener in this process, and a synchronous wait
- * would freeze the event loop that has to answer it.
- */
+/** `spawn`, never `spawnSync`: the stub panel listens in this process, and a sync wait freezes its event loop. */
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-restore-online-'))
 
-/** This file's scratch home: a leaked temp dir fails no assertion, so it is swept here. */
 afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
@@ -63,11 +52,9 @@ afterEach(async () => {
 
 interface Stub {
   url: string
-  /** The query of the last `/_hh/backups/restore` the CLI sent. */
   seen: URLSearchParams | null
 }
 
-/** A panel stand-in: answers `/healthz` so the CLI believes it is up, and the restore plan. */
 async function stubPanel(body: unknown): Promise<Stub> {
   const seen = { url: '', seen: null as URLSearchParams | null }
   const server = http.createServer((req, res) => {
@@ -78,7 +65,6 @@ async function stubPanel(body: unknown): Promise<Stub> {
       res.end(JSON.stringify(body))
       return
     }
-    // `/healthz`: anything 2xx says "reachable", which is all `usesPanel` asks.
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
     res.end('{"status":"ok"}')
@@ -90,7 +76,6 @@ async function stubPanel(body: unknown): Promise<Stub> {
   return seen
 }
 
-/** A `run.json` the CLI accepts: this process is the "panel", and it is alive. */
 function writeRuntime(url: string): void {
   const address = new URL(url)
   const file = path.join(home, '.hh', 'run.json')
@@ -112,7 +97,6 @@ function writeRuntime(url: string): void {
   }, null, 2)}\n`)
 }
 
-/** A plan body the CLI reads back, with one selected item so the tree prints something. */
 function planBody(): unknown {
   return {
     dryRun: true,
@@ -131,9 +115,7 @@ describe('restore --from against a running panel', () => {
     const created = await stubPanel(planBody())
     writeRuntime(created.url)
     const archive = path.join(home, 'carried', 'backup.zip')
-    // The CLI checks the file exists before it hands the path over — the panel is on this same
-    // machine (the local channel is loopback), so a missing file is the person's typo, not the
-    // panel's, and the panel's "not a home-hosted backup" would send them to the wrong place.
+    // The CLI checks the file exists before handing the path over, so the archive must really be there.
     fs.mkdirSync(path.dirname(archive), { recursive: true })
     fs.writeFileSync(archive, 'stub: this panel never reads it')
 
@@ -141,9 +123,7 @@ describe('restore --from against a running panel', () => {
     expect(result.status, result.output).toBe(0)
     expect(created.seen, 'the restore request must have reached the panel').not.toBeNull()
     expect(created.seen?.get('from')).toBe(archive)
-    // Both would be refused by the route, and a name would restore the wrong archive.
     expect(created.seen?.get('name')).toBeNull()
-    // The plan prints the file it read, so the person can tell two carried archives apart.
     expect(result.output).toContain('backup.zip')
   })
 
@@ -157,7 +137,6 @@ describe('restore --from against a running panel', () => {
     expect(created.seen?.get('from')).toBeNull()
   })
 
-  /** `replacedUnderRunning` reached only `--json`; the text output said "restored" and nothing else. */
   it('names a running entry whose data the restore replaced, in the text output', async () => {
     const body = { ...(planBody() as Record<string, unknown>), replacedUnderRunning: [{ workspaceId: 'default', serverId: 'worker', path: '/srv/worker' }] }
     const created = await stubPanel(body)

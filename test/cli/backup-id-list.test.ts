@@ -4,15 +4,6 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runCli } from '../support/run-cli'
 
-/**
- * The refusal with neither flag must list what could be acted on — **including the leaves**.
- *
- * Two code paths build that list (a panel answering, and the state files when none is), and a fix
- * applied to only one of them is why a panel user still saw four coarse ids. These run the CLI
- * directly, with no panel, so they cover the path that had no panel; the panel path is exercised by
- * the same helper reading the same nested shape.
- */
-
 function makeHome(): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-ids-'))
   const hh = path.join(home, '.hh')
@@ -37,7 +28,6 @@ describe('the no-flag refusal lists real ids', () => {
       const failure = runCli(['backup', 'create'], { home })
       expect(failure.status, failure.stderr).toBe(1)
 
-      // The coarse ids are still there, and so is every leaf under them.
       expect(failure.output).toContain('workspace:default')
       expect(failure.output).toContain('workspace:default:servers')
       expect(failure.output).toContain('workspace:default:data:')

@@ -5,13 +5,6 @@ import process from 'node:process'
 import { afterAll, describe, expect, it } from 'vitest'
 import { runCli } from '../support/run-cli'
 
-/**
- * What `account` and `init` say about themselves: the wording a person acts on.
- *
- * Every hint goes through `invocation()`, which carries `--home`: a hint hard-coding `home-hosted
- * account` pointed a person running against a project's own state at the default one.
- */
-
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-credential-hints-'))
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-credential-scratch-'))
 afterAll(() => {
@@ -19,13 +12,7 @@ afterAll(() => {
   fs.rmSync(scratch, { recursive: true, force: true })
 })
 
-/**
- * How a hint quotes the `--home` path, per platform.
- *
- * `shellQuote` picks the quoting the person's shell needs: `'…'` on POSIX, `"…"` on Windows (where a
- * single-quoted path is not a string at all). These assertions used to hardcode `'…'`, so the whole
- * file failed on Windows against correct output — a test bug that hid real regressions there.
- */
+/** `shellQuote` quotes `'…'` on POSIX and `"…"` on Windows, where single quotes are not a string. */
 const quotedHome = process.platform === 'win32' ? `"${home}"` : `'${home}'`
 
 describe('account secret', () => {
@@ -41,7 +28,6 @@ describe('account secret', () => {
     const created = runCli(['account', 'create', 'teammate', '--scope', 'read'], { home })
     expect(created.status, created.stderr).toBe(0)
     expect(created.stdout, 'the generated secret is shown').toMatch(/hh_[\w-]+/)
-    // The hint names the command that uses this account, and keeps `--home`.
     expect(created.stdout).toContain(`--home ${quotedHome} account`)
 
     const listed = runCli(['account', 'ls'], { home })
@@ -49,10 +35,6 @@ describe('account secret', () => {
     expect(listed.stdout, 'a listing never prints a secret').not.toMatch(/hh_[\w-]{20,}/)
   })
 
-  /**
-   * `reset` is the recovery path, and it is the one a locked-out person reaches for. It replaces the
-   * old `--clear`, which left nobody able to sign in at all.
-   */
   it('resets an account to a fresh secret rather than locking the panel', () => {
     const before = runCli(['account', 'create', 'owner'], { home })
     expect(before.status, before.stderr).toBe(0)
@@ -79,12 +61,11 @@ describe('account secret', () => {
   })
 })
 
-/** A failed dependency install is a failed `init`: on stderr, exit 1, and the install listed as a next step. */
+/** Skipped on Windows: the failing package manager is a `#!/bin/sh` stub on PATH. */
 describe.skipIf(process.platform === 'win32')('init with a failing install', () => {
   it('refuses on stderr and exits 1', () => {
     const bin = path.join(scratch, 'bin')
     fs.mkdirSync(bin, { recursive: true })
-    // A package manager that always fails, first on PATH.
     fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nexit 3\n', { mode: 0o755 })
     const dir = path.join(scratch, 'project')
 

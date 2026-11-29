@@ -10,19 +10,7 @@ import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { configJson } from '../support/config-fixture'
 import { testPort } from '../support/ports'
 
-/**
- * `up` refuses to start — exit 1, the exact problem printed — when any file this
- * release cannot read is on disk, global or per workspace. A panel that starts
- * anyway would either drop every server in that workspace (which looks like they
- * were removed) or run with defaults it did not ask for.
- *
- * The guard runs before the listener binds and before `run.json` is written, so
- * these tests assert both: the exit and the absence of the daemon's identity file.
- *
- * Every case seeds a free 6xxx control port. The port preflight runs before the
- * config guard, so relying on the shipped 3999 default would make these tests fail
- * whenever a dev or installed panel already holds it — for the wrong reason.
- */
+/** Every case seeds a free 6xxx control port: the port preflight runs before the config guard, so a busy 3999 fails. */
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const homes: string[] = []
@@ -32,7 +20,6 @@ afterEach(async () => {
 })
 
 afterAll(() => {
-  // Nothing global to restore: every case gets its own HHOSTED_HOME.
 })
 
 function makeHome(): string {
@@ -41,7 +28,6 @@ function makeHome(): string {
   return home
 }
 
-/** Writes a workspace directory a broken file can be dropped into. */
 function seedWorkspace(home: string, id = 'default'): { workspace: string, hh: string } {
   const hh = path.join(home, '.hh')
   const workspace = path.join(hh, id)
@@ -53,12 +39,10 @@ function seedWorkspace(home: string, id = 'default'): { workspace: string, hh: s
   return { workspace, hh }
 }
 
-/** A free port in the dev range, so a panel on 3999 (installed or dev) cannot interfere. */
 function freeDevPort(): Promise<number> {
   return testPort()
 }
 
-/** Gives the home a control port of its own unless the case wrote its own settings. */
 async function seedControlPort(home: string): Promise<void> {
   const file = path.join(home, '.hh', 'settings.json')
   if (fs.existsSync(file))
@@ -71,15 +55,8 @@ async function seedControlPort(home: string): Promise<void> {
 }
 
 /**
- * Runs `up --foreground` and resolves what it printed. The guard must exit on its
- * own; if it does not, the child would stay alive as a panel, so the timeout kills
- * it and the case fails on the missing output rather than hanging the suite.
- *
- * The budget is deliberately loose. This spawns `tsx`, and each refusal takes ~1.2s
- * alone but much longer while the rest of the suite is running: a tighter limit let
- * the whole-suite run exceed it, and the kill surfaced as `status` being `null` — an
- * assertion failure that says nothing about the guard. `killed` is reported so the
- * next occurrence names the real cause.
+ * The budget is loose on purpose: each refusal spawns `tsx`, and under a full suite a tight limit is exceeded.
+ * The timeout kills a child that never exits, so the case fails rather than hanging the suite.
  */
 async function runUp(home: string, timeoutMs = 30000): Promise<{ status: number | null, stdout: string, stderr: string, killed: boolean }> {
   await seedControlPort(home)
@@ -118,14 +95,7 @@ async function runUp(home: string, timeoutMs = 30000): Promise<{ status: number 
   })
 }
 
-/**
- * Start `up` and resolve as soon as `ready` matches the output, not after a fixed budget.
- *
- * A budget test is a test of the machine, not of the code: under a full suite this start took longer
- * than 8 s and `up` was killed before it printed `auth:`, which reads as "the guard refused" when it is
- * "the runner was busy". It now waits for the line that means the panel started, and still fails on a
- * refusal because a refusal exits instead of printing it.
- */
+/** Waits for `ready`, not a fixed budget: under a full suite the start outlasts any budget; a refusal still exits. */
 async function runUpUntil(home: string, ready: RegExp | string, timeoutMs = 60000): Promise<{ status: number | null, stdout: string, stderr: string, killed: boolean, matched: boolean }> {
   await seedControlPort(home)
   return new Promise((resolve) => {
@@ -152,7 +122,6 @@ async function runUpUntil(home: string, ready: RegExp | string, timeoutMs = 6000
         return
       matched = true
       killed = true
-      // The panel is up and stays up; stop it rather than leaking the process.
       child.kill('SIGTERM')
       finish(null)
     }
@@ -178,7 +147,6 @@ async function runUpUntil(home: string, ready: RegExp | string, timeoutMs = 6000
   })
 }
 
-/** A kill says "the guard never exited", not "the guard answered the wrong thing". */
 function expectRefused(result: { status: number | null, stdout: string, stderr: string, killed: boolean }): void {
   expect(result.killed, `up was still running after the budget and had to be killed\nstdout: ${result.stdout}\nstderr: ${result.stderr}`).toBe(false)
   expect(result.status, result.stderr).toBe(1)
@@ -196,13 +164,10 @@ describe('startup guard: an unreadable file stops `up`', () => {
     expect(result.stderr).toContain('refusing to start')
     expect(result.stderr).toContain('workspace "default"')
     expect(result.stderr).toContain('cannot parse')
-    // The "fix …" line names the file that is actually broken, and it is printed at `info` level —
-    // on **stdout**, so it has to be read from both streams. It used to name both paths, sending a
-    // person to edit a `settings.json` that was fine.
+    // The "fix …" line is printed at `info` level, on stdout, so both streams are read.
     const combined = `${result.stdout}${result.stderr}`
     expect(combined).toContain('servers.config.json')
     expect(combined).not.toContain('settings.json')
-    // Nothing bound and no daemon identity written before the refusal.
     expect(fs.existsSync(path.join(home, '.hh', 'run.json'))).toBe(false)
   })
 
@@ -218,7 +183,6 @@ describe('startup guard: an unreadable file stops `up`', () => {
     expectRefused(result)
     expect(result.stderr).toContain('duplicate id')
     expect(fs.existsSync(path.join(home, '.hh', 'run.json'))).toBe(false)
-    // Refused before a first boot arms a password for a panel that never starts.
     expect(`${result.stdout}${result.stderr}`).not.toContain('first-run password')
     expect(fs.existsSync(path.join(home, '.hh', '.control-secrets.json'))).toBe(false)
   })
@@ -226,12 +190,10 @@ describe('startup guard: an unreadable file stops `up`', () => {
   it('starts on a hand-written servers config with no `meta` stamp', async () => {
     const home = makeHome()
     const { workspace } = seedWorkspace(home)
-    // What docs/SERVERS.md shows a person writing: no stamp. No migration changes a servers file.
     fs.writeFileSync(path.join(workspace, 'servers.config.json'), JSON.stringify({ servers: [{ id: 'app', command: 'node' }] }))
 
     const result = await runUpUntil(home, 'auth:')
 
-    // The guard let it through: the line that follows every guard was printed, and nothing refused.
     expect(result.stderr).not.toContain('refusing to start')
     expect(result.matched, `up never printed "auth:"\nstdout: ${result.stdout}\nstderr: ${result.stderr}`).toBe(true)
   })
@@ -267,14 +229,6 @@ describe('startup guard: an unreadable file stops `up`', () => {
   })
 })
 
-/**
- * A busy control port names the process holding it.
- *
- * The message used to ask "is another home-hosted running?" — a question the code had already
- * answered, since the preflight lists the port's listeners. A pid is what makes the next step
- * possible, so it is reported. This asserts the *reported* pid is the holder, not merely that some
- * number appears: the test keeps the listening socket open itself, so it knows which pid to expect.
- */
 describe('startup guard: a busy control port', () => {
   it('names the pid holding it, and exits 1', async () => {
     const home = makeHome()

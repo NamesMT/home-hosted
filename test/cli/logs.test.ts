@@ -4,12 +4,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { followLog, readLog, tailLog } from '#src/helpers/daemon-log'
 
-/**
- * The panel's own console log is the only record of a panel that runs but misbehaves.
- * `up` prints it when the panel *fails* to start; after that there was no way to see it
- * short of knowing the path and reading the bytes.
- */
-
 const dirs: string[] = []
 
 function tempLog(contents: string | null, rotated: string | null = null): string {
@@ -36,23 +30,15 @@ describe('readLog', () => {
   })
 
   it('puts the rotated file before the current one', () => {
-    // Otherwise a rotation silently loses whatever was written just before it.
     const file = tempLog('new-1\nnew-2\n', 'old-1\nold-2\n')
     expect(readLog(file, 3)).toEqual(['old-2', 'new-1', 'new-2'])
     expect(readLog(file, 0)).toEqual(['old-1', 'old-2', 'new-1', 'new-2'])
   })
 
-  /**
-   * A **server's** log is rotated by the panel to `.log.<keep>`, three deep by default, while the
-   * panel console keeps one `.1`. Both read through this function, so it walked `.1` only and
-   * printed the newest third of a server's log that the same panel's Logs page served whole —
-   * measured on a live panel at 114 of 258 lines, with a first line that was not the log's first.
-   */
   it('reads every rotation a server log has, not only `.1`', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-rotations-'))
     dirs.push(dir)
     const file = path.join(dir, 'web.log')
-    // Three rotations plus the current file: the panel's default `keep`, written oldest last.
     for (const index of [3, 2, 1]) {
       const lines = Array.from({ length: 5 }, (_, i) => `r${index}-${i}`)
       fs.writeFileSync(`${file}.${index}`, `${lines.join('\n')}\n`)
@@ -61,19 +47,12 @@ describe('readLog', () => {
 
     const all = readLog(file, 0)
     expect(all).toHaveLength(17)
-    // Oldest first: `.3` is the furthest back, so its first line leads.
     expect(all[0]).toBe('r3-0')
     expect(all.at(-1)).toBe('cur-1')
-    // A bounded tail still reaches past `.1` when it has to: the last 8 of 17 lines start inside
-    // `.2`, not inside the current file or `.1`.
     expect(readLog(file, 8).at(-1)).toBe('cur-1')
     expect(readLog(file, 8)[0]).toBe('r2-4')
   })
 
-  /**
-   * `.10` sorts before `.2` as text, and `keep` allows ten rotations — so numeric order is the
-   * only one that puts the oldest file first.
-   */
   it('orders rotations numerically, not as text', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-rotations-sort-'))
     dirs.push(dir)
@@ -86,7 +65,6 @@ describe('readLog', () => {
   })
 
   it('does not invent a trailing blank line', () => {
-    // A file ends with a newline; splitting on it leaves one empty entry behind.
     expect(readLog(tempLog('only\n'), 0)).toEqual(['only'])
   })
 
@@ -105,14 +83,12 @@ describe('tailLog', () => {
   it('returns the last lines as one string, and nothing for a missing file', () => {
     const file = tempLog('a\nb\nc\n')
     expect(tailLog(file, 2)).toBe('b\nc')
-    // `up` prints this when the panel fails to start, so a missing file must not throw.
     expect(tailLog(path.join(path.dirname(file), 'nope.log'))).toBe('')
   })
 })
 
 describe('runLogs', () => {
-  // `daemonLogPath` resolves `$HHOSTED_HOME` at import time, so each case points it at its
-  // own temp home and re-imports — the pattern the other CLI tests use.
+  // `daemonLogPath` resolves `$HHOSTED_HOME` at import, so each case sets its own home and re-imports.
   const savedHome = process.env.HHOSTED_HOME
 
   afterEach(() => {
@@ -123,11 +99,6 @@ describe('runLogs', () => {
     vi.resetModules()
   })
 
-  /**
-   * Both streams, kept apart: which one a refusal lands on is part of the contract, so a capture
-   * that folds them together cannot see the bug this suite exists to catch. `capture` returns
-   * stdout as it always did; `captureStreams` is for the cases where the split is the assertion.
-   */
   async function captureStreams(home: string, input: { lines?: string, json?: boolean }): Promise<{ stdout: string, stderr: string }> {
     process.env.HHOSTED_HOME = home
     vi.resetModules()
@@ -191,13 +162,6 @@ describe('runLogs', () => {
     expect(await capture(root, {})).toContain('no output yet')
   })
 
-  /**
-   * A count that is not a whole number of at least 1 is refused, never read as something else.
-   *
-   * `seven`, `1e3`, `0x10` and `3.7` all printed the default 50 lines, and `0` or a negative printed
-   * the whole log — so a typo, or a bounded request, answered with output that looked complete. The
-   * refusal is on stderr with exit 1, and `--json` prints nothing on stdout.
-   */
   it('refuses a count that is not a whole number of at least 1', async () => {
     const root = home(`${Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n')}\n`)
 
@@ -223,20 +187,9 @@ describe('runLogs', () => {
     expect(await printed('all')).toBe(200)
   })
 
-  /**
-   * `--follow` must show the same opening lines its one-shot form does.
-   *
-   * The follow branch rewrote the `0` that `all`/a negative parses to back into `DEFAULT_LINES`, so
-   * `logs --lines all --follow` printed 50 lines of a 200-line log — while the synopsis and the help
-   * both advertise `[--lines <n>] [--follow]` as composable and document `all` as "everything". A
-   * diagnostic command that silently shows a quarter of the answer is the worst failure mode there
-   * is, because the output looks complete. The follow tests never passed a count that reached 0, so
-   * nothing pinned it; `--follow --json` ignoring `--json` was the same class, already fixed.
-   */
   it('the follow form shows the same opening lines as the one-shot form', async () => {
     const root = home(`${Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n')}\n`)
 
-    /** The opening burst: `followLog` polls until interrupted, so the signal ends it. */
     async function opening(input: { lines?: string }): Promise<number> {
       const written: string[] = []
       const spy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
@@ -249,8 +202,7 @@ describe('runLogs', () => {
         vi.resetModules()
         const { runLogs } = await import('#src/cli/logs')
         const running = runLogs({ ...input, follow: true })
-        // `followLog` writes its opening burst before its first poll, so this only has to outlast
-        // that — the same 600 ms the `--follow --json` case above uses.
+        // `followLog` writes its opening burst before its first poll, so 600 ms only has to outlast that.
         await new Promise(resolve => setTimeout(resolve, 600))
         process.emit('SIGINT')
         await running
@@ -268,26 +220,13 @@ describe('runLogs', () => {
   })
 
   it('accepts surrounding whitespace on a real count', async () => {
-    // A shell can hand over a padded value; that is still the number it looks like. Asserted as a
-    // *count* on a file longer than the default (50): the previous version used a 3-line file and
-    // asserted the last line was present, which holds for any count at all — `' 2 '` falling back
-    // to the default 50 still printed it, so removing the trim left the test green.
+    // A 200-line file, longer than the default 50, so a fallback to the default would change the count.
     const root = home(`${Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n')}\n`)
     const printed = (await capture(root, { lines: ' 2 ' })).split('\n').filter(line => line.startsWith('line-')).length
     expect(printed).toBe(2)
   })
 
-  /**
-   * An unreadable log must not be reported as an empty one.
-   *
-   * `readLog` folds every read failure into "nothing there", so an EACCES and a missing file look
-   * identical to it — and the friendly "no output yet" would then claim the panel has written
-   * nothing when it may have written plenty. A panel started by systemd (or as root) and then
-   * read by an ordinary user is the realistic way to meet this.
-   */
-  // `chmod` is not honoured the same way on Windows, and CI runs the suite there. A `skipIf`
-  // computed at module load, not a bare `return`: an early return reports a *pass*, so Windows
-  // would look green for a guard it never ran. The skip count is the only signal that says so.
+  /** Skipped on Windows, which does not honour `chmod`. A `skipIf`, not an early return, which would report a pass. */
   it.skipIf(process.platform === 'win32')('says the log is unreadable rather than claiming the panel wrote nothing', async () => {
     const root = home('written by someone else\n')
     const file = path.join(root, '.hh', '.logs', 'home-hosted.log')
@@ -295,16 +234,10 @@ describe('runLogs', () => {
     fs.chmodSync(file, 0o000)
     try {
       const { stdout, stderr } = await captureStreams(root, {})
-      // A refusal is one message on one stream: stdout is the answer, so the reason and the path
-      // it is about go to stderr. Written to stdout, a script reading this command's output could
-      // not tell a permission problem from a line of the log it asked for.
       expect(stderr, 'the refusal belongs on stderr, not in the answer').toContain('cannot read')
       expect(stderr).toContain(file)
       expect(stdout, 'stdout carries only an answer, and there is none to give').toBe('')
 
-      // `--json` must agree. It used to answer `{ lines: [] }` because the check sat below that
-      // branch, so the two forms of one command disagreed about the same file. The document stays
-      // on stdout here: `error` is the key a JSON consumer reads.
       const json = JSON.parse(await capture(root, { json: true })) as { lines?: unknown[], error?: string }
       expect(json.error, 'the JSON form must report the refusal, not an empty log').toBe('unreadable')
       expect(json.lines).toBeUndefined()
@@ -315,22 +248,12 @@ describe('runLogs', () => {
   })
 
   it('still treats a missing log as the ordinary empty case', async () => {
-    // Nothing written yet is normal, not an error — and it must keep exiting 0.
     const root = home(null)
     const output = await capture(root, {})
     expect(output).toContain('no output yet')
     expect(output).not.toContain('cannot read')
   })
 
-  /**
-   * `--follow --json` must emit one JSON object per line.
-   *
-   * It used to ignore `--json` entirely and print raw text, while the synopsis
-   * (`logs [--lines <n>] [--follow] [--json]`) advertised the flags as composable. A stream has no
-   * single document, so its machine-readable form is one object per line — each carrying the
-   * `path` the one-shot form reports, since a consumer following a panel should not need
-   * out-of-band knowledge of which file it is reading.
-   */
   it('emits one JSON object per line when following', async () => {
     const root = home('a\nb\n\nc\n')
     const written: string[] = []
@@ -343,7 +266,6 @@ describe('runLogs', () => {
       process.env.HHOSTED_HOME = root
       vi.resetModules()
       const { runLogs } = await import('#src/cli/logs')
-      // `followLog` polls until interrupted, so the signal ends it.
       const running = runLogs({ follow: true, json: true })
       await new Promise(resolve => setTimeout(resolve, 600))
       process.emit('SIGINT')
@@ -359,11 +281,8 @@ describe('runLogs', () => {
       .filter(line => line.length > 0)
       .map(line => JSON.parse(line) as { path: string, line: string })
 
-    // Every object names the file it came from — the one-shot form's `path`.
     expect(parsed.length).toBeGreaterThan(0)
     expect(parsed.every(entry => entry.path.endsWith(path.join('.hh', '.logs', 'home-hosted.log')))).toBe(true)
-    // The blank line the panel wrote is output the person asked for, so it is an object too —
-    // and no fragment of it is emitted as a line of its own.
     expect(parsed.map(entry => entry.line)).toEqual(['a', 'b', '', 'c'])
   })
 })
@@ -387,8 +306,6 @@ describe('followLog', () => {
   })
 
   it('starts again from the top when the log is rotated under it', async () => {
-    // What `up` does on a restart: the current file becomes `.1` and a fresh one appears,
-    // so the file gets *smaller*. A follow that only tracked an offset would print nothing.
     const file = tempLog('before-rotation\n')
     const chunks: string[] = []
     const following = followLog(file, 10, chunk => chunks.push(chunk), 25)
@@ -404,19 +321,6 @@ describe('followLog', () => {
 })
 
 describe('followLog preserves what it reads', () => {
-  /**
-   * A poll can land mid-line or mid-blank-run, and the bytes must survive either way.
-   *
-   * The first version rewrote each chunk with `replace(/\n+$/, '\n')`, meant to stop a
-   * partially written last line being "glued" to the next read. It did something else
-   * entirely: it collapsed a trailing run of newlines to one, so a blank line the panel had
-   * written was **eaten** — the read offset had already advanced past it, so nothing brought
-   * it back. Blank lines are common in this log (section breaks, stack traces), and `logs` is
-   * a diagnostic command: quietly dropping its output is the worst thing it can do.
-   *
-   * A partial line is not a problem to solve. Printing the fragment and letting the next poll
-   * append the rest is exactly what `tail -f` does.
-   */
   async function followWriting(writes: Array<[string, number]>): Promise<string> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-follow-'))
     dirs.push(dir)
@@ -443,18 +347,15 @@ describe('followLog preserves what it reads', () => {
   })
 
   it('keeps a partial line, without duplicating or dropping it', async () => {
-    // The half-line is printed as it stands and completed by the next read.
     expect(await followWriting([['hel', 120], ['lo\n', 150]])).toBe('hello\n')
   })
 })
 
 describe('readLog reads only the tail it needs', () => {
-  /** Distinct lines, so a one-line shift at a block boundary cannot go unnoticed. */
   function numbered(prefix: string, count: number): string {
     return Array.from({ length: count }, (_, index) => `${prefix} ${index}\n`).join('')
   }
 
-  /** The implementation this replaced: everything, then the last N lines. */
   function readEverything(file: string, lines: number): string[] {
     const parts: string[] = []
     for (const candidate of [`${file}.1`, file]) {
@@ -469,7 +370,6 @@ describe('readLog reads only the tail it needs', () => {
     return lines > 0 ? all.slice(-lines) : all
   }
 
-  /** A rotated pair, oldest first, as the panel leaves them. */
   function rotatedPair(rotated: string, current: string): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-readlog-'))
     dirs.push(dir)
@@ -481,12 +381,7 @@ describe('readLog reads only the tail it needs', () => {
     return file
   }
 
-  /**
-   * A tail reader that returns a *different* answer is worse than a slow one, so this pins
-   * equivalence with the full read across the shapes that actually occur — including the join
-   * where `.1` has no trailing newline, which makes its last line and the current file's first
-   * line one line.
-   */
+  /** Includes a `.1` with no trailing newline, whose last line joins the current file's first. */
   it('returns exactly what reading everything would, across the awkward shapes', () => {
     const shapes: Array<[string, string, string]> = [
       ['both empty', '', ''],
@@ -500,11 +395,7 @@ describe('readLog reads only the tail it needs', () => {
       ['a line longer than one read block', `${'x'.repeat(200_000)}\ntail\n`, 'a\nb\n'],
       ['CRLF line endings', 'a\r\nb\r\n', 'c\r\nd\r\n'],
       ['one line each', 'one\n', 'two\n'],
-      // Past one 64 KB read block, so the backwards read loops and its first (partial) line
-      // has to be dropped. Small inputs never reach that code, which is how a mutation there
-      // survived this test until these shapes were added.
-      // Distinct numbers, not a repeated string: identical lines make the tail the same
-      // whether or not the partial leading line was dropped, which hides a boundary bug.
+      // Past one 64 KB block, so the backwards read loops; distinct lines, so a wrongly kept partial line shows.
       ['many lines across blocks', numbered('rot', 9000), numbered('cur', 9000)],
       ['a long line ending mid-block', `${'x'.repeat(90_000)}\n${`${'y'.repeat(70_000)}\n`}`, 'a\nb\n'],
     ]
@@ -518,16 +409,13 @@ describe('readLog reads only the tail it needs', () => {
   })
 
   it('does not read the whole file to answer for fifty lines', async () => {
-    // The point of the change: 24 ms and 28 MB of heap to print fifty lines from a 10 MB
-    // pair. This asserts the shape of the fix rather than a wall-clock number, which would be
-    // flaky on CI: the read is bounded, so peak allocation stays small.
+    // Asserts bounded allocation, not a wall-clock number, which would be flaky on CI.
     const line = 'x'.repeat(200)
     const file = rotatedPair(`${line}\n`.repeat(20_000), `${line}\n`.repeat(20_000))
     const before = process.memoryUsage().heapUsed
     const tail = readLog(file, 50)
     const grew = (process.memoryUsage().heapUsed - before) / 1e6
     expect(tail).toHaveLength(50)
-    // Reading both 4 MB files into strings and splitting them grew the heap by tens of MB.
     expect(grew, `heap grew ${grew.toFixed(1)} MB for a 50-line tail`).toBeLessThan(5)
   })
 })

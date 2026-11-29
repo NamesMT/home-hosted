@@ -105,14 +105,7 @@ describe('officialTagFor', () => {
   })
 })
 
-/**
- * `syncOfficialUi` is the one unattended install: it runs at startup, so every
- * outcome is a value rather than a throw. A real `UiService` over a temp home
- * and a real zip, with `fetch` stubbed — this must never reach GitHub.
- */
-
 const dirs: string[] = []
-/** Temp dirs `downloadToTemp` asked the fs for, so cleanup can be proved. */
 const downloadDirs: string[] = []
 const realMkdtemp = fs.promises.mkdtemp
 
@@ -122,7 +115,6 @@ function tempDir(prefix: string): string {
   return dir
 }
 
-/** A zip holding one real UI, as `UiService` requires (an `index.html` at the root). */
 async function uiZip(name = 'official-ui.zip'): Promise<string> {
   const writer = new ZipWriter(new Uint8ArrayWriter())
   await writer.add('index.html', new Uint8ArrayReader(Buffer.from('<!doctype html><title>official</title>')))
@@ -131,7 +123,6 @@ async function uiZip(name = 'official-ui.zip'): Promise<string> {
   return file
 }
 
-/** A home with a custom UI already installed, described by `ui.json` when given one. */
 function homeWith(meta?: Record<string, unknown> | 'unreadable'): string {
   const root = tempDir('hh-ui-home-')
   fs.mkdirSync(path.join(root, '.ui'), { recursive: true })
@@ -146,7 +137,6 @@ function installedMeta(root: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(root, '.ui', 'ui.json'), 'utf8')) as Record<string, unknown>
 }
 
-/** The official release for `tag`, carrying `assets`, plus a real zip for the download. */
 async function stubRelease(
   tag: string,
   assets: Array<{ name: string, url: string }>,
@@ -170,13 +160,11 @@ async function stubRelease(
 
 const OWN_REPO = 'NamesMT/home-hosted'
 
-/** The headers a stub call was made with, lower-cased as `fetch` would send them. */
 function requestHeaders(init: RequestInit | undefined): Record<string, string> {
   return (init?.headers ?? {}) as Record<string, string>
 }
 
 beforeEach(() => {
-  // The wrapper only records what `downloadToTemp` asked the fs for.
   const recordingMkdtemp = async (prefix: string, options?: BufferEncoding): Promise<string> => {
     const dir = await realMkdtemp(prefix, options)
     dirs.push(dir)
@@ -205,7 +193,6 @@ describe('syncOfficialUi', () => {
       const url = String(input)
       if (url.includes('/releases/'))
         return new Response(JSON.stringify({ tag_name: 'v1.2.3', assets: [asset] }), { status: 200, headers: { 'content-type': 'application/json' } })
-      // Mid-download, a person uploads their own UI.
       fs.writeFileSync(path.join(root, '.ui', 'ui.json'), JSON.stringify({ ...foreign, uploadedAt: 1 }))
       return new Response(archive, { status: 200 })
     })
@@ -230,10 +217,7 @@ describe('syncOfficialUi', () => {
 
   it('installs an asset whose bytes match the release digest', async () => {
     const root = homeWith(official)
-    // The **same** bytes have to be hashed and then served. `uiZip` writes a real zip through
-    // `@zip.js/zip.js`, which stamps the current time into every entry — so two calls a second apart
-    // produce different bytes, and this test hashed one zip while the stub downloaded another. It
-    // passed only when both landed in the same DOS timestamp tick and failed at random otherwise.
+    // The same bytes must be hashed and served: zip.js stamps the current time, so two `uiZip` calls can differ.
     const file = await uiZip('home-hosted-ui-noc-console.zip')
     const digest = `sha256:${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`
     await stubRelease('v1.2.3', [{ name: 'home-hosted-ui-noc-console.zip', url: 'https://api.github.com/asset/1', digest } as { name: string, url: string }], { bytes: file })
@@ -272,7 +256,6 @@ describe('syncOfficialUi', () => {
     const root = homeWith({ name: 'noc-console', repo: OWN_REPO, tag: `v${appVersion()}`, asset: 'ui.zip' })
     const calls = await stubRelease('v9.9.9', [])
 
-    // No `runningVersion`: this one pins the default, which is the panel's own version.
     await expect(syncOfficialUi(uiAt(root))).resolves.toEqual({ kind: 'current', tag: `v${appVersion()}` })
     expect(calls).toEqual([])
   })
@@ -288,23 +271,19 @@ describe('syncOfficialUi', () => {
     expect(requestHeaders(calls[1]!.init).accept).toBe('application/octet-stream')
     expect(requestHeaders(calls[1]!.init)['user-agent']).toBe('home-hosted/1.2.3')
 
-    // The tag is the release it just fetched, and the archive is really in place.
     expect(installedMeta(root).tag).toBe('v1.2.3')
     expect(fs.readFileSync(path.join(root, '.ui', 'index.html'), 'utf8')).toContain('official')
-    // The temp directory the download used is gone.
     expect(downloadDirs.filter(dir => fs.existsSync(dir))).toEqual([])
   })
 
   it('takes the only UI asset when the archive never named one', async () => {
     const root = homeWith({ name: 'noc-console', repo: OWN_REPO, tag: 'v1.0.0' })
     const calls = await stubRelease('v1.2.3', [
-      // An asset entry with no name at all is skipped, not a crash.
       { name: undefined as unknown as string, url: 'https://api.github.com/asset/nameless' },
       { name: 'SHA256SUMS', url: 'https://api.github.com/asset/sums' },
       { name: 'home-hosted-ui-noc-console.zip', url: 'https://api.github.com/asset/1' },
     ])
 
-    // A release with exactly one .zip still installs: the checksum file is not a candidate.
     await expect(syncOfficialUi(uiAt(root), '1.2.3')).resolves.toEqual({ kind: 'updated', tag: 'v1.2.3' })
     expect(calls[1]!.url).toBe('https://api.github.com/asset/1')
   })
@@ -325,11 +304,9 @@ describe('syncOfficialUi', () => {
   })
 
   it('still reports a failure that is not an Error at all', async () => {
-    // The fixture is written to disk and used by `home`/`process.env`; nothing here needs its path.
     homeWith({ name: 'noc-console', repo: OWN_REPO, tag: 'v1.0.0', asset: 'ui.zip' })
     await stubRelease('v1.2.3', [{ name: 'ui.zip', url: 'https://api.github.com/asset/1' }])
 
-    // A bare string out of `install`: the seam is all `UiService` needs to be.
     const boom: unknown = 'the disk went away'
     const throwing = {
       custom: true,
@@ -361,7 +338,6 @@ describe('syncOfficialUi', () => {
       .resolves
       .toEqual({ kind: 'failed', error: 'the upload is not a zip archive' })
     expect(fs.readFileSync(path.join(badArchive, '.ui', 'index.html'), 'utf8')).toContain('old')
-    // Even a failed install cleans up after itself.
     expect(downloadDirs.filter(dir => fs.existsSync(dir))).toEqual([])
 
     const unreachable = homeWith({ name: 'noc-console', repo: OWN_REPO, tag: 'v1.0.0', asset: 'ui.zip' })
@@ -397,7 +373,6 @@ describe('autoUpdateOfficialUi', () => {
     logger.warn = savedWarn
   })
 
-  /** The hook is fire-and-forget, so wait for the log line rather than guess a delay. */
   async function waitForLines(count: number): Promise<void> {
     for (let attempt = 0; attempt < 400 && lines.length < count; attempt++)
       await new Promise(resolve => setTimeout(resolve, 5))
@@ -460,15 +435,7 @@ describe('autoUpdateOfficialUi', () => {
   })
 })
 
-/**
- * `uiUpdate()` is the CLI entry: it resolves `$HHOSTED_HOME` at import time, so each
- * case points it at its own temp home and re-imports.
- *
- * This exists because `UiService.install()` records the tag the *caller* names, and
- * this caller is the one that forgot to: the archive's own `tag` is the previous
- * release at best (a zip is built before its release is cut), and a panel that
- * recorded it re-downloaded and re-installed the same UI on every boot.
- */
+/** `uiUpdate()` resolves `$HHOSTED_HOME` at import, so each case sets its own temp home and re-imports. */
 describe('uiUpdate', () => {
   const savedHome = process.env.HHOSTED_HOME
 
@@ -480,7 +447,6 @@ describe('uiUpdate', () => {
     vi.resetModules()
   })
 
-  /** A terminal-less run: `--tag` names the release, so nothing has to be chosen. */
   const io = {
     write: () => {},
     prompt: async () => '',
@@ -491,11 +457,9 @@ describe('uiUpdate', () => {
     const root = tempDir('hh-ui-cli-')
     process.env.HHOSTED_HOME = root
     fs.mkdirSync(path.join(root, '.hh', '.ui'), { recursive: true })
-    // A UI whose own metadata names an older tag than the release being installed.
     fs.writeFileSync(path.join(root, '.hh', '.ui', 'ui.json'), JSON.stringify({ name: 'noc-console', repo: OWN_REPO, tag: 'v0.6.0', asset: 'ui.zip' }))
     fs.writeFileSync(path.join(root, '.hh', '.ui', 'index.html'), '<!doctype html><title>old</title>')
 
-    // The downloaded zip carries the build-time tag, which is a release behind.
     const zipPath = await uiZip('ui.zip')
     const archive = fs.readFileSync(zipPath)
     vi.stubGlobal('fetch', async (input: unknown) => {
@@ -509,12 +473,10 @@ describe('uiUpdate', () => {
     const { uiUpdate } = await import('#src/cli/ui-update')
     await uiUpdate(['--tag', 'v1.2.3'], io)
 
-    // The installed tag is the release, so the next boot sees it as current.
     const installed = JSON.parse(fs.readFileSync(path.join(root, '.hh', '.ui', 'ui.json'), 'utf8')) as Record<string, unknown>
     expect(installed.tag).toBe('v1.2.3')
   })
 
-  // `--check` documents itself as installing nothing, so it has to outrank `--tag`.
   it('installs nothing under --check, even when --tag names a release', async () => {
     const root = tempDir('hh-ui-cli-')
     process.env.HHOSTED_HOME = root
@@ -537,17 +499,12 @@ describe('uiUpdate', () => {
     expect(fs.readFileSync(path.join(root, '.hh', '.ui', 'ui.json'), 'utf8')).toBe(before)
   })
 
-  /**
-   * Without a terminal there is nothing to ask, and guessing at someone else's UI is
-   * the one thing this command must not do.
-   */
   it('refuses to pick between releases when it cannot ask', async () => {
     const root = tempDir('hh-ui-cli-')
     process.env.HHOSTED_HOME = root
     fs.mkdirSync(path.join(root, '.hh', '.ui'), { recursive: true })
     fs.writeFileSync(path.join(root, '.hh', '.ui', 'ui.json'), JSON.stringify({ name: 'my-ui', repo: 'someone/their-ui', tag: 'v1.0.0', asset: 'my-ui.zip' }))
 
-    // Two candidates, so there is a real choice to make and nothing may guess at it.
     const releases = [
       { tag_name: 'v3.0.0', assets: [{ name: 'my-ui.zip', url: 'https://api.github.com/asset/3' }] },
       { tag_name: 'v2.0.0', assets: [{ name: 'my-ui.zip', url: 'https://api.github.com/asset/2' }] },
@@ -561,14 +518,6 @@ describe('uiUpdate', () => {
   })
 })
 
-/**
- * `--asset` names what to install, so it must outrank what the UI happened to declare.
- *
- * The flag was read on the `--tag` path only; on an official or someone else's UI the
- * installed asset won, so `ui-update --asset stock` reinstalled the flavour already
- * there and said nothing. Measured on a home carrying `home-hosted-ui-noc-console.zip`,
- * with both assets in the release: `--asset stock` installed noc-console again.
- */
 describe('ui-update --asset', () => {
   const savedHome = process.env.HHOSTED_HOME
 
@@ -586,10 +535,6 @@ describe('ui-update --asset', () => {
     style: { bold: (text: string) => text, dim: (text: string) => text, green: (text: string) => text },
   }
 
-  /**
-   * The home the CLI reads: `$HHOSTED_HOME/.hh/.ui`, which is not the path the direct
-   * `UiService` tests use — they hand it their own root as `dataRoot`.
-   */
   function homeWithUi(meta: Record<string, unknown>): string {
     const root = tempDir('hh-ui-asset-')
     process.env.HHOSTED_HOME = root
@@ -600,12 +545,10 @@ describe('ui-update --asset', () => {
     return root
   }
 
-  /** The `ui.json` the CLI just wrote, at the path it actually uses. */
   function cliInstalledMeta(root: string): Record<string, unknown> {
     return JSON.parse(fs.readFileSync(path.join(root, '.hh', '.ui', 'ui.json'), 'utf8')) as Record<string, unknown>
   }
 
-  /** One release carrying both official assets, each downloadable and a real zip. */
   async function stubBothAssets(tag: string): Promise<Array<{ url: string }>> {
     const stock = fs.readFileSync(await uiZip('home-hosted-ui-stock.zip'))
     const calls: Array<{ url: string }> = []
@@ -634,7 +577,6 @@ describe('ui-update --asset', () => {
     const { uiUpdate } = await import('#src/cli/ui-update')
     await uiUpdate(['--asset', 'stock'], io)
 
-    // The release is this panel's, so the flag decides the file inside it.
     expect(calls.map(call => call.url)).toContain('https://api.github.com/asset/stock')
     expect(calls.map(call => call.url)).not.toContain('https://api.github.com/asset/noc')
     expect(cliInstalledMeta(root).tag).toBe('v1.2.3')
@@ -647,7 +589,6 @@ describe('ui-update --asset', () => {
     vi.stubGlobal('fetch', async (input: unknown) => {
       const url = String(input)
       calls.push({ url })
-      // Three calls in order: the release list, the release by tag, then the asset itself.
       if (url.includes('?per_page='))
         return new Response(JSON.stringify([{ tag_name: 'v2.0.0', assets: [{ name: 'alt.zip', url: 'https://api.github.com/asset/alt' }] }]), { status: 200, headers: { 'content-type': 'application/json' } })
       if (url.includes('/releases/'))
@@ -672,9 +613,6 @@ describe('ui-update --asset', () => {
   })
 })
 
-// A flag that names something to install must not be discarded when there is nowhere to install
-// from. `--tag` already refused; `--asset` alone fell through to the "does not say where it came
-// from" notice and exited 0, so a script read a UI it never installed as done.
 describe('ui-update --asset with no repository', () => {
   const savedHome = process.env.HHOSTED_HOME
 

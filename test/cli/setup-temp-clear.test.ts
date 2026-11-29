@@ -7,13 +7,7 @@ import { GlobalSettingsStore } from '#src/config/settings'
 import { tempCommandFor } from '#src/providers/wsl-temperature'
 import { configJson } from '../support/config-fixture'
 
-/**
- * `setup-temp --clear` and the machine-wide helper.
- *
- * The helper lives beside the library in a directory every account on the machine resolves, so a
- * second home may run it. `--clear` deleted it whenever it existed, and even when this home's
- * settings could not be read. Every path here is a temp file — never the real helper.
- */
+/** Every path here is a temp file, never the machine-wide helper another home may run. */
 const dirs: string[] = []
 
 afterEach(() => {

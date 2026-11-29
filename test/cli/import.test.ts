@@ -4,20 +4,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runCli } from '../support/run-cli'
 
-/**
- * `home-hosted import pm2|compose` — carry an existing setup in, without hand-writing JSON.
- *
- * The shape is `backup`'s, deliberately: print a **plan**, and write only with `--confirm`. A
- * non-interactive run with no `--confirm` exits 1, so a cron job or CI step cannot silently create
- * servers nobody asked for — the same consent rule that took a missing `--confirm` from "never took a
- * backup" to "exits 1".
- *
- * The mapping is the whole feature, and each field is asserted against the container it claims:
- * pm2's `script`/`interpreter`/`args` become `command`/`args`, `autorestart` becomes
- * `restart.enabled`, `max_restarts` becomes `restart.maxRetries`, `max_memory_restart` becomes
- * `resources.maxRssBytes`, and what cannot be carried is **reported**, never dropped silently.
- */
-
 const dirs: string[] = []
 
 afterEach(async () => {
@@ -30,7 +16,6 @@ async function scratch(): Promise<string> {
   return dir
 }
 
-/** A home with the default workspace, so the offline path has somewhere to write. */
 function homeAt(dir: string): string {
   const home = path.join(dir, 'home')
   fs.mkdirSync(path.join(home, '.hh', 'default'), { recursive: true })
@@ -38,7 +23,6 @@ function homeAt(dir: string): string {
   return home
 }
 
-/** What the workspace's config holds now. */
 function serversIn(home: string): Array<Record<string, unknown>> {
   const file = path.join(home, '.hh', 'default', 'servers.config.json')
   if (!fs.existsSync(file))
@@ -79,7 +63,6 @@ describe('home-hosted import pm2', () => {
     const run = runCli(['import', 'pm2', file], { home })
     expect(run.status, 'no TTY and no --confirm exits 1').toBe(1)
     expect(run.stdout).toContain('gateway')
-    // The plan names what it would write, and says it wrote nothing.
     expect(run.output).toMatch(/would add|plan|--confirm/)
     expect(serversIn(home), 'nothing is written without consent').toEqual([])
   })
@@ -104,7 +87,6 @@ describe('home-hosted import pm2', () => {
     expect(gateway.restart).toMatchObject({ enabled: true, maxRetries: 8 })
     expect(gateway.resources, '200M becomes a byte ceiling').toMatchObject({ maxRssBytes: 200 * 1024 * 1024 })
 
-    // What pm2 has and this panel does not is **reported**, not dropped in silence.
     expect(run.output).toMatch(/watch|cron/i)
   })
 
@@ -115,7 +97,6 @@ describe('home-hosted import pm2', () => {
     fs.writeFileSync(file, JSON.stringify({ apps: [{ name: 'my app', script: 'a.js' }, { name: 'my-app', script: 'b.js' }] }))
 
     const run = runCli(['import', 'pm2', file, '--confirm'], { home })
-    // Two different names slugify to one id; the second must be refused by name, not merged.
     expect(run.output).toMatch(/collision|already|same id/i)
   })
 
@@ -157,8 +138,6 @@ describe('home-hosted import compose', () => {
 
     const [entry] = serversIn(home)
     expect(entry!.id).toBe('stack')
-    // The command is compose itself: the containers are the server, and the panel detects them from
-    // this argv (the same rule `isComposeCommand` applies at spawn).
     expect(entry!.command).toMatch(/docker$/)
     expect(entry!.args).toEqual(expect.arrayContaining(['compose', '-f', file, 'up']))
   })

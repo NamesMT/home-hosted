@@ -8,19 +8,6 @@ import { devPortAllocator } from '../support/dev-port'
 /** This file's own slice of the dev range; every other `cli-status*` / `cli-print-config` file holds its own. */
 const freeDevPort = devPortAllocator(6900, 6999)
 
-/**
- * `--print-config` promises to print and exit, so it must not leave anything behind — and it must
- * answer on the one home a person most wants to inspect: a running panel's.
- *
- * Both halves were wrong. It ran *after* the boot-password branch, so asking a fresh home what it
- * would read wrote `.control-secrets.json` with the default `hh` in it; the next real `up` then
- * started on the boot password, and `set-password` was the only way back. And it ran *after* the
- * live-record guard, so `up --print-config` on a running panel answered "already running" and
- * exited 1 — for a command that starts nothing and whose whole purpose is reading.
- *
- * Both are asserted by observable file state and exit code, not by the sentence: a test that only
- * grepped the message would pass again the moment the write moved.
- */
 describe('print-config leaves the home alone', () => {
   it('writes no credential on a home that has none', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-print-config-'))

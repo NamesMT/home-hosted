@@ -6,15 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { runCli } from '../support/run-cli'
 
-/**
- * `home-hosted deploy` **offline** — the path someone uses *because* the panel is down.
- *
- * The panel path resolves the entry's real environment through its supervisor. The offline path has
- * no supervisor and no secrets store, so it supplies the tracked `env` and `dataEnvs` and **says**
- * that `envFile` and declared secrets are missing rather than letting a step run without them in
- * silence. That silence was the bug: a private-registry install would have failed on an empty token
- * with nothing in the output to explain it.
- */
 const dirs: string[] = []
 
 afterEach(async () => {

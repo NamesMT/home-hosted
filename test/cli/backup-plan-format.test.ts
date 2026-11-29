@@ -4,23 +4,8 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { runCli } from '../support/run-cli'
 
-/**
- * `create` and `restore` print the same tree.
- *
- * They printed two shapes for the same ids — create grouped leaves under entries, restore was a flat
- * list of identical-looking lines — and neither had a root row, so nothing said which scope a line
- * belonged to.
- */
-
 const dirs: string[] = []
 
-/**
- * Removes the homes this file created.
- *
- * `dirs` was collected and never drained, so every run left its scratch trees in `os.tmpdir()` —
- * 138 had accumulated before anyone noticed, and nothing reported it because a leaked temp
- * directory breaks no assertion.
- */
 afterAll(() => {
   for (const dir of dirs.splice(0))
     fs.rmSync(dir, { recursive: true, force: true })
@@ -44,7 +29,6 @@ function makeHome(): string {
   return home
 }
 
-/** The plan, or both streams if the command failed — the reason may be on either. */
 function cli(home: string, args: string[]): string {
   const result = runCli(args, { home, env: { NO_COLOR: '1' } })
   return result.status === 0 ? result.stdout : result.output
@@ -55,10 +39,8 @@ describe('the plan tree', () => {
     const home = makeHome()
     const out = cli(home, ['backup', 'create', '--all'])
 
-    // The root rows, so a line says which scope it belongs to.
     expect(out).toMatch(/^ {2}global$/m)
     expect(out).toMatch(/^ {2}workspace$/m)
-    // The entry, indented under its root, and its leaves one step deeper.
     expect(out).toMatch(/^ {4}- global:settings$/m)
     expect(out).toMatch(/^ {4}- workspace:default$/m)
     expect(out).toMatch(/^ {6}- workspace:default:servers$/m)
@@ -66,7 +48,6 @@ describe('the plan tree', () => {
 
   it('prints the same shape for a restore plan', () => {
     const home = makeHome()
-    // Take one, so the archive exists to plan a restore from.
     cli(home, ['backup', 'create', '--all', '--confirm'])
     const archive = fs.readdirSync(path.join(home, '.hh', '.backups')).find(name => name.endsWith('.zip'))!
 
@@ -78,13 +59,6 @@ describe('the plan tree', () => {
   }, 60_000)
 })
 
-/**
- * An id that names nothing is refused, on both flags and through the same rule the settings page
- * applies to an automatic backup's scope.
- *
- * The dangerous direction is `--exclude`: a typo excludes nothing and says nothing, so the archive
- * carries exactly what the person believed they had dropped.
- */
 describe('a mistyped id', () => {
   it('is refused on --include and on --exclude, naming the id', async () => {
     const home = makeHome()

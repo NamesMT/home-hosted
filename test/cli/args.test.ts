@@ -4,12 +4,6 @@ import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyDirFlags, buildDaemonArgv, extractDirFlags, flagTarget, rejectUnknownFlags, resolveInvocation } from '#src/cli/args'
 
-/**
- * The work citty cannot do: the `--home`/`--project` pre-pass, the curated
- * `help`/`version`/`unknown command` dispatch, and the argv the detached daemon
- * is spawned with. All pure — no daemon, no network, no stdin.
- */
-
 describe('extractDirFlags', () => {
   it('leaves argv alone when neither flag is present', () => {
     expect(extractDirFlags(['up', '-p', '4000', '--open'])).toEqual({
@@ -107,8 +101,6 @@ describe('resolveInvocation', () => {
     for (const argv of [['help'], ['--help'], ['-h']])
       expect(resolveInvocation(argv, commands), argv.join(' ')).toEqual({ kind: 'help' })
 
-    // A help flag after a command keeps that command's name, so the curated text
-    // can be scoped to it instead of dumping the whole reference.
     for (const argv of [['up', '--help'], ['up', '-h'], ['ui-switch', '--help']])
       expect(resolveInvocation(argv, commands), argv.join(' ')).toEqual({ kind: 'help', command: argv[0] })
 
@@ -124,14 +116,12 @@ describe('resolveInvocation', () => {
   it('reads `help <command>` and `<command> help` as that command\'s help', () => {
     expect(resolveInvocation(['help', 'up'], commands)).toEqual({ kind: 'help', command: 'up' })
     expect(resolveInvocation(['up', 'help'], commands)).toEqual({ kind: 'help', command: 'up' })
-    // Not a command: the whole reference, as before.
     expect(resolveInvocation(['help', 'nope'], commands)).toEqual({ kind: 'help' })
     // A bare id comes first for these, so `help` there is a server named help.
     expect(resolveInvocation(['start', 'help'], [...commands, 'start'])).toEqual({ kind: 'command', argv: ['start', 'help'] })
   })
 
   it('reads a bare help or version after a command as that option value', () => {
-    // `ui-switch --asset help` used to print the usage and install nothing.
     expect(resolveInvocation(['ui-switch', '--asset', 'help'], commands)).toEqual({ kind: 'command', argv: ['ui-switch', '--asset', 'help'] })
     expect(resolveInvocation(['ui-switch', '--tag', 'version'], commands)).toEqual({ kind: 'command', argv: ['ui-switch', '--tag', 'version'] })
     expect(resolveInvocation(['up', '--port', 'help'], commands)).toEqual({ kind: 'command', argv: ['up', '--port', 'help'] })
@@ -166,8 +156,7 @@ describe('buildDaemonArgv', () => {
   })
 
   it('never forwards --foreground or --print-config as flags', () => {
-    // `--foreground` is what makes the child the daemon; `--print-config` is
-    // answered in the calling process and must not leave a daemon behind.
+    // `--print-config` is answered in the calling process and must not leave a daemon behind.
     expect(buildDaemonArgv({ ...base, foreground: true, printConfig: true })).toEqual(['up', '--foreground'])
   })
 })
@@ -197,25 +186,10 @@ describe('rejectUnknownFlags', () => {
       expect(rejectUnknownFlags(argv as string[], args), argv.join(' ')).toBeNull()
   })
 
-  /**
-   * citty parses permissively, so without this a mistyped flag silently does
-   * nothing — `--autostart` where `--no-autostart` was meant would start the
-   * panel with the wrong policy.
-   */
-  /**
-   * A mistyped flag names the one it meant, the way a mistyped command does.
-   *
-   * `rejectUnknownFlags` already holds the `ArgsDef`, so the valid names are all there — an unknown
-   * option needs no more information than an unknown command to say which one was meant. `--autostart`
-   * for `--no-autostart` is the case that matters: the old message named only the mistake.
-   */
   it('suggests the closest option when one is misspelled', () => {
-    // One edit from `--port`.
     expect(rejectUnknownFlags(['--prt'], args)).toContain('did you mean `--port`?')
-    // A transposition of a declared flag, and one that is only reachable as `--no-<flag>`.
     expect(rejectUnknownFlags(['--pritn-config'], args)).toContain('did you mean `--print-config`?')
     expect(rejectUnknownFlags(['--no-autostar'], args)).toContain('did you mean `--no-autostart`?')
-    // Nothing close: say nothing rather than guessing.
     expect(rejectUnknownFlags(['--zzzzzz'], args)).toBe('Unknown option \'--zzzzzz\'')
   })
 
@@ -231,24 +205,13 @@ describe('rejectUnknownFlags', () => {
     expect(rejectUnknownFlags(['--anything', 'x'], undefined)).toBeNull()
   })
 
-  /**
-   * An **empty** definition is a statement, not an absence: this command takes nothing.
-   *
-   * Both forms used to answer `null`, so `ui-revert` — which declares no `args` and parses none
-   * either — accepted and discarded every flag: `ui-revert --dry-run` deleted the installed UI and
-   * exited 0. `ui-switch` is the one that really does parse its own argv (via `node:util`'s
-   * `parseArgs`), and it declares no `args` key at all, which stays `undefined`.
-   */
+  /** An empty definition means "takes nothing"; a missing one (`undefined`) means the command parses its own argv. */
   it('refuses everything for a command whose definition is empty', () => {
     expect(rejectUnknownFlags(['--anything'], {})).not.toBeNull()
     expect(rejectUnknownFlags(['stray'], {})).not.toBeNull()
     expect(rejectUnknownFlags([], {})).toBeNull()
   })
 
-  /**
-   * `start <id>` is the one command with a bare argument, and the guard has to know
-   * about it: every other bare word is still the stray argument it always was.
-   */
   it('accepts a declared positional, and only that many', () => {
     const start: ArgsDef = { id: { type: 'positional' } }
 
@@ -263,15 +226,7 @@ describe('rejectUnknownFlags', () => {
   })
 })
 
-/**
- * A group (`job`, whose words are `ls`/`run`/`log`) declares its flags one level down.
- *
- * `rejectUnknownFlags` was handed the group's own `args`, which is `undefined` — the spelling that
- * means "this command parses its own argv". So every flag of every subcommand was accepted and
- * dropped: measured on a live panel, `job ls --jsn` printed the human table (exit 0) and a script
- * parsing it as JSON got prose, and `job run <id> --jsn` **ran the job**. `flagTarget` is the
- * resolution the group case was missing.
- */
+/** A group declares its flags one level down; its own `args` is `undefined`, which means "parses its own argv". */
 describe('flagTarget', () => {
   const ls = { args: { json: { type: 'boolean' } } as ArgsDef }
   const run = { args: { id: { type: 'positional' }, json: { type: 'boolean' } } as ArgsDef }
@@ -280,8 +235,6 @@ describe('flagTarget', () => {
   it('resolves the subcommand\'s own definition, not the group\'s', async () => {
     const resolved = await flagTarget(['ls', '--json'], group)
     expect(resolved.args).toEqual(ls.args)
-    // The subcommand word is the group's to consume, so it must not reach the subcommand's
-    // positionals as an unexpected argument.
     expect(resolved.argsFor).toEqual(['--json'])
   })
 
@@ -292,11 +245,9 @@ describe('flagTarget', () => {
   })
 
   it('falls back to the group\'s own definition when no subcommand is named', async () => {
-    // `--json` with no subcommand is citty's to refuse ("No command specified"), not this guard's.
     const none = await flagTarget(['--json'], group)
     expect(none.args).toBeUndefined()
     expect(none.argsFor).toEqual(['--json'])
-    // An unknown word is a subcommand citty refuses by name; validating it as one is not this guard's job.
     expect((await flagTarget(['bogus'], group)).args).toBeUndefined()
   })
 
@@ -312,48 +263,23 @@ describe('flagTarget', () => {
     expect((await flagTarget(['ls'], lazy)).args).toEqual(ls.args)
     const asyncLazy = { subCommands: { ls: async () => ls } }
     expect((await flagTarget(['ls'], asyncLazy)).args).toEqual(ls.args)
-    // A `subCommands` that is itself lazy resolves too.
     const lazyGroup = { subCommands: async () => ({ ls }) }
     expect((await flagTarget(['ls'], lazyGroup)).args).toEqual(ls.args)
   })
 
-  /**
-   * No command answers a person with citty's internal wording.
-   *
-   * Two did. `job` alone printed `No command specified.` — because its parent `defineCommand` declared
-   * `subCommands` but neither `args` nor `run`, so citty's own guard fired. `import` with a missing
-   * positional printed `Missing required positional argument: KIND`, naming a `KIND` that appears in no
-   * help text, because both positionals were `required: true` and citty refused before `run` — which
-   * already said both things better — was reached.
-   *
-   * Every other command answers `use \`home-hosted <command> …\``. This pins the whole set, by running
-   * each one bare and refusing citty's three phrasings. `Unknown command` is deliberately **allowed**: it
-   * is citty's answer to a word that names no subcommand, and it reads correctly.
-   */
+  /** Runs each command bare and refuses citty's own phrasings. `Unknown command` is allowed: it reads correctly. */
   it('never lets citty\'s own wording reach a person', async () => {
     const { runCli } = await import('../support/run-cli')
     const commands = ['job', 'import', 'token', 'account', 'secret', 'backup', 'service', 'logs', 'status', 'ui-switch']
     const leaked: string[] = []
     for (const command of commands) {
-      // Each of these needs a running panel or an interactive terminal to do anything; the refusal is
-      // the message under test, whatever it turns out to be.
       const result = runCli([command], { home: path.join(process.cwd(), '.cli-wording-probe'), timeout: 20_000 })
       const first = result.output.trim().split('\n')[0] ?? ''
       for (const phrase of ['No command specified', 'Missing required positional argument']) {
         if (first.includes(phrase))
           leaked.push(`${command}: ${first}`)
       }
-      /**
-       * A command that could not even load says nothing about its wording, so it must not pass as clean.
-       *
-       * This is how the check first fooled me: an injected syntax error in `job.ts` made the CLI die
-       * with `Transform failed … Expected ";"`, which matched neither phrase, so the case went green
-       * while the thing under test had never run.
-       *
-       * `backup` and `service` are allowed to *report state* rather than refuse — `backup` says "no
-       * backups yet", `service` says "not installed" — so the rule is narrower than "must start with
-       * `error`": a crash is a stack frame or a module-loader failure, and those are what to refuse.
-       */
+      /** A crash (stack frame, loader failure) must fail the case, or a command that never loaded passes as clean. */
       if (first.includes('Transform failed') || /^\s+at /.test(first) || first.includes('ERR_MODULE_NOT_FOUND'))
         leaked.push(`${command}: the CLI did not load — ${first}`)
     }

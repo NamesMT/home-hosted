@@ -4,13 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * `migrate` asks once, and a "no" writes nothing.
- *
- * It used to plan, ask and write file by file: restamps and earlier lifts were already on disk
- * (with their `.bak`) when a later "n" printed "cancelled — nothing was written". In-process, because
- * the prompt needs a terminal a spawned child does not have.
- */
+/** In-process, because the prompt needs a terminal a spawned child does not have. */
 const originalHome = process.env.HHOSTED_HOME
 const originalTty = process.stdin.isTTY
 const dirs: string[] = []
@@ -38,10 +32,8 @@ function homeWithTwoLifts(): { home: string, files: Record<string, string> } {
     fs.writeFileSync(file, files[file]!)
   }
   write(path.join(hh, 'workspaces.json'), { workspaces: [{ id: 'default', label: 'Default' }, { id: 'staging', label: 'Staging' }] })
-  // A restamp, planned first …
   write(path.join(hh, 'settings.json'), { meta: stamp, control: { port: 4100 } })
   for (const id of ['default', 'staging']) {
-    // … then two files with a schema step each.
     write(path.join(hh, id, 'settings.json'), { meta: stamp, notifications: { telegram: { enabled: false, chatId: '' } } })
     write(path.join(hh, id, 'servers.config.json'), { meta: stamp, servers: [] })
   }
@@ -75,18 +67,6 @@ describe('migrate consent', () => {
     }
   })
 
-  /**
-   * A home whose **only** pending work is a `kind: "job"` entry must not be told its job moved.
-   *
-   * The write sat in a block gated on `consented` alone, while the question was gated on
-   * `lifts.length > 0`. With no schema steps there was nothing to ask, so `applyJobMove` never ran —
-   * and the summary still counted the move from the *plan*, printing "1 job(s) moved" over a file it
-   * never wrote. A re-run then said "nothing to migrate", so the job was gone and the command would
-   * not offer again. Measured against a built CLI: `servers.config.json` emptied, no `jobs.config.json`
-   * created, exit 0.
-   *
-   * A session that cannot be asked must **refuse**, naming the flag, rather than succeed at nothing.
-   */
   it('refuses, rather than claiming a job moved, when it cannot ask', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-migrate-jobs-consent-'))
     dirs.push(home)
@@ -113,7 +93,6 @@ describe('migrate consent', () => {
 
     await expect(runMigrate(false, false)).rejects.toThrow(/--yes|HHOSTED_MIGRATE/)
 
-    // Nothing was written: the servers file still declares the job, and no jobs file appeared.
     expect(fs.readFileSync(servers, 'utf8'), 'the servers file must be untouched').toBe(original)
     expect(fs.existsSync(jobs), 'a move that did not happen must not leave a jobs file').toBe(false)
     expect(stdout.mock.calls.map(call => String(call[0])).join('')).not.toContain('job(s) moved')

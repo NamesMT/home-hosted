@@ -19,11 +19,6 @@ function secretsFile(password: unknown): string {
   return file
 }
 
-/**
- * A restore can bring back the first-run password's hash and flag without its text, so the panel
- * still runs on it while `up` and `status` had nothing to print — a lockout one forgotten password
- * away. The state is told apart so both can say so.
- */
 describe('the first-run password as the CLI reports it', () => {
   it('is recorded while its text is in the secrets file', async () => {
     const file = secretsFile(hashPassword('abcd-efgh-jkmn', { isDefault: true, initial: true }))

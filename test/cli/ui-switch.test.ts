@@ -19,14 +19,7 @@ import {
   releaseApiUrl,
 } from '#src/providers/ui-release'
 
-/**
- * `uiSwitch` end to end, off the network: a real minimal UI zip on disk (built the same
- * way `test/services/ui.test.ts` builds one), a recording `io` seam in place of a
- * terminal, and `fetch` stubbed with real `Response` objects.
- */
-
 const dirs: string[] = []
-/** Temp dirs `downloadToTemp` asked the fs for, so a test can prove it cleaned them up. */
 const downloadDirs: string[] = []
 const realMkdtemp = fs.promises.mkdtemp
 
@@ -36,16 +29,11 @@ function tempDir(prefix: string): string {
   return dir
 }
 
-/** The `HHOSTED_HOME` a `uiSwitch` install lands in — never the real one. */
 let home: string
 let savedHome: string | undefined
 const savedTokens: { GITHUB_TOKEN?: string, GH_TOKEN?: string } = { GITHUB_TOKEN: process.env.GITHUB_TOKEN, GH_TOKEN: process.env.GH_TOKEN }
 
-/**
- * `uiSwitch` reaches the state directory through `dataRoot`, which `src/helpers/paths.ts`
- * resolves when it is first imported. The temp `HHOSTED_HOME` is set in `beforeEach`, so
- * the module is imported lazily, inside the test that runs.
- */
+/** `paths.ts` resolves `dataRoot` on first import and the temp home is set in `beforeEach`, so import lazily here. */
 async function runSwitch(
   argv: string[],
   io: Parameters<typeof import('#src/cli/ui-switch').uiSwitch>[1],
@@ -54,7 +42,6 @@ async function runSwitch(
   await uiSwitch(argv, io)
 }
 
-/** A zip holding one real UI, as `UiService` requires (an `index.html` at the root). */
 async function uiZip(name = 'ui.zip', extra: Record<string, string> = {}): Promise<string> {
   const writer = new ZipWriter(new Uint8ArrayWriter())
   await writer.add('index.html', new Uint8ArrayReader(Buffer.from('<!doctype html><title>mine</title>')))
@@ -66,7 +53,6 @@ async function uiZip(name = 'ui.zip', extra: Record<string, string> = {}): Promi
   return file
 }
 
-/** The recording replacement for `src/cli/io.ts`, and the answers its prompt gives. */
 function fakeIo(answers: Array<string | Error | undefined> = []): {
   out: string
   prompts: string[]
@@ -96,7 +82,6 @@ function fakeIo(answers: Array<string | Error | undefined> = []): {
   }
 }
 
-/** Answers a release lookup with one JSON release, and records what was asked for. */
 function stubRelease(body: unknown, status = 200): Array<{ url: string, init: RequestInit | undefined }> {
   const calls: Array<{ url: string, init: RequestInit | undefined }> = []
   vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
@@ -113,7 +98,6 @@ function requestHeaders(init: RequestInit | undefined): Record<string, string> {
   return (init?.headers ?? {}) as Record<string, string>
 }
 
-/** Pretends the process has (or has no) terminal on stdin, the way `chooseAsset` reads it. */
 function setTty(value: boolean | undefined): void {
   if (value === undefined)
     delete (process.stdin as { isTTY?: boolean }).isTTY
@@ -125,8 +109,6 @@ beforeEach(() => {
   home = tempDir('hh-ui-home-')
   savedHome = process.env.HHOSTED_HOME
   process.env.HHOSTED_HOME = home
-  // Installs land in `$HHOSTED_HOME`, resolved by the module under test when it is
-  // imported; the wrapper only records what it was asked for.
   const recordingMkdtemp = async (prefix: string, options?: BufferEncoding): Promise<string> => {
     const dir = await realMkdtemp(prefix, options)
     dirs.push(dir)
@@ -136,8 +118,7 @@ beforeEach(() => {
   }
   fs.promises.mkdtemp = recordingMkdtemp as typeof fs.promises.mkdtemp
   setTty(undefined)
-  // `src/helpers/paths.ts` resolves `dataRoot` once per module instance, so every test
-  // needs its own instance: without this, test two installs into test one's temp home.
+  // `paths.ts` resolves `dataRoot` once per module instance, so each test needs its own or installs into the last home.
   vi.resetModules()
 })
 
@@ -262,13 +243,11 @@ function releaseUrl(tag: string | null = null): string {
   return `https://api.github.com/repos/${DEFAULT_REPO}/releases${tag === null ? '/latest' : `/tags/${tag}`}`
 }
 
-/** The tag `uiSwitch` asks for when it is not told: our own repo's tag for this version. */
 async function ownTag(): Promise<string> {
   const { appVersion } = await import('#src/helpers/version')
   return `v${appVersion()}`
 }
 
-/** What a successful install leaves behind, under the temp `HHOSTED_HOME`. */
 function installedHome(): { dir: string, meta: Record<string, unknown> } {
   const dir = path.join(home, '.hh', '.ui')
   return { dir, meta: JSON.parse(fs.readFileSync(path.join(dir, 'ui.json'), 'utf8')) as Record<string, unknown> }
@@ -328,7 +307,6 @@ describe('uiSwitch --file', () => {
   it('refuses an archive with no index.html through its own message', async () => {
     const io = fakeIo()
     const zip = await uiZip('ui.zip', { 'readme.txt': 'nothing to serve' })
-    // Drop the index by building a zip with only the stray file.
     const writer = new ZipWriter(new Uint8ArrayWriter())
     await writer.add('assets/only.js', new Uint8ArrayReader(Buffer.from('x')))
     const bare = path.join(tempDir('hh-uizip-'), 'bare.zip')
@@ -372,7 +350,6 @@ describe('uiSwitch release listing', () => {
     stubRelease({ tag_name: 'v1.2.3' })
     await expect(runSwitch(['--tag', 'v1.2.3', '--list'], io.io)).rejects.toThrow(/the release has no assets at all/)
 
-    // Without --list the same release has nothing to install, and says so the same way.
     stubRelease({ tag_name: 'v1.2.3', assets: [{ name: 'notes.txt' }] })
     await expect(runSwitch(['--tag', 'v1.2.3'], io.io))
       .rejects
@@ -395,7 +372,6 @@ describe('uiSwitch release listing', () => {
     await runSwitch(['--tag', 'v1.2.3', '--list'], io.io)
     expect(io.out).toContain('<d>  skipped (not a .zip): ?</d>')
 
-    // Installing a nameless asset is the same path: it is never a candidate.
     await expect(runSwitch(['--tag', 'v1.2.3', '--asset', 'stock'], io.io)).rejects.toThrow(/the upload is not a zip archive/)
     expect(calls.filter(call => call.url === 'https://api.github.com/asset/1')).toHaveLength(1)
     expect(fs.existsSync(path.join(home, '.hh', '.ui'))).toBe(false)
@@ -412,7 +388,6 @@ describe('uiSwitch release listing', () => {
     }) as typeof process.stdout.write
 
     try {
-      // `run` is what citty calls: it takes the raw flags and builds the real io seam.
       await uiSwitchCommand.run!({ rawArgs: ['--tag', 'v1.2.3', '--list'] } as never)
     }
     finally {
@@ -441,10 +416,6 @@ const twoAssets = [
   releaseAsset('home-hosted-ui-noc-console.zip', 'https://api.github.com/asset/2'),
 ]
 
-/**
- * One stub for both halves of an install: the release lookup answers JSON, and every other
- * URL is the asset download, which serves a real zip so `UiService` runs for real.
- */
 async function stubReleaseAndDownload(
   release: { tag_name?: string, assets?: unknown[] },
   options: { status?: number, zipName?: string, extra?: Record<string, string> } = {},
@@ -461,7 +432,6 @@ async function stubReleaseAndDownload(
   return calls
 }
 
-/** The one non-release request the stub saw: the asset download. */
 function downloadCall(calls: Array<{ url: string, init: RequestInit | undefined }>): { url: string, init: RequestInit | undefined } {
   const downloads = calls.filter(call => !call.url.startsWith('https://api.github.com/repos/'))
   expect(downloads).toHaveLength(1)
@@ -469,11 +439,6 @@ function downloadCall(calls: Array<{ url: string, init: RequestInit | undefined 
 }
 
 describe('uiSwitch asset selection', () => {
-  /**
-   * A UI zip is built *before* its release is cut, so the `tag` inside it is the previous
-   * release at best. Recording that instead of the release actually fetched is what makes
-   * a panel re-download and re-install the same UI on every boot.
-   */
   it('records the release it fetched, not the tag the archive shipped with', async () => {
     const io = fakeIo()
     await stubReleaseAndDownload(
@@ -511,7 +476,6 @@ describe('uiSwitch asset selection', () => {
 
       expect(downloadCall(calls).url, query).toBe(`https://api.github.com/asset/${index}`)
       expect(io.prompts, query).toEqual([])
-      // The install is named after the asset that was picked, never after the query.
       expect(installedHome().meta.name, query).toBe(fallbackUiName(expected))
       expect(io.out, query).toContain('UI installed')
     }
@@ -538,7 +502,6 @@ describe('uiSwitch asset selection', () => {
       '  pick one with --asset <name>, or list them with --list',
     ].join('\n'))
 
-    // `--yes` is not a "pick for me": it only means the question would be skipped.
     await expect(runSwitch(['--tag', 'v1.2.3', '--yes'], io.io)).rejects.toThrow(/cannot ask which one/)
     expect(io.prompts).toEqual([])
   })
@@ -567,7 +530,6 @@ describe('uiSwitch asset selection', () => {
     await runSwitch(['--tag', 'v1.2.3'], io.io)
 
     expect(io.prompts).toHaveLength(2)
-    // `9` is not an index and matches no name either, so the loop says nothing was matched.
     expect(io.out).toContain('<d>no asset matches "9"')
     expect(downloadCall(calls).url).toBe('https://api.github.com/asset/2')
     expect(installedHome().meta.name).toBe('noc-console')
@@ -621,7 +583,6 @@ describe('uiSwitch asset selection', () => {
 })
 
 describe('uiSwitch installFromUrl', () => {
-  /** Serves a real UI zip for any URL, recording what was asked for. */
   async function stubDownload(options: { status?: number, extra?: Record<string, string> } = {}): Promise<Array<{ url: string, init: RequestInit | undefined }>> {
     const archive = fs.readFileSync(await uiZip('ui.zip', options.extra ?? {}))
     const calls: Array<{ url: string, init: RequestInit | undefined }> = []
@@ -655,7 +616,6 @@ describe('uiSwitch installFromUrl', () => {
     expect(headers.authorization).toBe('Bearer gh-token')
     expect(io.out).toContain('UI installed')
     expect(installedHome().meta.name).toBe('ui')
-    // The temp directory the download used is gone once the install is done.
     expect(downloadDirs.length).toBeGreaterThan(0)
     expect(downloadDirs.filter(dir => fs.existsSync(dir))).toEqual([])
   })

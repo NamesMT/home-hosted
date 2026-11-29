@@ -2,17 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-/**
- * The daemon's console log is opened `0600`, because on a first boot it carries a password.
- *
- * `src/cli/up.ts` redirects the child's stdout/stderr into `.hh/.logs/home-hosted.log`, and the
- * generated first-run password is announced there. Without a mode argument the file lands at `0644`
- * under the usual umask, so any local account could read a credential the panel otherwise keeps in a
- * 0600 file. `rotateLog` renames rather than rewrites, so the mode travels into the rotated copy too.
- *
- * Read from the source, not re-implemented: a test that performs the same `openSync` call proves
- * what Node already documents and would pass while `up.ts` lost the argument again.
- */
+/** Read from the source: re-running the same `openSync` call would pass while `up.ts` lost the mode again. */
 describe('the daemon console log is opened private', () => {
   const source = fs.readFileSync(path.join(import.meta.dirname, '../../src/cli/up.ts'), 'utf8')
 

@@ -8,26 +8,11 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { isWsl } from '#src/providers/wsl-temperature'
 import { stripComments } from '../helpers/strip-comments'
 
-/**
- * A refusal is one sentence on one stream, and `fail()` never returns.
- *
- * `setup-temp --wsl` ends with a probe, and the line that reported a failed probe built its
- * sentence as `` `${fail('not set up')} — …${probe.error}` ``. `fail()` writes its own line and
- * calls `process.exit(1)`, so the template was never finished: measured with a helper that printed
- * no number, stderr held `error not set up`, the reason (`the script printed no number — is
- * LibreHardwareMonitor installed?`) appeared nowhere, and the helper line meant for stdout landed
- * on stdout first. A person was told that setup failed and not one word about why.
- *
- * Same shape as the download-failure line below it, where the install's own error was dropped.
- */
-
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const onWsl = isWsl()
 
-/** Where the fake Windows host keeps ProgramData; the provider maps `C:\…` onto `/mnt/c`. */
 const programData = `C:\\ProgramData\\hh-refusal-test-${process.pid}`
 const guestData = path.join('/mnt/c/ProgramData', `hh-refusal-test-${process.pid}`)
-/** Every scratch directory this file makes, removed however the test ends. */
 const scratch: string[] = []
 
 function scratchDir(prefix: string): string {
@@ -42,10 +27,6 @@ afterAll(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/**
- * A `powershell.exe` that answers the one query the provider makes and prints nothing for the
- * helper itself — the real shape of "LibreHardwareMonitor is not installed".
- */
 function fakePowershell(): string {
   const dir = scratchDir('hh-fake-ps-')
   fs.writeFileSync(path.join(dir, 'powershell.exe'), [
@@ -82,29 +63,16 @@ describe('setup-temp reports a failed probe as one refusal', () => {
     const result = await runSetup(home, fakePowershell())
 
     expect(result.code, 'a helper that does not answer is a failure').toBe(1)
-    // The whole refusal on stderr: its label, the reason the probe gave, and where the helper is.
     expect(result.stderr).toContain('not set up')
     expect(result.stderr, 'the probe\'s own reason must survive the refusal').toContain('printed no number')
     expect(result.stderr, 'the refusal says what it left alone').toContain('left unchanged')
-    // And never split across streams: no half of the sentence on stdout.
     expect(result.stdout).not.toContain('printed no number')
     expect(result.stdout).not.toContain('not set up')
   }, 180_000)
 })
 
-/**
- * The class, on every platform: `fail()` is a statement, never a value.
- *
- * A template literal, an assignment or a ternary reads it as one, and the exit happens before the
- * sentence around it is built. The scan reads every CLI source through `stripComments`, so a
- * `fail(` inside a string or a comment is not mistaken for the real call.
- */
 describe('no CLI file reads a refusal as a value', () => {
-  /**
-   * A `fail(` is a statement of its own only when what precedes it has already ended one — a
-   * semicolon, a closing brace or paren, an `else`. `${` is not a `{`: a template literal reads the
-   * call as a value, which is the defect.
-   */
+  /** `fail(` is a statement only after a `;`, `}`, `)` or `else`; `${` is not a `{`. */
   function isStatementPosition(prefix: string): boolean {
     const trimmed = prefix.trimEnd()
     if (trimmed.length === 0 || /\bfunction\s*$/.test(trimmed))

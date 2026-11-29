@@ -11,10 +11,6 @@ function settings(control: Record<string, unknown>, proxy: Record<string, unknow
   return { control: parsedControl, proxy: parsedProxy }
 }
 
-/**
- * A one-character password was stored without a word beyond "short", and the panel could then be
- * put on the LAN behind it. The exposure bar is 12 characters; `set-password` says so up front.
- */
 describe('account secret and the length of what it stores', () => {
   it('refuses a short password while the config exposes the panel', async () => {
     const verdict = await passwordLengthVerdict('a', settings({ host: 'lan' }))

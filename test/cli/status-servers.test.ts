@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { serverLines } from '#src/cli/status'
 
-/**
- * `status` said "running — a server needs attention" and named none: the person had to open the
- * panel or run `usage` to find out which. It now lists every server, the broken ones first.
- */
 describe('the servers status lists', () => {
   it('names the one needing attention first, and marks it', () => {
     const lines = serverLines([
