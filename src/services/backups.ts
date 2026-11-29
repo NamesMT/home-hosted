@@ -101,16 +101,12 @@ function stagingOwner(name: string): number | null {
 
 /** Wording and catalog key of each known secret; an unlisted key reads as its own name. */
 const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
-  accounts: { en: 'Accounts' },
-  apiTokens: { en: 'API tokens' },
-  serverEnv: { en: 'Server secret environment' },
-  jobEnv: { en: 'Job secret environment' },
   password: { en: 'Password (before 0.14)', key: 'settings.backup.secretPassword' },
   apiToken: { en: 'API token (before 0.14)', key: 'settings.backup.secretApiToken' },
   telegram: { en: 'Telegram bot token', key: 'settings.backup.secretTelegram' },
   ddns: { en: 'DDNS credentials', key: 'settings.backup.secretDdns' },
   accounts: { en: 'Accounts', key: 'settings.backup.secretAccounts' },
-  apiTokens: { en: 'API tokens (pre-0.14)', key: 'settings.backup.secretApiTokens' },
+  apiTokens: { en: 'API tokens', key: 'settings.backup.secretApiTokens' },
   serverEnv: { en: 'Server secret environment', key: 'settings.backup.secretServerEnv' },
   jobEnv: { en: 'Job secret environment', key: 'settings.backup.secretJobEnv' },
 }

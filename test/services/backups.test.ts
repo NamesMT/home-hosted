@@ -1948,7 +1948,7 @@ describe('secrets as separate slices', () => {
     const global = entries.find(entry => entry.id === 'global:secrets')!
     expect(global.items.map(item => [item.secret, item.label, item.labelKey])).toEqual([
       ['accounts', 'Accounts', 'settings.backup.secretAccounts'],
-      ['apiTokens', 'API tokens (pre-0.14)', 'settings.backup.secretApiTokens'],
+      ['apiTokens', 'API tokens', 'settings.backup.secretApiTokens'],
     ])
     const workspace = entries.find(entry => entry.id === 'workspace:default')!
     const secrets = workspace.items.filter(item => item.secret !== undefined)
