@@ -3,6 +3,7 @@ import type { Entry } from '#src/services/supervisor/entry'
 import type { ServerView } from '#src/shared/contracts'
 import { bindHost, displayHost } from '#src/helpers/bind'
 import { needsRestart } from '#src/services/supervisor/restart-required'
+import { crashExcerpt } from '#src/shared/crash-cause'
 
 /** Uptime/crash counters are reported over this window. */
 const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -12,15 +13,15 @@ const STDERR_LINE_CHARS = 500
 
 /**
  * What the failed run last wrote to stderr: "gave up after 3 retries (code 1)" names no cause, and
- * the lines before it usually do. Only for a run that failed, and only lines that run wrote.
+ * the lines before it usually do. Only for a run that failed, and only lines that run wrote — with
+ * stack frames and the runtime banner dropped, since a Node stack alone outlasts a short window.
  */
 function lastStderr(entry: Entry): string[] {
   if ((entry.status !== 'crashed' && entry.status !== 'backoff') || entry.lastError === null || entry.startedAt === null)
     return []
   const since = entry.startedAt
-  return entry.logs.recentStderr
-    .filter(line => line.ts >= since)
-    .map(line => line.text.slice(0, STDERR_LINE_CHARS))
+  const lines = entry.logs.recentStderr.filter(line => line.ts >= since).map(line => line.text.slice(0, STDERR_LINE_CHARS))
+  return crashExcerpt(lines, 5)
 }
 
 /** Rebuilt when history changes or every few seconds: the view runs per frame and the window math is O(events). */

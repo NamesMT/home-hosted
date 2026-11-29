@@ -179,7 +179,8 @@ describe('supervisor', () => {
     const { supervisor } = await makeSupervisor([{
       id: 'boom',
       command: process.execPath,
-      args: ['-e', 'console.log("booting"); console.error("boom: missing env DATABASE_URL"); process.exit(1)'],
+      // A thrown error: Node's message sits above a stack longer than any short window.
+      args: ['-e', 'console.log("booting"); throw new Error("boom: missing env DATABASE_URL")'],
       restart: { maxRetries: 0 },
       health: { enabled: false },
     }])
@@ -188,7 +189,8 @@ describe('supervisor', () => {
     await waitFor(() => view(supervisor, 'boom').status === 'crashed')
     const crashed = view(supervisor, 'boom')
     expect(crashed.lastError).toContain('code 1')
-    expect(crashed.lastStderr).toEqual(['boom: missing env DATABASE_URL'])
+    expect(crashed.lastStderr?.at(-1)).toBe('Error: boom: missing env DATABASE_URL')
+    expect(crashed.lastStderr?.some(line => line.startsWith('    at ')), 'stack frames crowd out the cause').toBe(false)
 
     await supervisor.stop('boom')
     expect(view(supervisor, 'boom').lastStderr, 'a stopped entry carries no crash cause').toBeUndefined()

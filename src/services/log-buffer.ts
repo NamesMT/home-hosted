@@ -9,7 +9,7 @@ const MAX_PENDING_CHARS = 64 * 1024
 const MAX_TOTAL_CHARS = 4 * 1024 * 1024
 
 /** How many stderr lines are kept for a crash's summary: a short trace, not the whole log. */
-const RECENT_STDERR = 8
+const RECENT_STDERR = 32
 
 /** Fixed-capacity line buffer; oldest lines are dropped first. */
 export class LogBuffer {

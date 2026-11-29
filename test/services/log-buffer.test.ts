@@ -22,10 +22,10 @@ describe('logBuffer', () => {
     expect(buffer.list().map(entry => entry.text)).toEqual(['b', 'c'])
     expect(buffer.recentStderr.map(entry => entry.text)).toEqual(['cause'])
 
-    for (let index = 0; index < 20; index += 1)
+    for (let index = 0; index < 50; index += 1)
       buffer.push({ ts: index, stream: 'stderr', text: `e${index}` })
-    expect(buffer.recentStderr.length).toBeLessThanOrEqual(8)
-    expect(buffer.recentStderr.at(-1)?.text).toBe('e19')
+    expect(buffer.recentStderr.length).toBeLessThanOrEqual(32)
+    expect(buffer.recentStderr.at(-1)?.text).toBe('e49')
 
     buffer.clear()
     expect(buffer.recentStderr).toEqual([])
