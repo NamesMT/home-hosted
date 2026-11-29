@@ -38,10 +38,7 @@ export interface ClientOptions {
   token?: string
   /** A `fetch` to use instead of the global one (tests, proxies, custom TLS). */
   fetch?: typeof fetch
-  /**
-   * The wait before the `n`-th reconnect attempt, replacing the built-in 250 ms-doubling-30 s
-   * backoff. Injected by tests so a retry does not cost a real wait.
-   */
+  /** The wait before the `n`-th reconnect attempt, replacing the built-in backoff. */
   retryDelayMs?: (attempt: number) => Promise<void>
   /** Extra headers on every request. */
   headers?: Record<string, string>
@@ -86,28 +83,14 @@ export interface EventsQuery {
   /** Stops the stream. */
   signal?: AbortSignal
   /**
-   * Keep the feed alive across a dropped connection.
-   *
-   * Off by default, because a one-shot reader (`for await … { break }`) must end when it stops
-   * reading, not linger retrying a connection it no longer wants. With `reconnect: true` the
-   * generator reopens the stream with exponential backoff after the body ends or the request fails,
-   * resuming from the last frame `id` it delivered (`?since=`), so a consumer neither loses lines
-   * nor re-applies frames it already acted on.
-   *
-   * It does **not** retry a credential refusal: a restarted panel answers `401`, and a retry that
-   * ignored that would spin forever against a token that will never be accepted again. That error
-   * is thrown, which is the signal a caller needs.
+   * Keep the feed alive across a dropped connection, resuming from the last delivered `id` with
+   * exponential backoff. Off by default, so a one-shot reader ends when it stops reading. A credential
+   * refusal (`401`) is thrown, never retried.
    */
   reconnect?: boolean
 }
 
-/**
- * How long to wait before the `n`-th reconnect attempt: 250 ms doubling, capped at 30 s.
- *
- * Deliberately short at the start (a panel restart is back within a second) and bounded (a panel that
- * is down for an hour must not leave a script sleeping for ever between checks). A caller can replace
- * it through `clientOptions.retryDelayMs`, which the tests do so they do not wait it out.
- */
+/** 250 ms doubling, capped at 30 s. */
 function defaultRetryDelay(attempt: number): Promise<void> {
   const ms = Math.min(250 * 2 ** Math.max(0, attempt - 1), 30_000)
   return new Promise<void>((resolve) => {
@@ -117,13 +100,7 @@ function defaultRetryDelay(attempt: number): Promise<void> {
   })
 }
 
-/**
- * A refusal no retry can fix: the credential is not accepted, so every attempt is another `401`.
- *
- * `AUTH_REQUIRED`, `AUTH_UNARMED` and `AUTH_DISABLED_REMOTE` all mean "this caller may not", not "the
- * panel is briefly away" — retrying them hides the one fact the caller needs, and against a restarted
- * panel with a rotated token it retries for ever.
- */
+/** A refusal no retry can fix: the credential is not accepted. */
 function isCredentialRefusal(error: unknown): boolean {
   return error instanceof HomeHostedError
     && error.status === 401
@@ -157,8 +134,7 @@ export function createClient(options: ClientOptions) {
   })
 
   const rpc = hc<AppType>(baseUrl, { fetch: fetcher, headers })
-  // Every route a client means lives under `/api`; rooting the client there keeps calls to
-  // `hh.api.servers` rather than `hh.api.api.servers`.
+  // Rooted at `/api`, so calls read `hh.api.servers`.
   const api = rpc.api
 
   /** Awaits a call, returning its JSON body or throwing a `HomeHostedError`. */
@@ -184,8 +160,7 @@ export function createClient(options: ClientOptions) {
       return params.size > 0 ? `?${params}` : ''
     }
 
-    // The last `id:` line delivered, which is what a resume replays from. Taken from the frame the
-    // consumer actually received, never from a frame it skipped as a `ping`.
+    // The last `id:` the consumer actually received, never a skipped `ping`.
     let resumeFrom = query.since
     let attempt = 0
     for (;;) {
@@ -204,14 +179,11 @@ export function createClient(options: ClientOptions) {
             resumeFrom = id
           if (frame.event === 'ping' || frame.data === '')
             continue
-          // The `id` travels beside the payload, not inside it: the payload is the wire frame, and a
-          // consumer persisting a cursor across a restart needs the sequence the transport assigned.
+          // The `id` travels beside the payload, which is the wire frame.
           yield { ...(JSON.parse(frame.data) as SseMessage), ...(id === undefined ? {} : { id }) }
         }
       }
       catch (error) {
-        // A credential refusal is the caller's to handle: retrying it spins against a token the
-        // panel will never accept, and hides the one fact a script needs.
         if (!query.reconnect || query.signal?.aborted === true || isCredentialRefusal(error))
           throw error
         failed = error
@@ -220,10 +192,7 @@ export function createClient(options: ClientOptions) {
         return
       attempt += 1
       await retryDelay(attempt)
-      // The wait is the longest thing here, so the abort is re-checked after it as well as in the
-      // request: a caller that gave up during the backoff must not get one more attempt. Read
-      // through a local because `query.reconnect`'s narrowing above makes the whole query look
-      // settled to the compiler.
+      // Re-check the abort after the wait, so a caller that gave up during the backoff gets no retry.
       const signal = query.signal
       if (signal !== undefined && signal.aborted)
         return
@@ -261,15 +230,8 @@ async function toError(response: Response): Promise<HomeHostedError> {
 }
 
 /**
- * Cancels the body when the consumer stops reading early.
- *
- * `releaseLock()` alone does not: it drops our handle on the stream while the connection stays open,
- * so a `for await (const frame of hh.events())` that `break`s after one frame left the request running
- * — the panel kept a subscriber slot, and a Node script could not exit because the socket kept the
- * event loop alive. Measured against a real listener: `1 of 1` connections still open after leaving
- * the loop, and a plain-process run stayed awake until `process.exit()`.
- *
- * `cancel()` is a no-op once the stream has ended on its own, so this is safe on the normal path too.
+ * Cancels the body when the consumer stops reading early: `releaseLock()` alone leaves the
+ * connection open and keeps a Node process alive.
  */
 async function cancelBody(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
   try {

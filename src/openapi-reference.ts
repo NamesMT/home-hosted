@@ -1,30 +1,13 @@
 /**
- * The browsable API reference at `/openapi/ui`.
- *
- * It used to be `Scalar()`, whose HTML is a `<script type="module">` importing the reference from
- * `cdn.jsdelivr.net` and nothing else — so with no route to the internet `#app` held 0 children, and
- * with one the page made 30 off-origin requests and pulled a 754 KB bundle.
- *
- * Scalar itself is not the limitation: its standalone bundle renders fine offline. It weighs 4.9 MB,
- * and `docs/UI_CREATION.md` point 5 says an offline home server should not need a CDN, so shipping
- * that to every install is a worse trade than rendering the route index from `/openapi/spec.json` —
- * grouped by tag, every operation with its method, path and summary — and offering the interactive
- * browser to whoever can reach it. The index renders first and stays if the import fails, so the page
- * is never blank.
- *
- * The spec stays the single source of truth; this file only formats what the routes already declare.
+ * The browsable API reference at `/openapi/ui`: a route index rendered from `/openapi/spec.json`,
+ * which works offline, enhanced with Scalar from the CDN when reachable. The index stays if the
+ * import fails, so the page is never blank.
  */
 
-/**
- * The Scalar release the optional enhancement loads, pinned so an upstream release cannot change this
- * page without a commit here. Bump it deliberately and re-check `/openapi/ui` with the network on.
- */
+/** The Scalar release the enhancement loads, pinned; re-check `/openapi/ui` when bumping. */
 const SCALAR_VERSION = '1.76.0'
 
-/**
- * Deliberately a string, not a `.vue` or a template dependency: this route is outside `/api` and outside
- * both UIs, and `src/**` may not know a UI's files.
- */
+/** A string, not a template dependency: this route is outside both UIs, and `src/**` may not know their files. */
 export function openApiReferencePage(specUrl: string): string {
   return `<!doctype html>
 <html lang="en">

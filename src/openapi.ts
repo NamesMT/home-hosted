@@ -13,26 +13,15 @@ import { actionResultSchema, apiErrorSchema, appStateSchema, serverViewSchema, s
 const PREFIX = '/openapi'
 
 /**
- * The shapes a client needs **by name**.
- *
- * Every response schema was inlined, so `serverViewSchema` appeared ~250 times in full and
- * `openapi-typescript` produced one anonymous 90-line type per route — no two of them comparable,
- * and no way for a generator to name the type it writes. A generator wants the repeats to be a
- * `$ref` to one named component.
- *
- * These are **derived from the contracts, never re-declared**: each entry is the schema
- * `contracts.ts` exports, rendered through the same pipeline a route's `jsonBody` takes, and
- * `liftNamedSchemas` replaces every byte-identical inline occurrence with a `$ref`. A field added to
- * `serverViewSchema` therefore reaches the spec once, and a hand-written parallel definition — the
- * shape that drifts — never exists.
+ * The shapes a client needs by name. Derived from the contracts, never re-declared:
+ * `liftNamedSchemas` replaces each byte-identical inline occurrence with a `$ref`.
  */
 const NAMED_SCHEMA_SOURCES: Record<string, StandardSchemaV1> = {
   ServerView: serverViewSchema,
   AppState: appStateSchema,
   ErrorEnvelope: apiErrorSchema,
   ActionResult: actionResultSchema,
-  // One entry per frame, not just the union: a generator needs a name for each arm of the stream's
-  // `oneOf`, and `SseMessage` stays for a reader who wants the whole set in one place.
+  // One entry per frame, so a generator can name each arm of the stream's `oneOf`.
   SseMessage: sseMessageSchema,
   SseStateFrame: sseStateFrameSchema,
   SseServerFrame: sseServerFrameSchema,
@@ -40,19 +29,11 @@ const NAMED_SCHEMA_SOURCES: Record<string, StandardSchemaV1> = {
   SsePingFrame: ssePingFrameSchema,
 }
 
-/**
- * Each named schema as the spec renders it.
- *
- * Rendered by asking hono-openapi to document a throwaway route whose only job is to carry the
- * schema, so the component is produced by the exact conversion the routes use — not by a second
- * call to `toJsonSchema()` that a library upgrade could change underneath us.
- */
+/** Each named schema rendered through a throwaway route, so it takes the exact conversion routes use. */
 async function renderNamedSchemas(): Promise<Record<string, unknown>> {
   const rendered: Record<string, unknown> = {}
   for (const [name, schema] of Object.entries(NAMED_SCHEMA_SOURCES)) {
-    // Through a real `describeRoute`, because that is the path a route's `jsonBody` takes: the
-    // resolver is invoked when the route is described, and injecting the document by hand leaves the
-    // schema as `{ vendor: 'arktype' }` — measured while writing this.
+    // Through a real `describeRoute`: the resolver only runs when a route is described.
     const app = new Hono().get(
       '/component',
       describeRoute({ responses: { 200: { description: name, content: jsonBody(schema) } } }),
@@ -68,12 +49,8 @@ async function renderNamedSchemas(): Promise<Record<string, unknown>> {
 }
 
 /**
- * Replaces every inline occurrence of a named shape with a `$ref` to its component.
- *
- * Deep equality, not a marker. The two occurrences of `serverViewSchema` in one document are
- * byte-identical — `resolver()` renders the same schema the same way every time (verified) — and that
- * equality is what this walks on. A schema that is *nearly* `ServerView` stays inline rather than
- * silently borrowing its name, which is the failure a name-by-convention scheme would have.
+ * Replaces every inline occurrence of a named shape with a `$ref`. Deep equality, not a marker: a
+ * schema that is only nearly `ServerView` stays inline.
  */
 function liftNamedSchemas(spec: Record<string, unknown>, rendered: Record<string, unknown>): void {
   const refs = new Map<string, string>()
@@ -94,8 +71,7 @@ function liftNamedSchemas(spec: Record<string, unknown>, rendered: Record<string
       return value.map(lift)
     if (value === null || typeof value !== 'object')
       return value
-    // Never rewrite a node that is already a reference, and never inside `components` (the entries
-    // there are the definitions themselves).
+    // Never rewrite a reference, nor the definitions inside `components`.
     if (typeof (value as { $ref?: unknown }).$ref === 'string')
       return value
     const target = refs.get(JSON.stringify(value))
@@ -113,10 +89,8 @@ function liftNamedSchemas(spec: Record<string, unknown>, rendered: Record<string
 }
 
 /**
- * The machine-readable contract, generated from the same ArkType schemas the
- * routes validate with — one source of truth, no second set of DTOs to drift.
- * `/openapi/ui` is the browsable reference and needs no session, since a UI
- * author has to be able to read it before they can log in.
+ * The machine-readable contract, generated from the ArkType schemas the routes validate with.
+ * `/openapi/ui` needs no session, so a UI author can read it before logging in.
  */
 export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
   let spec: Record<string, unknown> | undefined
@@ -126,18 +100,9 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
       async (c) => {
         spec ??= finishSpec(await generateSpecs(app, {
         /**
-         * The `400` every validated route gets, written as this server's own envelope.
-         *
-         * hono-openapi injects its own default on any operation that has a validator and does not
-         * name a `400`: `{ success: false, error: [], data }`. This API has never sent that shape —
-         * `src/helpers/error.ts` maps every failure through one `DetailedError` envelope,
-         * `{ message, code, detail }`, which is what AGENTS.md promises and what a client parses. Left
-         * to the default, the document described a body no successful client would ever see, and every
-         * generated client was typed against it.
-         *
-         * Spelled as a resolved JSON schema rather than `ERROR_RESPONSES[400]`: this option takes
-         * an OpenAPI response object, not a Standard Schema, and `apiErrorSchema` is what that
-         * envelope is defined by (`test/api/panel.test.ts` pins the two together).
+         * The `400` as this API's own envelope, replacing hono-openapi's injected
+         * `{ success, error, data }` default. A resolved JSON schema because this option takes an OpenAPI
+         * response object (`test/api/panel.test.ts` pins it to `apiErrorSchema`).
          */
           defaultValidationErrorResponse: {
             description: ERROR_RESPONSES[400].description,
@@ -174,16 +139,7 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
               { name: 'proxy', description: 'The reverse proxy: engine, routes and certificates' },
               { name: 'tls', description: 'The panel certificate' },
             ],
-            /**
-             * Both credentials a `/api` route accepts, declared so a generated client can be told how
-             * to send one.
-             *
-             * The bearer scheme shipped alone, and a browser client had no way to say it sends a
-             * cookie: `openapi-typescript`, `openapi-generator` and Scalar's "try it" all produced
-             * clients with no auth hook, and the README tells an agent this document *is* the API it
-             * may call. The cookie is what the served UI uses, so leaving it out described only half
-             * the API's authentication.
-             */
+            // Both credentials a `/api` route accepts: the bearer token and the UI's session cookie.
             components: {
               securitySchemes: {
                 bearerAuth: {
@@ -214,8 +170,7 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
     )
     .get(
       `${PREFIX}/ui`,
-      // A page that works with no internet, with the CDN browser as optional enhancement — see
-      // `src/openapi-reference.ts` for why `Scalar()` alone was blank on the box this ships to.
+      // Works offline; the CDN browser is an optional enhancement (see `src/openapi-reference.ts`).
       c => c.html(openApiReferencePage(`${PREFIX}/spec.json`)),
     )
 }
@@ -234,18 +189,8 @@ const ERROR_BODY = {
 }
 
 /**
- * Marks every closed string enum as extensible.
- *
- * `status` and `health` are closed **request** schemas — the panel only ever stores those values — but
- * they are published as response enums too, so a generated client types `status` as a four-value
- * union and refuses the frame a newer panel sends after a minor upgrade. That is backwards: response
- * fields are additive by contract (`COMPATIBILITY.md`), and a closed enum on the response side turns
- * a compatible upgrade into a parse error in exactly the clients this project exists to serve.
- *
- * OpenAPI has no "this enum may grow" keyword, so each gets `x-extensible-enum` beside its `enum`:
- * a client generator that understands the extension emits a wider type, and one that does not still
- * sees the currently valid values. Applied to **every** string enum in a response, because the rule is
- * about the wire, not about two names — a new status or a new proxy route state is the same change.
+ * Marks every closed string enum in a response as `x-extensible-enum`: response fields are additive
+ * by contract, so a generated client must not refuse a value a newer panel sends.
  */
 function markExtensibleEnums(node: unknown, insideRequest = false): void {
   if (Array.isArray(node)) {
@@ -259,17 +204,15 @@ function markExtensibleEnums(node: unknown, insideRequest = false): void {
   if (!insideRequest && Array.isArray(record.enum) && record.enum.every(value => typeof value === 'string'))
     record['x-extensible-enum'] = record.enum
   for (const [key, child] of Object.entries(record)) {
-    // A request body is the panel's input, and there the enum is genuinely closed: a value it does
-    // not know is a `400` today, so publishing it as extensible would invite a request that fails.
+    // In a request body the enum is genuinely closed.
     const requestBody = key === 'requestBody'
     markExtensibleEnums(child, insideRequest || requestBody)
   }
 }
 
 /**
- * What the route table cannot say for itself: which credential each group takes, the failures the
- * guards answer before any handler runs, a body on every documented error, and the named components
- * `rendered` carries (absent only in a caller that wants the raw document).
+ * What the route table cannot say for itself: each group's credential, the guards' failures, a body
+ * on every documented error, and the named components in `rendered`.
  */
 export function finishSpec(spec: Record<string, unknown>, rendered?: Record<string, unknown>): Record<string, unknown> {
   const paths = (spec.paths ?? {}) as Record<string, Record<string, Record<string, unknown>>>
@@ -296,24 +239,9 @@ export function finishSpec(spec: Record<string, unknown>, rendered?: Record<stri
       }
     }
   }
-  /**
-   * What an API token needs for each route, published as `x-required-scope`.
-   *
-   * The declaration lives in `src/middleware/token-scope.ts` and is enforced there; this copies it
-   * into the document so a generated client can show, or check, what a credential needs. An extension
-   * rather than a standard field because OpenAPI has no vocabulary for "this operation needs one of
-   * these application-defined scopes" — `security` only names a scheme.
-   */
+  // Each route's token scope from `src/middleware/token-scope.ts`, as `x-required-scope`.
   for (const [route, methods] of Object.entries(paths)) {
-    /**
-     * A **public** operation needs no credential, so it declares no scope.
-     *
-     * `tokenScopesFor` classifies by method and path, and it answers `read` for `/api/auth/login`,
-     * `/api/auth/session` and `/api/auth/logout` — all `GET`-shaped or read-like. Those three are in
-     * `PUBLIC_API_PATHS`, so the branch above already wrote `security: []` for them; emitting
-     * `x-required-scope: read` beside that tells a generated client to send a credential to an endpoint
-     * that does not want one. The two fields have to agree.
-     */
+    // A public operation declares no scope, matching its `security: []`.
     if (PUBLIC_OPERATIONS.has(route))
       continue
     for (const [method, operation] of Object.entries(methods)) {

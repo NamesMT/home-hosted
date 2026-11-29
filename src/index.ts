@@ -66,10 +66,8 @@ export interface ControlPlaneOptions {
 }
 
 /**
- * Exits when a workspace's files are not a config this release can run. Same ordering as the global
- * settings, and for the same reason: a pending migration is reported through `configError` too, so
- * the generic message answered first and told the person to edit or reinstall a file that only
- * needed `migrate`.
+ * Exits when a workspace's files are not a config this release can run. A pending migration is
+ * reported first, since it also sets `configError` and only needs `migrate`.
  */
 function refuseUnusableWorkspace(id: string, store: WorkspaceStore): void {
   if (store.pendingMigrations.length > 0) {
@@ -79,8 +77,7 @@ function refuseUnusableWorkspace(id: string, store: WorkspaceStore): void {
   }
   if (store.configError !== null) {
     logger.error(`refusing to start: workspace "${id}": ${store.configError}`)
-    // Only the file that is actually broken. Naming both sent a person to edit `settings.json` for a
-    // defect in `servers.config.json` — a "fix" line that points at the wrong file is worse than none.
+    // Name only the file that is actually broken.
     const broken = store.brokenConfigFiles
     logger.info(`fix ${broken.join(' and ')}, or install the release that wrote ${broken.length === 1 ? 'it' : 'them'}`)
     process.exit(1)
@@ -88,14 +85,11 @@ function refuseUnusableWorkspace(id: string, store: WorkspaceStore): void {
 }
 
 /**
- * Runs the control plane in *this* process until it is stopped. `home-hosted up`
- * detaches a child that calls this; `--foreground` (systemd, docker) calls it
- * directly.
+ * Runs the control plane in this process until it is stopped. `up` detaches a child that calls this;
+ * `--foreground` (systemd, docker) calls it directly.
  */
 export async function runControlPlane(options: ControlPlaneOptions): Promise<void> {
-  // A state directory this release cannot use stops the daemon before anything reads
-  // a path into it. Caught rather than thrown: a detached `up` runs this in a child, and
-  // an unhandled rejection there is a stack trace instead of one line naming the fix.
+  // Caught rather than thrown: in a detached child an unhandled rejection is a stack trace, not one line.
   try {
     ensureLayout()
   }
@@ -106,19 +100,13 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   restrictStateDir()
 
   const existing = readRuntime()
-  // A live pid is not proof the panel is up: the OS recycles pids, and a stale record's own
-  // `startedAt` is what tells this daemon from whatever inherited the number.
-  //
-  // `--print-config` starts nothing, so it is not the second panel this guard exists to stop: it
-  // answers "already running" on the one home a person most wants to inspect — the live one — and
-  // exited 1 there while `up --print-config` promises only to print and exit. Every other guard
-  // below still runs, so a config this release would refuse is still reported.
+  // A live pid is not proof the panel is up (pids are recycled). `--print-config` starts nothing,
+  // so it skips this guard.
   if (!options.printConfig && existing !== null && existing.pid !== process.pid && await runtimeIsAlive(existing)) {
     logger.error(`already running (pid ${existing.pid}) at ${existing.url} — run \`${invocation()} down\` first`)
     process.exit(1)
   }
-  // Deleted only when nothing is behind the pid; see `runtimeIsGone`. Otherwise the live daemon
-  // overwrites the record when it writes its own below.
+  // Deleted only when nothing is behind the pid; see `runtimeIsGone`.
   if (existing !== null && await runtimeIsGone(existing))
     clearRuntime()
 
@@ -128,17 +116,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   if (!options.printConfig)
     settings.writeJsonSchema()
 
-  // A settings file this release cannot read is refused rather than run with
-  // defaults: for `control` that would mean a different port, bind and auth policy
-  // than the file asked for.
-  //
-  // A *pending migration* reaches this error too — `readStamp` refuses a file whose
-  // schema still has steps to run — so the migration gets its own advice **first**.
-  // Printing "fix … or install the release that wrote it" for a file that only needs
-  // `migrate` sent the person to the wrong tool, and the branch below could never run
-  // because this one had already answered (`pendingMigrations` is non-empty exactly
-  // when `configError` says so). The two cases are disjoint: a file from a newer
-  // release has `tooNew` and no steps, so it still gets "install that release".
+  // A settings file this release cannot read is refused rather than run with defaults. A pending
+  // migration also sets `configError`, so its advice (`migrate`) comes first.
   if (settings.pendingMigrations.length > 0) {
     logger.error(`refusing to start: ${settings.path} needs ${settings.pendingMigrations.length} migration(s) before ${appVersion()} can use it`)
     logger.info(`run \`${invocation()} migrate\` to see and apply them`)
@@ -158,17 +137,14 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   }
 
   const secrets = new SecretsStore(globalSecretsPath, undefined, 'global')
-  // A secrets file that cannot be parsed is refused, never read as a first boot: the
-  // default password written below would otherwise replace it, taking the password
-  // hash, the API token and every workspace's Telegram and DDNS credentials with it.
+  // An unparsable secrets file is refused, never treated as a first boot that would overwrite it.
   if (secrets.configError !== null) {
     logger.error(`refusing to start: ${secrets.configError}`)
     logger.info('fix or restore the file, or move it aside to start fresh — starting fresh discards it')
     process.exit(1)
   }
-  // Every workspace's files, read without writing, before a first boot arms a password or `--port`
-  // is saved: a refusal further down printed a first-run password for a panel that never started.
-  // `--print-config` is the command for looking at a config that will not run, so it skips this.
+  // Every workspace's files are checked, without writing, before a first boot arms a password or
+  // `--port` is saved.
   for (const workspace of options.printConfig ? [] : registry.all()) {
     const store = new WorkspaceStore(workspace.id, workspaceSettingsPath(workspace.id), workspaceServersPath(workspace.id))
     store.load({ write: false })
@@ -191,8 +167,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     process.exit(1)
   }
 
-  // `--port`/`--host` move the *listener*, so the server is built from them rather
-  // than from what is on disk — the persisted value only follows the port preflight.
+  // `--port`/`--host` move the listener; the persisted value only follows the port preflight.
   const intended = { host: intendedHost, port: options.port ?? configured.port }
   if (!Number.isInteger(intended.port) || intended.port <= 0 || intended.port > 65535) {
     logger.error(`invalid control port: ${String(options.port)}`)
@@ -207,11 +182,9 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
         return app.fetch(request)
       },
       trustProxy: () => settings.control.auth.trustProxy,
-      // `servable()`, not `load()`: srvx throws synchronously on a pair whose key does not match the
-      // certificate, which fails the boot with a raw OpenSSL code. A rejected pair falls back to http.
+      // `servable()`, not `load()`: srvx throws synchronously on a mismatched pair. It falls back to http.
       tls: () => (settings.control.tls.enabled ? tls.servable() : null),
-      // A live move (Global settings → Listener, a TLS change) re-listens without a restart, and
-      // `run.json` follows it: `status`, `stop` and `down` dial what it records.
+      // A live move re-listens without a restart, and `run.json` follows it.
       onListen: (endpoint) => {
         if (runtime === undefined)
           return
@@ -227,12 +200,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     { host: intended.host, port: intended.port, tls: settings.control.tls.enabled },
   )
 
-  // `--print-config` prints what the panel would read and starts nothing. It returns *here*, before
-  // the branch below arms a boot password: "show me my config" on a fresh home used to write
-  // `.control-secrets.json` with the default `hh` in it, so a command that promises to print and
-  // exit left a credential behind and made the next real `up` start on the boot password.
-  // A listener this release would refuse is reported as a warning rather than a refusal, because the
-  // config is exactly what the person asked to see.
+  // Return before a boot password is armed: printing must leave no credential behind. A refused
+  // listener is only a warning here.
   if (options.printConfig) {
     const planned = checkExposure({ ...configured, host: intended.host }, auth.passwordSet, auth.usingDefaultPassword, auth.passwordTooShort)
     if (planned.blockedReason !== null)
@@ -241,9 +210,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     return
   }
 
-  // Auth is on by default, so a first boot needs an account. The first-run **secret** is generated,
-  // not chosen: a shipped default is guessable and a locked door is worse than a printed one. It is
-  // kept in the 0600 secrets file until it is changed, so `status` can show it on the machine.
+  // A first boot needs an account. Its secret is generated, not a shipped default, and kept in the
+  // 0600 secrets file until changed so `status` can show it.
   if (!auth.passwordSet) {
     const initial = generateInitialPassword()
     auth.ensureDefaultAccount(initial)
@@ -258,16 +226,12 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     logger.info(`or keep the panel on this machine: \`${invocation()} up --host local\``)
     process.exit(1)
   }
-  // Not a refusal: `true` has legitimate uses, and the real peer is not reachable once the header is
-  // trusted. Saying so is what stops the lockout reading as a control it is not.
+  // Not a refusal: trusting the header has legitimate uses.
   const trustWarning = proxyTrustWarning({ ...configured, host: intended.host })
   if (trustWarning !== null)
     logger.warn(trustWarning)
 
   if (!(await isPortFree(intended.port))) {
-    // The question this used to ask — "is another home-hosted running?" — is answerable from what
-    // the probe already consulted, so it is answered rather than asked. A pid is what makes the
-    // next step possible: `ps -p <pid>`, or the panel's own Free-port button.
     const holders = await listPortHolders(intended.port)
     logger.error(`control port ${intended.port} is already in use${holders.length > 0 ? ` by pid ${holders.join(', ')}` : ''} — another home-hosted, or something else on this port`)
     process.exit(1)
@@ -277,14 +241,11 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     settings.updateControl({ host: intended.host, port: intended.port })
 
   const ui = new UiService({ dataRoot: hhDir, stockDir: path.join(packageRoot(), 'uis', 'stock', 'dist') })
-  // An install killed between its two renames leaves `.ui` missing and the user's copy in
-  // a backup; put that back before anything reads the directory.
+  // An install killed between its two renames leaves `.ui` missing; put it back before anything reads it.
   const uiRecovery = ui.recover()
   if (uiRecovery.restored !== null)
     logger.warn(`ui:      restored the installed UI from ${uiRecovery.restored} — an earlier update was interrupted`)
 
-  // The panel owns the aggregate state; host vitals fan out to every workspace's
-  // notification service, so a host alert reaches whichever chats asked for one.
   let panel: PanelService | undefined
   const hostMonitor = new HostMonitor(
     () => settings.host,
@@ -296,8 +257,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     },
   )
 
-  // The reverse proxy is created before the panel so the state frame can carry it,
-  // and resolves entries through the panel lazily — the same closure trick.
+  // Created before the panel so the state frame can carry it; resolves entries lazily.
   const proxy = new ProxyService({
     settings,
     binDir: proxyBinDir,
@@ -321,8 +281,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
         return { url: null, message: `"${workspaceId}/${serverId}" is ${view?.status ?? 'not running'}` }
       return { url: `${dialHost(view.bindHost)}:${port}`, message: null }
     },
-    // A DNS-01 challenge writes through the workspace account the route names, so
-    // the credentials never leave the workspace that owns them.
+    // DNS-01 writes through the workspace account the route names; credentials stay in that workspace.
     resolveDnsAccount: (workspaceId, accountId) => {
       const found = panel?.findDnsAccount(workspaceId, accountId)
       if (found === undefined || found === null)
@@ -335,8 +294,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     onStateChange: () => panel?.notifyStateChange(),
   })
 
-  // The backups service needs the panel's sources, and the panel needs the
-  // backups service for its state frame — one closure bridges the pair.
+  // The panel and backups need each other; one closure bridges the pair.
   const backups = new BackupService({
     dataRoot: hhDir,
     getConfig: () => settings.backups,
@@ -361,15 +319,11 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     autostart: options.autostart,
   })
 
-  // A workspace's files are configs like any other, so a bad one refuses the
-  // start too — the same rule the global settings and the registry just obeyed.
-  // Checked before the listener binds or `run.json` exists, so a refused start
-  // leaves no trace of a panel that pretends to supervise nothing.
+  // A bad workspace file refuses the start, before the listener binds or `run.json` exists.
   for (const workspace of panel.workspaces()) {
     // Checked again on the files the runtime actually loaded.
     refuseUnusableWorkspace(workspace.id, workspace.store)
-    // Workspace secrets are configs too: a bad one must not be replaced by a fresh
-    // file, which would drop that workspace's Telegram token and DDNS credentials.
+    // A bad workspace secrets file must not be replaced by a fresh one.
     if (workspace.secrets.configError !== null) {
       logger.error(`refusing to start: workspace "${workspace.id}": ${workspace.secrets.configError}`)
       logger.info('fix or restore the file, or move it aside to start fresh — starting fresh discards it')
@@ -405,8 +359,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     backups,
     ui,
     proxy,
-    // Credentials are read per request, so a panel with DNS-01 off never writes the
-    // file — and one that switches it on picks the new pair up without a restart.
+    // Read per request, so DNS-01 can be switched on without a restart.
     challenge: new AcmeChallengeService({
       auth: () => (proxy.config.dns01.enabled ? proxy.challengeAuth() : null),
       accountFor: fqdn => proxy.challengeAccount(fqdn),
@@ -420,8 +373,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   })
 
   await controlServer.start()
-  // Reads every existing archive once, so the first state frame already shows
-  // which backups are password-protected.
+  // Warmed so the first state frame shows which backups are password-protected.
   await backups.warm()
   // Reattach to an engine that outlived the panel, or start the one this config asks for.
   await proxy.initialize()
@@ -447,8 +399,6 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   logger.box(`home-hosted ${runtime.version}\n${endpoint.url}`)
   logger.info(`state:   ${hhDir}`)
   logger.info(`settings: ${settings.path}${auth.passwordSet ? '' : ' (no password set)'}`)
-  // Accounts replaced the password and the token: one credential does both jobs, so a panel either
-  // has an account or it does not, and "API token set" no longer names anything a person can hold.
   const accountState = (): string => {
     if (!auth.isRequired())
       return 'disabled'
@@ -477,11 +427,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   if (configured.openBrowser || options.open)
     openBrowser(endpoint.url)
 
-  // Every workspace reports what a previous panel's records say about the runs it owned, whether or
-  // not this boot autostarts anything: `--no-autostart` still has to answer "the thing you left
-  // running is gone", and the only other path (a later single Start) deliberately stays quiet about
-  // it. Cheap and `enabled`-filtered, and it consumes the record so `startAll` cannot repeat it —
-  // hence awaited before `startAll()`, which would otherwise sweep the same records concurrently.
+  // Report what previous runs' records say even under `--no-autostart`. Awaited before `startAll()`,
+  // which would otherwise sweep the same records concurrently.
   for (const workspace of panel.workspaces()) {
     try {
       await workspace.supervisor.reportAwayChildren()
@@ -497,8 +444,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     })
   }
 
-  // A failure while tearing down must still end the process: a rejected promise
-  // here would leave the panel half-stopped.
+  // A failure while tearing down must still end the process.
   const onSignal = (signal: string): void => {
     void shutdown(signal).catch((error: unknown) => {
       logger.error(`shutdown after ${signal} failed`, error)
@@ -515,9 +461,7 @@ function printEffectiveConfig(settings: GlobalSettingsStore, registry: Workspace
     const dir = path.join(hhDir, workspace.id)
     const read = (name: string): unknown => {
       try {
-        // `readStateFile`, not a `'utf8'` read: these are the two files people hand-edit, and a
-        // Windows editor puts a BOM on them — which would report `null` here, so `--print-config`
-        // printed a workspace with no settings rather than the config it was asked for.
+        // `readStateFile`: these files are hand-edited and may carry a Windows BOM.
         return JSON.parse(readStateFile(path.join(dir, name)))
       }
       catch {
@@ -532,10 +476,7 @@ function printEffectiveConfig(settings: GlobalSettingsStore, registry: Workspace
 
 export { ConfigWatch }
 
-/**
- * `.hh` holds server output, configs with `env` values and the reverse proxy's keys: the owner's
- * alone. Applied on every boot so a home created by an older release is tightened too.
- */
+/** `.hh` is the owner's alone; tightened on every boot so an older home is fixed too. */
 function restrictStateDir(): void {
   if (process.platform === 'win32')
     return

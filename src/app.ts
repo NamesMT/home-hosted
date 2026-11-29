@@ -38,9 +38,8 @@ import { createTokenScopeGuard } from '#src/middleware/token-scope'
 import { setupOpenAPI } from '#src/openapi'
 
 /**
- * What the routes are handed. Only the panel-wide services live here; anything a
- * workspace owns (its store, secrets, logs, notifications, DDNS, supervisor) is
- * resolved per request from `panel.requireWorkspace(...)`.
+ * What the routes are handed: panel-wide services only. Workspace-owned ones are resolved per request
+ * from `panel.requireWorkspace(...)`.
  */
 export interface AppDeps {
   panel: PanelService
@@ -62,11 +61,8 @@ export interface AppDeps {
 }
 
 /**
- * The root app: middleware and sub-routes only, never a handler of its own.
- *
- * The whole thing is one chained expression on purpose — that is what keeps the
- * route map in the type, which `AppType` hands to `hc<AppType>` clients and to
- * `setupOpenAPI`.
+ * The root app: middleware and sub-routes only. One chained expression on purpose — that keeps the
+ * route map in the type `AppType` hands to `hc<AppType>` and `setupOpenAPI`.
  */
 export function createRootApp(deps: AppDeps) {
   const app = appFactory.createApp()
@@ -76,15 +72,8 @@ export function createRootApp(deps: AppDeps) {
       logger.debug(`${c.req.method} ${new URL(c.req.url).pathname} ${c.res.status} ${Date.now() - started}ms`)
     })
 
-    /**
-     * Compress a response when the client asked for it — `GET /openapi/spec.json` is ~440 kB of JSON
-     * and compresses roughly tenfold.
-     *
-     * Hono's `compress()` rather than a hand-rolled wrapper, because its
-     * `COMPRESSIBLE_CONTENT_TYPE_REGEX` **excludes `text/event-stream`**. That is load-bearing:
-     * `/api/events` is a live SSE stream, and a `CompressionStream` in its path buffers frames behind
-     * the compressor — the panel looks frozen while the charts go quiet.
-     */
+    // Hono's `compress()` excludes `text/event-stream`, which is load-bearing: compressing the SSE
+    // stream would buffer frames and freeze the live UI.
     .use('*', compress())
 
     .onError(errorHandler)
@@ -92,21 +81,16 @@ export function createRootApp(deps: AppDeps) {
     // Before anything else: a rebound public name must not reach a single route.
     .use('*', createHostGuard(() => [...deps.panel.settings.control.allowedHosts, ...deps.proxy.panelHosts()]))
 
-    // Outside `/api`, so a local `down` needs no session — but it needs the token from `run.json`
-    // and a loopback peer. Behind the host guard like every route; a local caller reaches it by IP,
-    // which the guard always allows.
+    // Outside `/api`: no session, but the `run.json` token and a loopback peer.
     .route('/_hh', createControlRoute(deps))
 
-    // The engine's DNS-01 channel: outside `/api` too, loopback-only, and behind
-    // credentials the panel generates. The engine calls it on `127.0.0.1`, which the guard allows.
+    // The engine's DNS-01 channel: loopback-only, behind credentials the panel generates.
     .route('/_acme', createAcmeChallengeRoute(deps))
 
     .use('/api/*', createAuthGuard({ auth: deps.auth }))
-    // After the guard, so the identity is resolved: a token's scopes are checked against the one
-    // declaration in `src/middleware/token-scope.ts`, and a session or a local caller passes through.
+    // After the auth guard, so the identity is resolved.
     .use('/api/*', createTokenScopeGuard({ defaultWorkspaceId: () => deps.panel.defaultId() }))
-    // After the guards, so an anonymous caller is refused on identity rather than on a size it never
-    // sent. See `createBodyLimitGuard` for the bound.
+    // After the guards, so an anonymous caller is refused on identity, not size.
     .use('/api/*', createBodyLimitGuard())
 
     .route('/api', createAuthRoute(deps))
@@ -128,8 +112,7 @@ export function createRootApp(deps: AppDeps) {
 
     .route('/', createHealthRoute(deps))
 
-  // The spec is generated from the finished route table (and must be routed
-  // *before* the static catch-all, which would otherwise swallow it).
+  // Generated from the finished route table, and routed before the static catch-all.
   const documented = app.route('/', setupOpenAPI(app))
   return documented.route('/', createStaticRoute({ dir: () => deps.ui.resolveDir() }))
 }
