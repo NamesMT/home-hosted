@@ -14,10 +14,8 @@ import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
 
 /**
- * The panel's UI is replaceable: the stock SPA ships in the package, and a user
- * can put their own build in `$HHOSTED_HOME/.ui` — by hand, or by uploading a zip
- * in the settings page. Everything that serves files asks `resolveDir()` per
- * request, so an install (or `home-hosted ui-revert`) applies on the next refresh.
+ * The stock SPA, or a user build in `$HHOSTED_HOME/.ui`. Served from `resolveDir()` per request, so
+ * an install or revert applies on the next refresh.
  */
 
 const META = 'ui.json'
@@ -36,11 +34,7 @@ const manifestSchema = lazy(() => type({
   'unix?': 'number.integer >= 0',
 }))
 
-/**
- * A UI archive is a static site: relative paths only, no traversal, no absolute
- * paths, no drive letters, and an `index.html` to serve. Symlinks are dropped by
- * the extractor.
- */
+/** Relative paths only: no traversal, absolute paths or drive letters. Symlinks are dropped by the extractor. */
 export function isSafeUiEntry(entry: string): boolean {
   if (entry.length === 0 || entry.length > MAX_NAME)
     return false
@@ -57,11 +51,7 @@ export type UiInstallResult
   = | { ok: true, meta: UiMeta }
     | { ok: false, error: string }
 
-/**
- * How long a `status()` answer is reused: the state frame reads it every second, and it costs an
- * `existsSync` and a `ui.json` read and parse each time. An install or revert through this service
- * drops it at once; one done by another process (`home-hosted ui-revert`) shows within this.
- */
+/** The state frame reads `status()` every second; a change by another process shows within this. */
 const STATUS_CACHE_MS = 5000
 
 export class UiService {
@@ -74,12 +64,10 @@ export class UiService {
     return uiDirectory(this.options.dataRoot)
   }
 
-  /** True when a user UI is installed and complete. */
   get custom(): boolean {
     return customUiInstalled(this.options.dataRoot)
   }
 
-  /** What the panel should serve right now. */
   resolveDir(): string {
     if (this.custom)
       return this.directory
@@ -97,9 +85,7 @@ export class UiService {
 
   readMeta(): UiMeta | null {
     try {
-      // Through `readStateFile`: `ui.json` is written by a UI author, and a Windows editor puts a
-      // BOM on it — which fails `JSON.parse` as `Unexpected token '\uFEFF'`, so the panel reported
-      // an installed UI as unnamed and `ui-update` claimed "the stock UI is in use".
+      // `readStateFile`: a UI author's Windows editor may add a BOM that `JSON.parse` rejects.
       const parsed = uiMetaSchema(JSON.parse(readStateFile(path.join(this.directory, META))))
       return parsed instanceof type.errors ? null : parsed
     }
@@ -109,20 +95,14 @@ export class UiService {
   }
 
   /**
-   * Installs a UI from a zip. The archive is extracted beside `.ui` and only then
-   * swapped in, so a failed upload leaves the previous UI (or the stock one)
-   * serving.
-   *
-   * `unlessChanged` runs inside the install lock, just before the swap; a non-null answer refuses
-   * the swap with that reason. An unattended update uses it so it never replaces a UI someone
-   * installed while it was downloading.
+   * Extracts beside `.ui` and only then swaps in, so a failed upload leaves the previous UI serving.
+   * `unlessChanged` runs inside the install lock just before the swap; non-null refuses it.
    */
   async install(archivePath: string, fallbackName = 'custom-ui', installedTag?: string, options: { unlessChanged?: () => string | null } = {}): Promise<UiInstallResult> {
     if (!isZipArchive(archivePath))
       return { ok: false, error: 'the upload is not a zip archive' }
 
-    // Unique per attempt, not just per millisecond: two installs starting together would
-    // otherwise stage into the same directory and rename each other's tree away.
+    // Unique per attempt, so two concurrent installs never share a staging directory.
     const staging = path.join(this.options.dataRoot, `.ui-staging-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
 
     try {
@@ -137,7 +117,6 @@ export class UiService {
     }
   }
 
-  /** Removes the user UI, putting the stock panel back. */
   revert(): boolean {
     this.statusCache = null
     const existed = fs.existsSync(this.directory)
@@ -180,33 +159,23 @@ export class UiService {
       version: manifest?.version ?? null,
       uploadedAt: Date.now(),
       files: countFiles(root),
-      // The declared identity is carried into the installed metadata, so `ui-update` can
-      // still tell which release this UI came from long after the zip is gone. Omitted
-      // rather than defaulted: a UI that declares nothing has nothing to say here.
       ...(manifest?.repo === undefined ? {} : { repo: manifest.repo }),
-      // The caller that fetched this from a release knows the tag better than the archive
-      // does: a UI zip is built *before* the release is cut, so its own `tag` is the
-      // previous release at best. Recording the archive's value here is what made a panel
-      // re-download and re-install the same UI on every boot.
+      // The fetching caller's tag wins: a UI zip is built before its release is cut, so its own
+      // `tag` is stale and would trigger a re-install on every boot.
       ...(installedTag !== undefined ? { tag: installedTag } : manifest?.tag === undefined ? {} : { tag: manifest.tag }),
       ...(manifest?.asset === undefined ? {} : { asset: manifest.asset }),
       ...(manifest?.unix === undefined ? {} : { unix: manifest.unix }),
     }
 
-    // Metadata is written while the tree is still in staging, so the swap below is two
-    // renames and nothing else — the window where `.ui` does not exist shrinks to that.
+    // Written in staging, so the swap is two renames and `.ui` is absent only between them.
     writeFileAtomic(path.join(root, META), `${JSON.stringify(meta, null, 2)}\n`)
 
     return commitSwap(this.options.dataRoot, this.directory, root, meta, unlessChanged)
   }
 
   /**
-   * Puts a half-finished install back together, and is safe to call on every boot.
-   *
-   * An install that was interrupted between its two renames — a kill, a power cut, a
-   * crash — leaves `.ui` missing with the user's only copy sitting in a `.previous-*`
-   * sibling. Without this the panel would quietly serve the stock UI forever, because
-   * `custom` is false and nothing ever looked at the backup.
+   * Restores `.ui` from a `.previous-*` sibling when an install died between its two renames.
+   * Safe to call on every boot.
    */
   recover(): { restored: string | null, swept: number } {
     const resting = this.directory
@@ -227,11 +196,8 @@ export class UiService {
 }
 
 /**
- * Serializes installs per data root. `Settings → Interface`, the boot hook and a second
- * panel can all reach the same `.ui`, and two interleaved swaps could leave it absent.
- * The key is the directory rather than the instance: every caller builds its own
- * `UiService`. Cross-process overlap is still possible, which is why the swap is
- * crash-recoverable — this closes the window that was open *within* a process.
+ * Serializes installs per data root (not per instance: every caller builds its own `UiService`).
+ * In-process only; cross-process overlap is why the swap is crash-recoverable.
  */
 const installLocks = new Map<string, Promise<unknown>>()
 
@@ -250,9 +216,8 @@ function commitSwap(dataRoot: string, resting: string, staged: string, meta: UiM
     const refusal = unlessChanged?.() ?? null
     if (refusal !== null)
       return { ok: false, error: refusal }
-    // No platform renames a directory onto a non-empty one (POSIX answers ENOTEMPTY), so the old
-    // tree steps aside first — immediately, with no I/O in between — and is kept until the new one
-    // is in place.
+    // No platform renames onto a non-empty directory, so the old tree steps aside first and is kept
+    // until the new one is in place.
     const previous = `${resting}.previous-${process.pid}-${Date.now()}`
     const hadPrevious = fs.existsSync(resting)
     if (hadPrevious)
@@ -262,8 +227,7 @@ function commitSwap(dataRoot: string, resting: string, staged: string, meta: UiM
       fs.renameSync(staged, resting)
     }
     catch (error) {
-      // Put the user's UI back before reporting. If even that fails, keep the backup
-      // and say where it is — deleting it would destroy the only copy.
+      // Put the user's UI back; if that fails, keep the backup (the only copy) and say where.
       try {
         fs.rmSync(resting, { recursive: true, force: true })
         if (hadPrevious && fs.existsSync(previous))
@@ -278,8 +242,6 @@ function commitSwap(dataRoot: string, resting: string, staged: string, meta: UiM
 
     fs.rmSync(previous, { recursive: true, force: true })
 
-    // Any backup older than this successful swap is now unreferenced; sweep them so an
-    // interrupted install cannot leave a pile of stale full copies behind.
     sweepBackups(dataRoot, resting)
     return { ok: true, meta }
   })
@@ -293,7 +255,6 @@ function sweepBackups(dataRoot: string, resting: string): void {
   }
 }
 
-/** The most recently abandoned UI tree, or null when there is not one. */
 function newestBackup(dataRoot: string, resting: string): string | null {
   const prefix = `${path.basename(resting)}.previous-`
   let best: string | null = null
@@ -336,10 +297,7 @@ function readDataRoot(dataRoot: string): string[] {
   }
 }
 
-/**
- * Where the site actually starts: the archive root, or a single wrapper directory
- * (`zip -r ui.zip dist` is a common way to build one).
- */
+/** The archive root, or a single wrapper directory (`zip -r ui.zip dist`). */
 function resolveRoot(staging: string): string | null {
   if (fs.existsSync(path.join(staging, 'index.html')))
     return staging

@@ -58,21 +58,17 @@ export interface WorkspaceRuntime {
   notifications: NotificationService
   ddns: DdnsService
   supervisor: Supervisor
-  /** This workspace's jobs: their store, their runs, and when they run. */
   jobs: JobsService
   watches: ConfigWatch[]
   logsDir: string
   /** The config error last written to the log, so a standing typo is reported once. */
   reportedConfigError: string | null
-  /** The state frame's view of this runtime, rebuilt on every read. */
   view: () => WorkspaceView
 }
 
 export interface PanelServiceOptions {
   registry: WorkspaceRegistry
-  /** The panel-wide settings: listener, auth, TLS policy, host vitals, backups. */
   settings: GlobalSettingsStore
-  /** The panel-wide secrets: password hash and API token. */
   secrets: SecretsStore
   auth: AuthService
   tls: TlsStore
@@ -80,9 +76,8 @@ export interface PanelServiceOptions {
   ui: UiService
   hostMonitor: HostMonitor
   hub: EventHub
-  /** The live listener; read lazily because it is created after this service. */
+  /** Read lazily: the listener is created after this service. */
   control: () => ControlEndpoint
-  /** The panel-wide reverse proxy; read lazily for the same reason. */
   proxy: () => ProxyService | null
   /** `--no-autostart` still means "start nothing on your own", reloads included. */
   autostart: boolean
@@ -91,13 +86,8 @@ export interface PanelServiceOptions {
 const TICK_MS = 1000
 
 /**
- * The panel process at the workspace level: one runtime per workspace, one
- * aggregate state frame, and the CRUD a workspace selector needs.
- *
- * Every workspace gets its own store, secrets, log files, history, DDNS service
- * and supervisor, so nothing an entry does can leak across the unit a person
- * chose to separate it into. Only what is genuinely panel-wide — the listener,
- * auth, TLS, host vitals, backups, UI — stays here.
+ * One runtime per workspace (store, secrets, logs, history, DDNS, supervisor, jobs) so nothing leaks
+ * across workspaces, plus the aggregate state frame. Only panel-wide concerns stay here.
  */
 export class PanelService {
   private readonly runtimes = new Map<string, WorkspaceRuntime>()
@@ -107,18 +97,14 @@ export class PanelService {
   private disposed = false
   private lastStateSignature = ''
   private stateScheduled = false
-  /** The panel-wide `settings.json`, watched like every workspace file. */
   private readonly settingsWatch: ConfigWatch
-  /** The global config error last written to the log, so a standing typo is reported once. */
   private reportedSettingsError: string | null
 
   constructor(private readonly options: PanelServiceOptions) {
     for (const workspace of this.options.registry.all())
       this.runtimes.set(workspace.id, this.createRuntime(workspace))
 
-    // Config errors and warnings are reported by the caller that owns the startup
-    // decision (`runControlPlane` refuses on them); repeating them here would print
-    // the same line twice before the refusal.
+    // Config errors are reported by `runControlPlane`, which owns the startup refusal.
 
     this.reportedSettingsError = this.options.settings.configError
     this.settingsWatch = new ConfigWatch({
@@ -155,7 +141,6 @@ export class PanelService {
     return this.runtimes.get(id)
   }
 
-  /** The id a workspace-scoped request without one resolves to. */
   defaultId(): string {
     const preferred = this.options.registry.defaultId
     return this.runtimes.has(preferred) ? preferred : this.runtimes.values().next().value?.id ?? ''
@@ -166,14 +151,12 @@ export class PanelService {
     const runtime = this.runtimes.get(resolved)
     if (runtime === undefined)
       throw new WorkspaceError(`unknown workspace "${id ?? resolved}"`)
-    // A workspace being removed takes no new work: a start accepted while its stops are awaited
-    // would outlive the directory that is about to be deleted.
+    // A workspace being removed takes no new work, or a start would outlive its deleted directory.
     if (this.removing.has(resolved))
       throw new WorkspaceError(`workspace "${resolved}" is being removed`, 'UNKNOWN_WORKSPACE')
     return runtime
   }
 
-  /** Resolves a `(workspace, server)` pair, the only unique key now that ids repeat. */
   findServer(workspaceId: string, serverId: string): { workspace: WorkspaceRuntime, config: ServerConfig } | null {
     const workspace = this.runtimes.get(workspaceId)
     if (workspace === undefined)
@@ -182,12 +165,7 @@ export class PanelService {
     return config === undefined ? null : { workspace, config }
   }
 
-  /**
-   * One workspace's DDNS account, credentials included, for the panel-wide proxy.
-   *
-   * The account stays where it lives — a workspace owns its secrets and its
-   * notification routing — so the proxy references it instead of holding a copy.
-   */
+  /** One workspace's DDNS account with credentials; the proxy references it rather than copying it. */
   findDnsAccount(workspaceId: string, accountId: string): { workspace: WorkspaceRuntime, account: DdnsAccount, credentials: Record<string, string> | null } | null {
     const workspace = this.runtimes.get(workspaceId)
     if (workspace === undefined)
@@ -202,12 +180,7 @@ export class PanelService {
     }
   }
 
-  /**
-   * Every DNS account a proxy route may name, across every workspace.
-   *
-   * A route references `<workspace>/<account>`, so the picker needs all of them; the
-   * account itself never leaves the workspace that owns it.
-   */
+  /** Every DNS account a proxy route may name (`<workspace>/<account>`), across every workspace. */
   listDnsAccounts(): ProxyDnsAccountView[] {
     const accounts: ProxyDnsAccountView[] = []
     for (const workspace of this.runtimes.values()) {
@@ -236,12 +209,8 @@ export class PanelService {
   }
 
   /**
-   * The running servers of every workspace *except* `except`, so one supervisor can recognize a
-   * sibling workspace's process as one the panel owns rather than a stranger to signal — and can
-   * name it when it refuses.
-   *
-   * Read from the live views rather than from nanny state: an adopted entry has no child record,
-   * and a persistent one's pid is the nanny's, whose tree the supervisor walks itself.
+   * The running servers of every other workspace, so a supervisor treats a sibling's process as
+   * panel-owned rather than a stranger to signal. Read from live views: an adopted entry has no child record.
    */
   siblingServers(except: string): Array<{ pid: number, workspaceId: string, serverId: string }> {
     return this.workspaces()
@@ -269,7 +238,6 @@ export class PanelService {
     }
   }
 
-  /** The sources a backup archive is built from and restored into. */
   backupSources(): BackupSources {
     return buildBackupSources({
       globalSettingsPath: this.options.settings.path,
@@ -304,20 +272,15 @@ export class PanelService {
   }
 
   /**
-   * Registers a workspace an archive brought but this host did not have, then builds
-   * its runtime so the files a restore is about to write have an owner.
-   *
-   * Idempotent, and it never touches an existing workspace: a restore must fill one
-   * that is already here, not replace its label or its runtime.
+   * Registers and builds a workspace an archive brought, so a restore's files have an owner.
+   * Idempotent; never touches an existing workspace.
    */
   ensureWorkspace(input: { id: string, label: string }): void {
     if (this.options.registry.has(input.id))
       return
     const { workspace, runtime } = this.addWorkspace(input)
     logger.info(`workspace "${workspace.id}" restored from an archive`)
-    // Its leaves were written before this ran, so `createRuntime` already loaded them —
-    // which means the `reloadAll()` that follows sees no *new* ids here. Start them now,
-    // for the same reason that method starts the ones it reveals.
+    // `createRuntime` already loaded its files, so the following `reloadAll()` sees no new ids: start them here.
     this.startRestored(runtime, new Set())
     this.scheduleState()
   }
@@ -333,9 +296,8 @@ export class PanelService {
   }
 
   /**
-   * Stops every entry the workspace supervises — persistent ones included, because
-   * deleting a workspace removes the state file its nanny would be found through —
-   * and then removes its directory.
+   * Stops every entry, persistent ones included (their nanny state is deleted with the directory),
+   * then removes the workspace directory.
    */
   async remove(id: string): Promise<Workspace> {
     const runtime = this.runtimes.get(id)
@@ -343,8 +305,7 @@ export class PanelService {
       throw new WorkspaceError(`unknown workspace "${id}"`)
     if (this.removing.has(id))
       throw new WorkspaceError(`workspace "${id}" is already being removed`)
-    // Reserved before the first await: two removals checking `size` and then both awaiting their
-    // stops each saw a second workspace still there, and the panel ended with none.
+    // Reserved before the first await, so two concurrent removals cannot both pass the last-one check.
     if (this.runtimes.size - this.removing.size <= 1)
       throw new WorkspaceError('cannot remove the only workspace')
     this.removing.add(id)
@@ -355,11 +316,8 @@ export class PanelService {
           logger.warn(`could not stop ${server.id} while removing workspace "${id}"`, error)
           return { ok: true, error: undefined } as Awaited<ReturnType<typeof runtime.supervisor.stop>>
         })
-        // A pid that outlived SIGKILL is deliberately kept findable: `stopEntry` keeps its nanny state
-        // file because "its pid is in the state file" is how a later boot reaches the child the stop
-        // could not forward. That file lives under `workspaceDir(id)`, which the `rmSync` below deletes
-        // recursively — so removing anyway would leave the process running with nothing that knows its
-        // name. Refused; the person can stop it and remove the workspace afterwards.
+        // A pid that survived SIGKILL is findable only through its nanny state under `workspaceDir(id)`;
+        // deleting that would orphan the process, so refuse.
         if (!stopped.ok && stopped.error?.includes('survived the stop'))
           throw new WorkspaceError(`cannot remove "${id}": ${stopped.error} — stop it first, or the workspace would be deleted while that process is still running and unreachable from here`)
       }
@@ -367,8 +325,6 @@ export class PanelService {
       // The registry first: a refusal there leaves the runtime, its watchers and its files intact.
       const entry = this.options.registry.remove(id)
       this.runtimes.delete(id)
-      // Persistent entries too: their nanny state is under the directory deleted next, so one left
-      // running here would be an orphan nothing can find.
       await runtime.supervisor.dispose({ withPersistent: true })
       this.disposeRuntime(runtime)
       fs.rmSync(workspaceDir(id), { recursive: true, force: true })
@@ -382,23 +338,13 @@ export class PanelService {
   }
 
   /**
-   * Record a dump a restore staged, so this entry's next start loads it.
-   *
-   * Written to the entry's own state file rather than memory: the restore usually happens before the
-   * entry has ever started, and a panel restart between the two must not lose the load.
+   * Record a dump a restore staged, so this entry's next start loads it. Persisted to the entry's
+   * state file, which is the authority: the entry (or its runtime) may not exist yet, and a restart
+   * in between must not lose the load.
    */
   stagePendingLoad(workspaceId: string, serverId: string, dumpDir: string): void {
-    // The supervisor owns both the entry and its state file, so it does the writing when there is
-    // one. On a blank host there is not: the restore creates the workspace, and its runtime appears
-    // only when `reloadAll` runs — so the state file is written here and the supervisor picks it up
-    // on the start that follows. An optional chain would silently drop the load instead.
-    // Whether the supervisor can record it is not the same as whether it has an entry: a workspace
-    // whose config the restore is about to write has a runtime but no entry yet, and the supervisor
-    // returns silently. So the state file is the authority, written here in every case.
     const stateDir = workspaceStateDir(workspaceId)
-    // The directory is created here: `writeEntryState` is best-effort and swallows a failure, so on a
-    // blank host — where the workspace's `.state/` does not exist yet — the staged load vanished
-    // without a word.
+    // `writeEntryState` swallows failures, so a missing `.state/` would drop the load silently.
     ensureStateDir(stateDir)
     const statePath = entryStatePath(stateDir, serverId)
     writeEntryState(statePath, {
@@ -410,17 +356,11 @@ export class PanelService {
   }
 
   /**
-   * Re-reads every workspace and the global settings, e.g. after a restore.
-   *
-   * `store.load()` resets the byte baseline the config watcher compares against, so the
-   * poll that follows sees "no change" and never reaches its autostart pass. The entries
-   * an archive brought therefore waited for a panel restart — which is why the start of
-   * newly appeared autostart entries belongs here, the one place that knows what was new.
+   * Re-reads every workspace and the global settings, e.g. after a restore. Starts newly appeared
+   * autostart entries itself: `store.load()` resets the watcher's baseline, so its poll never would.
    */
   reloadAll(): void {
-    // Through the same guard a hand edit meets, not a bare `load()`: a restored settings file that
-    // would newly expose the panel (a panel route, auth off) is refused and the running settings
-    // kept, exactly as if a person had written it. An applied proxy change is re-applied there too.
+    // Through the hand-edit guard, so restored settings that would newly expose the panel are refused.
     this.handleSettingsChange()
     for (const runtime of this.workspaces()) {
       const before = new Set(runtime.store.servers.map(server => server.id))
@@ -432,16 +372,7 @@ export class PanelService {
     this.scheduleState()
   }
 
-  /**
-   * Applies a lowered `logs.keep` to the files already on disk, after any reload.
-   *
-   * `keep` bounds the directory, not the next rotation — and a quiet entry may not fill a file for
-   * days, so "I lowered it" must not mean "eventually". The HTTP settings route always did this;
-   * the hand-edit paths (`handleConfigChange`, `reloadAll`) reloaded the store and stopped there, so
-   * a `settings.json` edit left `.3`…`.5` sitting under a `keep: 2` that the same docs invite a
-   * person to write. One derivation, called from every path that can lower it, because pruning is
-   * idempotent and cheap: it is one `readdir` per workspace.
-   */
+  /** Applies a lowered `logs.keep` to the files already on disk, from every path that can lower it. */
   private pruneLogs(runtime: WorkspaceRuntime): void {
     try {
       runtime.logFiles.prune()
@@ -493,9 +424,8 @@ export class PanelService {
   // ------------------------------------------------------------------ internals
 
   /**
-   * Builds a new workspace's directory and runtime, and registers it only once both exist. Written
-   * the other way round, a directory the filesystem refused left an entry in `workspaces.json` that
-   * every later `up` died on. A failure rolls back what this call made.
+   * Registers a workspace only once its directory and runtime exist, so a failure cannot leave a
+   * `workspaces.json` entry every later `up` dies on. A failure rolls back what this call made.
    */
   private addWorkspace(input: { id?: string, label?: string }): { workspace: Workspace, runtime: WorkspaceRuntime } {
     const workspace = this.options.registry.prepare(input)
@@ -548,40 +478,22 @@ export class PanelService {
       notifications,
       onStateChange: () => this.scheduleState(),
       nannyDir: workspaceStateDir(id),
-      // Lazily, so a workspace created later is still part of the answer: the runtimes map is read
-      // at call time, never captured when this supervisor was built.
+      // Read at call time, so a workspace created later is still included.
       siblingServers: async () => this.siblingServers(id),
-      // Read through the runtime's own store, so a value written by `account secret`, a restore or an
-      // offline CLI is picked up on the next spawn without restarting the panel.
+      // Read per spawn, so values written by the CLI or a restore apply without a restart.
       serverEnv: serverId => this.runtimes.get(id)?.secrets.serverEnv(serverId) ?? {},
-      // The same read, with a writer: a removed entry takes its stored values with it, as it already
-      // takes its log lines, crash history and nanny state (`sync()`'s removal branch).
       forgetServerEnv: serverId => this.runtimes.get(id)?.secrets.forgetServerEnv(serverId),
     })
 
-    /**
-     * This workspace's jobs — its own domain, in its own file.
-     *
-     * A job used to be a server entry with `kind: "job"`, which is why this seam existed at all: the
-     * supervisor owned the entry map, so the scheduler read its views. A job lives in
-     * `jobs.config.json` now, so the service owns its store, its scheduler and its runs, and the
-     * supervisor is not involved.
-     */
     const jobs = new JobsService({
       workspaceId: id,
       logDir: workspaceJobsLogsDir(id),
-      // A job log obeys the workspace's own `logs` group: `persist` off keeps nothing, and a person
-      // who bounded a server's log meant the same about a job's.
       logs: () => store.logs,
       onStateChange: () => this.scheduleState(),
-      // A job's `secretEnv` resolves through its **own** map in the same secrets file. It used to read
-      // `serverEnv`, keyed by id, and a job and a server may share one: a job's value then reached the
-      // server of that id (its view even reported it), and a server's reached the job. Two domains,
-      // two maps — the same reason a workspace is not keyed by server id alone.
+      // A job's own map, not `serverEnv`: a job and a server may share an id.
       serverEnv: jobId => secrets.jobEnv(jobId),
       onRunFinished: (job, record) => {
-        // The durable record: a run's history event outlives the panel, and it is what decides
-        // whether the first tick after boot owes a missed occurrence.
+        // The history event also decides whether the first tick after boot owes a missed occurrence.
         history.record(job.id, {
           type: 'job-run',
           detail: record.cancelled
@@ -656,11 +568,7 @@ export class PanelService {
     for (const warning of runtime.store.configWarnings) logger.warn(`workspace "${id}": ${warning}`)
   }
 
-  /**
-   * A workspace file edited by hand is picked up without a restart. A revision
-   * this release cannot read is reported in the state frame, and the workspace
-   * keeps running what it had — a typo never stops a server.
-   */
+  /** A hand edit is picked up live; an unreadable one is reported and the running config kept. */
   private handleConfigChange(id: string): void {
     const runtime = this.runtimes.get(id)
     if (runtime === undefined)
@@ -669,8 +577,7 @@ export class PanelService {
     const before = new Set(runtime.store.servers.map(server => server.id))
     const result = runtime.store.reloadFromDisk()
 
-    // One line per change of state, not one per poll: a typo stays a typo until
-    // somebody fixes it, and the watcher checks every two seconds.
+    // One line per change of state, not one per poll.
     const currentError = runtime.store.configError
     if (currentError !== runtime.reportedConfigError) {
       runtime.reportedConfigError = currentError
@@ -687,8 +594,6 @@ export class PanelService {
       return
     }
 
-    // A hand edit can lower `logs.keep`; the settings route prunes at save, and this is the same
-    // intent arriving through the file instead.
     this.pruneLogs(runtime)
 
     const added = runtime.store.servers.filter(server => !before.has(server.id))
@@ -708,10 +613,8 @@ export class PanelService {
   }
 
   /**
-   * `settings.json` edited by hand (or by `setup-temp`) is picked up without a restart, and the next
-   * save builds on it instead of overwriting it. Every consumer reads the settings through a getter,
-   * so the reload alone is enough — except a running proxy engine, which holds the config it was
-   * last handed and is re-applied here.
+   * A hand-edited `settings.json` is picked up live. Consumers read through getters, except a running
+   * proxy engine, which holds its last config and is re-applied here.
    */
   private handleSettingsChange(): void {
     const settings = this.options.settings
@@ -731,8 +634,7 @@ export class PanelService {
 
     const proxy = this.options.proxy()
     if (result.applied && proxy !== null && JSON.stringify(settings.proxy) !== proxyBefore) {
-      // Switched off through the file: `status()` reads "off" from then on, so it cannot be what
-      // decides whether a still-running engine is stopped.
+      // Switched off: `status()` now reads "off", so it cannot decide whether the engine still runs.
       if (!settings.proxy.enabled) {
         void proxy.stopIfDisabled().catch((error: unknown) => {
           proxy.recordError(errorMessage(error))
@@ -750,9 +652,8 @@ export class PanelService {
   }
 
   /**
-   * The exposure rule a settings write obeys, for an edit that arrives through the file instead: a
-   * hand edit that would newly expose the live listener or a proxied panel route without a password
-   * is refused. Only a *new* exposure — one already in force is the startup guard's to report.
+   * The settings-write exposure rule, for a hand edit: refuses only a *new* exposure; one already in
+   * force is the startup guard's to report.
    */
   private settingsRefusal(candidate: ResolvedGlobalConfig): string | null {
     const auth = this.options.auth
@@ -769,20 +670,13 @@ export class PanelService {
       return
     const now = Date.now()
     await this.options.hostMonitor.tick(now)
-    // Deliberately not awaited, like DDNS below: archiving a large data path must not hold up
-    // health probes or the state frame.
+    // Backups and DDNS are deliberately not awaited: a slow one must not hold up the frame.
     this.options.backups.tick(now)
     for (const runtime of this.workspaces()) {
-      // Deliberately not awaited: a provider that is slow to answer must not hold
-      // up anything else.
       runtime.ddns.tick(now)
-      // Beside the backup schedule, on the same tick: a job's occurrence is decided from the clock,
-      // so this is a map read plus one cron search per job — never a per-second syscall.
       runtime.jobs.tick(now)
     }
-    // A certificate that arrives (or expires) changes what the proxy serves on the
-    // cleartext port, so the engine is re-applied when that state moves. Cheap: the
-    // certificate store is read once and cached.
+    // A certificate arriving or expiring changes what the proxy serves; the store read is cached.
     const proxy = this.options.proxy()
     if (proxy !== null) {
       await proxy.sync().catch((error: unknown) => {
@@ -792,7 +686,6 @@ export class PanelService {
     this.scheduleState()
   }
 
-  /** A panel-wide service changed something the state frame carries. */
   notifyStateChange(): void {
     this.scheduleState()
   }
@@ -819,13 +712,7 @@ export class PanelService {
   }
 }
 
-/**
- * A change key over the **whole frame**: the frame serialised.
- *
- * Never a hand-written field list — every field of `AppState` is something a UI draws from, so a
- * list goes stale the moment someone adds a field, and the symptom is a stale page in another tab.
- * Signing costs ~0.01 ms, at most once per publish, against a frame already serialised per client.
- */
+/** A change key over the whole frame, never a hand-written field list that goes stale. */
 function stateSignature(state: AppState): string {
   return JSON.stringify(state)
 }

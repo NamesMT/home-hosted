@@ -19,13 +19,8 @@ import {
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * Keeping an *official* UI paired with the panel that serves it, without a person
- * having to notice. A UI from `NamesMT/home-hosted` is built for a release, and this
- * panel knows its own release, so "the wrong tag" is a fact rather than a preference —
- * unlike someone else's UI, where only the person can say what they want.
- *
- * Only ever installed by tag, never by guess, and every failure is a log line: this runs
- * at startup, and a UI problem must never stop a panel from serving.
+ * Keeps an *official* UI on the panel's own release tag; someone else's UI is left alone. Installs by
+ * tag only, and every failure is a log line: a UI problem must never stop the panel serving.
  */
 
 export type UiSyncResult = { kind: 'not-custom' }
@@ -35,10 +30,7 @@ export type UiSyncResult = { kind: 'not-custom' }
   | { kind: 'updated', tag: string }
   | { kind: 'failed', error: string }
 
-/**
- * `ui.json` says which release this build came from. Anything else — an unofficial UI,
- * or one that never declared itself — is left for `home-hosted ui-update`.
- */
+/** Only an official UI that declares its repo; anything else is left for `home-hosted ui-update`. */
 export function officialTagFor(
   meta: { repo?: string, tag?: string } | null,
   runningVersion: string,
@@ -63,10 +55,7 @@ export interface ReleaseAssetInstall {
   unlessChanged?: () => string | null
 }
 
-/**
- * Downloads one UI archive and installs it: the one path `ui-switch`, `ui-update` and the startup
- * sync share, so the token scoping, the digest check and the temp cleanup cannot drift apart.
- */
+/** The one download-and-install path `ui-switch`, `ui-update` and the startup sync share. */
 export async function installReleaseAsset(ui: UiService, install: ReleaseAssetInstall): Promise<UiInstallResult> {
   const download = await downloadToTemp(install.url, downloadHeaders(install.url, install.context), install.context)
   try {
@@ -99,8 +88,7 @@ export async function syncOfficialUi(ui: UiService, runningVersion = appVersion(
   const context: UiSourceContext = {
     io: { write: () => {}, style: { bold: (t: string) => t, dim: (t: string) => t, green: (t: string) => t } },
     version: runningVersion,
-    // The one unattended call may use a token like the interactive commands do; without
-    // one, a shared or CI address hits GitHub's 60/hour unauthenticated limit.
+    // Without a token, a shared or CI address hits GitHub's 60/hour unauthenticated limit.
     token: process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? null,
     quiet: true,
   }
@@ -109,8 +97,6 @@ export async function syncOfficialUi(ui: UiService, runningVersion = appVersion(
     const release = await fetchRelease(repo, target, context)
     const names = release.assets.map(asset => asset.name ?? '').filter(isUiAsset)
 
-    // Each of these is an answer, not an exception: the caller has no retry and no alternate
-    // path, so a `throw` here only travelled ten lines to be turned back into this same object.
     const failure = (error: string): UiSyncResult => ({ kind: 'failed', error })
 
     if (names.length === 0)
@@ -126,8 +112,7 @@ export async function syncOfficialUi(ui: UiService, runningVersion = appVersion(
     if (asset === undefined)
       return failure(`no asset named ${matched.name} in ${release.tag}`)
 
-    // The UI this decision was made about. A person may upload or switch one while the asset
-    // downloads; that choice wins, so the swap is refused unless the installed UI is still this one.
+    // A UI a person installs while this downloads wins: the swap is refused if the meta changed.
     const decidedOn = JSON.stringify(meta)
     const result = await installReleaseAsset(ui, {
       url: assetDownloadUrl(asset),
@@ -144,17 +129,11 @@ export async function syncOfficialUi(ui: UiService, runningVersion = appVersion(
     return { kind: 'updated', tag: release.tag }
   }
   catch (error) {
-    // Only a real surprise reaches here now: a failed fetch, a download that died, an install that
-    // threw. The expected outcomes are the returns above.
     return { kind: 'failed', error: errorMessage(error) }
   }
 }
 
-/**
- * The startup hook. Never awaited by the caller and never allowed to throw: the panel
- * serves the UI it already has while this runs, and the next request picks up the new
- * one, because `UiService.resolveDir()` is read per request.
- */
+/** The startup hook: never awaited, never throws; the next request picks up the new UI. */
 export function autoUpdateOfficialUi(ui: UiService, runningVersion = appVersion()): void {
   if (!ui.custom)
     return

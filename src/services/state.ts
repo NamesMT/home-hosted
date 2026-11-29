@@ -23,12 +23,7 @@ export interface WorkspaceViewSource {
   supervisor: { views: () => ServerView[], orphans?: () => ServerOrphan[] }
 }
 
-/**
- * The panel's own settings are derived here — configured values from the store,
- * live values from the listener, security state from the auth service and the
- * certificate pair from disk — so the UI never has to reason about the
- * differences.
- */
+/** Configured, live, security and TLS state merged here so the UI never has to reconcile them. */
 export function buildControlView(
   settings: GlobalSettingsStore,
   auth: AuthService,
@@ -66,7 +61,6 @@ export function buildControlView(
   }
 }
 
-/** One workspace's subtree of the state frame. */
 export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
   const servers = source.supervisor.views()
   return {
@@ -87,30 +81,14 @@ export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
     serverCount: servers.length,
     runningCount: servers.filter(server => server.status === 'running').length,
     crashedCount: servers.filter(server => server.status === 'crashed').length,
-    // Optional on the source so a fixture need not implement it; the real supervisor always
-    // answers, and an empty array is the honest answer for "nothing is running stray".
     orphans: source.supervisor.orphans?.() ?? [],
     servers,
   }
 }
 
 /**
- * The whole-panel snapshot, cut down to the workspaces a credential may read.
- *
- * A workspace-limited token's limit is enforced by the scope guard on every route that **names** a
- * workspace. `GET /api/state` names none — it is the panel in one payload — so the guard has nothing
- * to check it against, and the snapshot handed a `staging`-limited account `default`'s whole subtree:
- * every server's id, `config.command`, live pid and status, plus `configPath` and `logsDir`. A
- * refused account read a `default` entry's `node --api-key=SUPERSECRET` out of `/api/state` while
- * `/api/servers?workspace=default` answered it `403 TOKEN_SCOPE`.
- *
- * It is the same sentence `GET /api/metrics` and `GET /api/events` were each fixed for: "there is no
- * `?workspace=` to narrow" is true of the *query* and false of the *data*. Here the payload is the
- * full view rather than a handful of gauges, which makes it the richest way to read a workspace the
- * account may not poll.
- *
- * `limit === null` (a session, this machine, an unlimited credential) returns the snapshot untouched,
- * so a person's own panel keeps its selector and its global overview.
+ * The whole-panel snapshot, cut down to the workspaces a credential may read. The scope guard only
+ * checks routes that name a workspace, and this one names none. `limit === null` returns it untouched.
  */
 export function narrowStateFor(state: AppState, limit: string[] | null): AppState {
   if (limit === null)
@@ -123,28 +101,14 @@ export function narrowStateFor(state: AppState, limit: string[] | null): AppStat
   }
 }
 
-/** Whether a proxy route reaches a workspace the credential may not act on. */
 function routeAllowed(route: { workspace: string }, limit: string[]): boolean {
-  // A route names a workspace only when it points at one of its entries: `target: "panel"` and
-  // `target: "external"` describe the panel and a literal upstream, so there is no workspace to
-  // narrow — the same "adds no workspace attribution" reading `backups.includePaths` gets. A route
-  // that does name one names **another workspace's server id** when it is not filtered, which is
-  // what the polling route refuses.
+  // `panel` and `external` routes name no workspace, so there is nothing to narrow.
   return route.workspace.length === 0 || limitAllows(limit, route.workspace)
 }
 
 /**
- * The reverse-proxy view, cut down to the workspaces a credential may read.
- *
- * The same sentence as the two snapshots and the metrics scrape, one level down: the route table is
- * **panel-wide with an empty query**, and every row it answers names a `workspace`/`server` pair.
- * Declared panel-wide and answered whole, `GET /api/proxy` handed a `staging`-limited `read` account
- * `default`'s routes — id, public hostname, upstream and the entry each one forwards to — while
- * `GET /api/servers?workspace=default` refused it `403`. It is worse than the DNS-account picker
- * fixed beside it, because the row carries the *entry*, not only the account.
- *
- * Both halves travel: `routes` is the resolved view, `config.routes` is the stored table it is built
- * from, and filtering one alone would leave the other reporting every workspace's entries.
+ * The reverse-proxy view, cut down to the workspaces a credential may read. Both `routes` and
+ * `config.routes` are filtered, or either one would still list every workspace's entries.
  */
 export function narrowProxyFor(proxy: ProxyView, limit: string[] | null): ProxyView {
   if (limit === null)

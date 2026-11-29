@@ -48,16 +48,9 @@ export function projectManifest(name: string): string {
   }, null, 2)}\n`
 }
 
-/**
- * State is generated, so it stays out. The workspace definitions worth committing
- * (`.hh/settings.json`, `.hh/workspaces.json`, and each workspace's
- * `settings.json` + `servers.config.json`) are un-ignored explicitly.
- */
+/** State stays out; the workspace definitions worth committing are un-ignored explicitly. */
 export function projectGitignore(): string {
-  // `state/.hh/*` excludes the workspace *directories*, and git will not descend into
-  // an excluded directory — so the file-level negations below can never match unless
-  // the directories themselves are un-ignored first. Without `!state/.hh/*/` the
-  // workspace definitions stayed out of the very repo this scaffold creates.
+  // Git will not descend into an excluded directory, so `!state/.hh/*/` must come before the file negations.
   return `node_modules/
 
 # home-hosted: state is local, the workspace definitions are tracked
@@ -127,62 +120,33 @@ export function detectPackageManager(exists: (command: string) => boolean): Pack
   return found ?? 'npm'
 }
 
-/** How to run one of the project's scripts with a given package manager. */
 export function runCommand(pm: PackageManager, script: string): string {
   return pm === 'npm' ? `npm run ${script}` : `${pm} run ${script}`
 }
 
-/**
- * One line of `init`'s "Next:" block. A step is either a command to type or a prose line beneath
- * the one above it, and the two are kept apart so the block can be asserted without a terminal.
- */
+/** One line of `init`'s "Next:" block: a command to type, or prose about the step above. */
 export interface NextStep {
-  /** The command, already `cd`-prefixed; `null` when the line is prose about the step above. */
+  /** Already `cd`-prefixed; `null` when the line is prose about the step above. */
   command: string | null
-  /** What the command does, or the prose itself. */
   text: string
 }
 
-/**
- * What `init` hands the person once the project is written.
- *
- * Built here rather than printed inline for two reasons. The install step was missing under
- * `--no-install`, so the scripts it went on to name answered `home-hosted: command not found` — the
- * one sequence the scaffold exists to hand over, broken at step one. And the password hint named a
- * page the UI does not have: the sidebar entry is **Global settings**.
- */
 export function nextSteps(pm: PackageManager, install: boolean, cd: string): NextStep[] {
-  // The block is a sequence a person walks down, so `cd` belongs on the first command only: the
-  // reader arrives in the project once and every later line runs from there.
+  // `cd` belongs on the first command only: every later line runs from the project.
   const steps: NextStep[] = []
   const lead = (command: string): string => (steps.length === 0 ? `${cd}${command}` : command)
 
-  // The dependency has to exist before any of the project's scripts resolve: `pnpm run up` shells
-  // out to `node_modules/.bin/home-hosted`, which `--no-install` deliberately leaves absent.
+  // The scripts shell out to `node_modules/.bin/home-hosted`, which `--no-install` leaves absent.
   if (!install)
     steps.push({ command: lead(installCommand(pm)), text: 'install the dependency' })
-  /**
-   * No password is printed here, and none may be.
-   *
-   * This line used to promise "default password `hh`", which was the shared pre-0.12 boot password:
-   * a fresh scaffold generates a **random** first-run password and `up` prints it once, so following
-   * this hint answered 401 at a login screen that names no credential. Naming any fixed password is
-   * the same defect in a new spelling — there is none to name.
-   */
+  // No password may be named here: the first-run secret is random and `up` prints it once.
   steps.push({ command: lead(runCommand(pm, 'up')), text: 'start the panel — it prints the first-run secret once, on this line' })
   steps.push({ command: null, text: 'then change that secret under Global settings → Accounts, and add your servers' })
   steps.push({ command: `${runCommand(pm, 'account')} create agent --scope read`, text: 'an account for scripts and agents, with the least it needs' })
   return steps
 }
 
-/**
- * The `cd` that reaches a scaffolded project, quoted for the shell it will be pasted into.
- *
- * The quoting rule is `shellQuote` (`helpers/shell.ts`), shared with every other string this
- * package prints for a person to copy: `init` printed `cd my servers && npm run up` for a directory
- * with a space, which the shell answers `cd: too many arguments` — an error naming a command the
- * person did not compose, on the one line the scaffold exists to hand them over.
- */
+/** The `cd` that reaches a scaffolded project, quoted for the shell it will be pasted into. */
 export function cdCommand(where: string): string {
   return `cd ${shellQuote(where)} && `
 }
@@ -192,12 +156,7 @@ export function installArgs(pm: PackageManager): string[] {
   return pm === 'yarn' ? [] : ['install']
 }
 
-/**
- * The install command as a person types it — `pnpm install`, `yarn` with no argument.
- *
- * Distinct from `runCommand`, which runs one of the project's **scripts**: `npm run install` is not
- * an install, it is a script named `install` that this manifest does not declare.
- */
+/** The install command as typed (`yarn` takes no argument); not `runCommand`, which runs a script. */
 export function installCommand(pm: PackageManager): string {
   return [pm, ...installArgs(pm)].join(' ')
 }

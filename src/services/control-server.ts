@@ -19,15 +19,10 @@ export interface ControlServerOptions {
   /** A thunk, so the app can be built after this server exists. */
   fetch: (request: Request) => Response | Promise<Response>
   /** Read per (re)bind, so a settings change applies without a restart. */
-  /** `boolean | 'loopback'`, passed through to srvx, which understands both. */
   trustProxy: () => boolean | 'loopback'
   /** The uploaded PEM pair, or null for plain http. Read per (re)bind. */
   tls: () => { cert: string, key: string } | null
-  /**
-   * Called after every successful listen — the first one, a rebind, a restart, and the fallback to
-   * the previous endpoint — with the endpoint now bound. `run.json` is rewritten from it, or
-   * `status`/`stop`/`down` keep dialling the address the panel left.
-   */
+  /** After every successful listen (fallbacks included), so `run.json` follows the live address. */
   onListen?: (endpoint: Readonly<ControlEndpoint>) => void
 }
 
@@ -41,10 +36,7 @@ export interface RebindResult {
   error?: string
 }
 
-/**
- * Owns the control panel's own listener, so the settings page can move it to a
- * new host/port without stopping the supervised servers.
- */
+/** The panel's own listener, movable without stopping the supervised servers. */
 export class ControlServer {
   readonly endpoint: ControlEndpoint
   private server: Server | null = null
@@ -87,11 +79,7 @@ export class ControlServer {
     }
   }
 
-  /**
-   * Moves the listener. Preflights the new port, and restores the previous
-   * endpoint if the new one refuses to bind — otherwise the panel would become
-   * unreachable and need a manual restart.
-   */
+  /** Moves the listener, falling back to the previous endpoint if the new one refuses to bind. */
   async rebind(next: { host: Bind, port: number }): Promise<RebindResult> {
     if (next.host === this.endpoint.host && next.port === this.endpoint.port)
       return { ok: true }
