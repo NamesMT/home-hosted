@@ -5,13 +5,8 @@ import { createSeries, recordSample } from './live-series'
 import { serverKey } from './server-key'
 
 /**
- * The live-data layer both UIs build on, with no framework in it.
- *
- * It owns the panel-wide event stream, the per-server log streams (shared between viewers by a
- * refcount), their line buffers and the sample history. A UI wraps it in its own reactivity: it
- * hands in a state holder and an `observe` for the series, and hears about buffer changes through
- * `onLogs`. Every one of these used to live twice, once per UI, and the copies drifted — a fix
- * landed in one and the other kept the bug.
+ * The framework-free live-data layer both UIs build on: the event stream, refcounted per-server log
+ * streams, their buffers and the sample history. A UI supplies its own reactivity.
  */
 
 export type ConnectionState = 'connecting' | 'open' | 'closed'
@@ -104,15 +99,7 @@ export function createLiveStore(options: LiveStoreOptions) {
     let source: LiveEventSource | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let closed = false
-    /**
-     * The last frame `id:` this stream saw, so a reconnect can resume from it.
-     *
-     * `EventSource` resends `Last-Event-ID` on **its own** retries, but this store's reconnect is its
-     * own: it closes the dead source and constructs a fresh one, and a fresh `EventSource` carries no
-     * id. Without this the panel replayed from its snapshot on every recovery and log lines arrived
-     * twice — the duplication `?since=` exists to prevent. The constructor takes no headers, so the
-     * cursor travels in the URL.
-     */
+    // A fresh `EventSource` sends no `Last-Event-ID`, so our own reconnect resumes via `?since=`.
     let lastId: string | null = null
 
     async function recover(): Promise<void> {
@@ -131,12 +118,10 @@ export function createLiveStore(options: LiveStoreOptions) {
       }, backoff.next())
     }
 
-    /** The stream URL, with the resume cursor once there is one. */
     function target(): string {
       if (lastId === null)
         return url
-      // `URL` would reorder the query the caller wrote, and an id is numeric — a plain append keeps
-      // `?logs=0` exactly as the UI asked for it.
+      // A plain append keeps the caller's query as written (`URL` would reorder it).
       return `${url}${url.includes('?') ? '&' : '?'}since=${encodeURIComponent(lastId)}`
     }
 
@@ -164,8 +149,7 @@ export function createLiveStore(options: LiveStoreOptions) {
         current.addEventListener(event, (message) => {
           if (source !== current)
             return
-          // Remember the id before parsing: a frame this UI cannot read is still one the panel
-          // counts, so resuming past it is right and resuming from before it would replay it.
+          // Before parsing: an unreadable frame still counts, and resuming before it would replay it.
           const id = (message as { lastEventId?: string }).lastEventId
           if (typeof id === 'string' && id.length > 0)
             lastId = id
@@ -267,8 +251,7 @@ export function createLiveStore(options: LiveStoreOptions) {
 
   function openServerStream(workspaceId: string, serverId: string, buffer: LogBuffer): void {
     const key = serverKey(workspaceId, serverId)
-    // Every connect replays the panel's last buffered lines, so whatever a previous connection kept
-    // would show twice. Clear when the stream starts and again on every (re)open.
+    // Every connect replays the panel's buffered lines, so clear on start and on every (re)open.
     resetLogs(key)
     buffer.stream = openStream(options.serverStreamUrl(workspaceId, serverId), {
       onOpen: () => resetLogs(key),
@@ -349,7 +332,6 @@ export function createLiveStore(options: LiveStoreOptions) {
       }
     },
     series: seriesFor,
-    /** Drops everything kept for a removed server. */
     forget(workspaceId: string, serverId: string): void {
       const key = serverKey(workspaceId, serverId)
       buffers.get(key)?.stream?.close()

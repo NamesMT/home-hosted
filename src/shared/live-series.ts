@@ -2,12 +2,8 @@ import type { ServerView } from './contracts'
 import { liveReadings } from './server-readings'
 
 /**
- * Client-side telemetry history.
- *
- * The panel only ever sends a *current* reading, so a chart's series is built in the UI: one ring
- * per server, fed from `state` and `server` frames and capped so a page left open for a week does
- * not grow. A point is `null` when nothing was measured — a stopped entry has no reading, and the
- * chart must break there rather than draw a vertex on the floor.
+ * Client-side telemetry history: one capped ring per server. A point is `null` when nothing was
+ * measured, so the chart breaks there rather than drawing a zero.
  */
 export interface ServerSeries {
   ts: number[]
@@ -39,8 +35,6 @@ export function recordSample(series: ServerSeries, server: ServerView, now: numb
   const sampledAt = server.resources?.sampledAt ?? 0
   const lastTs = series.ts[series.ts.length - 1] ?? 0
   const fresh = sampledAt !== series.lastSampledAt || now - lastTs >= MIN_SAMPLE_GAP_MS
-  // The readings of a process that is not running are absent, not stale: a newer UI can meet an
-  // older panel that kept them across a stop, and a chart is where a stale number looks most live.
   const live = liveReadings(server)
 
   if (!fresh) {

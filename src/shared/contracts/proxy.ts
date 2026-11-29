@@ -1,17 +1,8 @@
-/**
- * The reverse proxy: routes, certificates, the engine's state, and the config and patch shapes.
- *
- * `proxyRouteSchema` is the file's shape and `proxyRoutePatchSchema` the PATCH's — a patch carries no
- * defaults, and its `routes`/`certificates` lists are replaced whole because a key-by-key merge cannot
- * express removing one.
- */
+/** The reverse proxy: routes, certificates, engine state, and the config and patch shapes. */
 import { type } from 'arktype'
 import { lazy } from '../lazy'
 
-/**
- * The reverse-proxy engine this panel can drive. One engine ships today; the
- * field exists so a config written now keeps working if a second one lands.
- */
+/** One engine ships today; the field keeps a config valid if a second one lands. */
 const proxyEngineSchema = lazy(() => type.enumerated('caddy'))
 
 /** What a route forwards to: a supervised entry, the panel itself, or a literal upstream. */
@@ -22,14 +13,9 @@ export type ProxyTarget = typeof proxyTargetSchema.infer
 const proxyTlsModeSchema = lazy(() => type.enumerated('auto', 'off', 'manual'))
 export type ProxyTlsMode = typeof proxyTlsModeSchema.infer
 
-/**
- * One public hostname, and where it goes. A route is panel-wide on purpose — the
- * point is one domain per service across every workspace — so a target that
- * names an entry names its workspace too.
- */
+/** One public hostname and where it goes; routes are panel-wide, so a server target names its workspace too. */
 export const proxyRouteSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
-  /** The public hostname this route answers for. */
   'host': '/^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/',
   'enabled': 'boolean = true',
   'target': proxyTargetSchema.default(() => 'server' as const),
@@ -41,54 +27,30 @@ export const proxyRouteSchema = lazy(() => type({
   /** Optional path prefix; empty serves the whole host. */
   'path': 'string = ""',
   'tls': proxyTlsModeSchema.default(() => 'auto' as const),
-  /**
-   * Which DNS account answers a DNS-01 challenge for this hostname, as
-   * `<workspace>/<account>` — the account belongs to a workspace, so the proxy
-   * references it rather than owning it. Empty picks the workspace's only
-   * account that can write TXT records.
-   */
+  /** `<workspace>/<account>` answering DNS-01 for this host; empty picks the workspace's only TXT-capable account. */
   'dnsAccount': 'string = ""',
-  /**
-   * An `https://` upstream's certificate is verified unless this is `true` — the opt-in for an
-   * upstream behind a self-signed certificate. A route to the panel itself never needs it. Optional
-   * with no default, so a config that never set it is not rewritten with it.
-   */
+  /** Skip verifying an `https://` upstream's certificate; no default, so an untouched config is not rewritten. */
   'upstreamSkipVerify?': 'boolean',
 }).onUndeclaredKey('reject'))
 export type ProxyRoute = typeof proxyRouteSchema.infer
 
-/**
- * One uploaded PEM pair. The pair itself lives on disk (0600) beside the panel's
- * own; this is the entry that names it, so a route can be checked against it.
- */
+/** Names an uploaded PEM pair; the pair itself lives on disk (0600). */
 export const proxyCertificateSchema = lazy(() => type({
   id: '/^[a-z0-9][a-z0-9_-]*$/',
   label: 'string = ""',
 }).onUndeclaredKey('reject'))
 
-/**
- * What a route's certificate situation is, for the page to show. `fallback` is a
- * public name the CA would not issue for, so the engine is serving its own CA.
- */
+/** `fallback` is a public name the CA would not issue for, so the engine serves its own CA. */
 const proxyCertificateStateSchema = lazy(() => type.enumerated('off', 'local', 'uploaded', 'issued', 'pending', 'failed', 'fallback'))
 export type ProxyCertificateState = typeof proxyCertificateStateSchema.infer
 
-/**
- * DNS-01, answered by the panel instead of the engine.
- *
- * The engine never holds DNS credentials: it asks the panel over the ACMEProxy
- * protocol, and the panel writes the challenge record through the workspace
- * account a route names. `resolvers` overrides the nameservers Caddy uses to see
- * the record, which is what split-horizon DNS needs.
- */
+/** DNS-01, answered by the panel over ACMEProxy so the engine never holds DNS credentials. */
 const proxyDns01Schema = lazy(() => type({
-  /** Off means the engine uses HTTP-01/TLS-ALPN-01, exactly as before. */
   enabled: 'boolean = false',
   /** Nameservers Caddy checks the TXT record against; empty uses its own defaults. */
   resolvers: type('string[]').default(() => []),
 }).onUndeclaredKey('reject'))
 
-/** Reverse proxy: expose the stack through one engine, with automatic HTTPS. */
 export const proxyConfigSchema = lazy(() => type({
   enabled: 'boolean = false',
   engine: proxyEngineSchema.default(() => 'caddy' as const),
@@ -106,10 +68,8 @@ export const proxyConfigSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type ProxyConfig = typeof proxyConfigSchema.infer
 
-/** Where the binary came from: the release we downloaded, or a path a person set. */
 const proxyEngineSourceSchema = lazy(() => type.enumerated('downloaded', 'custom'))
 
-/** What the panel knows about the installed engine. */
 export const proxyEngineStatusSchema = lazy(() => type({
   id: proxyEngineSchema,
   installed: 'boolean',
@@ -122,7 +82,6 @@ export const proxyEngineStatusSchema = lazy(() => type({
 }))
 export type ProxyEngineStatus = typeof proxyEngineStatusSchema.infer
 
-/** Engine capabilities, so the page knows which options to offer. */
 const proxyEngineInfoSchema = lazy(() => type({
   id: proxyEngineSchema,
   label: 'string',
@@ -138,7 +97,6 @@ export type ProxyEngineInfo = typeof proxyEngineInfoSchema.infer
 const proxyRouteStatusSchema = lazy(() => type.enumerated('ok', 'disabled', 'no-upstream', 'error'))
 export type ProxyRouteStatus = typeof proxyRouteStatusSchema.infer
 
-/** A route as the page reads it: the config, plus the upstream resolved live. */
 export const proxyRouteViewSchema = lazy(() => type({
   'route': proxyRouteSchema,
   'status': proxyRouteStatusSchema,
@@ -148,10 +106,7 @@ export const proxyRouteViewSchema = lazy(() => type({
   'certificate?': type({
     'state': proxyCertificateStateSchema,
     'message': 'string | null',
-    /**
-     * For `fallback`: minutes until the engine tries the CA again by itself, read
-     * from the certificate it fell back to. Optional, so an older client ignores it.
-     */
+    /** For `fallback`: minutes until the engine retries the CA by itself. */
     'retryInMinutes?': 'number',
   }),
 }).onDeepUndeclaredKey('ignore'))
@@ -160,11 +115,9 @@ export type ProxyRouteView = typeof proxyRouteViewSchema.infer
 const proxyRunStateSchema = lazy(() => type.enumerated('off', 'stopped', 'starting', 'running', 'error', 'unsupported'))
 export type ProxyRunState = typeof proxyRunStateSchema.infer
 
-/** Live engine state. */
 export const proxyStatusSchema = lazy(() => type({
   state: proxyRunStateSchema,
   pid: 'number | null',
-  /** The addresses the engine serves on, for the page to show. */
   urls: type('string[]'),
   /** Days until the soonest publicly-issued certificate expires; `null` when none. */
   certExpiryDays: 'number | null',
@@ -173,11 +126,9 @@ export const proxyStatusSchema = lazy(() => type({
 }))
 export type ProxyStatus = typeof proxyStatusSchema.infer
 
-/** One uploaded pair, described: what it is for, and whether it is usable. */
 const proxyCertificateViewSchema = lazy(() => type({
   id: 'string',
   label: 'string',
-  /** Both halves are on disk. */
   present: 'boolean',
   /** The engine would serve this pair for at least one manual route. */
   used: 'boolean',
@@ -185,16 +136,12 @@ const proxyCertificateViewSchema = lazy(() => type({
   issuer: 'string | null',
   validTo: 'string | null',
   daysRemaining: 'number | null',
-  /** Hostnames the pair covers, read from its SANs. */
   hosts: type('string[]'),
   error: 'string | null',
 }))
 export type ProxyCertificateView = typeof proxyCertificateViewSchema.infer
 
-/**
- * A DNS account the route table may name, flattened across workspaces so the proxy
- * page can offer one list. The account itself stays in its workspace.
- */
+/** A DNS account a route may name, flattened across workspaces. */
 const proxyDnsAccountViewSchema = lazy(() => type({
   'workspace': 'string',
   'account': 'string',
@@ -202,12 +149,8 @@ const proxyDnsAccountViewSchema = lazy(() => type({
   'label': 'string',
   /** The credentials can write a TXT record, so this account can answer a challenge. */
   'writesTxt': 'boolean',
-  /** Credentials are stored; an account without them cannot answer yet. */
   'hasCredentials': 'boolean',
-  /**
-   * The zones the account is known to hold, from its Dynamic DNS hostnames. "Automatic" uses an
-   * account only for names inside one of them. Optional: an older panel omits it.
-   */
+  /** Zones the account is known to hold; "automatic" uses it only for names inside one. */
   'zones?': 'string[]',
 }))
 export type ProxyDnsAccountView = typeof proxyDnsAccountViewSchema.infer
@@ -219,17 +162,13 @@ export const proxyViewSchema = lazy(() => type({
   'engines': proxyEngineInfoSchema.array(),
   'status': proxyStatusSchema,
   'routes': proxyRouteViewSchema.array(),
-  /** Every uploaded pair, with what it covers and when it expires. */
   'certificates': proxyCertificateViewSchema.array(),
   /** Every DNS account a route may name. Optional: an older panel omits it. */
   'dnsAccounts?': proxyDnsAccountViewSchema.array(),
 }).onDeepUndeclaredKey('ignore'))
 export type ProxyView = typeof proxyViewSchema.infer
 
-/**
- * A route as a patch sends it: every field optional, so a client may change one
- * member of a route — or add a route with only the two fields that matter.
- */
+/** A route as a patch sends it: every field but `id`/`host` optional. */
 const proxyRoutePatchSchema = lazy(() => type({
   id: 'string',
   host: 'string',
@@ -245,10 +184,7 @@ const proxyRoutePatchSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type ProxyRoutePatch = typeof proxyRoutePatchSchema.infer
 
-/**
- * The proxy block as a patch: no defaults, and `routes` is a list a patch
- * **replaces** — a key-by-key merge cannot express removing a route.
- */
+/** No defaults; `routes` and `certificates` are replaced whole, since a merge cannot remove one. */
 export const proxyPatchSchema = lazy(() => type({
   enabled: 'boolean?',
   engine: proxyEngineSchema.optional(),
@@ -256,10 +192,7 @@ export const proxyPatchSchema = lazy(() => type({
   httpsPort: '1 <= number.integer <= 65535?',
   email: 'string?',
   staging: 'boolean?',
-  /**
-   * A patch shape, not the config's: both keys are optional and merge, so a client
-   * may send one without resetting the other, and an explicit `null` clears a key.
-   */
+  /** Merged key by key; an explicit `null` clears a key. */
   dns01: type({
     enabled: 'boolean | null?',
     resolvers: 'string[] | null?',

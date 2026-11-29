@@ -1,16 +1,8 @@
 import { isRecord } from './shape'
 
 /**
- * A deep copy that unwraps a reactive proxy at **every** level.
- *
- * `structuredClone(toRaw(value))` looks detached and is not: reading a reactive array hands back
- * proxies for its members, so a list a form rebuilt (`domains = domains.filter(...)`) stores
- * proxies **inside** the raw array. `toRaw` on the parent then unwraps nothing below it, and the
- * clone throws `DataCloneError: #<Object> could not be cloned`.
- *
- * Rebuilding every object is what removes the proxies, so no `toRaw` is needed here and this module
- * stays Vue-free. Config data is JSON: a `Date` is copied, and any other non-plain value is handed
- * back by reference rather than silently flattened into `{}`.
+ * A deep copy that unwraps a reactive proxy at **every** level — `structuredClone(toRaw(x))` does not,
+ * since a rebuilt list holds proxies inside the raw array. Non-plain values other than `Date` pass by reference.
  */
 export function clonePlain<T>(value: T): T {
   return walk(value) as T

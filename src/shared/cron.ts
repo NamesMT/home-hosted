@@ -1,11 +1,4 @@
-/**
- * A 5-field cron expression in the host's local timezone, parsed once and asked two questions: is it
- * due now, and when does it next run.
- *
- * Five fields only, no macros. It is imported by both the panel and the UIs (the schedule preview), so
- * it may not reach for `node:` or a dependency.
- */
-/** The numbers one expression selects, as sets — membership is what every question asks. */
+/** A 5-field cron expression (no macros) in the host's local timezone. Shared with the UIs: no `node:`. */
 export interface CronSpec {
   minutes: Set<number>
   hours: Set<number>
@@ -13,11 +6,7 @@ export interface CronSpec {
   months: Set<number>
   /** `0` and `7` both mean Sunday, so both are in here. */
   daysOfWeek: Set<number>
-  /**
-   * Vixie cron's rule: when **both** day fields are restricted, a day matching *either* is due
-   * (`0 0 1 * 1` = the 1st of the month *and* every Monday). When only one is restricted the other
-   * is a wildcard and the match is an ordinary AND.
-   */
+  /** Vixie cron: when **both** day fields are restricted, a day matching *either* is due. */
   domRestricted: boolean
   dowRestricted: boolean
 }
@@ -29,7 +18,6 @@ export type CronParse
 const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const
 const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 
-/** One field of the expression: its bounds, its names, and how the message calls it. */
 interface FieldSpec {
   label: string
   min: number
@@ -52,8 +40,7 @@ const FIELD_COUNT_MESSAGE = 'a cron expression has 5 fields (minute hour day-of-
 /** A single number, a name, or `a-b` — the part a `/step` may follow. */
 function parseAtom(text: string, field: FieldSpec, raw: string): { value: number } | { problem: string } {
   const lower = text.toLowerCase()
-  // `indexOf` answers -1 for a name this field does not know, and -1 is a number: reading it as
-  // "the first name minus one" turned every numeric month into a month that does not exist.
+  // `indexOf` answers -1 for an unknown name, and -1 must not be read as a name.
   const named = field.names === undefined ? -1 : (field.names as readonly string[]).indexOf(lower)
   if (named >= 0) {
     const value = field.nameBase === 1 ? named + 1 : named
@@ -85,8 +72,7 @@ function parsePart(part: string, field: FieldSpec, raw: string): { values: numbe
   if (stepText !== undefined) {
     if (!/^\d+$/.test(stepText))
       return { problem: `${field.label}: the step in "${part}" must be a whole number` }
-    // `*/0` never comes due in any cron, and refusing it is the only answer that is not a silent
-    // schedule that never runs.
+    // `*/0` never comes due; refusing it beats a schedule that silently never runs.
     if (Number(stepText) < 1)
       return { problem: `${field.label}: the step in "${part}" must be at least 1` }
     step = Number(stepText)
@@ -104,8 +90,7 @@ function parsePart(part: string, field: FieldSpec, raw: string): { values: numbe
   const low = parseAtom(bounds[0]!, field, raw)
   if ('problem' in low)
     return low
-  // `n/step` is `n-max/step` — GNU cron's reading of a bare number with a step, and the only one
-  // that makes `5/20` mean anything (05, 25, 45) rather than the single minute 5.
+  // `n/step` is `n-max/step` (GNU cron), so `5/20` means 05, 25, 45 rather than minute 5 alone.
   const high = bounds.length === 1
     ? (stepText === undefined ? low : { value: field.max })
     : parseAtom(bounds[1]!, field, raw)
@@ -113,7 +98,6 @@ function parsePart(part: string, field: FieldSpec, raw: string): { values: numbe
     return high
   if (high.value < low.value)
     return { problem: `${field.label}: the range "${part}" counts backwards (${low.value} to ${high.value})` }
-  // A plain number with a step is `n-max/step`, the spelling cron accepts.
   for (let value = low.value; value <= high.value; value += step) values.push(value)
   return { values }
 }
@@ -128,7 +112,7 @@ function parseField(text: string, field: FieldSpec): { values: Set<number> } | {
       return parsed
     for (const value of parsed.values) values.add(value)
   }
-  // `7` is Sunday as well as `0`, and a set carrying both would make "next Sunday" ambiguous.
+  // `7` is Sunday as well as `0`; keep one so "next Sunday" is unambiguous.
   if (field.label === 'day-of-week' && values.has(7)) {
     values.delete(7)
     values.add(0)
@@ -136,7 +120,6 @@ function parseField(text: string, field: FieldSpec): { values: Set<number> } | {
   return { values }
 }
 
-/** Parses an expression, or says what is wrong with it in the terms the person typed. */
 export function parseCron(expression: string): CronParse {
   const trimmed = expression.trim()
   if (trimmed.length === 0)
@@ -168,36 +151,21 @@ export function parseCron(expression: string): CronParse {
       daysOfMonth: sets[2]!,
       months: sets[3]!,
       daysOfWeek: sets[4]!,
-      // Vixie's test is whether the field **begins with `*`**, not whether it equals it.
-      //
-      // `*/2` is a step over the whole range, so it is a wildcard for the OR rule even though it
-      // selects only half the days. Treating it as restricted made `0 0 */2 * 1` mean "an odd-day
-      // Monday" — measured due on Mon 5 Jan 2026 and not on Tue 6 Jan — where Vixie says every
-      // Monday. A field like `1-31/2` does restrict, because it does not begin with `*`.
+      // Vixie's test is whether the field **begins with `*`**: `*/2` is still a wildcard for the OR rule.
       domRestricted: !fields[2]!.startsWith('*'),
       dowRestricted: !fields[4]!.startsWith('*'),
     },
   }
 }
 
-/** What is wrong with a schedule, or `null` when it parses. The form and the store both ask this. */
+/** What is wrong with a schedule, or `null` when it parses. */
 export function cronProblem(expression: string): string | null {
   const parsed = parseCron(expression)
   return parsed.ok ? null : parsed.problem
 }
 
-/**
- * Whether a local time matches the day and time fields.
- *
- * The OR between the two day fields is Vixie cron's, and it is what a person writing `0 0 1 * 1`
- * expects: first of the month, or Monday.
- */
 function dayMatches(spec: CronSpec, date: Date): boolean {
-  /**
-   * Both sets always filter; the star flags only choose AND vs OR, as in Vixie cron. A star-leading
-   * field must keep filtering: dropping it makes a step of 10 over the days run every day instead of
-   * the 1st, 11th, 21st and 31st.
-   */
+  // Both sets always filter; the star flags only choose AND vs OR.
   const dom = spec.daysOfMonth.has(date.getDate())
   const dow = spec.daysOfWeek.has(date.getDay())
   if (spec.domRestricted && spec.dowRestricted)
@@ -205,7 +173,7 @@ function dayMatches(spec: CronSpec, date: Date): boolean {
   return dom && dow
 }
 
-/** Whether this minute is one the expression selects (seconds ignored — a minute is the unit). */
+/** Whether this minute is one the expression selects (seconds ignored). */
 export function cronDueAt(spec: CronSpec, date: Date): boolean {
   return spec.minutes.has(date.getMinutes())
     && spec.hours.has(date.getHours())
@@ -213,17 +181,11 @@ export function cronDueAt(spec: CronSpec, date: Date): boolean {
     && dayMatches(spec, date)
 }
 
-/** One real minute/hour/day, for when a calendar jump would not move forwards. */
 const UNIT_MS = { minute: 60_000, hour: 3_600_000, day: 86_400_000, month: 86_400_000 } as const
 
 /**
- * One step of the search: the next local minute, hour, day or month boundary that could match.
- *
- * **Every step is strictly forwards in real time**, which local field arithmetic cannot promise. An
- * ambiguous wall time — the hour that occurs twice on the autumn DST change — resolves to the
- * earlier* offset, so `setMinutes(getMinutes() + 1)` across the fold can land an hour in the past
- * and walk the search backwards. Guarding here rather than at each call site is what makes both
- * searches monotonic: a step that does not move forwards becomes one real unit instead.
+ * The next local minute/hour/day/month boundary that could match, **strictly forwards in real time**:
+ * across a DST fold local arithmetic can step backwards, so such a step becomes one real unit instead.
  */
 function advance(candidate: Date, unit: 'minute' | 'hour' | 'day' | 'month'): Date {
   const before = candidate.getTime()
@@ -248,19 +210,11 @@ function advance(candidate: Date, unit: 'minute' | 'hour' | 'day' | 'month'): Da
   return next.getTime() > before ? next : new Date(before + UNIT_MS[unit])
 }
 
-/**
- * The **first** real instant at which this wall-clock minute happens.
- *
- * A wall time repeats once on an autumn DST change, and the two instants are one occurrence to a person
- * reading a cron expression — reporting the later one starts the job twice. Probing back by the shifts
- * zones use and comparing local fields keeps both searches monotonic.
- */
+/** The **first** real instant of this wall-clock minute: a minute repeated by a DST fold is one occurrence. */
 function firstInstantOfMinute(when: Date): number {
   const fields = localFields(when)
   let earliest = when.getTime()
-  // Walk back in absolute time over a bounded window. Every shift in the tz database is at most two
-  // hours; probing a fixed 60 and 30 minutes was right for every zone tested and wrong for
-  // `Antarctica/Troll`, the one two-hour fold there is.
+  // Every tz database shift is at most two hours (`Antarctica/Troll`), so a three-hour window covers it.
   for (let back = 60_000; back <= 3 * 3_600_000; back += 60_000) {
     const earlier = new Date(when.getTime() - back)
     if (localFields(earlier) === fields)
@@ -269,44 +223,28 @@ function firstInstantOfMinute(when: Date): number {
   return earliest
 }
 
-/** The wall-clock reading, comparable as a string — what "the same minute" means to a person. */
 function localFields(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}-${date.getMinutes()}`
 }
 
 /**
- * How far ahead the search looks before giving up: **eight** years, not four. A century year is not a
- * leap year, so from 2096-03-01 the next 29 February is seven years out.
- *
- * `null` means "not within this limit", not "never" — `0 0 31 4 *` names a date that genuinely cannot
- * occur, and no limit can tell the two apart.
+ * Eight years, not four: from 2096-03-01 the next 29 February is seven years out. `null` means "not
+ * within this limit", not "never".
  */
 const SEARCH_LIMIT_MS = 8 * 366 * 24 * 60 * 60 * 1000
 
 /**
- * How far back `previousCronRun` scans minute by minute.
- *
- * A **year**, not the forward search's eight, and the difference is deliberate: this answers "which
- * occurrence is due now", and every schedule that repeats at all repeats within a year. Eight years
- * meant walking four million minutes to answer "not found" (~313 ms for `0 0 31 4 *`) on the loop
- * that also drives health probes.
- *
- * The two searches can therefore disagree about a leap-day expression: `nextCronRun` says 2028 while
- * this answers `null`. That is reported as "no recent occurrence", not "never".
+ * `previousCronRun`'s minute-by-minute scan: a year, since every repeating schedule repeats within one
+ * and this runs on the loop that drives health probes. A leap-day expression can therefore be `null` here.
  */
 const LOOK_BACK_MS = 366 * 24 * 60 * 60 * 1000
 
 /**
- * The first minute strictly after `from` that the expression selects, in the host's local timezone,
- * or `null` when it names a day that cannot occur (29 February in a century year, `31` in April).
- *
- * Strictly after, because the caller has just handled that minute: reporting it again would run a
- * job twice for one occurrence. The search jumps by whole months/days/hours rather than crawling a
- * minute at a time, so an expression like `0 0 29 2 *` costs a few hundred steps, not millions.
+ * The first minute strictly after `from` (the caller has handled `from`) that the expression selects,
+ * or `null` when it names a day that cannot occur. Jumps by whole units, so it costs few steps.
  */
 export function nextCronRun(spec: CronSpec, from: Date = new Date()): number | null {
   const limit = from.getTime() + SEARCH_LIMIT_MS
-  // Start at the next whole minute: `from` itself belongs to whoever asked.
   let candidate = advance(from, 'minute')
   while (candidate.getTime() <= limit) {
     if (!spec.months.has(candidate.getMonth() + 1)) {
@@ -325,10 +263,8 @@ export function nextCronRun(spec: CronSpec, from: Date = new Date()): number | n
       candidate = advance(candidate, 'minute')
       continue
     }
-    // The earlier of two identical wall minutes, so a repeated hour is one occurrence.
     const at = firstInstantOfMinute(candidate)
-    // `nextCronRun` promises strictly after `from`; the earlier instant of a repeated minute can be
-    // before it, in which case that occurrence is the caller's and the search moves on.
+    // The earlier instant of a repeated minute can be before `from`: that occurrence is the caller's.
     if (at <= from.getTime()) {
       candidate = advance(candidate, 'minute')
       continue
@@ -338,44 +274,24 @@ export function nextCronRun(spec: CronSpec, from: Date = new Date()): number | n
   return null
 }
 
-/**
- * The last minute at or before `at` that the expression selects, or `null`.
- *
- * This is the scheduler's "which occurrence is due now": one cron tick must not depend on how often
- * the panel's clock ticks, so the panel asks for the occurrence, not the second.
- */
+/** The last minute at or before `at` that the expression selects, or `null`: "which occurrence is due now". */
 export function previousCronRun(spec: CronSpec, at: Date = new Date()): number | null {
   const floor = at.getTime() - LOOK_BACK_MS
-  // Truncated to the minute **in absolute time**, never with `setSeconds(0, 0)`.
-  //
-  // That call re-resolves an ambiguous local time to the *earlier* offset: measured under
-  // `TZ=America/New_York`, `setSeconds(0, 0)` on 06:00Z — which is 01:00 EST — produced 05:00Z, an
-  // hour into the past. Every step then started an hour behind, so the search walked straight past
-  // the occurrence it had just found and answered yesterday's. Truncating the epoch directly cannot.
+  // Truncated in absolute time: `setSeconds(0, 0)` re-resolves an ambiguous local time an hour back.
   let candidate = new Date(Math.floor(at.getTime() / 60_000) * 60_000)
 
   while (candidate.getTime() >= floor) {
     if (cronDueAt(spec, candidate))
-      // The earlier of two identical wall minutes: 01:30 on the autumn change is ONE occurrence, and
-      // reporting the second instant is what made the scheduler start the same job twice.
+      // The earlier of two identical wall minutes: a DST fold's repeated minute is one occurrence.
       return firstInstantOfMinute(candidate)
 
-    // One **real** minute back, which is the only step that cannot skip a match. A jump by local
-    // field arithmetic is not monotonic: on the autumn DST change a wall clock reads an hour twice,
-    // so "one minute earlier on the wall clock" can be an hour later in real time. Affordable
-    // because the look-back is bounded (`LOOK_BACK_MS`) and the answer wanted is always close.
+    // One **real** minute back: local field arithmetic is not monotonic across a DST fold.
     candidate = new Date(candidate.getTime() - 60_000)
   }
   return null
 }
 
-/**
- * What a schedule says in a form a UI can put into words.
- *
- * The words are **not** here: `src/shared` may not import a UI's i18n, and a panel-formatted sentence
- * is one a UI cannot translate. A UI reads this descriptor and looks up its own strings, so "every
- * day at 03:00" is written in each language instead of sent as English.
- */
+/** A schedule as a descriptor; each UI words it in its own language (`src/shared` has no i18n). */
 export type CronSummary
   = | { kind: 'custom' }
   /** An every-n-minutes step with every other field wild. */
@@ -411,12 +327,11 @@ function stepOf(set: Set<number>, start: number, size: number): number | null {
     if (value !== start + index * step)
       return null
   }
-  // The shape too, not only the spacing: `0-58` is arithmetic but does not reach the end of the
-  // field, and calling it "every n minutes" would promise runs the expression never has.
+  // It must reach the end of the field too: `0-58` is arithmetic but not "every n minutes".
   return sorted[sorted.length - 1]! + step >= size ? step : null
 }
 
-/** The descriptor a UI turns into a sentence. Falls back to `custom` rather than approximating. */
+/** Falls back to `custom` rather than approximating. */
 export function cronSummary(spec: CronSpec): CronSummary {
   const minute = single(spec.minutes)
   const hour = single(spec.hours)
@@ -424,18 +339,10 @@ export function cronSummary(spec: CronSpec): CronSummary {
   const everyMinute = stepOf(spec.minutes, 0, ALL_MINUTES)
   const monthWide = spec.months.size === ALL_MONTHS
   const hourWide = spec.hours.size === ALL_HOURS
-  /**
-   * Wide means the **set covers the field**, however it was spelled.
-   *
-   * These used to require the raw text to be `*` as well, so `0 0 * * 0-6` — which selects all seven
-   * days — was summarised as the list "every Sun, Mon, Tue, Wed, Thu, Fri, Sat". A preview built from
-   * a string test rather than the sets is the one place the words could diverge from the schedule,
-   * and the sets are what the matcher actually uses.
-   */
+  // Wide means the **set covers the field**, however it was spelled (`0-6` is every weekday).
   const dayWide = spec.daysOfMonth.size === ALL_DAYS
   const weekdayWide = spec.daysOfWeek.size === ALL_WEEKDAYS
 
-  // An every-n-minutes step, one included: the same sentence with a step of one.
   if (everyMinute !== null && hourWide && dayWide && weekdayWide && monthWide)
     return { kind: 'everyMinutes', minutes: everyMinute }
   if (minute !== null && hourWide && dayWide && weekdayWide && monthWide)
@@ -451,7 +358,6 @@ export function cronSummary(spec: CronSpec): CronSummary {
   return { kind: 'custom' }
 }
 
-/** `03:04`, zero-padded — the clock part a caller puts into its own sentence. */
 export function cronClock(hour: number, minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }

@@ -8,28 +8,15 @@ import { lazy } from './lazy'
 
 import { integerParam } from './query-params'
 
-/**
- * Schemas shared by the control plane and the SPA: the server entry shape, the
- * control panel's own settings, API DTOs and SSE frames. Nothing here knows
- * about a particular server — an entry carries its own command, args, env and
- * bootstrap.
- */
+/** Schemas shared by the control plane and the UIs: server entries, panel settings, API DTOs, SSE frames. */
 
 /** `local` -> 127.0.0.1, `lan` -> 0.0.0.0, or an explicit IPv4 to bind. */
 const bindSchema = lazy(() => type('"local" | "lan" | /^\\d{1,3}(?:\\.\\d{1,3}){3}$/'))
 export type Bind = typeof bindSchema.infer
 
-/**
- * A top-level unit: its own settings, servers, secrets, logs and nanny state
- * under `$HHOSTED_HOME/.hh/<id>/`. The id is the directory name and never
- * changes; the label is what a person reads and may rename at will.
- */
+/** A workspace id is its directory under `.hh/` and never changes; the label may be renamed. */
 export const workspaceIdSchema = lazy(() => type('/^[a-z0-9][a-z0-9_-]*$/'))
-/**
- * What a *new* workspace may be called: at most 40 characters (what `slugifyWorkspaceId` derives),
- * and never a Windows device name, which no directory can carry there. Kept apart from
- * `workspaceIdSchema` so a registry an older release wrote with a longer id still loads.
- */
+/** A new workspace id: at most 40 chars, never a Windows device name. Separate so older, longer ids still load. */
 export const newWorkspaceIdSchema = lazy(() => type(/^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9_-]{0,39}$/)
   .describe('a lowercase id of at most 40 letters, digits, - or _, starting with a letter or digit, and not a Windows device name (con, prn, aux, nul, com1-9, lpt1-9)'))
 export const workspaceSchema = lazy(() => type({
@@ -49,7 +36,6 @@ export const workspaceRenameSchema = lazy(() => type({
   label: '1 <= string <= 60',
 }).onUndeclaredKey('reject'))
 
-/** Parses a bind value (`local` | `lan` | ipv4); null when it is not one. */
 export function parseBind(value: string): Bind | null {
   const parsed = bindSchema(value)
   return parsed instanceof type.errors ? null : parsed
@@ -58,12 +44,7 @@ export function parseBind(value: string): Bind | null {
 /** `null` means "no port": no readiness probe, no health supervision, no preflight. */
 export const portSchema = lazy(() => type('1 <= number.integer <= 65535 | null'))
 
-/**
- * What to do when something already listens on the entry's port. `follow` and
- * `reclaim` only ever act on a holder proven to be this entry's own detached
- * successor (the `HHOSTED_SERVER_ID` marker, POSIX only); `kill` is the blunt one:
- * it stops any holder except the panel's own process tree.
- */
+/** `follow`/`reclaim` act only on this entry's own detached successor (POSIX); `kill` stops any holder outside the panel's tree. */
 export const onPortConflictSchema = lazy(() => type.enumerated('block', 'warn', 'follow', 'reclaim', 'kill'))
 export type OnPortConflict = typeof onPortConflictSchema.infer
 
@@ -82,27 +63,17 @@ export type RestartConfig = typeof restartSchema.infer
 const httpCheckSchema = lazy(() => type({
   /** `https` is for a backend that serves TLS itself; pair it with `allowInvalidCert` when it is self-signed. */
   scheme: '"http" | "https" = "http"',
-  /** Accept any certificate. A self-signed pair is the normal case here, and the probe is local. */
+  /** Accept any certificate: self-signed is the normal case, and the probe is local. */
   allowInvalidCert: 'boolean = false',
-  /** Path on the server's own port, e.g. `/healthz`. */
   path: 'string = "/"',
   method: '"GET" | "HEAD" = "GET"',
-  /**
-   * Exact status to accept; `null` (or omitted) means any status below `expectStatusBelow`.
-   *
-   * Bounded to a real HTTP status. `999` was accepted, and a probe can never match it, so a healthy
-   * server reported **unhealthy forever** — and with `forceRestartAfterMs` set that is a restart loop
-   * against a server that was working. The same applies to `expectStatusBelow: 0`, which nothing can be
-   * less than.
-   */
+  /** Exact status to accept; `null` or omitted means any status below `expectStatusBelow`. */
   expectStatus: '100 <= number.integer <= 599 | null?',
   expectStatusBelow: '101 <= number.integer <= 600 = 400',
-  /** Substring that must appear in the response body. */
   expectBody: 'string = ""',
 }).onUndeclaredKey('reject'))
 export type HttpCheckConfig = typeof httpCheckSchema.infer
 
-/** Restart guards for the process tree. */
 const resourcesSchema = lazy(() => type({
   /** Restart when the tree's RSS exceeds this; 0 disables. */
   maxRssBytes: 'number.integer >= 0 = 0',
@@ -119,7 +90,6 @@ export const healthSchema = lazy(() => type({
   unhealthyThreshold: 'number.integer >= 1 = 3',
   /** 0 disables it; otherwise a port stuck unhealthy this long forces a restart. */
   forceRestartAfterMs: 'number >= 0 = 0',
-  /** How long to wait for the port to accept connections after spawn. */
   startTimeoutMs: 'number >= 0 = 20000',
 }).onUndeclaredKey('reject'))
 
@@ -135,13 +105,7 @@ export const stopSchema = lazy(() => type({
 
 export type StopConfig = typeof stopSchema.infer
 
-/**
- * One deploy step: a program, its arguments, and where it runs.
- *
- * The same shape `bootstrap`/`dump` describe — the panel has **one** idea of a declared command, and
- * a deploy step is that plus its own timeout. `cwd` resolves against the entry's own working
- * directory (the templates are the server's), so a step may run from the repo root or a subdirectory.
- */
+/** One deploy step; `cwd` resolves against the entry's own working directory. */
 const deployStepSchema = lazy(() => type({
   'command': 'string >= 1',
   'args': type('string[]').default(() => []),
@@ -150,23 +114,13 @@ const deployStepSchema = lazy(() => type({
   'timeoutMs': 'number >= 1000 = 300000',
 }).onUndeclaredKey('reject'))
 
-/**
- * `deploy`: an ordered list of steps, run in the entry's environment, then a restart.
- *
- * A failed step stops the deploy and keeps the old process running. `restart` defaults to true — the
- * point of a deploy is that the process picks it up. A patch replaces the list whole, like `args`.
- */
+/** Ordered steps, then a restart. A failed step stops the deploy and keeps the old process running. */
 const deploySchema = lazy(() => type({
   steps: deployStepSchema.array().atLeastLength(1),
   restart: 'boolean = true',
 }).onUndeclaredKey('reject'))
 
-/**
- * The `deploy` group as a patch carries it: every field optional, and **no defaults**.
- *
- * The group is replaced whole, so a default here would arrive with a one-step edit and re-arm a
- * deploy nobody touched — the defect `bootstrapPatchSchema` exists for, in the same `editableFields`.
- */
+/** Patch form of `deploy`: no defaults, because the group is replaced whole and a default would re-arm an untouched deploy. */
 const deployStepPatchSchema = lazy(() => type({
   'command': 'string >= 1?',
   'args': 'string[]?',
@@ -180,12 +134,6 @@ const deployPatchSchema = lazy(() => type({
 const deployOrNullSchema = lazy(() => deploySchema.or(type('null')))
 const deployPatchOrNullSchema = lazy(() => deployPatchSchema.or(type('null')))
 
-/**
- * What a deploy is doing right now, on the server view.
- *
- * Optional fields, like every response addition: `running` is the one a UI needs, and `last*` describe
- * the last **finished** attempt so a person sees the outcome without opening a log.
- */
 const deployStatusSchema = lazy(() => type({
   'running': 'boolean',
   'lastAt?': 'number',
@@ -193,15 +141,7 @@ const deployStatusSchema = lazy(() => type({
   'lastError?': 'string',
 }))
 
-/**
- * What a job's schedule is doing, on the server view.
- *
- * Every field is optional and `running` is required, which is the one bit a UI cannot derive: the
- * scheduler knows whether a run is in flight. `nextRunAt`/`lastRunAt` are epoch milliseconds computed
- * from the entry's own expression in the host's local timezone, so a card can say "next in 4h" without
- * parsing cron itself. `lastExitCode` is the previous run's exit status — `0` succeeded, anything else
- * failed — and is `null` when that run was killed by a signal rather than exiting.
- */
+/** Schedule state: `nextRunAt`/`lastRunAt` are epoch ms in host local time; `lastExitCode` is `null` when a signal ended the run. */
 const jobViewSchema = lazy(() => type({
   'running': 'boolean',
   'nextRunAt?': 'number | null',
@@ -221,12 +161,7 @@ const bootstrapSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export const bootstrapOrNullSchema = lazy(() => bootstrapSchema.or(type('null')))
 
-/**
- * The `bootstrap` group as a patch carries it: every field optional, and **no defaults**.
- *
- * `bootstrap` is not in `SERVER_MERGE_KEYS`, so a patch replaces the whole group; a default arriving
- * with it would reset the fields the caller did not send.
- */
+/** Patch form of `bootstrap`: no defaults, because the group is replaced whole (not in `SERVER_MERGE_KEYS`). */
 const bootstrapPatchSchema = lazy(() => type({
   command: 'string >= 1?',
   args: 'string[]?',
@@ -237,39 +172,21 @@ const bootstrapPatchSchema = lazy(() => type({
 const bootstrapPatchOrNullSchema = lazy(() => bootstrapPatchSchema.or(type('null')))
 
 /**
- * A command run around a backup, for engines that need one to produce a consistent copy
- * (`mongodump`, because copying a live `dbPath` gives a torn one).
- *
- * One program and its args, never a command line. `{dumpDir}` is created before `dump` and captured
- * by the archive; on restore the same directory is filled before `load`, so both hooks see one path.
+ * A command run around a backup, for engines that need it for a consistent copy (e.g. `mongodump`).
+ * `{dumpDir}` is created before `dump` and refilled before `load`, so both hooks see one path.
  */
 const backupHookSchema = lazy(() => type({
-  // Non-empty: an empty command is accepted by `spawn`'s type but fails at run time, and a `dump`
-  // hook that cannot start refuses **every** backup — a config mistake that reads as a broken feature.
+  // Non-empty: a `dump` hook that cannot start would refuse every backup.
   command: 'string >= 1',
   args: type('string[]').default(() => []),
   env: type('Record<string, string>').default(() => ({})),
   timeoutMs: 'number >= 1000 = 600000',
-  /**
-   * How long to wait for the entry to answer before running a `load`.
-   *
-   * Only matters for `load`, and only for an entry with no `port`: the wait is normally "the port
-   * accepts a connection", which an entry that declares no port cannot offer. Two seconds by
-   * default, because a portless entry usually starts fast and a fixed wait is pure delay; a slow
-   * database reached over a socket should raise it.
-   */
+  /** `load` only, for an entry with no `port`: how long to wait for it to answer first. */
   waitMs: 'number >= 0 = 2000',
 }).onUndeclaredKey('reject'))
 const backupHookOrNullSchema = lazy(() => backupHookSchema.or(type('null')))
 
-/**
- * The `dump`/`load` group as a patch carries it: every field optional, and **no defaults**.
- *
- * The same defect `bootstrapPatchSchema` exists for, in the same `editableFields`: both hooks are
- * replaced rather than merged, so the group's defaults used to arrive with a one-field edit and
- * reset `args`, `env`, `timeoutMs` and `waitMs` to values nobody sent. `waitMs` is the one that
- * bites hardest — a `load` waiting on a slow database would silently drop back to 2 s.
- */
+/** Patch form of `dump`/`load`: no defaults, because both hooks are replaced whole. */
 const backupHookPatchSchema = lazy(() => type({
   command: 'string >= 1?',
   args: 'string[]?',
@@ -281,46 +198,19 @@ const backupHookPatchOrNullSchema = lazy(() => backupHookPatchSchema.or(type('nu
 
 export type BackupHookConfig = typeof backupHookSchema.infer
 
-/**
- * A label that may be written as `null`, which means "no label" — the same spelling `port` and
- * `bootstrap` already accept in a file.
- *
- * `serverSchema.label` was `'string?'`, so a hand-edited `"label": null` refused the **whole config** with
- * `servers[0] ("web"): label must be a string (was null)`. The write side already tolerates `null`, and every
- * display falls back with `label ?? id` — which `null` satisfies and `''` does not.
- */
+/** `null` means no label; displays fall back with `label ?? id`. */
 const labelOrNullSchema = lazy(() => type('string | null'))
 
 export const logBufferLinesSchema = lazy(() => type('50 <= number.integer <= 100000'))
 
-/**
- * A name an environment variable may have: a letter or underscore, then letters, digits, underscores.
- *
- * `^[A-Za-z_][A-Za-z0-9_]*$` is the intersection of what every shell and every operating system
- * accepts — a dash or a space works in neither, and `=` cannot appear at all because the child's
- * environment is a `KEY=value` array. The value is stored elsewhere (`SecretsStore`), so this schema
- * never sees one.
- */
+/** An environment-variable name every shell and OS accepts. */
 export const secretEnvNameSchema = lazy(() => type('/^[A-Za-z_][A-Za-z0-9_]*$/')
   .describe('an environment-variable name: a letter or underscore, then letters, digits or underscores'))
 
-/**
- * The **names** of a server's secret environment variables, unique, in a stable order.
- *
- * The values live in the workspace's `.secrets.json` (0600), never here: a config file is copied into
- * backups, printed by `status` and served over the API, so a value in it is a value published. A
- * duplicate is refused because the second write would silently win at spawn.
- */
+/** Secret env var names, unique; the values live in the workspace's `.secrets.json`, never in a config. */
 export const secretEnvNamesSchema = lazy(() => type(secretEnvNameSchema.array()))
 
-/**
- * Names declared twice, reported beside the schema rather than by it.
- *
- * Uniqueness is a **predicate**, not a constraint: a schema `narrow` cannot be rendered to JSON
- * Schema, and every route's OpenAPI document calls `toJsonSchema()` — the same reason
- * `duplicateWebhookIds` exists next to `notificationsSchema`. A duplicate is refused at the write
- * (`serverWarnings` is not the place; the store's `addServer`/`patchServer` call this).
- */
+/** Uniqueness is checked here, not by a schema narrow, so the schema still renders to JSON Schema. */
 export function duplicateSecretEnvNames(names: readonly string[]): string[] {
   const seen = new Set<string>()
   const duplicates = new Set<string>()
@@ -332,39 +222,17 @@ export function duplicateSecretEnvNames(names: readonly string[]): string[] {
   return [...duplicates]
 }
 
-/**
- * The **shape** of a cron expression: exactly five whitespace-separated fields.
- *
- * A schema proves only the shape, because `toJsonSchema` cannot render a predicate; the contents are
- * proved by `cronProblem()` at every write. Five fields deliberately — a 6-field expression read as 5
- * would run on a schedule nobody typed.
- */
+/** Only the shape (exactly five fields); `cronProblem()` checks the contents at every write. */
 export const cronExpressionSchema = lazy(() => type(/^\S+(?: +\S+){4}$/)
   .describe('a 5-field cron expression (minute hour day-of-month month day-of-week); no seconds field, no @macros'))
 
-/**
- * The instruction a **0.15** servers entry gets when it still carries a job field.
- *
- * `kind` and `schedule` left `serverSchema` when jobs became their own domain. A file from an earlier
- * release still has them, and the danger is not an error — it is that the entry would be read as a
- * service and its schedule silently stop. So both the parser and every write refuse it by name, and
- * the message says what to run.
- *
- * `null` when the entry carries neither.
- */
+/** The refusal for a servers entry that still carries a job field (`kind`/`schedule`); `null` when it carries neither. */
 export function entryHasJobFields(entry: Record<string, unknown>, command?: string): string | null {
   const hasKind = typeof entry.kind === 'string'
   const hasSchedule = typeof entry.schedule === 'string'
   if (!hasKind && !hasSchedule)
     return null
-  /**
-   * The command is **the caller's to add**, not this module's.
-   *
-   * `src/shared` may not import `cli/io`, so it cannot call `invocation()`, and a literal here names
-   * the *default* home — someone whose panel lives at `--home /tmp/x` would be sent to create
-   * `~/.home-hosted` beside the state they meant. `migrate` is passed in by `config/parse.ts` and
-   * `config/store.ts`, both of which may import `cli/io`.
-   */
+  // The caller supplies the command: `src/shared` cannot call `invocation()`, which carries `--home`.
   const migrate = command === undefined ? 'the migrate command' : `\`${command} migrate\``
   if (entry.kind === 'job') {
     return `this entry is a \`job\`, which now lives in jobs.config.json — run ${migrate} to move it, then remove \`kind\`/\`schedule\` here`
@@ -372,12 +240,7 @@ export function entryHasJobFields(entry: Record<string, unknown>, command?: stri
   return `\`kind\` and \`schedule\` belong to a job now, not a server — remove them (a server is always a supervised service), or run ${migrate} if this entry is a job`
 }
 
-/**
- * One **job**: a short-lived command on a cron schedule, whose exit code is the outcome.
- *
- * What a job does not have, it does not have *by construction*: no `port`, `health`, `restart` or
- * `persistent`, because those belong to something that stays up.
- */
+/** A short-lived command on a cron schedule; it has no `port`, `health`, `restart` or `persistent`. */
 export const jobSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'label?': labelOrNullSchema,
@@ -386,12 +249,8 @@ export const jobSchema = lazy(() => type({
   'args': type('string[]').default(() => []),
   'cwd': 'string = "."',
   'env': type('Record<string, string>').default(() => ({})),
-  /** The names of secret environment values; only the values live in the workspace secrets file. */
   'secretEnv': secretEnvNamesSchema.default(() => []),
-  /**
-   * When it runs, as a 5-field cron expression in the host's local timezone. Required: a job with no
-   *  schedule never runs, and there is no other way to start one except asking.
-   */
+  /** 5-field cron expression, in the host's local timezone. */
   'schedule': cronExpressionSchema,
   /** How long one run may take before the panel ends it. Bounds a hung script, not a slow backup. */
   'timeoutMs': 'number >= 1000 = 3600000',
@@ -400,11 +259,7 @@ export const jobSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type JobConfig = typeof jobSchema.infer
 
-/**
- * The jobs file: a workspace's jobs, plus the `meta` stamp every config in this repo carries.
- *
- * `jobs: []` is a valid file and the normal state of a workspace with no jobs.
- */
+/** A workspace's jobs file; `jobs: []` is the normal state of a workspace with no jobs. */
 export const jobsFileSchema = lazy(() => type({
   'meta?': type({
     'writtenBy?': 'string',
@@ -413,12 +268,6 @@ export const jobsFileSchema = lazy(() => type({
   'jobs': jobSchema.array(),
 }).onUndeclaredKey('reject'))
 
-/**
- * What a job is doing right now, on the jobs view.
- *
- * Optional fields throughout, like every response addition: `running` is what a UI needs, and the
- * `last*` group describes the last **finished** run so a person sees the outcome without a log.
- */
 export const jobEntryViewSchema = lazy(() => type({
   'id': 'string',
   'label?': 'string',
@@ -431,25 +280,11 @@ export const jobEntryViewSchema = lazy(() => type({
   'lastRunAt?': 'number',
   'lastExitCode?': 'number | null',
   'running': 'boolean',
-  /**
-   * Where the run's own output is written: one JSONL file per job id, in the workspace's `jobs/` log
-   * directory.
-   *
-   * Served, not just advertised: `GET /api/jobs/:id/log` reads it through the same tail reader a
-   * server's log uses, and the Jobs page shows it. It was an optional field nothing answered for a
-   * while, which reads to a client as "the panel keeps this and will not show it".
-   */
+  /** The run's JSONL log in the workspace's `jobs/` log directory, served by `GET /api/jobs/:id/log`. */
   'logPath?': 'string',
-  /**
-   * The secret environment **names** this job declares, and which of them have a stored value.
-   *
-   * Optional, and names only: a UI one release behind must not break when a newer panel starts
-   * sending these, and a value never travels. `secretEnvSet` says which names have one, exactly as
-   * `serverView.secretEnvSet` does for a server.
-   */
+  /** Declared secret env names; `secretEnvSet` says which have a stored value. Values never travel. */
   'secretEnv?': 'string[]',
   'secretEnvSet?': 'string[]',
-  /** How long one run may take before the panel ends it. */
   'timeoutMs?': 'number',
   'cwd?': 'string',
   'env?': 'Record<string, string>',
@@ -474,7 +309,6 @@ export const jobCreateSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type JobCreate = typeof jobCreateSchema.infer
 
-/** Editing one: every field optional, and a `null` where one can be cleared. */
 export const jobPatchSchema = lazy(() => type({
   'label?': labelOrNullSchema.or(type('null')),
   'enabled?': 'boolean',
@@ -494,35 +328,18 @@ export const serverSchema = lazy(() => type({
   label: labelOrNullSchema.optional(),
   enabled: 'boolean = true',
   autostart: 'boolean = false',
-  /**
-   * Handed to a nanny process that owns the pipes, so the entry keeps running when
-   * this panel stops, restarts or is killed. `down`/`stop-all` leave it alone and
-   * report it; only an explicit stop or restart stops it.
-   */
+  /** Owned by a nanny process, so it survives the panel stopping; only an explicit stop or restart ends it. */
   persistent: 'boolean = false',
   command: 'string >= 1',
   args: type('string[]').default(() => []),
   cwd: 'string = "."',
   env: type('Record<string, string>').default(() => ({})),
-  /**
-   * `ENV=path` pairs: exported to the process (overriding `env`) *and* the path
-   * is backed up automatically — one declaration for data directories.
-   */
+  /** `ENV=path` pairs: exported to the process (overriding `env`) and backed up automatically. */
   dataEnvs: type('Record<string, string>').default(() => ({})),
   bootstrap: bootstrapOrNullSchema.optional(),
-  /**
-   * The deploy steps: what to run to bring this entry up to date, and whether to restart after.
-   *
-   * Absent means "no deploy action"; `POST /api/servers/:id/deploy` answers `400 NO_DEPLOY` for it.
-   */
+  /** Absent means no deploy action (`POST /api/servers/:id/deploy` answers `400 NO_DEPLOY`). */
   deploy: deployOrNullSchema.optional(),
-  /**
-   * Run before this entry's data is captured, writing into `{dumpDir}`.
-   *
-   * For a database: `mongodump --archive={dumpDir}/db.archive`. A failed dump **refuses the backup**
-   * rather than archiving a stale directory next to it — the whole point is that the dump is the
-   * authoritative copy.
-   */
+  /** Run before this entry's data is captured, writing into `{dumpDir}`; a failed dump refuses the backup. */
   dump: backupHookOrNullSchema.optional(),
   /** Run after this entry's data is restored, reading from `{dumpDir}`. Its server is stopped first. */
   load: backupHookOrNullSchema.optional(),
@@ -539,29 +356,14 @@ export const serverSchema = lazy(() => type({
   /** Optional KEY=value file loaded at spawn; its values override `env`. */
   envFile: 'string = ""',
   resources: resourcesSchema.default(() => ({})),
-  /** Paths included in backups for this server (templates allowed). */
   backupPaths: type('string[]').default(() => []),
-  /**
-   * Skip well-known build output and dependency directories (`node_modules`,
-   * `dist`, `.next`, caches, …) inside the paths this entry declares.
-   */
+  /** Skip build output and dependency directories (`node_modules`, `dist`, caches, …) inside declared paths. */
   backupIgnoreGenerated: 'boolean = true',
-  /**
-   * The **names** of this entry's secret environment variables — the values are never here.
-   *
-   * A homelab service's secrets usually sit in an `envFile` beside its code, which a backup does not
-   * include: a move to a new machine silently loses them and nothing on the panel says so. Declaring
-   * the names makes them part of the config (and of the backup), while the values stay in the
-   * workspace's `.secrets.json` (0600), which the secrets part of a backup carries.
-   */
   secretEnv: secretEnvNamesSchema.default(() => []),
 }).onUndeclaredKey('reject'))
 export type ServerConfig = Omit<typeof serverSchema.infer, 'port'> & { port: number | null }
 
-/**
- * Authentication for the control panel itself. The password never lives here —
- * only the policy does; its scrypt hash sits in a git-ignored secrets file.
- */
+/** Panel authentication policy; the password's scrypt hash lives in the secrets file, never here. */
 export const authSchema = lazy(() => type({
   enabled: 'boolean = true',
   /** Idle timeout: a session dies this long after its **last** request, not after login. */
@@ -575,13 +377,7 @@ export const authSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type AuthConfig = typeof authSchema.infer
 
-/**
- * The event toggles and the throttle — the part a target may **inherit** instead of setting.
- *
- * `enabled` is deliberately not here: "send to this one" is a property of the target, never
- * something to inherit. Everything else answers the same question for every transport, and one
- * definition means a fourth cannot quietly spell `onRecovered` differently.
- */
+/** Event toggles and throttle a target may inherit; `enabled` is the target's own and never inherited. */
 const notificationPolicyShape = {
   onCrash: 'boolean = true',
   onUnhealthy: 'boolean = true',
@@ -589,52 +385,25 @@ const notificationPolicyShape = {
   onRecovered: 'boolean = false',
   /** Host vitals breaches (disk, memory, swap, load, temperature). */
   onHost: 'boolean = true',
-  /** Dynamic DNS changes and failures. */
   onDdns: 'boolean = true',
   /** Per server *and* reason, so a flapping server cannot spam the chat. */
   cooldownMs: 'number >= 0 = 120000',
 } as const
 
-/**
- * The general settings: what applies to every target that does not override it.
- *
- * The point of the block is that the common case — "tell me about crashes and host thresholds,
- * throttled every two minutes" — is set **once**, instead of once per transport and again per
- * destination.
- */
 export const notificationDefaultsSchema = lazy(() => type({
   ...notificationPolicyShape,
 }).onUndeclaredKey('reject'))
 export type NotificationDefaults = typeof notificationDefaultsSchema.infer
 
-/**
- * The same block **as a response**: tolerant of a key this release does not know.
- *
- * A request schema rejects undeclared keys, a response schema must not — an upgrade writes a new UI
- * while an old panel keeps serving, and a newer panel adding one field here must not blank this
- * build's whole app. Reusing the strict schema in the view did exactly that: one additive key in
- * `defaults` rejected the state frame and the page went blank.
- */
+/** The same block as a response: tolerates keys this release does not know. */
 const notificationDefaultsViewSchema = lazy(() => type({
   ...notificationPolicyShape,
 }))
 
-/**
- * Whether a target follows the general block or carries its own.
- *
- * **Defaults to `true`**, which is what an existing config means: before this block existed every
- * target carried its own toggles, and reading one as "inherit" would silently change which events
- * it delivers on upgrade. A target the page creates opts *in* to inheritance explicitly, so the
- * new default applies to new targets without rewriting anybody's config.
- */
+/** Defaults to `true` so a config written before inheritance existed keeps its own toggles. */
 const useOwnSettingsSchema = 'boolean = true'
 
-/**
- * One Telegram destination.
- *
- * `chatId` is config; the bot token is a **secret**, keyed by this target's `id` in the workspace's
- * `.secrets.json`. More than one is allowed, which is why the token cannot be a singleton any more.
- */
+/** One Telegram destination; its bot token is a secret keyed by `id` in the workspace's `.secrets.json`. */
 const telegramDestinationSchema = lazy(() => type({
   kind: '"telegram"',
   id: '/^[a-z0-9][a-z0-9_-]*$/',
@@ -643,20 +412,10 @@ const telegramDestinationSchema = lazy(() => type({
   chatId: 'string = ""',
   useOwnSettings: useOwnSettingsSchema,
   ...notificationPolicyShape,
-  // Rejects any other key, which is what keeps a `botToken` out of a config file: without this the
-  // schema tolerated it, so a hand-edited settings.json loaded a plaintext secret with no warning.
+  // Rejecting other keys keeps a plaintext `botToken` out of the config file.
 }).onUndeclaredKey('reject'))
 
-/**
- * One webhook target: a URL, a method, and the headers to send with it.
- *
- * This is the general transport, and it is a *list* because a home panel alerts more than one
- * place — a phone, a chat channel, a dashboard. The headers are what make it general rather
- * than JSON-only: ntfy wants `Title`/`Priority` headers with a plain-text body, a bearer-token
- * receiver wants `Authorization`, and a JSON receiver wants `content-type`. One shape covers
- * all three; a per-service adapter would be a code change per service.
- */
-/** One webhook destination. */
+/** One webhook destination; `headers` lets it serve ntfy, bearer-token or JSON receivers alike. */
 const webhookTargetSchema = lazy(() => type({
   kind: '"webhook"',
   id: '/^[a-z0-9][a-z0-9_-]*$/',
@@ -666,44 +425,26 @@ const webhookTargetSchema = lazy(() => type({
   method: '"POST" | "PUT" = "POST"',
   /** Payload format: `json` sends the event as JSON, `text` sends the plain message. */
   format: '"json" | "text" = "json"',
-  /**
-   * Extra headers, `Name: value` per line. The one field that lets this transport talk to
-   * ntfy (`Title`, `Priority`), a bearer-token endpoint (`Authorization`) or anything else
-   * with a header-shaped contract.
-   */
+  /** Extra headers, `Name: value` per line. */
   headers: 'string = ""',
   useOwnSettings: useOwnSettingsSchema,
   ...notificationPolicyShape,
 }).onUndeclaredKey('reject'))
 export type WebhookTarget = typeof webhookTargetSchema.infer
 
-/** A destination is one of the kinds this build can deliver to. */
 const notificationTargetSchema = lazy(() => telegramDestinationSchema.or(webhookTargetSchema))
 export type NotificationTarget = typeof notificationTargetSchema.infer
 
-/**
- * The destination list.
- *
- * `id` is the list key — the cooldown, the last-result record and a Telegram target's token are all
- * keyed by it — so it must be unique across kinds, not just within one. Enforced by
- * `duplicateWebhookIds` at the write; a schema `narrow` cannot be rendered to JSON Schema and every
- * route's `toJsonSchema()` would throw.
- */
+/** `id` must be unique across kinds (it keys cooldowns, results and tokens); `duplicateWebhookIds` enforces it at write. */
 const destinationListSchema = lazy(() => notificationTargetSchema.array())
 
 export const notificationsSchema = lazy(() => type({
-  /** What every destination inherits unless it carries its own settings. */
   defaults: notificationDefaultsSchema.default(() => ({})),
   /** Replaced by a patch, the same way `ddns.accounts` is: a merge cannot express removing one. */
   destinations: destinationListSchema.default(() => []),
 }).onUndeclaredKey('reject'))
 
-/**
- * The ids that appear more than once, so a write can refuse them.
- *
- * A schema-level check is not available here (see above), and this is the one shape that has to
- * be told apart from a plain validation error: the list is valid, but its identity is not.
- */
+/** Ids that appear more than once, so a write can refuse them (a schema narrow would break JSON Schema). */
 export function duplicateWebhookIds(targets: ReadonlyArray<{ id: string }>): string[] {
   const seen = new Set<string>()
   const duplicates = new Set<string>()
@@ -716,7 +457,6 @@ export function duplicateWebhookIds(targets: ReadonlyArray<{ id: string }>): str
 }
 export type NotificationsConfig = typeof notificationsSchema.infer
 
-/** On-disk log retention for the Logs page. */
 export const logsSchema = lazy(() => type({
   persist: 'boolean = true',
   /** Per server, before rotating to `.1`, `.2`, ... */
@@ -729,50 +469,28 @@ export const tlsSchema = lazy(() => type({
   enabled: 'boolean = false',
 }).onUndeclaredKey('reject'))
 
-/** Host-level vitals and their alert thresholds. */
 export const hostSchema = lazy(() => type({
   enabled: 'boolean = true',
   intervalMs: 'number >= 5000 = 15000',
   /** Filesystems reported and alerted on; templates and `~` are expanded. */
   diskPaths: type('string[]').default(() => ['.']),
-  /**
-   * 0 disables an individual alert. Each default is written from `HOST_ALERT_DEFAULTS`, so the
-   * number a fresh config gets and the number a surface bands against when a frame carries no
-   * threshold are one value — the same one-home rule `loadPerCpu` follows below.
-   */
+  /** 0 disables an individual alert. Defaults come from `HOST_ALERT_DEFAULTS`, the one home for them. */
   diskUsedPercent: `number >= 0 = ${HOST_ALERT_DEFAULTS.diskUsedPercent}`,
   memoryUsedPercent: `number >= 0 = ${HOST_ALERT_DEFAULTS.memoryUsedPercent}`,
   swapUsedPercent: `number >= 0 = ${HOST_ALERT_DEFAULTS.swapUsedPercent}`,
-  /**
-   * The per-cpu load the panel notifies on. One home: the frame's `loadAlertPerCpu` is this value,
-   * and `loadBand` reads it, so a surface cannot band the load against a number nobody configured.
-   */
+  /** Per-cpu load to notify on; the frame's `loadAlertPerCpu` carries it. */
   loadPerCpu: type('number >= 0').default(LOAD_ALERT_PER_CPU_DEFAULT),
   tempCelsius: `number >= 0 = ${HOST_ALERT_DEFAULTS.tempCelsius}`,
-  /**
-   * How to read the CPU temperature when the kernel exposes no sensor.
-   *
-   * A command whose stdout is a number in °C — the escape hatch for a machine this panel cannot read
-   * for itself (a WSL2 guest, a VM, a board whose hwmon chip is unsupported). Empty means "use the
-   * built-in probe". It runs on the sampling interval, so it must be cheap; `docs/SERVERS.md` carries
-   * the WSL2 setup.
-   */
+  /** A command printing the CPU temperature in °C, for when the kernel exposes no sensor; empty uses the built-in probe. */
   tempCommand: 'string <= 512 = ""',
   /** How long that command may run before it is killed, so a hung helper cannot stall a sample. */
   tempCommandTimeoutMs: '100 <= number <= 30000 = 5000',
 }).onUndeclaredKey('reject'))
 export type HostConfig = typeof hostSchema.infer
 
-/** Tar archives of config, secrets, TLS and declared data paths. */
 /**
- * What an automatic backup captures, in the vocabulary the manual dialog and the CLI already use.
- *
- * `only` is `--include`, `except` is `--all --exclude`, and both name the same ids: a coarse id
- * (`workspace:default`) covers every leaf under it. Omitted means the full default scope, which is
- * what a schedule written before this field existed must keep meaning.
- *
- * An empty `ids` is refused rather than read as either "nothing" or "everything": those are the two
- * readings a person cannot tell apart from the file, and one of them captures nothing at all.
+ * What an automatic backup captures: `only` is `--include`, `except` is `--all --exclude`, and a
+ * coarse id covers every leaf under it. An empty `ids` is refused as ambiguous.
  */
 const backupScopeSchema = lazy(() => type({
   mode: '"only" | "except"',
@@ -780,17 +498,12 @@ const backupScopeSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type BackupScope = typeof backupScopeSchema.infer
 
-/** The scheduled half: an interval, a retention of its own, and what it captures. */
 export const backupScheduleSchema = lazy(() => type({
   /** 0 turns the schedule off; otherwise the gap between automatic archives. */
   intervalMs: 'number.integer >= 0 = 0',
   /** How many automatic archives to keep. Manual ones are never pruned by it. */
   keep: 'number.integer >= 1 = 7',
-  /**
-   * Absent means the whole default scope — every workspace and `includePaths`. Deliberately not
-   * defaulted to an explicit value: a reader cannot tell an untouched file from one that chose
-   * "everything", and a default here would rewrite every existing schedule on its first save.
-   */
+  /** Absent means the whole default scope; not defaulted, so an untouched file stays distinguishable. */
   scope: backupScopeSchema.optional(),
 }).onUndeclaredKey('reject'))
 export type BackupScheduleConfig = typeof backupScheduleSchema.infer
@@ -800,7 +513,6 @@ export const backupsSchema = lazy(() => type({
   dir: 'string = ".backups"',
   /** How many archives to keep in total, newest first. */
   keep: 'number.integer >= 1 = 5',
-  /** Extra paths in every backup, in addition to each server's `backupPaths`. */
   includePaths: type('string[]').default(() => []),
   schedule: backupScheduleSchema.default(() => ({})),
 }).onUndeclaredKey('reject'))
@@ -809,16 +521,12 @@ export type BackupsConfig = typeof backupsSchema.infer
 const allowedHostsSchema = lazy(() => type(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i).array().atMostLength(64))
 
 export const controlSchema = lazy(() => type({
-  /** What the panel calls itself; the stock UI shows it in the sidebar. */
   label: '1 <= string <= 60 = "home-hosted"',
   port: '1 <= number.integer <= 65535 = 3999',
   /** Where the control panel itself listens; keep it `local` unless you mean it. */
   host: bindSchema.default(() => 'local' as const),
   openBrowser: 'boolean = false',
-  /**
-   * Public hostnames the panel answers to, besides IPs, local names and its own proxy routes —
-   * a name an external reverse proxy or tunnel forwards. `*.example.com` matches subdomains.
-   */
+  /** Public hostnames besides IPs, local names and proxy routes; `*.example.com` matches subdomains. */
   allowedHosts: allowedHostsSchema.default(() => []),
   auth: authSchema.default(() => ({})),
   tls: tlsSchema.default(() => ({})),
@@ -839,8 +547,7 @@ export const defaultsSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type ServerDefaults = typeof defaultsSchema.infer
 
-// Patch variants stay default-free: an API client sends only what it changes, so
-// a partial nested group must not silently pull in the code defaults.
+// Patch variants stay default-free: a partial nested group must not pull in the code defaults.
 const restartPatchSchema = lazy(() => type({
   enabled: 'boolean?',
   maxRetries: 'number.integer >= 0?',
@@ -901,13 +608,7 @@ const notificationPolicyPatchShape = {
   cooldownMs: 'number >= 0?',
 } as const
 
-/**
- * The patch shape for one destination.
- *
- * `kind` is required: a patch cannot change a destination's kind (that would silently drop its
- * credential), so it names the kind it is addressing. The list is **replaced**, not merged — a merge
- * cannot express removing a destination, the same reason `ddns.accounts` is replaced.
- */
+/** `kind` is required: a patch cannot change a destination's kind (that would drop its credential). */
 const destinationPatchSchema = lazy(() => type({
   kind: '"telegram" | "webhook"',
   id: '/^[a-z0-9][a-z0-9_-]*$/',
@@ -924,16 +625,7 @@ const destinationPatchSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 
 const notificationsPatchSchema = lazy(() => type({
-  /** Merged key by key, like the other nested groups. */
-  /**
-   * A merge key-by-key, and **every field optional** — `notificationPolicyPatchShape`, not a
-   * `.partial()` of the defaults schema.
-   *
-   * ArkType's `.partial()` leaves a field's `= false` / `= 120000` default in place, so a body of
-   * `{ onHost: false }` validated into all seven keys and one toggle overwrote the rest. A patch
-   * schema here carries no defaults (the rule for every patch), and the store merges it over the
-   * stored block.
-   */
+  /** Merged key by key; no defaults, so one toggle does not overwrite the rest. */
   defaults: type({ ...notificationPolicyPatchShape }).onUndeclaredKey('reject').optional(),
   /** Replaced whole, so a removed destination stays removed. */
   destinations: destinationPatchSchema.array().optional(),
@@ -955,10 +647,7 @@ const hostPatchSchema = lazy(() => type({
 const backupSchedulePatchSchema = lazy(() => type({
   intervalMs: 'number.integer >= 0?',
   keep: 'number.integer >= 1?',
-  /**
-   * No defaults, like every patch: `null` clears it back to the full default scope, which is the
-   * only way to spell "forget the choice I made" — an omitted key means "leave it as it is".
-   */
+  /** `null` clears it back to the full default scope; omitted leaves it as it is. */
   scope: backupScopeSchema.or(type('null')).optional(),
 }).onUndeclaredKey('reject'))
 
@@ -1004,13 +693,7 @@ const defaultsPatchSchema = lazy(() => type({
 /** A function, so the schemas it names are built only when a patch schema is. */
 function editableFields() {
   return {
-    /**
-     * `null` clears it, the same spelling `serverSchema` accepts and every display's `label ?? id`
-     * fallback needs — an empty string satisfies neither. `serverPatchSchema` is what the editor
-     * validates its payload against and what `PATCH /api/servers/:id` checks, so without this a
-     * cleared Label was refused with "label must be a string (was null)" and could not be saved at all
-     * (`1f58a5d` fixed `applyPatch` and the *control* patch schema, and cited that one in its message).
-     */
+    /** `null` clears it, the spelling `serverSchema` accepts and `label ?? id` needs. */
     label: labelOrNullSchema.optional(),
     enabled: 'boolean?',
     autostart: 'boolean?',
@@ -1036,10 +719,6 @@ function editableFields() {
     resources: resourcesPatchSchema.optional(),
     backupPaths: type('string[]').optional(),
     backupIgnoreGenerated: 'boolean?',
-    /**
-     * The names of this entry's secret environment variables. The values are written through
-     * `PUT /api/servers/:id/secrets` and live in the workspace's `.secrets.json`, never here.
-     */
     secretEnv: secretEnvNamesSchema.optional(),
   } as const
 }
@@ -1054,27 +733,14 @@ export const serverCreateSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type ServerCreate = typeof serverCreateSchema.infer
 
-/**
- * What a create or a `PUT` answers: the stored entry, and anything wrong with it that only shows up
- * when it runs.
- *
- * `warnings` is **optional and absent when there is nothing to say** — a client that reads
- * `warnings.length` on every successful create is noise, and a warning is not a refusal: the entry
- * was written and the create succeeded. It is a response field, so it is additive and an older
- * panel simply does not send it.
- */
+/** The stored entry plus run-time problems; `warnings` is absent when there is nothing to say, and is not a refusal. */
 export const serverWriteResponseSchema = lazy(() => type({
   'server': serverSchema,
-  /** Why this entry will fail to start, in the terms of the config's own fields. */
   'warnings?': 'string[]',
 }).onDeepUndeclaredKey('ignore'))
 export type ServerWriteResponse = typeof serverWriteResponseSchema.infer
 
-/**
- * What the panel hands a persistent entry's nanny, written 0600 and unlinked by the
- * nanny as it reads it. Everything is already resolved and expanded, because
- * `Supervisor.resolveSpawn()` must stay the only resolver.
- */
+/** What the panel hands a persistent entry's nanny, written 0600 and unlinked on read; everything is pre-resolved. */
 export const nannySpecSchema = lazy(() => type({
   serverId: 'string',
   command: 'string',
@@ -1083,17 +749,12 @@ export const nannySpecSchema = lazy(() => type({
   env: 'Record<string, string>',
   /** Directory of the JSONL the nanny writes; `<dir>/<id>.log`, exactly as the panel names it. */
   logDir: 'string',
-  /** The same retention the panel applies, so the nanny rotates identically. */
   logs: logsSchema,
-  /** How the nanny stops the child it owns. */
   stop: stopSchema,
-  // These three files cross panel versions (a panel upgraded under a running nanny, or an older one
-  // still running beside a newer nanny), so a key one side does not know is ignored, at every level:
-  // a state read as unreadable is "no nanny", and the panel spawned a twin.
+  // These files cross panel versions, so an unknown key is ignored at every level.
 }).onDeepUndeclaredKey('ignore'))
 export type NannySpec = typeof nannySpecSchema.infer
 
-/** How the child of a nanny ended, recorded for a panel that may not have been there. */
 const nannyExitSchema = lazy(() => type({
   code: 'number | null',
   signal: 'string | null',
@@ -1102,11 +763,7 @@ const nannyExitSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type NannyExit = typeof nannyExitSchema.infer
 
-/**
- * A persistent entry's process state, written by its nanny (heartbeat included) and
- * read by the panel to re-adopt a survivor and to learn how a child it never saw
- * exit actually ended.
- */
+/** A persistent entry's process state, written by its nanny (with a heartbeat) and read by the panel to re-adopt it. */
 export const nannyStateSchema = lazy(() => type({
   'serverId': 'string',
   'nannyPid': 'number',
@@ -1118,48 +775,21 @@ export const nannyStateSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type NannyState = typeof nannyStateSchema.infer
 
-/**
- * The part of an entry's supervision the panel must remember across its own restarts.
- *
- * In memory alone, a crash loop was handed a fresh `maxRetries` by every panel start
- * (`restarts` counted "since the control plane started"), and a `runOnce` bootstrap
- * re-ran for the same reason. Both are decisions whose whole point is to outlast the
- * process that made them.
- */
+/** Supervision state that must outlast a panel restart (retry budgets, `runOnce`). */
 export const entryStateSchema = lazy(() => type({
   /** Attempts spent on the current crash sequence; reset once the process stays up. */
   'restarts': 'number.integer >= 0',
-  /**
-   * Force restarts spent on the current unhealthy sequence.
-   *
-   * Separate from `restarts` because the two are different failures — a process that keeps dying
-   * and a process that stays up but cannot serve. Persisted for the same reason the crash counter
-   * is: a budget that lives only in memory is handed back fresh by every panel restart, so a
-   * health-storm that is restarted often enough never exhausts it.
-   */
+  /** Force restarts spent on the current unhealthy sequence, separate from crash `restarts`. */
   'healthRestarts?': 'number.integer >= 0',
-  /** The `runOnce` bootstrap already ran for this entry. */
   'bootstrapDone': 'boolean',
-  /**
-   * A restored dump this entry still has to load, and where it is.
-   *
-   * The restore cannot run the load hook itself: `mongorestore` needs a server that is answering, and
-   * the entry is stopped at that moment. So the restore stages the dump and records it here, and the
-   * next `start` runs the hook once the process is up. Persisted, because a restore followed by a
-   * panel restart must not lose the load.
-   */
+  /** A restored dump still to load once the entry is up (the load hook needs a running server). */
   'pendingLoad?': 'string | null',
-  /**
-   * The last child this panel spawned for a non-persistent entry. A detached child
-   * outlives the panel, so this is the only way a later boot recognizes its own
-   * survivor instead of spawning a second copy beside it.
-   */
+  /** The last child spawned for a non-persistent entry, so a later boot recognizes its own survivor. */
   'lastPid?': 'number | null',
   'lastStartedAt?': 'number | null',
 }))
 export type EntryState = typeof entryStateSchema.infer
 
-/** Edits to the panel-wide settings: listener, auth, TLS policy, host vitals, backups. */
 export const settingsPatchSchema = lazy(() => type({
   control: controlPatchSchema.optional(),
   host: hostPatchSchema.optional(),
@@ -1167,7 +797,6 @@ export const settingsPatchSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type SettingsPatch = typeof settingsPatchSchema.infer
 
-/** Edits to one workspace's settings: server defaults, log retention, notifications. */
 export const workspaceSettingsPatchSchema = lazy(() => type({
   defaults: defaultsPatchSchema.optional(),
   logs: logsPatchSchema.optional(),
@@ -1179,16 +808,10 @@ const authStatusSchema = lazy(() => type({
   enabled: 'boolean',
   passwordSet: 'boolean',
   passwordUpdatedAt: 'number | null',
-  /**
-   * An API token is set; it is shown here as a flag, never as a value. Optional so
-   * a freshly built UI still parses the state of a panel process that predates it:
-   * an upgrade replaces `uis/stock/dist` on disk while the old process keeps
-   * serving, and a missing key must not blank the whole app.
-   */
+  /** An API token is set (a flag, never the value). Optional for an older panel. */
   apiTokenSet: 'boolean?',
   /** Still the boot-time default; the login page says so and exposure stays blocked. */
   usingDefaultPassword: 'boolean',
-  /** The panel currently listens beyond loopback. */
   exposed: 'boolean',
   /** Non-null when that exposure is not backed by a password. */
   blockedReason: 'string | null',
@@ -1214,26 +837,18 @@ const tlsStatusSchema = lazy(() => type({
 }))
 export type TlsStatus = typeof tlsStatusSchema.infer
 
-/** The policy columns a destination row carries — the values a send will actually use. */
 const notificationPolicyStatusShape = {
   onCrash: 'boolean',
   onUnhealthy: 'boolean',
   onForcedRestart: 'boolean',
   onRecovered: 'boolean',
-  /** Host vitals breaches (disk, memory, swap, load, temperature). */
   onHost: 'boolean',
   /** Dynamic DNS, when this panel knows about it (optional for an older panel). */
   onDdns: 'boolean?',
   cooldownMs: 'number',
 } as const
 
-/**
- * One destination as the page reads it: the fields it owns, the policy it will use, and the outcome
- * of the last send to it.
- *
- * The policy here is the **effective** one — inherited from the general block when
- * `useOwnSettings` is false — so the page shows what will happen, not what is stored.
- */
+/** One destination with its effective policy (inherited when `useOwnSettings` is false) and last send outcome. */
 const destinationStatusSchema = lazy(() => type({
   'id': 'string',
   'kind': '"telegram" | "webhook"',
@@ -1242,7 +857,6 @@ const destinationStatusSchema = lazy(() => type({
   ...notificationPolicyStatusShape,
   /** Telegram only, null on a webhook. */
   'chatId': 'string | null',
-  /** Telegram only: whether a bot token is stored for this destination. */
   'tokenSet': 'boolean',
   /** Webhook only, null on a Telegram destination. */
   'url': 'string | null',
@@ -1255,20 +869,13 @@ const destinationStatusSchema = lazy(() => type({
 }))
 export type DestinationStatusView = typeof destinationStatusSchema.infer
 
-/**
- * The chats a bot can see, as `POST /notifications/destinations/:id/detect-chats` answers them.
- *
- * This was declared inline in the route while `TelegramChat` in `providers/telegram.ts` described the
- * same two fields — one shape written twice, which is the drift this file exists to prevent.
- */
+/** The chats a bot can see, as `POST /notifications/destinations/:id/detect-chats` answers them. */
 export const telegramChatsSchema = lazy(() => type({
   chats: type({ id: 'string | number', title: 'string' }).array(),
 }))
 
 const notificationViewSchema = lazy(() => type({
-  /** The general block: what a destination inherits unless it overrides it. Optional for an older panel. */
   'defaults?': notificationDefaultsViewSchema,
-  /** Every destination, in config order. Optional for an older panel. */
   'destinations?': destinationStatusSchema.array(),
 }))
 export type NotificationView = typeof notificationViewSchema.infer
@@ -1277,12 +884,7 @@ export type NotificationView = typeof notificationViewSchema.infer
 export const credentialKindSchema = lazy(() => type.enumerated('session', 'token', 'local'))
 export type CredentialKind = typeof credentialKindSchema.infer
 
-/**
- * Which credential answered, for a caller that wants to know what it is holding.
- *
- * `name` is the readable head of an API token, so a script can tell two tokens apart without
- * being shown either. Absent for the other two kinds, and on an older panel.
- */
+/** Which credential answered; `name` is an API token's readable head, absent otherwise. */
 export const credentialViewSchema = lazy(() => type({
   'kind': credentialKindSchema,
   'name?': 'string',
@@ -1297,73 +899,32 @@ export const sessionViewSchema = lazy(() => type({
   /** Whether any account exists. Kept for a client that branched on the old token field. */
   'apiTokenSet': 'boolean?',
   'usingDefaultPassword': 'boolean',
-  /**
-   * The id of the account that answered, so a UI can name who is signed in.
-   *
-   * Optional and absent for an older panel, like every response addition.
-   */
   'accountId?': 'string',
-  /**
-   * The boot-time password, exposed only while it is still in use.
-   *
-   * **Optional and absent**, not `null`: the panel never sends it over the API (the first-run
-   * password is shown on the machine that started it), so a constantly-`null` field promised a
-   * value that could never arrive. A UI that needs to branch reads it as
-   * `session.defaultPassword === undefined` — the field is absent, which is a different question
-   * from "present and empty".
-   */
+  /** Never sent over the API (the first-run password is shown on the machine), so always absent. */
   'defaultPassword?': 'string',
   'sessionTtlMs': 'number',
-  /** Which credential answered this request. Optional: an older panel says nothing. */
   'credential?': credentialViewSchema,
 }))
 export type SessionView = typeof sessionViewSchema.infer
 
-/**
- * `GET /api/meta` — what this panel is, who is asking, and what that credential may not do.
- *
- * One request answers the questions a client otherwise probes for one by one: which release and API
- * version it is talking to, which credential it is holding, which actions that credential is refused,
- * which optional subsystems are switched on here, every error code it may answer with, and which
- * event names its streams send. Everything except `version`/`apiVersion` is derived from live state,
- * so the answer describes the panel as it is now rather than as it was configured once.
- */
+/** `GET /api/meta`: release, API version, the caller's credential and refusals, live features, error codes and event names. */
 export const metaViewSchema = lazy(() => type({
-  /** The release running, from the package manifest. */
   version: 'string',
-  /**
-   * The response-shape version, `1` today.
-   *
-   * Bumped only when a change cannot be read by an older client. Fields are otherwise added
-   * optionally, so a client checks this once and then reads defensively forever.
-   */
+  /** The response-shape version; bumped only when an older client cannot read a change. */
   apiVersion: 'number.integer',
-  /** Which credential answered, and for an API token its readable head. */
   credential: credentialViewSchema,
   /** Who this is, as a history event names them: `user`, `agent` or `policy`. */
   actor: 'string',
-  /**
-   * The actions this credential may **not** take.
-   *
-   * Empty for a signed-in session and for `local`. An API token is refused the set below, each
-   * because it is a way for a stolen token to end up holding the panel: clearing the password,
-   * switching authentication off, minting or revoking a token, setting the *first* password,
-   * installing a custom UI (script on the panel's origin), and restoring an archive that carries the
-   * panel's own credentials.
-   */
+  /** Actions this credential may not take: empty for a session and `local`; an API token is refused the takeover paths. */
   refused: 'string[]',
-  /** Whether each optional subsystem is switched on **right now**. */
   features: type({
-    /** The reverse proxy (`settings.proxy.enabled`). */
     proxy: 'boolean',
     /** Dynamic DNS, on if any workspace has it enabled (`workspace.ddns.enabled`). */
     ddns: 'boolean',
     /** The WSL2 temperature bridge is configured (`host.tempCommand` names one). */
     temperature: 'boolean',
   }),
-  /** Every code this panel may answer with, from `src/shared/error-codes.ts`. */
   errorCodes: 'string[]',
-  /** The SSE `event:` names its streams send. */
   events: 'string[]',
 }).onDeepUndeclaredKey('ignore'))
 export type MetaView = typeof metaViewSchema.infer
@@ -1387,13 +948,7 @@ export const logLineSchema = lazy(() => type({
 }))
 export type LogLine = typeof logLineSchema.infer
 
-/**
- * Who asked for something, so a restart can be attributed.
- *
- * `policy` is the panel acting on its own (a health-forced restart, a memory ceiling);
- * `user` is a signed-in browser; `agent` is a request carrying an API token; `boot` is
- * the autostart pass. Optional: events written before this field existed carry none.
- */
+/** Who caused an event: `policy` is the panel itself, `user` a session, `agent` an API token, `boot` autostart. */
 const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
 export type HistoryActor = typeof historyActorSchema.infer
 
@@ -1405,21 +960,14 @@ const historyEventSchema = lazy(() => type({
   /** How long the process had been up, recorded on exit, crash, deploy and a job run. */
   'runtimeMs': 'number?',
   /**
-   * How an attempt ended, recorded on a `deploy` or a `job-run`. `running` is written when a run
-   * **starts**, and its `ts` is the durable "this occurrence was claimed" — which is what stops a
-   * panel restarted mid-run from starting a second copy.
-   *
-   * `overlap` is a run **skipped** because the previous one was still going — not a failure, and the
-   * distinction tells a person "too slow" from "broken". `cancelled` is a run a stop ended, whose
-   * non-zero exit status says nothing about the work.
+   * How a `deploy` or `job-run` ended. `running` is written at start and marks the occurrence as claimed;
+   * `overlap` is a run skipped because the previous one was still going; `cancelled` is a run a stop ended.
    */
   'outcome?': '"ok" | "failed" | "cancelled" | "overlap" | "running"',
-  /** Who caused it; absent on events from before this field existed. */
   'actor?': historyActorSchema,
 }))
 export type HistoryEvent = typeof historyEventSchema.infer
 
-/** Rolling window stats derived from the persisted event log. */
 const serverHistorySchema = lazy(() => type({
   windowMs: 'number',
   /** Share of the window the process was up (null when nothing is known yet). */
@@ -1454,104 +1002,50 @@ const hostViewSchema = lazy(() => type({
   'enabled': 'boolean',
   'cpus': 'number',
   'loadAvg': type('number[]'),
-  /**
-   * Share of this machine's CPU capacity in use over the last sampling interval, 0–100.
-   *
-   * Optional: an older panel sends no such field, and a required one rejects the whole frame and
-   * blanks the UI that panel is serving. `null` on the first sample, which has no window to
-   * measure yet — a number there would be invented.
-   */
+  /** Share of CPU capacity in use over the last interval, 0–100; `null` on the first sample. */
   'cpuUsedPercent?': 'number | null',
   'uptimeMs': 'number',
   'memoryUsedPercent': 'number',
   'swapUsedPercent': 'number',
   'tempCelsius': 'number | null',
   'disks': hostDiskSchema.array(),
-  /** Human readable threshold breaches, for the banner and notifications. */
   'alerts': type('string[]'),
   'sampledAt': 'number | null',
-  /**
-   * The per-cpu load this panel notifies on — `host.loadPerCpu`, the number the alert fires at.
-   *
-   * Optional: a panel that predates this field alerts on the default, which is what the UI's band
-   * assumes when the field is absent. It travels here because the frame is the only thing a host
-   * surface reads, and a surface that cannot see the threshold hardcoded `2`/`1.4` — so raising
-   * the threshold in Settings left the tile painting a healthy box `danger` while the alert the
-   * threshold governs stayed silent. `0` disables the alert, so nothing can breach it.
-   */
+  /** `host.loadPerCpu`, the per-cpu load the alert fires at; `0` disables it. */
   'loadAlertPerCpu?': 'number',
-  /**
-   * The percentage alert thresholds — `host.diskUsedPercent`, `host.memoryUsedPercent`,
-   * `host.swapUsedPercent` and `host.tempCelsius` — the numbers the panel notifies at.
-   *
-   * Optional for the same reason as `loadAlertPerCpu`, and carried for the same reason: a surface
-   * that cannot see the threshold has to invent one, and the invented ones disagreed with the
-   * panel's verdict. The swap bar called 50% `warn` while the alert fired there; raising
-   * `host.tempCelsius` to 95 left a 90 °C box painted `danger` for a notification that never
-   * arrives; and a disk threshold lowered to 80 notified at 82% while every disk bar called it
-   * `warn`. `0` disables that alert, so nothing can breach it.
-   */
+  /** The percentage alert thresholds from `host.*`, so a UI bands against the configured value; `0` disables. */
   'memoryUsedPercentAlert?': 'number',
   'swapUsedPercentAlert?': 'number',
   'tempCelsiusAlert?': 'number',
-  /**
-   * `host.diskUsedPercent`, the threshold a filesystem is banded against.
-   *
-   * It travels once for the frame rather than per disk: the threshold is one config value that
-   * applies to every configured path, which is why `hostReadings` copies it onto each disk's `band`.
-   */
+  /** `host.diskUsedPercent`, sent once for the frame because it applies to every disk. */
   'diskUsedPercentAlert?': 'number',
   /**
-   * Readings this platform could not take on this sample — Windows has no load average, and a
-   * failed `vm_stat`/`sysctl` leaves memory or swap unread. Their wire value stays `0` (an older UI
-   * calls `.toFixed()` on it); `hostReadings` reports each as absent. Optional: absent means every
-   * reading was taken, and an older panel never sends it. Names are `load`, `memory` and `swap`;
-   * the type is any string so a newer panel naming another cannot make an older UI drop the frame.
+   * Readings not taken on this sample (`load`, `memory`, `swap`). Their wire value stays `0` for older
+   * UIs; `hostReadings` reports them as absent.
    */
   'unmeasured?': type('string[]'),
 }))
 export type HostView = typeof hostViewSchema.infer
 
-/**
- * The WSL2 temperature bridge, as the settings page reports it.
- *
- * A WSL2 guest cannot read a CPU temperature at all, so the panel offers to install a Windows-side
- * helper and point `host.tempCommand` at it. `supported` is false on any other platform, which is
- * how the UI hides the whole block rather than offering a button that cannot work.
- */
+/** The WSL2 temperature bridge; `supported` is false off WSL, so the UI hides the block. */
 export const wslTemperatureSchema = lazy(() => type({
-  /** This process runs under WSL. */
   'wsl': 'boolean',
   /** The setup can work here — the same as `wsl` today, separate so a future bridge can differ. */
   'supported': 'boolean',
-  /** `host.tempCommand` already names a command. */
   'configured': 'boolean',
-  /** The helper script exists on disk. */
   'scriptWritten': 'boolean',
-  /** LibreHardwareMonitor was found on the Windows side. */
   'libraryPresent': 'boolean',
-  /** Where the helper was written, for the sentence that tells a person what to delete. */
   'scriptPath': 'string | null',
-  /** The command the panel would run, absent until it is configured. */
   'tempCommand?': 'string | null',
-  /** The last probe's reading, so the page can say "this works" without running it again. */
   'lastReadingCelsius?': 'number | null',
-  /** Why the last probe failed, if it did — a missing library and no sensor read differently. */
   'lastError?': 'string | null',
-  /**
-   * The library is missing and installing it needs consent.
-   *
-   * The panel will not download a third-party binary on a click that did not mention one, so the
-   * first press answers `needsDownload` and the page asks. Absent on an older panel.
-   */
+  /** The library is missing and downloading it needs the person's consent. */
   'needsDownload?': 'boolean',
 }))
 export type WslTemperatureStatus = typeof wslTemperatureSchema.infer
 
-/** Runtime view of a server: its effective config plus everything observed. */
 export const serverViewSchema = lazy(() => type({
   'id': 'string',
-  /** The workspace that owns it; optional so an older panel's frame still parses. */
   'workspaceId?': 'string',
   'config': serverSchema,
   'bindHost': 'string',
@@ -1562,13 +1056,7 @@ export const serverViewSchema = lazy(() => type({
   'pid': 'number | null',
   /** True when the process serving this entry was adopted, not spawned by the panel. */
   'adopted': 'boolean?',
-  /**
-   * The panel stopped this entry because it could not serve, rather than someone asking.
-   *
-   * Optional, like every new field: an older panel does not send it. `/healthz` needs it because
-   * the status alone cannot tell "the operator switched this off" (never a problem) from "the
-   * panel gave up on it" (a broken service) — both are `stopped`.
-   */
+  /** The panel stopped this entry because it could not serve, not because someone asked. */
   'stoppedByPanel?': 'boolean',
   'startedAt': 'number | null',
   'exitCode': 'number | null',
@@ -1580,51 +1068,20 @@ export const serverViewSchema = lazy(() => type({
   'unhealthySince': 'number | null',
   'bufferedLines': 'number',
   'history': serverHistorySchema,
-  /** Last health probe latency (TCP connect or HTTP request). */
   'responseMs': 'number | null',
   'resources': processResourcesSchema.or(type('null')),
-  /**
-   * The declared secret names that have a value stored — **names only, never a value**.
-   *
-   * `config.secretEnv` is what the entry declares; this is which of them are actually set, so the
-   * editor can mark a name as "set" without the panel ever sending what it is set to. A name declared
-   * but absent here is one whose value has not been written yet (or was removed).
-   */
+  /** The declared secret names that have a stored value: names only, never a value. */
   'secretEnvSet?': 'string[]',
-  /** What a deploy is doing, and how the last one went. Absent when the entry has no `deploy`. */
   'deploy?': deployStatusSchema,
-  /**
-   * A job's schedule, and how its runs went. Absent on a service — there is nothing to report.
-   *
-   * `nextRunAt` and `lastRunAt` are computed by the scheduler from the entry's own expression, in the
-   * host's local timezone; `lastExitCode` is the previous run's exit status (`0` succeeded, anything
-   * else failed) and `running` says whether one is in flight right now. Optional throughout, like
-   * every response addition: an older panel sends no `job`, and a UI must read it defensively.
-   */
+  /** A job's schedule and run outcomes; absent on a service. */
   'job?': jobViewSchema,
-  /**
-   * The running process was started from a config that differs from the current one, in a field a
-   * restart actually re-reads (`command`, `args`, `cwd`, `env`, `envFile`, `secretEnv`, `port`, `bind`,
-   * …).
-   *
-   * A `PUT`/`PATCH` writes config only — the process keeps what it was started with — so a person
-   * who changed the program and pressed Save saw "saved" and nothing else, while the old program
-   * kept serving. Optional, like every response field.
-   */
+  /** The running process was started from a config that differs in a field a restart re-reads. */
   'restartRequired?': 'boolean',
 }).onDeepUndeclaredKey('ignore'))
-// `config` is emitted normalized (port is always `number | null`, never absent),
-// while the schema accepts both forms so a hand-written payload still validates.
+// `config` is emitted normalized (port is always `number | null`); the schema accepts both forms.
 export type ServerView = Omit<typeof serverViewSchema.infer, 'config'> & { config: ServerConfig }
 
-/**
- * What a `POST .../run` answers: a job run's outcome.
- *
- * Declared here rather than in one route because **two** routes answer it (`/api/servers/:id/run` for
- * a client, `/_hh/servers/:id/run` for the CLI), and a second declaration is how the two drift. The
- * exit code is the outcome of a run-to-completion process, so it travels beside the boolean: a caller
- * that must tell "exited 1" from "killed by a signal" has both.
- */
+/** A job run's outcome, answered by both `/api/servers/:id/run` and `/_hh/servers/:id/run`. */
 export const jobRunResultSchema = lazy(() => type({
   ok: 'boolean',
   exitCode: 'number | null',
@@ -1635,11 +1092,7 @@ export const jobRunResultSchema = lazy(() => type({
 }))
 export type JobRunResultBody = typeof jobRunResultSchema.infer
 
-/**
- * What `/healthz` answers, on both statuses — 200 when serving, 503 when a server has crashed,
- * which shares this response's `content` in the spec. The detail fields are optional because they are
- * only included for an authenticated caller.
- */
+/** What `/healthz` answers on 200 and 503; the detail fields are only for an authenticated caller. */
 export const healthResponseSchema = lazy(() => type({
   'status': '"ok" | "degraded"',
   'uptimeMs': 'number',
@@ -1650,12 +1103,9 @@ export const healthResponseSchema = lazy(() => type({
 }))
 
 const controlViewSchema = lazy(() => type({
-  /** The configured panel name, for the shell to render. */
   'label': 'string',
   'port': 'number',
-  /** The configured bind value (`local` | `lan` | ipv4). */
   'host': 'string',
-  /** The address actually bound. */
   'bindHost': 'string',
   'url': 'string',
   'openBrowser': 'boolean',
@@ -1668,27 +1118,16 @@ const controlViewSchema = lazy(() => type({
 }))
 export type ControlView = typeof controlViewSchema.infer
 
-/**
- * A user-supplied UI, as the settings page shows it.
- *
- * Every field is optional, and none of them is a fallback: a `ui.json` may be written by
- * the panel (which adds `uploadedAt`/`files`) **or dropped in by hand** following
- * `docs/UI_CREATION.md`, which documents only the author-facing fields. Requiring ours
- * meant a hand-written file parsed to nothing at all, taking `repo`/`tag` with it and
- * silently disabling `ui-update` for exactly the UI that declared itself.
- */
+/** A user-supplied UI's `ui.json`; every field optional because a hand-written one carries only the author fields. */
 export const uiMetaSchema = lazy(() => type({
   'name?': 'string',
   'version?': 'string | null',
-  /** Set by the panel, not by the author. */
   'uploadedAt?': 'number',
-  /** Counted by the panel, not declared. */
   'files?': 'number.integer >= 1',
   /** `owner/name` of the UI's own repository, for `ui-update`. */
   'repo?': 'string',
   /** The release tag this build came from, e.g. `v0.6.0`. Stamped by the build, never committed. */
   'tag?': 'string',
-  /** The release asset name, e.g. `home-hosted-ui-noc-console`. */
   'asset?': 'string',
   /** When the UI was built, in unix epoch seconds. Stamped by the build, never committed. */
   'unix?': 'number.integer >= 0',
@@ -1696,9 +1135,7 @@ export const uiMetaSchema = lazy(() => type({
 export type UiMeta = typeof uiMetaSchema.infer
 
 const uiStatusSchema = lazy(() => type({
-  /** A user-supplied UI is being served instead of the stock one. */
   custom: 'boolean',
-  /** Where that UI lives, whether or not it exists yet. */
   dir: 'string',
   meta: uiMetaSchema.or(type('null')),
 }))
@@ -1706,7 +1143,6 @@ export type UiStatus = typeof uiStatusSchema.infer
 
 /** One process a panel spawned that no configured entry claims any more. */
 const serverOrphanSchema = lazy(() => type({
-  /** The id it was started as, which is also the key of the state file it was found in. */
   serverId: 'string',
   pid: 'number',
   /** When the panel spawned it; null when the record predates the stamp. */
@@ -1714,11 +1150,9 @@ const serverOrphanSchema = lazy(() => type({
 }))
 export type ServerOrphan = typeof serverOrphanSchema.infer
 
-/** Everything one workspace owns, plus the live state of its servers. */
 export const workspaceViewSchema = lazy(() => type({
   'id': 'string',
   'label': 'string',
-  /** The workspace's servers config; the settings file sits beside it. */
   'configPath': 'string',
   'settingsPath': 'string',
   'configError': 'string | null',
@@ -1728,72 +1162,39 @@ export const workspaceViewSchema = lazy(() => type({
   'defaults': defaultsSchema,
   'logs': logsSchema,
   'notifications': notificationViewSchema,
-  /** Dynamic DNS state. Optional so a newer UI still frames an older payload. */
   'ddns?': ddnsStatusSchema,
   'serverCount': 'number',
   'runningCount': 'number',
   'crashedCount': 'number',
-  /**
-   * Processes this panel started that no current entry owns.
-   *
-   * A detached child outlives a hard panel death, and its handle is the entry-state file keyed by
-   * the *id* it was started under. Rename the entry and nothing ever reads that file again; delete
-   * the entry while the panel is down and the file is reclaimed, destroying the last handle. The
-   * orphan then runs with no card, no `/healthz` line and no CLI action — for a queue consumer,
-   * two consumers of the same queue. This is the view that makes it actionable.
-   *
-   * Optional: an older panel never sends it.
-   */
+  /** Processes this panel started that no current entry owns (renamed or deleted while running). */
   'orphans?': serverOrphanSchema.array(),
   'servers': serverViewSchema.array(),
 }).onDeepUndeclaredKey('ignore'))
 export type WorkspaceView = typeof workspaceViewSchema.infer
 
-/**
- * The whole panel in one frame: global state plus every workspace. Workspace
- * pages read their own subtree; the global pages read across all of them.
- */
+/** The whole panel in one frame: global state plus every workspace. */
 export const appStateSchema = lazy(() => type({
   'control': controlViewSchema,
   'host': hostViewSchema,
   'backups': backupsViewSchema,
   'ui': uiStatusSchema,
   'workspaces': workspaceViewSchema.array(),
-  /** The reverse proxy, when this panel has one. Optional: an older panel does not send it. */
   'proxy?': proxyViewSchema,
   /** The directory the panel was started from; relative entry paths use it. */
   'projectDir': 'string',
-  /** `HHOSTED_HOME`: every file home-hosted owns lives under here. */
   'dataRoot': 'string',
-  /** The release this panel is running. Optional: an older panel does not send one. */
   'version?': 'string',
-  /**
-   * The panel-wide `settings.json` could not be applied (a parse or schema error, or an edit refused
-   * for exposing the panel); the running settings are kept. `null` when it is fine; absent on an
-   * older panel.
-   */
+  /** Why the panel-wide `settings.json` could not be applied (the running settings are kept); `null` when fine. */
   'settingsError?': type({ message: 'string', path: 'string' }).or('null'),
 }).onDeepUndeclaredKey('ignore'))
 export type AppState = typeof appStateSchema.infer
 
-/**
- * `?limit=` on the buffered log route: a whole number of lines, refusing outside 1–100000.
- *
- * It was a free string the handler parsed and clamped, so `limit=-1` and `limit=1.5` were answered
- * `200` with a silently different question. A caller asking for something impossible is told; the
- * ceiling is what the buffer can hold, and the floor is one line.
- */
+/** `?limit=` on the buffered log route: a whole number of lines, 1–100000. */
 export const logQuerySchema = lazy(() => type({
   'limit?': integerParam(1, 100_000),
 }))
 
-/**
- * What a per-server lifecycle action answers with.
- *
- * `ok`/`error` are what the panel returns and every UI already reads; `code` was added so a
- * script can branch without matching English, and it is **absent on success** — a code names a
- * failure.
- */
+/** A per-server lifecycle action's answer; `code` is absent on success. */
 export const actionResultSchema = lazy(() => type({
   'ok': 'boolean',
   'error?': 'string',
@@ -1804,46 +1205,32 @@ export const actionResultSchema = lazy(() => type({
 }))
 export type ActionResultBody = typeof actionResultSchema.infer
 
-/** Whether a probe (a test send, a token check) worked, and why not when it did not. */
 export const deliveryResultSchema = lazy(() => type({
   'ok': 'boolean',
   'error?': 'string',
 }))
 
-/** A password was set or changed, and what that means for the caller's session. */
 export const passwordSetResponseSchema = lazy(() => type({
   ok: 'boolean',
   enabled: 'boolean',
   sessionsInvalidated: 'boolean',
 }))
 
-/**
- * What both TLS mutation routes answer: the panel's listener and the move that is in flight.
- *
- * Declared once because the two routes return the same `review()` body — the DELETE declared
- * `okResponseSchema` while returning this, so a generated client read `undefined` for every field.
- */
+/** What both TLS mutation routes answer: the listener and the move in flight. */
 export const tlsReviewResponseSchema = lazy(() => type({
   control: controlViewSchema,
   rebinding: 'boolean',
   targetUrl: 'string',
 }))
 
-/**
- * The plain acknowledgement most mutations answer with.
- *
- * Defined once because a dozen routes return it, and each was declaring its own or none at all —
- * which is why the spec had untyped `200`s where a generated client needs a shape.
- */
+/** The plain acknowledgement most mutations answer with. */
 export const okResponseSchema = lazy(() => type({ ok: 'boolean' }))
 
-/** A backup was removed: the archive list it leaves behind. */
 export const backupFilesResponseSchema = lazy(() => type({
   ok: 'boolean',
   files: backupFileSchema.array(),
 }))
 
-/** A UI build was installed (it also reports the build), or reverted. */
 export const uiInstallResponseSchema = lazy(() => type({
   'ok': 'boolean',
   'meta?': uiStatusSchema.get('meta'),
@@ -1852,7 +1239,6 @@ export const uiInstallResponseSchema = lazy(() => type({
   'removed?': 'boolean',
 }))
 
-/** A backup was created: the new archive and the list it belongs to. */
 export const backupCreatedResponseSchema = lazy(() => type({
   'file': backupFileSchema,
   'files': backupFileSchema.array(),
@@ -1860,10 +1246,7 @@ export const backupCreatedResponseSchema = lazy(() => type({
   'warnings?': 'string[]',
 }))
 
-/**
- * `POST /_hh/backups` without `confirm=true`: what a backup would capture, and nothing written.
- * The local channel plans by default; `POST /api/backups` creates at once.
- */
+/** `POST /_hh/backups` without `confirm=true`: what a backup would capture, with nothing written. */
 const backupPlanResponseSchema = lazy(() => type({
   apply: 'false',
   entries: backupEntrySchema.array(),
@@ -1871,7 +1254,6 @@ const backupPlanResponseSchema = lazy(() => type({
 }))
 export type BackupPlanResponse = typeof backupPlanResponseSchema.infer
 
-/** The local channel's answer: a plan, or the archive it wrote once confirmed. */
 export const backupLocalResponseSchema = lazy(() => backupPlanResponseSchema.or(backupCreatedResponseSchema))
 
 export const notificationActionSchema = lazy(() => type({
@@ -1880,28 +1262,14 @@ export const notificationActionSchema = lazy(() => type({
   chatId: 'string?',
 }).onUndeclaredKey('reject'))
 
-/**
- * The `:id` path parameter of a destination route.
- *
- * Validated, because the id is not only a lookup key: it also keys a bot token in the secrets file.
- * Unvalidated, `DELETE /destinations/ghost/token` answered `200`, and an id of `botToken` wrote the
- * literal secrets key `telegram.botToken`, which the reader then took for the **legacy singleton** —
- * every real destination's token became unreachable.
- */
+/** A destination id; validated because it also keys a bot token in the secrets file. */
 export const destinationIdParamSchema = lazy(() => type({
   id: '/^[a-z0-9][a-z0-9_-]*$/',
 }))
 
-/**
- * `POST /api/notifications/test-webhook`: the webhook to try, as a draft or by id.
- *
- * The target travels whole because the page tests what is in its form, which may not be saved yet —
- * and the request schema rejects undeclared keys, so the webhook shape is reused rather than a
- * second DTO that could drift from it.
- */
+/** `POST /api/notifications/test-webhook`: the webhook to try, as an unsaved draft or by id. */
 export const destinationTestSchema = lazy(() => type({
   target: webhookTargetSchema.omit('kind', 'id').and(type({ id: 'string?', kind: '"webhook"?' })),
-  /** Echoed so the result is recorded against the right row; absent for a draft. */
   id: 'string?',
 }).onUndeclaredKey('reject'))
 
@@ -1909,29 +1277,15 @@ export const telegramTokenSchema = lazy(() => type({
   botToken: 'string >= 1',
 }).onUndeclaredKey('reject'))
 
-/**
- * The single error envelope every route answers failures with.
- *
- * `detail` is **optional**: `toErrorBody()` omits the key when the error carries none, which is the
- * common case — most refusals answer `{ message, code }` and nothing else. Requiring it here told
- * every OpenAPI client to expect a field that is usually absent, and disagreed with `ApiErrorBody`
- * in `helpers/error.ts`, which has it optional because that is what it serialises.
- */
+/** The error envelope every route answers failures with; `detail` is usually absent. */
 export const apiErrorSchema = lazy(() => type({
   'message': 'string',
   /** Stable, machine-readable; `AUTH_REQUIRED` also drives the login redirect. */
   'code': 'string',
-  /** Structured context when the failure has any — a field list, the routes holding a certificate. */
   'detail?': 'unknown',
 }))
 
-/**
- * The body of `PUT /api/servers/:id/secrets`: values to set, and names to remove.
- *
- * Both in one call so a form can do a replace in one request. A name that is not a valid
- * environment-variable name is refused here; a name the entry does not **declare** is refused by the
- * route, which is the only place that knows the config.
- */
+/** `PUT /api/servers/:id/secrets`: values to set and names to remove; undeclared names are refused by the route. */
 export const serverSecretsSchema = lazy(() => type({
   'set?': type({ '[string]': 'string' }),
   'unset?': type('string[]'),
@@ -1942,7 +1296,6 @@ export const tlsUploadSchema = lazy(() => type({
   privateKey: 'string >= 1',
 }).onUndeclaredKey('reject'))
 
-/** `GET /api/settings`: the panel-wide configuration, as Global Settings reads it. */
 export const settingsViewSchema = lazy(() => type({
   control: controlViewSchema,
   host: hostSchema,
@@ -1951,7 +1304,6 @@ export const settingsViewSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type SettingsView = typeof settingsViewSchema.infer
 
-/** `PATCH /api/settings` answers with the saved view, plus where the listener lands. */
 export const settingsSavedSchema = lazy(() => settingsViewSchema.and(type({
   /** The listener is moving; reconnect at `targetUrl` when it stops being null. */
   rebinding: 'boolean',
@@ -1959,11 +1311,7 @@ export const settingsSavedSchema = lazy(() => settingsViewSchema.and(type({
 })))
 export type SettingsSaved = typeof settingsSavedSchema.infer
 
-/**
- * `GET /api/settings/workspace?workspace=<id>`: what a workspace owns and can
- * change on its own. Global things (listener, auth, host, backups, TLS) are not
- * here — they belong to the panel, not to any workspace.
- */
+/** `GET /api/settings/workspace?workspace=<id>`: what a workspace owns; panel-wide settings are not here. */
 export const workspaceSettingsViewSchema = lazy(() => type({
   id: 'string',
   label: 'string',
@@ -2023,13 +1371,7 @@ export type {
   RestoreSkip,
 } from './contracts/backups'
 
-/**
- * One server's live resource reading, for `home-hosted usage`.
- *
- * `cpuPercent` and `rssBytes` are `number | null` because a reading can be absent — a process the
- * sampler has not seen yet, or one that just exited. Absent is **not** zero: a `0` here would read as
- * "idle" and hide a server that is not being measured at all.
- */
+/** One server's live resource reading for `home-hosted usage`; an absent reading is not zero. */
 const usageEntrySchema = lazy(() => type({
   'id': 'string',
   'workspaceId': 'string',
@@ -2038,14 +1380,9 @@ const usageEntrySchema = lazy(() => type({
   /** Absent when nothing is running or the sampler has no sample yet. */
   'cpuPercent?': 'number',
   'rssBytes?': 'number',
-  /** Processes in this entry's tree, including an adopted successor's. */
   'processes?': 'number',
   'sampledAt?': 'number',
-  /**
-   * How the entry has behaved over the panel's history window, so `usage` can answer "is this
-   * restarting every few minutes" and not only "what is it using right now". Copied from the same
-   * `ServerView.history` the page reads; absent when nothing is known yet.
-   */
+  /** Behaviour over the history window, from `ServerView.history`; absent when nothing is known yet. */
   'restarts?': 'number',
   'crashes?': 'number',
   'uptimeRatio?': 'number',
@@ -2054,15 +1391,9 @@ const usageEntrySchema = lazy(() => type({
 
 export const usageViewSchema = lazy(() => type({
   'servers': usageEntrySchema.array(),
-  /** When the host-level sample was taken, so a caller can tell live numbers from a frozen frame. */
   'sampledAt?': 'number',
 }))
 
-/**
- * What a `free-port` attempt did. The pids are reported so the UI can say which
- * process left, and which listeners were deliberately left alone because this
- * panel supervises them.
- */
 export const freePortResultSchema = lazy(() => type({
   ok: 'boolean',
   port: 'number | null',
@@ -2071,7 +1402,6 @@ export const freePortResultSchema = lazy(() => type({
   forced: 'number[]',
   /** Listeners this panel supervises; never signalled. */
   skipped: 'number[]',
-  /** The port answers no more after the attempt. */
   free: 'boolean',
 }))
 export type FreePortResult = typeof freePortResultSchema.infer

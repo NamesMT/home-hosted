@@ -1,19 +1,6 @@
 /**
- * Names that only ever hold build output or installed dependencies — the things
- * a `.gitignore` almost always lists.
- *
- * A backup walks a declared data directory and copies whatever it finds; on a
- * project directory that is mostly `node_modules` and framework caches, which
- * bloats the archive with content nobody needs to restore. An entry with
- * `backupIgnoreGenerated` (on by default) skips these.
- *
- * Matching is by exact name, on any segment, at any depth: `dist/` and
- * `app/node_modules/` are generated, `distributed/` and `my-node_modules/` are
- * not.
- *
- * `.git` is deliberately absent however much a `.gitignore` would not list it:
- * a package manager can reinstall `node_modules`, but nobody can restore a
- * commit that was never pushed.
+ * Names that only hold build output or installed dependencies, skipped by `backupIgnoreGenerated`.
+ * Matched by exact name on any segment. `.git` is deliberately absent: an unpushed commit is not regenerable.
  */
 
 /** Whole directories that are regenerated, never authored. */
@@ -74,10 +61,7 @@ export const GENERATED_FILES: readonly string[] = [
 const DIR_NAME_SET = new Set(GENERATED_DIRS)
 const FILE_NAME_SET = new Set(GENERATED_FILES)
 
-/**
- * True when a path *relative to the declared root* looks generated. Accepts
- * either separator, so a `path.relative` result can be passed straight in.
- */
+/** `relative` is to the declared root; either separator. */
 export function isGeneratedPath(relative: string): boolean {
   const segments = relative.split(/[\\/]+/).filter(segment => segment.length > 0 && segment !== '.')
   if (segments.length === 0)

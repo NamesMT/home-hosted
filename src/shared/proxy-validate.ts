@@ -29,28 +29,13 @@ export function validateProxyConfig(config: ProxyConfig, dnsAccount?: (ref: stri
       errors.push(`route id "${route.id}" is used twice`)
     ids.add(route.id)
 
-    /**
-     * A hostname longer than 253 characters cannot resolve, so accepting one stores a route that can
-     * never work — and `renderCaddyConfig` passes it straight to the engine.
-     *
-     * Found by driving it: a 5004-character host was accepted `200` by `PATCH /api/proxy` and stored
-     * intact. The schema's pattern has no length bound (only the shape), and nothing else checked.
-     * The limit is DNS's own — 253 octets for a name, 63 for one label — so a longer route is not a
-     * policy choice, it is a route that cannot exist.
-     */
+    // DNS's own limits (253 per name, 63 per label); the schema pattern has no length bound.
     if (route.host.length > 253)
       errors.push(`"${route.host.slice(0, 40)}…" is ${route.host.length} characters; a hostname cannot exceed 253`)
     else if (route.host.split('.').some(label => label.length > 63))
       errors.push(`"${route.host}" has a label longer than 63 characters`)
 
-    /**
-     * A path prefix is a **path**: no query, no fragment, no whitespace, no wildcard.
-     *
-     * Nothing checked it — the schema types `path` as a free `string` — so `app?x=1` was accepted and
-     * rendered as `http://host/app?x=1`, where the `?` starts a *query* and the route quietly matches
-     * `/app` instead of the prefix someone typed. A newline or a space produced a URL nobody can follow,
-     * and `*` is a Caddy matcher wildcard that turns a literal segment into a class.
-     */
+    // A prefix is a plain path: `?`/`#` would start a query or fragment, `*` is a Caddy wildcard.
     if (route.path.length > 0) {
       const canonical = canonicalRoutePath(route.path)
       if (/[\s?#*]/.test(canonical))
@@ -65,18 +50,12 @@ export function validateProxyConfig(config: ProxyConfig, dnsAccount?: (ref: stri
     if (route.target === 'server' && (route.workspace.length === 0 || route.server.length === 0))
       errors.push(`route "${route.id}" needs a workspace and a server`)
     if (route.target === 'external' && upstreamTarget(route.url) === null) {
-      /**
-       * An **empty** upstream and a malformed one are different problems, and the message said only the
-       * first. `http://<304 characters>:8080` is present, parseable to a human, and refused — answering
-       * "needs an upstream" for it sends someone to type a URL they already typed.
-       */
       errors.push(route.url.trim().length === 0
         ? `route "${route.id}" needs an upstream like http://10.0.0.5:8080`
         : `route "${route.id}" has an upstream this panel cannot use: "${route.url.slice(0, 60)}" — an http(s) host and port, at most 253 characters`)
     }
 
-    // A named account has to be able to do the one thing it is named for. Catching it
-    // here beats a challenge that fails weeks later with nothing to read.
+    // Caught here rather than by a challenge that fails weeks later.
     const named = route.dnsAccount.trim()
     if (named.length === 0 || dnsAccount === undefined)
       continue

@@ -1,10 +1,4 @@
-/**
- * Waits for a just-moved endpoint to answer, so a redirect does not race the rebind.
- *
- * Byte-identical in both UIs and importing nothing, so it belongs here: the listener can move to a
- * different host and port, and the browser will follow to a socket that is not accepting yet. Polling
- * `/api/auth/session` (which needs no session) is what makes the wait meaningful rather than a sleep.
- */
+/** Waits for a just-moved endpoint to answer, so a redirect does not race the rebind. */
 export async function waitForEndpoint(url: string, timeoutMs = 8000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   for (;;) {

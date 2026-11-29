@@ -8,28 +8,15 @@ import { isRecord } from './shape'
 import { msToSeconds, secondsToMs } from './ui-format'
 
 /**
- * Editing one existing server entry: config → form, form → payload, and the diff that Save sends.
- *
- * `uis/stock`'s `ServerConfigEditor` and `uis/noc-console`'s `ServerConfigView` each carried this
- * whole round trip, and they had drifted: the console read every box with `Number(...)`, so a
- * cleared `grace (ms)` saved `0` — an instant SIGKILL on the next stop — while the stock editor
- * repaired some boxes by hand and clamped others; only one of them could edit `dump`/`load`; both
- * showed the hook timeouts in ms although their floor is a second. The UIs keep their own markup
- * and their own form objects; what a value *means* is decided here, once.
- *
- * Every numeric box is a `NumericInput` — a native `<input>` reports a string, a number field a
- * number, `NaN` or `null` — and a box that decided nothing (blank or unreadable) falls back to the
- * value the form was **filled** from, never to `0`.
+ * Editing one server entry, shared by both UIs: config → form → payload → patch. A numeric box that
+ * decided nothing (blank or unreadable) falls back to the value the form was **filled** from, never `0`.
  */
 
-/** What a numeric box can hold, across both UIs' controls. */
 export type NumericInput = number | string | null | undefined
 
-/** Default hook timeouts, as `contracts.ts` declares them. */
 export const BOOTSTRAP_TIMEOUT_MS = 120_000
 export const BACKUP_HOOK_TIMEOUT_MS = 600_000
 
-/** Whether a box was left empty, as opposed to holding something unreadable. */
 export function isBlankInput(raw: NumericInput): boolean {
   if (typeof raw === 'number')
     return false
@@ -44,13 +31,11 @@ export function readFormNumber(raw: NumericInput): number {
   return text.length === 0 ? Number.NaN : Number(text)
 }
 
-/** Every number member of `T` loosened to what a box reports. */
 type Loose<T, N> = { [K in keyof T]-?: T[K] extends number ? N : T[K] }
 
 export interface HookForm<N extends NumericInput = NumericInput> {
   enabled: boolean
   command: string
-  /** One per line. */
   args: string
   /** `KEY=value` per line. */
   env: string
@@ -62,15 +47,11 @@ export interface BootstrapForm<N extends NumericInput = NumericInput> extends Ho
   runOnce: boolean
 }
 
-/**
- * The form, with `N` the type its numeric boxes hold: a number field's `number | null`, or the
- * string a native `<input>` reports.
- */
+/** `N` is what the numeric boxes hold: a number field's `number | null`, or an `<input>`'s string. */
 export interface ServerEditForm<N extends NumericInput = NumericInput> {
   label: string
   command: string
   cwd: string
-  /** One per line. */
   args: string
   env: string
   dataEnvs: string
@@ -79,20 +60,13 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   /** Comma separated. */
   dependsOn: string
   envFile: string
-  /**
-   * The **names** of secret environment variables, one per line — never a value.
-   *
-   * A `KEY=value` shape here would put a secret into the form's own model, into its `PATCH` body and
-   * into whatever a browser keeps; the values go through their own write-only route.
-   */
+  /** Secret variable **names**, one per line — never a value; values use their own write-only route. */
   secretEnv: string
-  /** One deploy step per line: `command arg arg`. Blank means "no deploy action". */
+  /** One deploy step per line: `command arg arg`. */
   deploySteps: string
-  /** Whether a successful deploy restarts the entry. */
   deployRestart: boolean
   /** MiB; blank is "no guard". */
   maxRssMb: N
-  /** Blank is "no port". */
   port: N
   bind: string
   onPortConflict: OnPortConflict
@@ -118,7 +92,7 @@ function hookForm(hook: { command: string, args: string[], env: Record<string, s
   }
 }
 
-/** A config as the form a person edits. Detached: nothing in it aliases `config`. */
+/** Detached: nothing in it aliases `config`. */
 export function serverEditForm(config: ServerConfig): ServerEditForm<number | null> {
   return {
     label: config.label ?? '',
@@ -128,11 +102,9 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     env: envToText(config.env),
     dataEnvs: envToText(config.dataEnvs),
     backupPaths: config.backupPaths.join('\n'),
-    // Absent in a payload from a panel that predates the field: the default is on.
     backupIgnoreGenerated: config.backupIgnoreGenerated !== false,
     dependsOn: config.dependsOn.join(', '),
     envFile: config.envFile,
-    // Absent on a panel that predates the field, and on an entry that declares no secrets.
     secretEnv: (config.secretEnv ?? []).join('\n'),
     deploySteps: (config.deploy?.steps ?? []).map(step => [step.command, ...step.args].join(' ')).join('\n'),
     deployRestart: config.deploy?.restart !== false,
@@ -143,7 +115,6 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     logBufferLines: config.logBufferLines,
     enabled: config.enabled,
     autostart: config.autostart,
-    // Absent in a payload from a panel that predates the field: the default is off.
     persistent: config.persistent === true,
     restart: { ...config.restart },
     health: { ...config.health, http: { ...config.health.http, expectStatus: config.health.http.expectStatus ?? null } },
@@ -154,12 +125,7 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
   }
 }
 
-/**
- * Seconds back to the stored ms, keeping the filled value when the box still shows it.
- *
- * A stored `1500` reads `2` s; writing `2000` back for a box nobody touched would be a phantom
- * change on every open, so an unchanged reading keeps the exact stored milliseconds.
- */
+/** Keeps the stored ms when the box still shows its rounded value, so an untouched box is no change. */
 export function hookTimeoutMs(raw: NumericInput, filledMs: number | undefined, defaultMs: number): number {
   const seconds = readFormNumber(raw)
   const fallback = filledMs ?? defaultMs
@@ -176,12 +142,11 @@ function hookPayload(form: HookForm, filled: BackupHookConfig | null | undefined
     args: linesToArray(form.args),
     env: textToEnv(form.env),
     timeoutMs: hookTimeoutMs(form.timeoutSeconds, filled?.timeoutMs, BACKUP_HOOK_TIMEOUT_MS),
-    // Not edited here, but the group is replaced whole: leaving it out would reset it to 2 s.
+    // Replaced whole, so an unedited `waitMs` must be carried or it resets.
     ...(filled?.waitMs === undefined ? {} : { waitMs: filled.waitMs }),
   }
 }
 
-/** Every number-shaped member read as a number, nested groups included. */
 function readNumbers(group: Record<string, unknown>, template: Record<string, unknown>): Record<string, unknown> {
   const read: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(group)) {
@@ -196,21 +161,15 @@ function readNumbers(group: Record<string, unknown>, template: Record<string, un
   return read
 }
 
-/** A lifecycle group with every cleared box put back to the value the form was filled with. */
+/** Every cleared box put back to the filled value. */
 function lifecycle<T>(group: object, filled: T): T {
   const read = readNumbers(group as Record<string, unknown>, filled as Record<string, unknown>)
   return repairNumbers(read, filled as Record<string, unknown>) as T
 }
 
 /**
- * The `deploy` group from the editor's textarea, or `null` to remove it.
- *
- * `null` — not an empty list — is what "no deploy action" means, and the schema refuses an empty step
- * list on purpose, so an emptied box must send `null` rather than `{ steps: [] }`.
- *
- * A step's own `cwd` and `timeoutMs` are **kept** from the config when the line is unchanged: the
- * textarea edits commands and arguments, and a save must not silently drop a timeout a person set
- * elsewhere. Matching is by position, which is the only identity a one-line-per-step list has.
+ * `null` removes the group (the schema refuses an empty step list). A step's `cwd`/`timeoutMs` are
+ * kept from the config by position.
  */
 function deployPayload(text: string, restart: boolean, filled: ServerConfig) {
   const lines = text.split('\n').map(line => line.trim()).filter(line => line.length > 0)
@@ -231,20 +190,14 @@ function deployPayload(text: string, restart: boolean, filled: ServerConfig) {
   }
 }
 
-/**
- * The whole entry as the form now describes it.
- *
- * `filled` is the config the form was filled from: a box that decided nothing falls back to its
- * value. That is also what `serverEditPatch` diffs against, so an untouched field never travels.
- */
+/** The whole entry as the form now describes it; a box that decided nothing falls back to `filled`. */
 export function serverEditPayload(form: ServerEditForm, filled: ServerConfig): Patch {
   const maxRssMb = readFormNumber(form.maxRssMb)
   const logBufferLines = readFormNumber(form.logBufferLines)
   const expectStatus = form.health.http.expectStatus
   const health = lifecycle<HealthConfig>({ ...form.health, http: { ...form.health.http, expectStatus: undefined } }, filled.health)
   return {
-    // An emptied label sends **null**, which removes the key so every display falls back to the id;
-    // `''` would be stored, and `label ?? id` does not fire on an empty string.
+    // `null` removes the label; `''` would be stored, and `label ?? id` does not fire on it.
     label: form.label.trim().length === 0 ? null : form.label.trim(),
     command: form.command.trim(),
     cwd: form.cwd.trim() === '' ? '.' : form.cwd.trim(),
@@ -258,7 +211,6 @@ export function serverEditPayload(form: ServerEditForm, filled: ServerConfig): P
     secretEnv: linesToArray(form.secretEnv),
     deploy: deployPayload(form.deploySteps, form.deployRestart, filled),
     resources: { maxRssBytes: Number.isFinite(maxRssMb) && maxRssMb > 0 ? Math.round(maxRssMb * 1024 * 1024) : 0 },
-    // Blank is "no port"; something unreadable stays NaN so validation names it.
     port: isBlankInput(form.port) ? null : readFormNumber(form.port),
     bind: form.bind.trim(),
     onPortConflict: form.onPortConflict,
@@ -287,22 +239,12 @@ export function serverEditPayload(form: ServerEditForm, filled: ServerConfig): P
   }
 }
 
-/**
- * Exactly what Save writes: the payload minus everything equal to the **filled** snapshot.
- *
- * Diffing against live state instead would treat another client's change as this form's own and
- * write the old value back over it.
- */
+/** The payload minus everything equal to the **filled** snapshot, not live state. */
 export function serverEditPatch(form: ServerEditForm, filled: ServerConfig): Patch {
   return diffServerConfig(filled, serverEditPayload(form, filled))
 }
 
-/**
- * Whether a live config object is a genuine change from the one a form was filled from.
- *
- * By value, because the control plane re-creates every config object on each state frame: an
- * identity check would call every frame a change. `snapshot` must be an independent copy.
- */
+/** By value: the control plane re-creates every config object on each frame. */
 export function isLiveConfigChange(next: unknown, snapshot: unknown): boolean {
   if (next === null || next === undefined)
     return false
@@ -310,11 +252,8 @@ export function isLiveConfigChange(next: unknown, snapshot: unknown): boolean {
 }
 
 /**
- * What an open editor does when a state frame arrives.
- *
- * `keep` — nothing changed. `refill` — the config moved and the form holds no edits, so it shows the
- * new values. `notice` — it moved while the form holds edits: they are kept (Save sends only them),
- * and the person is told, rather than having what they typed wiped by someone else's save.
+ * `refill` when the config moved and the form holds no edits; `notice` when it holds edits, which
+ * are kept and the person told.
  */
 export function liveConfigUpdate(next: ServerConfig | null | undefined, filled: ServerConfig, dirty: boolean): 'keep' | 'refill' | 'notice' {
   if (!isLiveConfigChange(next, filled))
@@ -322,7 +261,6 @@ export function liveConfigUpdate(next: ServerConfig | null | undefined, filled: 
   return dirty ? 'notice' : 'refill'
 }
 
-/** A detached snapshot of the config a form is filled from. */
 export function fillSnapshot(config: ServerConfig): ServerConfig {
   return clonePlain(config)
 }

@@ -2,14 +2,8 @@ import type { SessionView } from './contracts'
 import { AuthRequiredError, LocalOnlyError } from './api-client'
 
 /**
- * What a UI does once the browser has given up on an event stream.
- *
- * `EventSource` reports only "it failed", never the status. The panel ends a stream whose credential
- * stopped being valid (a sign-out, a password change), and the browser's retry then meets a 401 and
- * gives up — so the UI has to find out why. A signed-out session goes to the login view. A 401 that
- * signing in cannot fix (`LocalOnlyError`: no password in force and this caller is not the panel's
- * machine) ends the retries with the panel's message instead of reconnecting forever. Anything else
- * — the panel restarting, a dropped network — reconnects.
+ * What a UI does once the browser has given up on an event stream (`EventSource` never reports the
+ * status): signed out goes to login, a 401 signing in cannot fix (`LocalOnlyError`) stops, else retry.
  */
 export type StreamRecovery = { action: 'retry' } | { action: 'login' } | { action: 'refused', message: string }
 

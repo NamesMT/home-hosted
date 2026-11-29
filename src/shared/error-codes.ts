@@ -1,42 +1,16 @@
 /**
- * Every error code this API can answer, in one place.
- *
- * A code is part of the contract — a script branches on it rather than on English — so it needs one
- * owner: where it exists, what it means, and the status it arrives with. Three things kept drifting
- * without this: "no such backup" had two codes (`UNKNOWN_BACKUP` from `api/backups.ts`,
- * `BACKUP_NOT_FOUND` from `api/control.ts`) for one condition, a Node errno (`ERR_FS_CP_DIR_TO_NON_DIR`)
- * reached a client through the envelope as if it were ours, and the only list of codes was
- * `docs/API.md`, which is prose and cannot be checked against the source.
- *
- * This is a **map, not a constraint**: nothing here validates a code at runtime, and a `DetailedError`
- * built elsewhere still answers with whatever it was given. What it enables is a test that walks every
- * literal `code:` in `src/` and fails on one missing here — `test/shared/error-codes.test.ts`.
- *
- * `AUTH_*` and `SESSION_*` live here too, because a client needs one list: the panel's own guard
- * answers those before any route runs, which is exactly the sort of code a generated client would
- * otherwise miss.
- *
- * Adding a code: add it here with its status and meaning, list it in `docs/API.md`'s error section,
- * and let the walk test tell you if a site was missed.
+ * Every error code this API can answer — a code is contract, so a script can branch on it. A map, not
+ * a runtime constraint: `test/shared/error-codes.test.ts` fails on a literal `code:` in `src/` missing
+ * here. A new code also gets a line in `docs/API.md`.
  */
 
-/** What one code means, and the HTTP status it arrives with. */
 export interface ErrorCodeSpec {
-  /**
-   * The status the envelope carries. A code with more than one (`LOGIN_FAILED` is 401, 409 or 429 —
-   * "wrong password", "no password set", "too many attempts") names them in order of likelihood.
-   */
+  /** A code with several statuses names them in `meaning`, most likely first. */
   status: number
-  /** One line, for a person reading `docs/API.md` or a generated client's comment. */
   meaning: string
 }
 
-/**
- * The catalogue, keyed by code.
- *
- * Ordered by area, not alphabetically, so a reader can see the shape of the API: input, auth, config,
- * lifecycle, proxy, backups, notifications, temperature, and the failures no route names.
- */
+/** Ordered by area, not alphabetically. */
 export const ERROR_CODES = {
   // ── Input and routing ────────────────────────────────────────────────────────────────────────────
   INVALID_INPUT: { status: 400, meaning: 'the body, query or path did not validate; `detail` lists the fields' },
@@ -124,7 +98,6 @@ export const ERROR_CODES = {
 
   // ── Backups and restore ──────────────────────────────────────────────────────────────────────────
   BACKUP_FAILED: { status: 400, meaning: 'the archive could not be written' },
-  /** The one code for "no such backup": `api/backups.ts` used `UNKNOWN_BACKUP` for the same condition. */
   BACKUP_NOT_FOUND: { status: 404, meaning: 'no archive has that name' },
   MISSING_ARCHIVE: { status: 400, meaning: 'a restore needs a backup name or an uploaded file' },
   MISSING_FILE: { status: 400, meaning: 'the multipart body carried no `file` field' },
@@ -150,10 +123,8 @@ export const ERROR_CODES = {
   LIBRARY_INSTALL_FAILED: { status: 400, meaning: 'LibreHardwareMonitor could not be installed' },
 } as const satisfies Record<string, ErrorCodeSpec>
 
-/** Every code this API may answer with. */
 type ErrorCode = keyof typeof ERROR_CODES
 
-/** The status a code arrives with — the catalogue's own answer, for a test or a generated client. */
 export function statusOfCode(code: string): number | null {
   return code in ERROR_CODES ? ERROR_CODES[code as ErrorCode].status : null
 }

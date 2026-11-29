@@ -1,20 +1,4 @@
-/**
- * The panel API calls both UIs make identically, with the helpers they build on.
- *
- * These were byte-identical copies in `uis/stock/src/lib/api.ts` and `uis/noc-console/src/lib/api.ts` —
- * the duplication class `proxy-form.ts` was created for, and one that has already drifted twice: the
- * `request` helper read a bare `error` field in one UI and not the other, so the same failed call
- * reported different text depending on where you were.
- *
- * Every dependency here is already in `src/shared`, so this module imports nothing upward — the
- * constraint that keeps `rpc.ts` and the `ddns`/`proxy` helpers in the UIs, which import Vue.
- *
- * **The workspace-scoped half lives here too** (see "Workspace-scoped calls" at the foot of this
- * file). It used to be a hand-maintained copy in each UI's `lib/api.ts`, on the theory that each
- * spells the workspace differently; they did not, and the copies had already drifted. The only
- * genuine difference was *where the workspace comes from*, which is now one injected resolver — see
- * `useWorkspaceResolver`.
- */
+/** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
 import type { AppState, BackupSelection, DdnsConfig, DdnsView, FreePortResult, JobLogView, JobRunResultBody, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
 import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
@@ -30,12 +14,7 @@ export class AuthRequiredError extends Error {
   }
 }
 
-/**
- * Thrown on a 401 that signing in cannot fix: no password is in force, so only the machine running
- * the panel may use `/api`. `AUTH_UNARMED` is auth on without a password; `AUTH_DISABLED_REMOTE` is
- * auth off and a caller that is not this machine. Both are answered the same way — set a password on
- * that machine — and the message is the panel's own sentence saying so.
- */
+/** A 401 that signing in cannot fix: no password is in force, so only this machine may use `/api`. */
 export class LocalOnlyError extends Error {
   override name = 'LocalOnlyError'
 
@@ -44,13 +23,8 @@ export class LocalOnlyError extends Error {
   }
 }
 
-/** The 401 codes `LocalOnlyError` stands for. */
 export const LOCAL_ONLY_CODES: ReadonlySet<string> = new Set(['AUTH_UNARMED', 'AUTH_DISABLED_REMOTE'])
 
-/**
- * What a restore may carry. Identical in both UIs apart from one doc comment; the fuller wording is
- * kept.
- */
 export interface RestoreOptions {
   password?: string
   /** Leaf/entry item ids to restore; omitted means every restorable item. */
@@ -59,12 +33,7 @@ export interface RestoreOptions {
   exclude?: string[]
 }
 
-/**
- * One JSON request, with the panel's error envelope turned into an `Error`.
- *
- * Reads `message` first, then a bare `error` field. The two UIs disagreed on that fallback until it was
- * aligned, and this is the one place it now lives.
- */
+/** One JSON request, with the panel's error envelope turned into an `Error`. */
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -85,10 +54,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T
 }
 
-/**
- * A failure's body may not be JSON (a proxy in front of the panel, an older panel's plain-text 404),
- * and a SyntaxError would hide the status the person needs; a success that is not JSON is a fault.
- */
+/** A failure body may not be JSON (a proxy, an older panel's 404); a success that is not JSON is a fault. */
 function parsePayload(text: string, ok: boolean): unknown {
   if (text.length === 0)
     return null
@@ -102,16 +68,7 @@ function parsePayload(text: string, ok: boolean): unknown {
   }
 }
 
-/**
- * The sentence a failed request should show, from either error envelope this API uses.
- *
- * There are two, and they are both real: a thrown `DetailedError` answers `{ message, code, detail }`,
- * while a **lifecycle refusal** answers `{ ok: false, error }` — "port 3000 is already in use", "server
- * \"web\" is disabled". Reading only `message` threw the second away and showed
- * `request failed with 409`, which is the one message that tells a person nothing about a start that
- * refused. The CLI has always read `error` first (`src/cli/server.ts`), so the two transports disagreed
- * about the same refusal — the class this module exists to prevent.
- */
+/** Reads both envelopes: a `DetailedError`'s `message`, then a lifecycle refusal's `{ ok: false, error }`. */
 export function failureMessage(payload: unknown, status: number): string {
   if (isRecord(payload)) {
     if (typeof payload.message === 'string' && payload.message.length > 0)
@@ -125,20 +82,7 @@ export function failureMessage(payload: unknown, status: number): string {
   return `request failed with ${status}`
 }
 
-/**
- * What a lifecycle refusal's **code** means to do about it.
- *
- * The panel answers one refusal per reason now (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`,
- * `DEPENDENCY_FAILED`) instead of one `ACTION_FAILED`, and each is a different fix. A UI showing only
- * the server's sentence is honest but leaves the reader to work out the remedy; this names it, and
- * keeps the sentence beside it so the advice and the evidence cannot disagree.
- *
- * One home, in `src/shared`, because both UIs and the CLI read the same refusals — two copies of
- * this table would be two places for the wording to drift, which is the defect that put this module
- * together in the first place.
- *
- * `''` for a success: there is no refusal to describe.
- */
+/** The remedy for each lifecycle refusal code, shown beside the panel's own sentence. `''` for a success. */
 const REFUSAL_ADVICE: Record<string, string> = {
   SERVER_DISABLED: 'switch this server on first',
   SERVER_BUSY: 'a change is already in progress — try again in a moment',
@@ -154,8 +98,7 @@ export function refusalMessage(payload: unknown): string {
     ? payload.error
     : typeof payload.message === 'string' ? payload.message : ''
   const advice = REFUSAL_ADVICE[code]
-  // With advice, both: the instruction and the panel's own words. Without it, the words are all
-  // there is — and inventing a generic instruction would be worse than none.
+  // Without advice, the panel's words alone: a generic instruction would be worse than none.
   if (advice === undefined)
     return said
   return said.length === 0 ? advice : `${said} — ${advice}`
@@ -188,7 +131,6 @@ export function backupDownloadUrl(name: string): string {
   return `/api/backups/${encodeURIComponent(name)}/download`
 }
 
-/** What a create may carry: a password, and a selection in either direction. */
 export interface CreateBackupOptions {
   password?: string
   /** Leaf ids to capture; omitted means everything. */
@@ -197,16 +139,7 @@ export interface CreateBackupOptions {
   exclude?: string[]
 }
 
-/**
- * The `include`/`exclude` pair as a request body, with an explicitly empty list refused rather than
- * dropped.
- *
- * Omitting `include` means "act on everything" to the server, so a selection of nothing that quietly
- * became no key widened a request into a full archive — and the same for `exclude`, where an empty
- * list left in exactly what was meant to be dropped. Both are mistakes the caller must see, so this
- * is the one place they are turned into an error. Create and restore share it: the CLI refuses the
- * same two shapes, and an empty list is not "no selection" on either verb.
- */
+/** An explicitly empty `include`/`exclude` is refused: an omitted one means "everything" to the server. */
 function selectionBody(options: { include?: string[], exclude?: string[] }): Record<string, unknown> {
   const body: Record<string, unknown> = {}
   for (const key of ['include', 'exclude'] as const) {
@@ -220,7 +153,6 @@ function selectionBody(options: { include?: string[], exclude?: string[] }): Rec
   return body
 }
 
-/** The create request body: a password, then the selection in either direction. */
 export function createBackupBody(options: CreateBackupOptions = {}): Record<string, unknown> {
   const body = selectionBody(options)
   if (options.password !== undefined && options.password.length > 0)
@@ -233,23 +165,14 @@ export function createBackup(options: CreateBackupOptions = {}): Promise<unknown
   return request('/api/backups', { method: 'POST', body: JSON.stringify(createBackupBody(options)) })
 }
 
-/**
- * What a created backup wants a person to look at: a declared path that held no files, say. The
- * archive was still written. Absent on an older panel, and anything that is not a string is ignored.
- */
+/** Non-fatal notes on a created backup (a declared path held no files). Absent on an older panel. */
 export function backupWarnings(result: unknown): string[] {
   if (!isRecord(result) || !Array.isArray(result.warnings))
     return []
   return result.warnings.filter((warning): warning is string => typeof warning === 'string' && warning.length > 0)
 }
 
-/**
- * Accounts are the credential model: one record signs in to the panel *and* authenticates the API.
- *
- * `create` returns the secret **once** and metadata; `list` names the accounts and never shows a
- * secret. Every one of these needs a signed-in session, because a credential that could mint another
- * could escalate past its own scopes.
- */
+/** One account: it signs in to the panel and authenticates the API. `list` never shows a secret. */
 export interface AccountRow {
   id: string
   label: string
@@ -313,22 +236,12 @@ export function deleteBackup(name: string): Promise<unknown> {
   return request(`/api/backups/${encodeURIComponent(name)}`, { method: 'DELETE' })
 }
 
-/**
- * The WSL2 temperature bridge: read its state, install it, remove it.
- *
- * A guest has no readable sensor, so these three are what the settings page offers instead of a tile
- * that says `n/a` with no explanation.
- */
+/** The WSL2 temperature bridge: a guest has no readable sensor. */
 export function fetchWslTemperature(): Promise<WslTemperatureStatus> {
   return request<WslTemperatureStatus>('/api/host/temperature')
 }
 
-/**
- * Write the helper and point the config at it.
- *
- * `download` is the person's consent to fetch LibreHardwareMonitor: without it the panel answers
- * `needsDownload` and writes nothing but the helper, so no click installs a binary it did not mention.
- */
+/** `download` is consent to fetch LibreHardwareMonitor; without it only the helper is written. */
 export function installWslTemperature(options: { download?: boolean } = {}): Promise<WslTemperatureStatus> {
   const query = options.download === true ? '?download=true' : ''
   return request<WslTemperatureStatus>(`/api/host/temperature${query}`, { method: 'POST' })
@@ -372,12 +285,7 @@ export async function patchProxy(patch: ProxyPatch): Promise<ProxyView> {
   return proxyView(await request<unknown>('/api/proxy', { method: 'PATCH', body: JSON.stringify(parsed) }))
 }
 
-/**
- * The restore request body — the same pair the CLI's `backup restore … --exclude …` sends.
- *
- * It went through its own copy that carried only `password` and `include`, so a UI could tick items
- * but never say "everything except these": the one shape the docs recommend for a shared archive.
- */
+/** The restore body: the same pair as the CLI's `backup restore … --exclude`. */
 export function restoreBody(options: RestoreOptions): Record<string, unknown> {
   const body = selectionBody(options)
   if (options.password !== undefined && options.password.length > 0)
@@ -392,14 +300,7 @@ export function restoreStoredBackup(name: string, confirm: boolean, options: Res
   })
 }
 
-/**
- * A restore from a file the person picked, which cannot travel as JSON.
- *
- * A multipart body can only carry strings, so each selection is JSON — the server parses both
- * fields the same way. This was a byte-identical copy in each UI's `lib/api.ts` (and each had its
- * own `RestoreOptions` beside it), so the pair could only ever be extended in one of them: exactly
- * what happened when `exclude` arrived on the create side.
- */
+/** A restore from an uploaded file: multipart carries strings, so each selection travels as JSON. */
 export async function restoreUploadedBackup(file: File, confirm: boolean, options: RestoreOptions = {}): Promise<RestorePlan> {
   const form = new FormData()
   form.append('file', file)
@@ -410,9 +311,7 @@ export async function restoreUploadedBackup(file: File, confirm: boolean, option
   const response = await fetch(`/api/backups/restore?confirm=${confirm}`, { method: 'POST', body: form })
   const payload = await response.json().catch(() => null) as (RestorePlan & { message?: string }) | null
   if (!response.ok)
-    // The API's one error envelope is `{ message, code, detail }`; reading `error` showed every
-    // failure here as "restore failed with 400". `error` stays as a fallback because a successful
-    // `RestorePlan` carries its own refusal reason there.
+    // `error` is a fallback: a `RestorePlan` carries its own refusal reason there.
     throw new Error(payload?.message ?? payload?.error ?? `restore failed with ${response.status}`)
   return payload as RestorePlan
 }
@@ -454,56 +353,23 @@ export async function uploadUi(file: File): Promise<{ ok: boolean, meta: UiStatu
   return payload as { ok: boolean, meta: UiStatus['meta'], ui: UiStatus }
 }
 
-/* --------------------------------------------------------------------------------------------
- * Workspace-scoped calls
- *
- * Every server, log, DDNS, notification and workspace-settings route takes a `?workspace=<id>`,
- * and omitting it means "the panel's own default". These 35 calls were a copy in each UI until the
- * copies were measured; the drifts they had already accumulated were three (the backups payload
- * validated in one UI and cast in the other; the log-history query built two ways; a `scoped()` that
- * one copy made `?`-aware and the other did not).
- *
- * The one real difference was where the workspace came from, so that is the one seam: a resolver
- * the UI installs once. Everything else — the URL shape, the validation, the error envelope — is
- * decided here.
- * ------------------------------------------------------------------------------------------ */
+// Workspace-scoped calls: `?workspace=<id>`, omitted means the panel's default.
 
-/**
- * Where a call's workspace comes from when the caller does not name one.
- *
- * `null` means "let the panel pick its default", which is right for a single-workspace instance.
- * `noc-console` installs a resolver reading its reactive `selectedWorkspaceId`; `stock` installs
- * nothing, because every one of its call sites names the workspace explicitly.
- */
+/** Where a call's workspace comes from when the caller names none; `null` lets the panel pick. */
 let resolveWorkspace: () => string | null = () => null
 
-/**
- * Install the workspace resolver; called once per UI at module load.
- *
- * A setter rather than a constructor argument because the call sites are free functions the views
- * import directly (`api.fetchLogServers()`), and threading an instance through every component
- * would rewrite every view to buy nothing.
- */
+/** Install the workspace resolver; called once per UI at module load. */
 export function useWorkspaceResolver(resolve: () => string | null): void {
   resolveWorkspace = resolve
 }
 
 /**
- * One workspace-scoped URL: `path` plus a `workspace` query, merged with whatever `extra` carries.
- *
- * A caller that names a workspace wins; the resolver is consulted only when it did not. An empty
- * string counts as omitted — a blank id is never a workspace, and `?workspace=` would be a 404 on
- * any panel whose default is not blank.
- *
- * The separator is chosen against the **path**, so a route already carrying a query (the log
- * download link) appends with `&` instead of a second `?`. `stock`'s copy lacked that and was saved
- * from being a live bug only by having no such caller; shared, it would have become both UIs'.
+ * `path` plus a `workspace` query merged with `extra`. A named workspace wins over the resolver and a
+ * blank id counts as omitted. Appends with `&` when the path already carries a query.
  */
 export function scoped(path: string, workspace?: string | null, extra?: URLSearchParams): string {
   const params = extra === undefined ? new URLSearchParams() : new URLSearchParams(extra)
-  // A blank id is "not named", so it falls through to the resolver like an omission. `??` alone
-  // would keep `''` (not nullish) and silently skip the resolver, which is the answer this
-  // function's contract promises it will not do.
+  // `??` alone would keep `''` and skip the resolver.
   const named = workspace !== null && workspace !== undefined && workspace.length > 0 ? workspace : resolveWorkspace()
   if (named !== null && named !== undefined && named.length > 0)
     params.set('workspace', named)
@@ -521,17 +387,7 @@ function boundary<T>(schema: (value: unknown) => T | type.errors, payload: unkno
   return parsed as T
 }
 
-/**
- * The same check for a value **this client is about to send**, where a failure is the person's input.
- *
- * `boundary` is for a *response*: "contract mismatch" is the right words when the server sent a shape this
- * build does not understand. Reusing it for an outgoing patch told someone who typed `0` into a field with
- * a floor of 50 that the workspace settings patch "contract mismatch"ed — which reads as a bug in the
- * panel rather than as advice about the field.
- *
- * The same schema, a sentence written for the person who filled the form in. The summary already names the
- * field and the bound, which is the part worth keeping.
- */
+/** `boundary` for an outgoing value: a failure is the person's input, not a contract mismatch. */
 function outgoing<T>(schema: (value: unknown) => T | type.errors, payload: unknown): T {
   const parsed = schema(payload)
   if (parsed instanceof type.errors)
@@ -539,10 +395,7 @@ function outgoing<T>(schema: (value: unknown) => T | type.errors, payload: unkno
   return parsed as T
 }
 
-/**
- * The typed view of a frame: the schema accepts a request-shaped `port` (possibly absent) while the
- * panel always emits the normalized `number | null`, so these carry that one narrowing.
- */
+/** The schema accepts a request-shaped `port`; the panel always emits `number | null`. */
 export type WorkspaceState = Omit<WorkspaceView, 'servers'> & { servers: ServerView[] }
 export type AppStateView = Omit<AppState, 'workspaces'> & { workspaces: WorkspaceState[] }
 
@@ -574,7 +427,6 @@ export async function fetchState(): Promise<AppStateView> {
   const parsed = parseState(payload)
   if (parsed === null)
     throw new Error('state contract mismatch')
-  // The schema accepts both `port` forms; the control plane always sends the normalized one.
   return parsed as AppStateView
 }
 
@@ -596,24 +448,11 @@ export async function renameWorkspace(id: string, label: string): Promise<Worksp
   }))
 }
 
-/**
- * Stop and remove a workspace.
- *
- * One spelling, returning the removal the route documents. The copies differed — one typed the
- * answer as `WorkspaceRemoved`, the other as an inline duplicate of the same object literal — and
- * only this one was validated.
- */
 export async function deleteWorkspace(id: string): Promise<WorkspaceRemoved> {
   return boundary(workspaceRemovedSchema, await request<unknown>(`/api/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' }), 'workspace removal') as WorkspaceRemoved
 }
 
-/**
- * Writes the panel-wide groups, answering with where the listener lands.
- *
- * Validated, because this answer decides a redirect: `rebinding`/`targetUrl` is what tells the page
- * to follow the panel to a new origin. A cast here would let a missing pair read as `undefined`,
- * which is falsy, and leave the browser on a stale socket with no error.
- */
+/** Validated: `rebinding`/`targetUrl` decides a redirect, and a missing pair would strand the page. */
 export async function patchSettings(patch: SettingsPatch): Promise<SettingsSaved> {
   const parsed = outgoing(settingsPatchSchema, patch)
   return boundary(settingsSavedSchema, await request<unknown>('/api/settings', { method: 'PATCH', body: JSON.stringify(parsed) }), 'settings') as SettingsSaved
@@ -630,8 +469,6 @@ export async function patchWorkspaceSettings(patch: WorkspaceSettingsPatch, work
     method: 'PATCH',
     body: JSON.stringify(parsed),
   })
-  // The route answers the view; `workspaceSettingsSavedSchema` is an alias of that same schema, so
-  // naming it here only suggested a distinct "saved" shape that does not exist.
   return boundary(workspaceSettingsViewSchema, payload, 'workspace settings') as WorkspaceSettingsView
 }
 
@@ -649,8 +486,6 @@ export async function fetchLogHistory(id: string, query: LogQuery, workspace?: s
   if (query.stream !== undefined && query.stream.length > 0)
     params.set('stream', query.stream)
 
-  // The workspace rides in `extra`, so one helper builds the whole query and a path that already
-  // carries its own `?` stays correct. The copies had one build the query and the other prepend it.
   const payload = await request<unknown>(scoped(`/api/logs/${encodeURIComponent(id)}`, workspace, params))
   return boundary(logHistoryViewSchema, payload, 'log history') as LogHistoryView
 }
@@ -664,23 +499,12 @@ export function logDownloadUrl(id: string, file: string, workspace?: string | nu
   return scoped(`/api/logs/${encodeURIComponent(id)}/download`, workspace, new URLSearchParams({ file }))
 }
 
-/**
- * Backups are panel-wide: every workspace is a selectable entry in the archive.
- *
- * Validated, which is the half of this pair that used to differ — one UI checked the payload, the
- * other cast it, so a contract change would have surfaced as an empty capture tree in exactly one
- * product.
- */
+/** Backups are panel-wide: every workspace is a selectable entry in the archive. */
 export async function fetchBackups(): Promise<BackupSelection> {
   return boundary(backupSelectionSchema, await request<unknown>('/api/backups'), 'backups') as BackupSelection
 }
 
-/**
- * A Telegram destination's bot token.
- *
- * Keyed by destination id in the path: a workspace may point at several chats and each carries its
- * own bot. The token never travels in the settings patch, so it never lands in a config file.
- */
+/** Keyed by destination id; the token never travels in the settings patch. */
 export function saveTelegramToken(id: string, botToken: string, workspace?: string | null): Promise<{ ok: boolean, username: string | null }> {
   return request(scoped(`/api/notifications/destinations/${encodeURIComponent(id)}/token`, workspace), { method: 'PUT', body: JSON.stringify({ botToken }) })
 }
@@ -697,10 +521,7 @@ export function detectTelegramChats(id: string, payload: { botToken?: string }, 
   return request(scoped(`/api/notifications/destinations/${encodeURIComponent(id)}/detect-chats`, workspace), { method: 'POST', body: JSON.stringify(payload) })
 }
 
-/**
- * One webhook destination, as a settings form holds it. The whole draft travels, so an unsaved URL
- * and header block are what gets tried — `id` is echoed so the result lands against the right row.
- */
+/** The whole draft travels, so an unsaved destination is what gets tried. */
 export interface WebhookTestTarget {
   url: string
   method: 'POST' | 'PUT'
@@ -749,27 +570,12 @@ export function deployServer(id: string, workspace?: string | null): Promise<{ o
   return request<{ ok: boolean }>(scoped(`/api/servers/${encodeURIComponent(id)}/deploy`, workspace), { method: 'POST' })
 }
 
-/**
- * Runs a job **now**, and waits for its outcome.
- *
- * A job is run-to-completion, so `exitCode` is the answer and it travels beside the boolean: a caller
- * that must tell "exited 3" from "killed by a signal" has both. A non-zero exit answers `409
- * JOB_FAILED` with `exitCode` in `detail`, which `failureMessage` turns into the sentence a card shows.
- *
- * `nextRunAt`/`lastRunAt` on the view refresh from the scheduler, so the caller re-reads state after.
- */
+/** Runs a job now and waits: a non-zero exit answers `409 JOB_FAILED` with `exitCode` in `detail`. */
 export function runJob(id: string, workspace?: string | null): Promise<JobRunResultBody> {
   return request<JobRunResultBody>(scoped(`/api/jobs/${encodeURIComponent(id)}/run`, workspace), { method: 'POST' })
 }
 
-/**
- * A row in the Jobs page: the record, plus what it is doing.
- *
- * The optional tail is what an **edit form** fills itself from: a page that only had `id`, `command`,
- * `args` and `schedule` would reset a job's `cwd`, `timeoutMs`, `enabled` or `secretEnv` on the first
- * save, because the patch it built could not say what the stored entry already held. Optional
- * throughout so a UI one release ahead of an older panel still renders.
- */
+/** A Jobs page row. The optional tail fills an edit form, so a save cannot reset what it did not see. */
 export interface JobRow {
   id: string
   label?: string
@@ -799,10 +605,6 @@ export function listJobs(workspace?: string | null): Promise<{ jobs: JobRow[] }>
 export function createJob(input: {
   id: string
   label?: string | null
-  /**
-   * Off declares the job without scheduling it — `jobCreateSchema` accepts it, and the create form
-   * offers it, so a client could not express a choice the panel already supports.
-   */
   enabled?: boolean
   command: string
   args?: string[]
@@ -829,13 +631,7 @@ export function updateJob(id: string, patch: {
   return request<{ job: JobRow }>(scoped(`/api/jobs/${encodeURIComponent(id)}`, workspace), { method: 'PATCH', body: JSON.stringify(patch) })
 }
 
-/**
- * A job's own log: what its last runs wrote.
- *
- * `tail`/`search`/`stream` are a server's log filters, unchanged — a job log is the same JSONL, so the
- * same controls work on it. `enabled` is the workspace's `logs.persist`: off means the panel keeps
- * nothing, and a page must say that rather than show an empty log as "the run printed nothing".
- */
+/** A job's own log. `enabled: false` means the panel keeps none, which is not an empty run. */
 export function fetchJobLog(
   id: string,
   query: { tail?: number, search?: string, stream?: string } = {},
@@ -861,13 +657,7 @@ export function deleteJob(id: string, workspace?: string | null): Promise<{ ok: 
   return request<{ ok: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}`, workspace), { method: 'DELETE' })
 }
 
-/**
- * Set or clear a job's secret environment values.
- *
- * Write-only, like a server's: the panel never sends a value back, so a blank box means "leave it
- * alone" and `unset` is how one is cleared. A name the job does not declare is refused — the
- * declaration is the consent.
- */
+/** Write-only: the panel never echoes a value; `unset` clears one, and an undeclared name is refused. */
 export function setJobSecrets(
   id: string,
   body: { set?: Record<string, string>, unset?: string[] },
@@ -879,23 +669,7 @@ export function setJobSecrets(
   })
 }
 
-/**
- * One lifecycle call: start, stop or restart an entry.
- *
- * Plain `fetch`, not the typed RPC client `stock` had adopted. `rpc` is inferred from `AppType` in
- * the server's `src/app.ts`, which `src/shared` may not import — that layering is what lets the
- * server and both UIs build on this module. Nothing is lost by it here: a lifecycle refusal answers
- * `{ ok: false, error }` rather than the `{ message }` envelope, and `failureMessage` reads both, so
- * "port 3000 is already in use" still reaches the toast instead of "request failed with 409".
- */
-/**
- * Runs an entry's deploy steps. **Waits** for the outcome, because that is what the caller asked for;
- * the steps' output goes to the entry's log, not to this answer.
- *
- * A refusal is a `DetailedError` the caller shows as it is: `NO_DEPLOY` says the entry has no steps,
- * `DEPLOY_RUNNING` that one is already going, and `DEPLOY_FAILED` that a step failed and the old
- * process is still what runs.
- */
+/** Start, stop or restart an entry. Plain `fetch`: `src/shared` may not import the server's `AppType`. */
 export async function serverAction(id: string, action: 'start' | 'stop' | 'restart', workspace?: string | null): Promise<ActionResult> {
   const response = await fetch(scoped(`/api/servers/${encodeURIComponent(id)}/${action}`, workspace), {
     method: 'POST',
@@ -903,9 +677,7 @@ export async function serverAction(id: string, action: 'start' | 'stop' | 'resta
   })
   const payload = await response.json().catch(() => null) as (ActionResult & { message?: string }) | null
   if (!response.ok) {
-    // A refusal names what to do about it (`refusalMessage`), so a `SERVER_DISABLED` does not read
-    // as a dead end. The panel's own sentence is kept inside it, and an unclassified refusal is
-    // still just that sentence.
+    // `refusalMessage` names the remedy; an unclassified refusal is just the panel's sentence.
     const refusal = refusalMessage(payload)
     throw new Error(refusal.length > 0 ? refusal : failureMessage(payload, response.status))
   }
@@ -921,10 +693,7 @@ export function startAll(workspace?: string | null): Promise<unknown> {
   return request(scoped('/api/servers/start-all', workspace), { method: 'POST' })
 }
 
-/**
- * Frees a server's port by asking the listener holding it to stop. The server re-lists the holders
- * itself, so a pid quoted in an old banner is never signalled.
- */
+/** The server re-lists the port's holders itself, so a pid quoted in an old banner is never signalled. */
 export async function freePort(id: string, workspace?: string | null): Promise<FreePortResult> {
   const response = await fetch(scoped(`/api/servers/${encodeURIComponent(id)}/free-port`, workspace), {
     method: 'POST',
@@ -937,12 +706,7 @@ export async function freePort(id: string, workspace?: string | null): Promise<F
   return boundary(freePortResultSchema, payload ?? fallback, 'free port') as FreePortResult
 }
 
-/**
- * Stop every server in a workspace.
- *
- * `withPersistent` is the CLI's `--with-persistent`: a persistent entry outlives the panel, so
- * leaving it running is the default and ending it has to be asked for.
- */
+/** `withPersistent` also stops persistent entries, which otherwise outlive the panel. */
 export function stopAll(workspace?: string | null, options: { withPersistent?: boolean } = {}): Promise<unknown> {
   const extra = options.withPersistent === true ? new URLSearchParams({ withPersistent: 'true' }) : undefined
   return request(scoped('/api/servers/stop-all', workspace, extra), { method: 'POST' })
@@ -954,13 +718,7 @@ export function clearLogs(id: string, workspace?: string | null): Promise<unknow
 
 export type ServerPatchPayload = Partial<ServerPatch> & Record<string, unknown>
 
-/**
- * Writes a server's secret environment: values to set, and names to remove, in one call.
- *
- * The answer carries nothing back — this is write-only, deliberately: a route that echoed a value
- * would publish what the secrets file's 0600 mode exists to protect. The view's `secretEnvSet` (names
- * only) is how a UI learns which names have a value.
- */
+/** Write-only: a route that echoed a value would publish what the 0600 secrets file protects. */
 export function setServerSecrets(
   id: string,
   body: { set?: Record<string, string>, unset?: string[] },
@@ -986,13 +744,7 @@ export function removeServer(id: string, workspace?: string | null): Promise<unk
 /** The create body is exactly the strict, defaulted schema the route validates. */
 export type CreateServerPayload = ServerCreate
 
-/**
- * A create, answering the stored entry and anything wrong with it that only shows up when it runs.
- *
- * `warnings` is optional and absent when there is nothing to say: the panel reports an entry whose
- * `command` holds a whole command line here, rather than letting it fail at spawn after every retry.
- * Both UIs surface it — a warning the API sends and no page shows is a warning nobody reads.
- */
+/** `warnings` reports what only shows once the entry runs (a whole command line in `command`). */
 export interface ServerWriteResult {
   server?: unknown
   warnings?: string[]
@@ -1007,14 +759,7 @@ export function serverStreamUrl(id: string, workspace?: string | null): string {
   return scoped(`/api/servers/${encodeURIComponent(id)}/stream`, workspace)
 }
 
-/**
- * What the panel's own TLS routes answer: the listener as it stands, and the move in flight.
- *
- * Deliberately **not** `SettingsSaved`. The routes return `{ control, rebinding, targetUrl }` only —
- * no `host`, `backups` or `ui` — so the console's old `uploadTls(): Promise<SettingsSaveResult>`
- * promised three fields the response never carried. A page that read one would have got `undefined`
- * with nothing to fail on.
- */
+/** What the TLS routes answer: `{ control, rebinding, targetUrl }` only, not `SettingsSaved`. */
 export type TlsReview = typeof tlsReviewResponseSchema.infer
 
 export async function uploadTls(certificate: string, privateKey: string): Promise<TlsReview> {

@@ -4,14 +4,8 @@ import { appStateSchema, sseMessageSchema } from './contracts'
 import { isRecord } from './shape'
 
 /**
- * The client side of the frame contract: strict where a UI depends on structure, tolerant of a value
- * it has not heard of.
- *
- * The full schema closes every enum (`serverStatusSchema`, `logStreamSchema`, …), which is right for
- * the panel and its spec but wrong for a client: one status a newer panel added failed the whole
- * frame, every frame after it too, and the UI froze on the last frame it understood. So a frame
- * that fails the full schema is still accepted when its envelope (`type`, `ts`) and the containers a
- * view walks (workspaces, servers, lines) have the right shape; the leaves are shown as they came.
+ * The client side of the frame contract: strict where a UI depends on structure, tolerant of an enum
+ * value a newer panel added — a frame failing the full schema is accepted when its containers fit.
  */
 
 export interface ParsedFrame {

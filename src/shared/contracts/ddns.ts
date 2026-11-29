@@ -1,22 +1,11 @@
-/**
- * Dynamic DNS: the configured accounts and domains, what a pass reports, and the provider metadata a
- * settings form builds itself from.
- *
- * The block is patch-shaped twice — `ddnsConfigSchema` for the file, `ddnsPatchSchema` for a PATCH — and
- * the patch has no defaults: `accounts`/`domains` are lists it replaces, because a key-by-key merge
- * cannot express removing a hostname.
- */
+/** Dynamic DNS: accounts and domains, pass results, and provider metadata. */
 import { type } from 'arktype'
 import { lazy } from '../lazy'
 
-/** A record family the DDNS engine can point at this host. */
 const ddnsRecordTypeSchema = lazy(() => type.enumerated('A', 'AAAA'))
 export type DdnsRecordType = typeof ddnsRecordTypeSchema.infer
 
-/**
- * One DNS provider account. Its credentials are secrets and live in the secrets
- * file keyed by this `id`, never in the config.
- */
+/** One DNS provider account; its credentials live in the secrets file keyed by `id`, never in the config. */
 const ddnsAccountSchema = lazy(() => type({
   id: '/^[a-z0-9][a-z0-9_-]*$/',
   provider: 'string >= 1',
@@ -24,23 +13,17 @@ const ddnsAccountSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type DdnsAccount = typeof ddnsAccountSchema.infer
 
-/**
- * A hostname to keep pointed at this machine. That list is the whole user-facing
- * setup: the provider account it belongs to, and (optionally) which families.
- */
+/** A hostname to keep pointed at this machine. */
 export const ddnsDomainSchema = lazy(() => type({
   host: '/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/',
   account: 'string >= 1',
   /** Records to keep current; `A` unless the host needs IPv6 too. */
   types: ddnsRecordTypeSchema.array().default(() => ['A' as const]),
-  /**
-   * The registered domain (apex) this host sits in. Only needed where a
-   * provider cannot look it up and the guess is wrong (three-label suffixes).
-   */
+  /** The registered apex, only where a provider cannot look it up and the guess is wrong. */
   zone: 'string?',
   /** Seconds; `1` means "automatic" where the provider supports it. */
   ttl: 'number.integer >= 1?',
-  /** Proxying is a property of the record, not the panel: Cloudflare only. */
+  /** Cloudflare only. */
   proxied: 'boolean = false',
   enabled: 'boolean = true',
 }).onUndeclaredKey('reject'))
@@ -58,19 +41,12 @@ const ddnsIpv6Schema = lazy(() => type({
   url: 'string = ""',
 }).onUndeclaredKey('reject'))
 
-/**
- * Dynamic DNS: keep a list of hostnames pointed at this machine's public IP.
- * Probing is cheap and constant; a provider is only called when the address it
- * last confirmed differs, which is what keeps simple endpoints (FreeDNS, No-IP)
- * inside their rate limits.
- */
+/** A provider is called only when the address it last confirmed differs, to stay inside rate limits. */
 export const ddnsConfigSchema = lazy(() => type({
   enabled: 'boolean = false',
-  /** How often the public address is re-checked. */
   intervalMs: 'number >= 60000 = 300000',
   ipv4: ddnsIpv4Schema.default(() => ({})),
   ipv6: ddnsIpv6Schema.default(() => ({})),
-  /** Default TTL for the records that accept one. */
   ttl: 'number.integer >= 1 = 1',
   accounts: ddnsAccountSchema.array().default(() => []),
   domains: ddnsDomainSchema.array().default(() => []),
@@ -80,7 +56,6 @@ export type DdnsConfig = typeof ddnsConfigSchema.infer
 const ddnsRecordStateSchema = lazy(() => type('"pending" | "ok" | "unchanged" | "error" | "skipped"'))
 export type DdnsRecordState = typeof ddnsRecordStateSchema.infer
 
-/** What happened to one hostname on the last pass. */
 const ddnsRecordViewSchema = lazy(() => type({
   'host': 'string',
   'account': 'string',
@@ -107,7 +82,6 @@ export const ddnsStatusSchema = lazy(() => type({
 }))
 export type DdnsStatus = typeof ddnsStatusSchema.infer
 
-/** What a provider needs from the person configuring it. */
 export const ddnsProviderFieldSchema = lazy(() => type({
   key: 'string',
   label: 'string',
@@ -116,7 +90,6 @@ export const ddnsProviderFieldSchema = lazy(() => type({
 }))
 export type DdnsProviderField = typeof ddnsProviderFieldSchema.infer
 
-/** Provider capabilities, so the UI knows which options to show. */
 export const ddnsProviderInfoSchema = lazy(() => type({
   id: 'string',
   label: 'string',
@@ -135,27 +108,17 @@ export const ddnsViewSchema = lazy(() => type({
   config: ddnsConfigSchema,
   status: ddnsStatusSchema,
   providers: ddnsProviderInfoSchema.array(),
-  /** Account ids whose credentials are stored. */
   credentials: type('string[]'),
 }).onDeepUndeclaredKey('ignore'))
 export type DdnsView = typeof ddnsViewSchema.infer
 
-/**
- * `PUT /api/ddns/credentials/:id`: the secret fields that provider declares.
- *
- * The provider travels with the request because the account may still be an
- * unsaved draft — the server needs its field list, not a config entry.
- */
+/** `PUT /api/ddns/credentials/:id`; the provider travels along because the account may be an unsaved draft. */
 export const ddnsCredentialsSchema = lazy(() => type({
   provider: 'string >= 1',
   credentials: type('Record<string, string>'),
 }).onUndeclaredKey('reject'))
 
-/**
- * The DDNS block as a patch: no defaults, and `accounts`/`domains` are lists a
- * patch **replaces** — a key-by-key merge cannot express removing a hostname.
- * `ipv4`/`ipv6` still merge, so a patch may decide just one of their members.
- */
+/** No defaults; `accounts`/`domains` are replaced whole, while `ipv4`/`ipv6` merge. */
 export const ddnsPatchSchema = lazy(() => type({
   enabled: 'boolean?',
   intervalMs: 'number >= 60000?',

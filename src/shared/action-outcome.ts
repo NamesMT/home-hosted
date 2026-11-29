@@ -12,13 +12,8 @@ export interface ActionRun<T> {
 }
 
 /**
- * Runs an action, then re-reads state — and reports the two separately.
- *
- * Both UIs did `await action(); await refetch()` inside one `try`, so a state read that failed
- * after a successful save (the panel restarting to rebind, a dropped connection) reported the save
- * as failed: the form stayed open with an error over a change that was already on disk, and a
- * retry wrote it twice. The action's own result is the answer; a failed refetch is the caller's to
- * mention, and the next state frame repairs it.
+ * Runs an action, then re-reads state — and reports the two separately, so a failed refetch never
+ * reports a save that is already on disk as failed.
  */
 export async function runThenRefetch<T>(action: () => Promise<T>, refetch: () => Promise<unknown>): Promise<ActionRun<T>> {
   let value: T

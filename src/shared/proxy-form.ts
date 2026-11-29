@@ -5,16 +5,8 @@ import { proxyRouteSchema } from './contracts'
 import { mergeReplacedList, replacedListConflicts } from './patch-diff'
 
 /**
- * The reverse-proxy form, shared by both UIs: the route draft the table edits, the patch a save
- * sends, and the checks the panel would otherwise answer with a 400.
- *
- * These declarations were identical copies in `uis/stock` and `uis/noc-console`
- * (`parseUpstream` differs only in a doc comment, so it takes the fuller one). Eight commits had
- * touched both files, one literally "carry the fix into the other UI" — a measured cost.
- *
- * Nothing here may import Vue: the UIs bundle it as a devDependency while the published package
- * does not ship it, so a Vue import would break the server if it ever read this file. That is also
- * why the detach is `clonePlain` (`./clone.ts`), never `structuredClone(toRaw(...))`.
+ * The reverse-proxy form, shared by both UIs. No Vue imports (the server may read this file), which
+ * is also why the detach is `clonePlain`, never `structuredClone(toRaw(...))`.
  */
 
 export interface CertificateErrors {
@@ -31,7 +23,6 @@ const LOCAL_LISTENER = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?<authority>[^/?#]+)/i
 export /** The reserved and homelab TLDs a public CA cannot serve (`isPublicHost` in the panel). */
 const LOCAL_TLDS = ['.localhost', '.local', '.internal', '.home.arpa', '.lan', '.home', '.test', '.invalid', '.example']
 
-/** The panel-wide block a save writes besides the route table. */
 export interface ListenerDraft {
   enabled: boolean
   httpPort: number
@@ -44,7 +35,7 @@ export interface ListenerDraft {
   resolvers: string
 }
 
-/** The listener form filled from a config: a fresh object, so editing it never touches live state. */
+/** A fresh object, so editing it never touches live state. */
 export function cloneListenerDraft(config: ProxyConfig): ListenerDraft {
   return {
     enabled: config.enabled,
@@ -78,14 +69,7 @@ export interface RouteErrors {
   form?: string
 }
 
-/**
- * The sentences `validateRouteDraft` puts in {@link RouteErrors}, as a seam for translation.
- *
- * The rules belong here — both UIs must refuse the same input for the same reason — but the
- * wording does not: a UI shipping more than one language has to render these in the reader's
- * language, and `src/shared/` may not import Vue or the UI's i18n. So the caller passes messages
- * and the defaults keep every existing caller's output byte-identical.
- */
+/** The sentences `validateRouteDraft` returns, as a translation seam; the rules stay shared. */
 export interface RouteErrorMessages {
   hostRequired: () => string
   hostInvalid: () => string
@@ -99,7 +83,6 @@ export interface RouteErrorMessages {
   urlInvalid: () => string
 }
 
-/** The default wording, unchanged from when it was inlined in `validateRouteDraft`. */
 const ENGLISH_ROUTE_ERROR_MESSAGES: RouteErrorMessages = {
   hostRequired: () => 'a hostname is required',
   hostInvalid: () => 'a hostname of letters, digits, dots and dashes, e.g. home.example.com',
@@ -113,7 +96,7 @@ const ENGLISH_ROUTE_ERROR_MESSAGES: RouteErrorMessages = {
   urlInvalid: () => 'an upstream like http://10.0.0.5:8080',
 }
 
-/** The words the route list shows for a target or a retry delay, as a translation seam. */
+/** The route list's words for a target or a retry delay, as a translation seam. */
 export interface RouteSummaryLabels {
   controlPanel: () => string
   noUpstream: () => string
@@ -137,22 +120,18 @@ export const UNPRIVILEGED_HTTPS_PORT = 4443
 
 export const UNPRIVILEGED_HTTP_PORT = 4480
 
-/** One uploaded pair, as the list shows it; the files themselves are on disk. */
 export function certificateTitle(certificate: Pick<ProxyCertificateView, 'label' | 'id'>): string {
   return certificate.label.trim().length > 0 ? certificate.label : certificate.id
 }
 
 let counter = 0
 
-/** The first public name that would need the e-mail, for the hint to name it. */
 export function firstPublicHost(routes: readonly RouteDraft[]): string | null {
   return routes.find(route => route.tls !== 'off' && isPublicHost(route.host))?.host ?? null
 }
 
 export function formatBytes(bytes: number | null): string {
-  // Only `null` (and a nonsensical negative) is unknown. **0 is an answer** — an empty log, an empty
-  // backup, a just-started engine — and rendering it as the em-dash claimed the size could not be
-  // measured when it had been measured as nothing.
+  // Only `null` (or a negative) is unknown: 0 bytes was measured as nothing.
   if (bytes === null || bytes < 0)
     return '—'
   const units = ['B', 'KiB', 'MiB', 'GiB']
@@ -176,8 +155,7 @@ export function isPublicHost(host: string): boolean {
     return false
   if (LOCAL_TLDS.some(tld => name.endsWith(tld)))
     return false
-  // Four octets is an IPv4 literal, and more still reads as dotted digits rather
-  // than a registrable name — a CA could never issue for `1.2.3.4.5`.
+  // Four or more dotted-digit octets is an address, never a name a CA issues for.
   return !/^\d{1,3}(?:\.\d{1,3}){3,}$/.test(name)
 }
 
@@ -221,24 +199,14 @@ export function newRouteKey(): string {
   return `proxy-route-${counter}`
 }
 
-/**
- * A detached, plain copy of the route list, so an edit cannot reach live state.
- *
- * `clonePlain`, not `structuredClone(toRaw(...))`: a list the page rebuilt holds Vue proxies
- * inside the raw array, and the clone then throws `DataCloneError`.
- */
+/** A detached copy: `structuredClone(toRaw(...))` throws on Vue proxies inside a rebuilt list. */
 export function cloneRoutes(routes: readonly ProxyRoute[]): RouteDraft[] {
   return clonePlain(routes).map(route => ({ ...route, key: newRouteKey() }))
 }
 
 /**
- * Applies a dialog result to the draft list.
- *
- * `edited` is matched by route **id**, never by the row's `key`: a state frame arriving while the
- * dialog is open re-clones the list and mints a fresh key per row, so the row the dialog was opened
- * from no longer matches by key — and the edit was then dropped with the dialog closing as if it
- * had saved. An id survives the re-clone. `null` means the dialog is adding, which is why the add
- * case is not "no match found".
+ * Matched by route **id**, not row `key`: a state frame re-clones the list with fresh keys while the
+ * dialog is open. `edited: null` means the dialog is adding.
  */
 export function applyRouteDraft(routes: readonly RouteDraft[], edited: RouteDraft | null, next: RouteDraft): RouteDraft[] {
   if (edited === null)
@@ -265,11 +233,7 @@ export function proxyPatch(
   return Object.keys(patch).length === 0 ? null : patch
 }
 
-/**
- * The e-mail rule the panel enforces: a public name served over TLS needs an
- * ACME account address. A local-only name gets the engine's own CA, so a
- * LAN-only setup never needs one.
- */
+/** A public name served over TLS needs an ACME account address; a local name uses the engine's own CA. */
 export function requiresEmail(listener: Pick<ListenerDraft, 'email' | 'staging'>, routes: readonly RouteDraft[]): boolean {
   if (listener.staging || listener.email.trim().length > 0)
     return false
@@ -277,8 +241,7 @@ export function requiresEmail(listener: Pick<ListenerDraft, 'email' | 'staging'>
 }
 
 export function retryInLabel(minutes: number | null, labels: RouteSummaryLabels = ENGLISH_ROUTE_SUMMARY_LABELS): string {
-  // An older panel sends no interval; the engine's own CA issues 12 hours by default,
-  // which certmagic's one-third renewal window turns into eight.
+  // An older panel sends no interval; the engine CA's 12 h certs renew at one third left, so ~8 h.
   if (minutes === null)
     return labels.fallbackRetry()
   if (minutes < 60)
@@ -287,10 +250,7 @@ export function retryInLabel(minutes: number | null, labels: RouteSummaryLabels 
   return hours === 1 ? labels.retryOne(hours, 'hour') : labels.retryMany(hours, 'hour')
 }
 
-/**
- * Where a route answers, for the list's link. A route with TLS off is served on the
- * plain port, and a standard port stays out of the URL.
- */
+/** Where a route answers: TLS off means the plain port, and a standard port stays out of the URL. */
 export function routeUrl(route: Pick<ProxyRoute, 'host' | 'path' | 'tls'>, httpPort: number, httpsPort: number): string | null {
   const host = route.host.trim()
   if (host.length === 0)
@@ -309,11 +269,8 @@ export function routesEqual(current: readonly ProxyRoute[], drafts: readonly Rou
 }
 
 /**
- * The route table to send, or `null` when unchanged.
- *
- * `filled` is the table this form was filled with. With it the patch is a three-way merge, so a
- * route another client added while the page was open survives a save from this one; without it the
- * draft's whole view is sent, which is only safe when the caller knows it holds the current table.
+ * The route table to send, or `null` when unchanged. With `filled` (the table the form was filled
+ * with) it is a three-way merge, so a route another client added meanwhile survives.
  */
 export function routesPatch(
   current: readonly ProxyRoute[],
@@ -331,12 +288,7 @@ export function routesPatch(
   return merged
 }
 
-/**
- * The routes both this form and another client changed, so the save can refuse instead of choosing.
- *
- * Same rule as `destinationConflicts`: a three-way merge keeps a concurrent addition but cannot keep
- * a concurrent edit to one route, because both sides moved it off the same baseline.
- */
+/** Routes both this form and another client changed: a merge cannot keep both edits, so the save refuses. */
 export function routeConflicts(
   current: readonly ProxyRoute[],
   drafts: readonly RouteDraft[],
@@ -356,7 +308,6 @@ function sameWire(a: ProxyRoute, b: ProxyRoute): boolean {
   return JSON.stringify(toRouteWire(a)) === JSON.stringify(toRouteWire(b))
 }
 
-/** A certificate is named by its label; the id names the files on disk. */
 export function slugifyCertificateId(label: string): string {
   return slugifyId(label, 'certificate')
 }
@@ -372,7 +323,6 @@ export function slugifyRouteId(host: string): string {
   return slugifyId(host, 'route')
 }
 
-/** What the target column reads: who a route forwards to. */
 export function targetSummary(route: ProxyRoute, workspaces: readonly ProxyWorkspace[], labels: RouteSummaryLabels = ENGLISH_ROUTE_SUMMARY_LABELS): string {
   if (route.target === 'panel')
     return labels.controlPanel()
@@ -388,10 +338,7 @@ export function toProxyRoutes(drafts: readonly RouteDraft[]): ProxyRoutePatch[] 
   return drafts.map(toRouteWire)
 }
 
-/**
- * The wire shape of a route: a row key is a UI detail, and the schema rejects
- * undeclared keys.
- */
+/** A row key is a UI detail, and the schema rejects undeclared keys. */
 function toRouteWire(route: ProxyRoute): ProxyRoutePatch {
   return {
     id: route.id,
@@ -428,7 +375,6 @@ export function uniqueRouteId(base: string, taken: readonly string[]): string {
   return uniqueId(base, taken)
 }
 
-/** True while the ports are the unprivileged pair this page offers as a switch. */
 export function usesFallbackPorts(config: Pick<ProxyConfig, 'httpPort' | 'httpsPort'>): boolean {
   return config.httpPort === UNPRIVILEGED_HTTP_PORT && config.httpsPort === UNPRIVILEGED_HTTPS_PORT
 }
@@ -487,10 +433,8 @@ export interface UpstreamTarget {
 }
 
 /**
- * The one upstream parser. `host:port`, `http://host[:port]` or `https://host[:port]`; a missing port
- * is the scheme's default. Anything the engine could not honour is refused rather than truncated: a
- * path (`https://host/sub` — the engine dials a host, it does not prefix a path), a query, a fragment,
- * credentials, or a scheme that is neither http nor https.
+ * `host:port`, `http://host[:port]` or `https://host[:port]`. Anything the engine cannot honour — a
+ * path, query, fragment, credentials, another scheme — is refused rather than truncated.
  */
 export function upstreamTarget(value: string): UpstreamTarget | null {
   const trimmed = value.trim()
@@ -518,25 +462,14 @@ export function upstreamTarget(value: string): UpstreamTarget | null {
   const port = url.port.length > 0 ? Number(url.port) : tls ? 443 : 80
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     return null
-  /**
-   * The same DNS bound the route's own hostname gets — a name cannot exceed 253 octets, a label 63.
-   *
-   * Without it a 304-character upstream was accepted (`200` from `PATCH /api/proxy`) and stored as the
-   * route's `url`, which `renderCaddyConfig` then hands to the engine as a dial address. Found by
-   * driving the same probe that turned up the route-hostname gap: eleven of twelve hostile upstreams
-   * were already refused — userinfo, a non-http scheme, a path, a query, a fragment, an out-of-range
-   * port, an empty port — and this was the one shape with no bound at all.
-   */
+  // The DNS bound the route hostname gets: 253 octets per name, 63 per label.
   const name = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
   if (name.length === 0 || name.length > 253 || name.split('.').some(label => label.length > 63))
     return null
   return { host: url.hostname, port, dial: `${url.hostname}:${port}`, tls }
 }
 
-/**
- * The upstream as the route dialog shows it: host and port, the scheme's default filled in.
- * `http://10.0.0.5:80` and `http://10.0.0.5` are one upstream.
- */
+/** Host and port with the scheme's default filled in: `http://10.0.0.5:80` and `http://10.0.0.5` are one. */
 export function parseUpstream(value: string): { host: string, port: string } | null {
   const target = upstreamTarget(value)
   return target === null ? null : { host: target.host, port: String(target.port) }
@@ -547,10 +480,7 @@ export function routeHostKey(host: string): string {
   return host.trim().toLowerCase().replace(/\.$/, '')
 }
 
-/**
- * A route's path prefix in its one form: `''` for the whole host, otherwise a leading slash and no
- * trailing one — `app`, `/app` and `/app/` are one prefix.
- */
+/** `''` for the whole host, otherwise a leading slash and no trailing one. */
 export function canonicalRoutePath(path: string): string {
   const trimmed = path.trim().replace(/\/+$/, '')
   if (trimmed.length === 0)
@@ -558,10 +488,7 @@ export function canonicalRoutePath(path: string): string {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
 }
 
-/**
- * What makes two routes one for the engine. Caddy's host and path matchers are both
- * case-insensitive, so `/App` on `X.example.com` shadows `/app` on `x.example.com`.
- */
+/** Caddy's host and path matchers are case-insensitive, so `/App` shadows `/app`. */
 export function routeKey(route: Pick<ProxyRoute, 'host' | 'path'>): string {
   return `${routeHostKey(route.host)}${canonicalRoutePath(route.path).toLowerCase()}`
 }

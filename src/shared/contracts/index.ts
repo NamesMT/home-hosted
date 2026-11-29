@@ -1,6 +1,3 @@
-/**
- * The contracts barrel. Callers import `#src/shared/contracts`, which resolves here; `contracts.ts`
- * beside this directory holds the schemas and re-exports the ones that live in submodules.
- */
+/** The contracts barrel: `#src/shared/contracts` resolves here. */
 export * from '../contracts'
 export * from './frames'
