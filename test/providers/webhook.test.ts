@@ -25,10 +25,6 @@ describe('a webhook URL built from the environment', () => {
   })
 })
 
-/**
- * `fetch` follows redirects by default, which carried a target's own credential headers
- * (`X-Api-Key`) to whatever origin the receiver named — and allowed https to fall back to http.
- */
 describe('a webhook receiver that redirects', () => {
   it('is not followed: the send fails naming the Location, and the credential stays home', async () => {
     const received: Array<string | undefined> = []

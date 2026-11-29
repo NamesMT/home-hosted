@@ -14,16 +14,11 @@ import {
 const TOKEN = '123456:telegram-test-token'
 const OTHER_TOKEN = '654321:other-test-token'
 
-// A stubbed client must never leak into the next test.
 afterEach(() => {
   forgetBots()
 })
 
-/**
- * The bot is outbound-only, so replacing one cached API method is the whole
- * network seam: the real client is still built and its options are still the
- * ones the provider passes.
- */
+/** The bot is outbound-only, so replacing one cached API method is the whole network seam. */
 function stubApi(bot: Bot, method: string, impl: (...args: unknown[]) => unknown): void {
   const api = bot.api as unknown as Record<string, unknown>
   api[method] = impl
@@ -35,7 +30,6 @@ describe('escapeHtml', () => {
   })
 
   it('escapes each character exactly once and leaves quotes alone', () => {
-    // `<` becomes `&lt;`, not `&amp;lt;`: the ampersand pass already ran.
     expect(escapeHtml('<b>')).toBe('&lt;b&gt;')
     expect(escapeHtml('"double" and \'single\'')).toBe('"double" and \'single\'')
     expect(escapeHtml('')).toBe('')
@@ -53,7 +47,6 @@ describe('formatTelegramMessage', () => {
   })
 
   it('keeps a whitespace-only line and escapes html in the body and the title', () => {
-    // The filter only drops truly empty strings; whitespace survives.
     expect(formatTelegramMessage('<t>', ['  ', 'a & <b>'])).toBe('<b>&lt;t&gt;</b>\n•   \n• a &amp; &lt;b&gt;')
   })
 })

@@ -69,9 +69,7 @@ describe('windows netstat parsing', () => {
     expect(parseNetstatListeners(output, 6000)).toEqual([])
   })
 
-  /** Node's default `listen()` binds `[::]`, so the query must list TCPv6 too, and the parser keep it. */
   it('finds a listener bound only on IPv6, and skips UDP rows', () => {
-    // Both families, each filtered: `-p TCP` alone is IPv4 only, and an unfiltered list is slow.
     expect(NETSTAT_LISTENER_ARGS.map(args => args.at(-1))).toEqual(['TCP', 'TCPv6'])
     const output = [
       'Active Connections',
@@ -89,14 +87,6 @@ describe('windows netstat parsing', () => {
   })
 })
 
-/**
- * The two shapes `listPortHolders` actually receives.
- *
- * `lsof -ti` prints one pid per line; `fuser <port>/tcp` prints them space-separated on a single
- * line, with a leading space (both confirmed against the real binaries on this machine). The
- * parser splits on `\s+` so one branch covers both — and this feeds `killPortHolders`, which sends
- * SIGKILL, so a shape it mis-read would target an unrelated process.
- */
 describe('port-holder pid parsing', () => {
   const self = process.pid
 
@@ -111,7 +101,6 @@ describe('port-holder pid parsing', () => {
   })
 
   it('drops the empty leading cell, pid 0, and our own process', () => {
-    // The leading space is what produces an empty first element — it must not become a pid.
     expect(parsePids('  123\n')).toEqual([123])
     expect(parsePids('0\n')).toEqual([])
     expect(parsePids(`${self}\n`)).toEqual([])
@@ -119,9 +108,6 @@ describe('port-holder pid parsing', () => {
   })
 
   it('never returns a pid it invented from a partial or negative number', () => {
-    // No decimal pid appears in these, so nothing may be returned — a stray `1` here would be a
-    // real process. (A digit-leading token *is* parsed: `12abc` -> 12, but that shape is not
-    // something lsof or fuser emit, and the callers only ever pass real pids to `kill`.)
     for (const bogus of ['abc', '0x1F', '-1234', '   '])
       expect(parsePids(bogus), `"${bogus}" must not yield a pid`).toEqual([])
   })

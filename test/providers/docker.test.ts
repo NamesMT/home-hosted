@@ -23,20 +23,13 @@ import {
 } from '#src/providers/docker'
 import { hasDockerTestImage } from '../support/capabilities'
 
-/**
- * Fixtures below are **captured from the real CLI** on this machine (docker 29.8.0 / compose
- * v5.6.0), not written from memory: the `ps` lines are the tab-separated `--format` this provider
- * asks for, and the stats lines are the untouched `docker stats --no-stream --format json` output
- * of a real two-container project. The live suite at the bottom drives a real stack as well; these
- * pin the parsing and the attribution, which a live run cannot assert exactly.
- */
+/** Captured from the real CLI (docker 29.8.0 / compose v5.6.0), not written from memory; do not hand-edit. */
 const PS_OUTPUT = [
   'b460f60e4c26\thhmetricsprobe-burner-1\thhmetricsprobe\t/tmp/hh-metrics-probe/compose.yaml',
   'f1c24ecd33bd\thhmetricsprobe-idle-1\thhmetricsprobe\t/tmp/hh-metrics-probe/compose.yaml',
   'a04f5e0a8696\tcloudflare-ddns\t\t',
 ].join('\n')
 
-/** Real stats lines: one busy container and one idle, from the same project. */
 const STATS_OUTPUT = [
   '{"BlockIO":"0B / 0B","CPUPerc":"99.61%","Container":"b460f60e4c264b10de1b5e08e45ddc41b0ce3869171f7a5ba3ee5f021aed3bf5","ID":"b460f60e4c26","MemPerc":"1.25%","MemUsage":"816KiB / 64MiB","Name":"hhmetricsprobe-burner-1","NetIO":"538B / 126B","PIDs":"1"}',
   '{"BlockIO":"0B / 0B","CPUPerc":"2.18%","Container":"f1c24ecd33bddc91503be0b57a533e7242281ee3283f10002ec3669c7b93c38b","ID":"f1c24ecd33bd","MemPerc":"0.00%","MemUsage":"1.035MiB / 27.21GiB","Name":"hhmetricsprobe-idle-1","NetIO":"1.7kB / 126B","PIDs":"2"}',
@@ -48,7 +41,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/** A throwaway project directory, optionally holding a named compose file. */
 function project(files: Record<string, string> = {}): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-compose-'))
   dirs.push(dir)
@@ -66,7 +58,6 @@ describe('docker CLI output parsing', () => {
       project: 'hhmetricsprobe',
       configFiles: ['/tmp/hh-metrics-probe/compose.yaml'],
     })
-    // A `docker run` container has no project, and must not be attributed to one.
     expect(rows[2]!.project).toBeNull()
     expect(rows[2]!.configFiles).toEqual([])
   })
@@ -78,7 +69,6 @@ describe('docker CLI output parsing', () => {
   })
 
   it('refuses a container whose stats say nothing, rather than reading it as zero', () => {
-    // `--` is what docker prints for a container it has no figure for; `0%` would be a measurement.
     const readings = parseDockerStats('{"CPUPerc":"--","ID":"abc","MemUsage":"-- / --","PIDs":"--"}')
     expect(readings.size).toBe(0)
   })
@@ -94,7 +84,6 @@ describe('docker CLI output parsing', () => {
     expect(parseHumanBytes('251.4MiB')).toBeCloseTo(251.4 * 1024 * 1024)
     expect(parseHumanBytes('1.5GiB')).toBeCloseTo(1.5 * 1024 ** 3)
     expect(parseHumanBytes('12MB')).toBe(12_000_000)
-    // An unknown unit is "no reading", never a zero.
     expect(parseHumanBytes('12XB')).toBeNull()
     expect(parseHumanBytes('')).toBeNull()
   })
@@ -117,7 +106,6 @@ describe('compose detection', () => {
     const cwd = project({ 'compose.yaml': 'services: {}' })
     expect(composeTarget({ command: 'docker', args: ['compose', 'up'], cwd, env: {} })).not.toBeNull()
     expect(composeTarget({ command: 'docker-compose', args: ['up'], cwd, env: {} })).not.toBeNull()
-    // The documented limits, asserted so the module comment cannot drift from the code.
     expect(composeTarget({ command: 'bash', args: ['-c', 'docker compose up'], cwd, env: {} }), 'a shell that runs docker is not detectable').toBeNull()
     expect(composeTarget({ command: 'docker', args: ['run', 'nginx'], cwd, env: {} }), 'docker run has no compose project').toBeNull()
     expect(composeTarget({ command: 'node', args: ['server.js'], cwd, env: {} })).toBeNull()
@@ -132,7 +120,6 @@ describe('compose detection', () => {
     expect(name(['compose', '--project-name=blog', 'up'])).toBe('project:blog')
     expect(name(['compose', '-pblog', 'up'])).toBe('project:blog')
     expect(name(['compose', 'up'], { COMPOSE_PROJECT_NAME: 'blog' })).toBe('project:blog')
-    // A flag after the subcommand never reaches compose itself (`unknown shorthand flag: 'p'`).
     expect(name(['compose', 'up', '-p', 'blog'])).toBe(`files:${path.join(cwd, 'compose.yaml')}`)
   })
 
@@ -160,7 +147,6 @@ describe('compose detection', () => {
   })
 
   it('refuses an entry with neither a project name nor a compose file to attribute by', () => {
-    // Nothing to match containers against, so guessing would sum the whole box into this entry.
     expect(composeTarget({ command: 'docker', args: ['compose', 'up'], cwd: project({}), env: {} })).toBeNull()
   })
 
@@ -173,14 +159,6 @@ describe('compose detection', () => {
 
 const ROWS: ContainerRow[] = parseDockerPs(PS_OUTPUT)
 
-/**
- * Which stack a published port belongs to, so the refusal can name the right escape hatch.
- *
- * A docker-published port held by *this entry's own* stack is not a stranger and not a conflict: it
- * is the server, already up. The sentence offered only `kill` — which throws the stack away to reach
- * the state it was already in — while the hatch a person wants is to let the panel attach to it.
- * `isOwnStack` is the one predicate that decides which sentence is true, so it is pinned here.
- */
 describe('telling this entry’s own stack from a stranger’s', () => {
   const target: ComposeTarget = { key: 'project:blog', project: 'blog', configFiles: ['/srv/blog/compose.yaml'] }
 
@@ -190,20 +168,15 @@ describe('telling this entry’s own stack from a stranger’s', () => {
   })
 
   it('falls back to the working directory when neither side names a project', () => {
-    // Most entries never pass `-p`, so both projects are null — the directory compose recorded is
-    // then the only evidence, and it is the one holding this entry's compose file.
     const unnamed: ComposeTarget = { key: 'files:/srv/blog/compose.yaml', project: null, configFiles: ['/srv/blog/compose.yaml'] }
     expect(isOwnStack({ project: null, composeDir: '/srv/blog' }, unnamed)).toBe(true)
     expect(isOwnStack({ project: null, composeDir: '/srv/other' }, unnamed), 'a different directory is another stack').toBe(false)
   })
 
   it('refuses to guess when there is nothing to hold the two together', () => {
-    // A plain `docker run` container has neither label, and a bare project with no directory cannot
-    // be attributed to a compose file either.
     expect(isOwnStack({ project: null, composeDir: null }, target)).toBe(false)
     expect(isOwnStack({ project: 'blog', composeDir: null }, null)).toBe(false)
     expect(isOwnStack({ project: 'blog', composeDir: null }, { key: 'files:/srv/x/compose.yaml', project: null, configFiles: [] })).toBe(false)
-    // `null === null` must not read as a match on the project half.
     expect(isOwnStack({ project: null, composeDir: '/srv/blog' }, { key: 'files:/srv/x/compose.yaml', project: null, configFiles: ['/srv/x/compose.yaml'] })).toBe(false)
   })
 
@@ -234,22 +207,19 @@ describe('attribution', () => {
       'aaa\tone-web-1\tproj-one\t/srv/shared/compose.yaml',
       'bbb\ttwo-web-1\tproj-two\t/srv/shared/compose.yaml',
     ].join('\n'))
-    // Same file, two projects: matching by file alone could not tell them apart, so the file key
-    // is only used when the project label is uniform.
     expect(attributeContainers(target({ configFiles: ['/srv/shared/compose.yaml'] }), rows), 'two projects behind one file is ambiguous').toBeNull()
   })
 
   it('matches by compose file when every container agrees on the project', () => {
     const matched = attributeContainers(target({ configFiles: ['/tmp/hh-metrics-probe/compose.yaml'] }), ROWS)
     expect(matched?.map(row => row.name)).toEqual(['hhmetricsprobe-burner-1', 'hhmetricsprobe-idle-1'])
-    // The unattributed `docker run` container is never included.
     expect(matched?.map(row => row.name)).not.toContain('cloudflare-ddns')
   })
 
   it('matches a compose file with the case-insensitivity the platform has', () => {
     const rows = parseDockerPs('aaa\tone-web-1\tproj-one\tC:\\srv\\Blog\\compose.yaml')
     const matched = attributeContainers(target({ configFiles: ['c:/srv/blog/compose.yaml'] }), rows)
-    // On this Linux runner the two paths differ; on Windows they are the same file.
+    // On Linux the two paths differ; on Windows they are the same file.
     const expected = process.platform === 'win32' ? 1 : 0
     expect(matched).toHaveLength(expected)
   })
@@ -269,13 +239,10 @@ describe('summing one project', () => {
   })
 
   it('answers no reading for an empty project, not a zero', () => {
-    // The distinction the repo rule turns on: `0` is a measured idle stack.
     expect(sumContainers([], readings)).toBeNull()
   })
 
   it('refuses a sum it cannot complete, rather than under-reporting', () => {
-    // A container in the listing without a stats line would make the total smaller than the truth,
-    // which is the one direction a memory ceiling must not miss.
     const rows = attributeContainers({ key: 'k', project: 'hhmetricsprobe', configFiles: [] }, ROWS)!
     const partial = new Map(readings)
     partial.delete(rows[1]!.id)
@@ -283,16 +250,7 @@ describe('summing one project', () => {
   })
 })
 
-/**
- * A `docker` shim first on `PATH` that answers `ps` and `stats` from fixture **files**.
- *
- * The fixtures go in files rather than in the shim's `printf` because docker's JSON is full of `%`
- * — `CPUPerc` is `"99.61%"` — and `printf` would interpret that as a format specifier, quietly
- * writing a fixture that no longer matches the real output. `body` records each argv line and
- * restores `PATH` afterwards.
- *
- * A `#!/bin/sh` shim, so these tests are skipped on Windows rather than faked there.
- */
+/** Fixtures live in files, not in the shim's printf: docker's JSON is full of `%`, which printf would interpret. */
 async function withDockerShim(files: { ps?: string, stats?: string }, body: (calls: () => string[]) => Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-docker-shim-'))
   dirs.push(dir)
@@ -325,14 +283,7 @@ exit 0
 /** The shim is a `#!/bin/sh` script, so Windows cannot run it; the production path is cross-platform. */
 const posixShim = it.runIf(process.platform !== 'win32')
 
-/**
- * Stopping a stack answers from a **fresh listing**, never from `docker stop`'s exit code.
- *
- * `docker stop` exits 0 for a container it could not end, so trusting it is the empty success these
- * cases exist to refuse — a stop the page reports as done over a stack that is still serving. The
- * shim keeps a running set in a file that `stop` rewrites, so "did it stop" is read the same way the
- * real code reads it: by asking docker again.
- */
+/** The shim keeps a running set in a file that `stop` rewrites, so a stop is judged by a fresh listing. */
 describe('stopping a compose stack', () => {
   posixShim('stops every container and reports the ones that are gone', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-docker-stack-'))
@@ -370,7 +321,6 @@ exit 0
       const target: ComposeTarget = { key: 'project:blog', project: 'blog', configFiles: [] }
       const outcome = await stopComposeContainers(target)
       expect(outcome).toEqual({ stopped: ['blog-web-1', 'blog-db-1'], survivors: [] })
-      // One ps, one stop naming both, one ps: the answer is the listing after, not the exit code.
       const invoked = fs.readFileSync(calls, 'utf8').trim().split('\n')
       expect(invoked[0]).toContain('ps')
       expect(invoked[1]).toContain('stop blog-web-1 blog-db-1')
@@ -449,7 +399,6 @@ describe('the container metrics reader', () => {
       const invoked = calls()
       expect(invoked).toHaveLength(2)
       expect(invoked[0]).toContain('ps')
-      // One `stats` spawn naming both containers of the project, and no container of another.
       expect(invoked[1]).toContain('stats --no-stream --format json b460f60e4c26 f1c24ecd33bd')
 
       expect(metrics.readings(targets, 1000).get('project:hhmetricsprobe')).toEqual({
@@ -469,12 +418,10 @@ describe('the container metrics reader', () => {
       await metrics.settle()
       expect(calls()).toHaveLength(2)
 
-      // Well inside the window: no spawn at all.
       metrics.readings(targets, 5000)
       await metrics.settle()
       expect(calls(), 'a reading younger than the window must be reused').toHaveLength(2)
 
-      // Past it, one more pair of calls — not one per entry.
       metrics.readings(targets, 60_000)
       await metrics.settle()
       expect(calls()).toHaveLength(4)
@@ -482,8 +429,6 @@ describe('the container metrics reader', () => {
   })
 
   posixShim('refreshes inside the window for a stack the cached answer never asked about', async () => {
-    // Two entries due on different seconds: the cache filled for the first must not stand in for
-    // the second, or the second's memory ceiling never sees a container reading.
     await withDockerShim({ ps: PS_OUTPUT, stats: STATS_OUTPUT }, async (calls) => {
       const metrics = new DockerMetrics()
       const first: ComposeTarget = { key: 'project:hhmetricsprobe', project: 'hhmetricsprobe', configFiles: [] }
@@ -500,7 +445,6 @@ describe('the container metrics reader', () => {
   })
 
   posixShim('reports no reading when docker is unavailable, never a zero', async () => {
-    // A shim that fails like a stopped daemon: docker prints its error on stderr and exits 1.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-docker-down-'))
     dirs.push(dir)
     fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', { mode: 0o755 })
@@ -523,7 +467,6 @@ describe('the container metrics reader', () => {
   it('starts no refresh when no entry is docker-backed', async () => {
     const metrics = new DockerMetrics()
     expect(metrics.readings([], 1000).size).toBe(0)
-    // Nothing was spawned, so this resolves immediately and the cache stays empty.
     await metrics.settle()
     expect(metrics.readings([], 1000).size).toBe(0)
   })
@@ -550,24 +493,10 @@ describe('findComposeFile', () => {
   })
 })
 
-/**
- * The live path, driven against a **real** docker daemon when this machine has one.
- *
- * Everything above pins parsing and attribution, which a live stack cannot assert exactly. What it
- * can answer, and no fixture can, is the question the feature exists for: does a busy container show
- * up at all, where the compose wrapper reports idle? The first test asserts the summed CPU is a real
- * measurement of the spinning container, and the second that another project's containers are not
- * summed in.
- *
- * Skipped, not silently passed, when there is no daemon or no `alpine:3.20` image on this machine —
- * `hasDockerTestImage` probes both, and `docker version` rather than `docker --version`, because a
- * client with no daemon behind it would make this a false pass. A skip here means the live path was
- * **not exercised**.
- */
+/** Skipped when there is no daemon or no alpine:3.20 image; a skip means the live path was not exercised. */
 describe('against a real docker daemon', () => {
   const live = it.runIf(hasDockerTestImage && process.platform !== 'win32')
 
-  /** A project directory with one busy and one idle container, and no other project in that file. */
   function composeProject(): string {
     const dir = project({
       'compose.yaml': [
@@ -584,7 +513,6 @@ describe('against a real docker daemon', () => {
     return dir
   }
 
-  /** Runs compose in this test's own project directory; throws with its output on failure. */
   async function compose(dir: string, args: string[]): Promise<string> {
     const { execFile } = await import('node:child_process')
     const { promisify } = await import('node:util')
@@ -611,8 +539,6 @@ describe('against a real docker daemon', () => {
 
       expect(reading, 'the project’s containers must be measured, not the wrapper').toBeDefined()
       expect(reading!.containers).toBe(2)
-      // The burner spins a core, so the summed CPU is a real measurement of it — the defect was
-      // `cpuPercent: 0` for exactly this stack.
       expect(reading!.cpuPercent).toBeGreaterThan(50)
       expect(reading!.rssBytes).toBeGreaterThan(0)
     }
@@ -638,7 +564,6 @@ describe('against a real docker daemon', () => {
       const reading = metrics.readings([target], Date.now()).get(target.key)
 
       expect(reading).toBeDefined()
-      // Only this project's two containers, never the three running in the other one.
       expect(reading!.containers, 'another project’s containers must not be summed in').toBe(2)
     }
     finally {
@@ -648,15 +573,6 @@ describe('against a real docker daemon', () => {
   }, 240_000)
 })
 
-/**
- * The panel's own environment is not the entry's.
- *
- * The panel often runs under compose, and inheriting its `COMPOSE_PROJECT_NAME` made that one name
- * every entry's project: measured with two entries, both reported the *same* `cpuPercent: 199.4,
- * rssBytes: 183500800` — each summing both stacks — and a `resources.maxRssBytes` ceiling on one
- * fired on the other's containers. That is the "attributes a stranger's containers" failure the
- * module exists to avoid, arriving through the panel's own env.
- */
 describe('composeTarget and the panel environment', () => {
   const saved = process.env.COMPOSE_PROJECT_NAME
   afterEach(() => {
@@ -669,7 +585,6 @@ describe('composeTarget and the panel environment', () => {
   it('ignores COMPOSE_PROJECT_NAME inherited from the panel process', () => {
     process.env.COMPOSE_PROJECT_NAME = 'shared-stack'
     const target = composeTarget({ command: 'docker', args: ['compose', 'up'], cwd: '/srv/one' })
-    // The panel's own project name must not become this entry's key.
     expect(target?.key ?? '').not.toContain('shared-stack')
   })
 
@@ -695,15 +610,6 @@ describe('composeTarget and the panel environment', () => {
   })
 })
 
-/**
- * A restarting container must not publish as an idle one.
- *
- * `docker stats` prints `0.00% / 0B / 0 PIDs` for a container in `Restarting`, and every field
- * parses, so the sampler accepted it: measured, a flapping compose entry served
- * `hh_server_rss_bytes 0` and `hh_server_cpu_percent 0` steadily while the panel reported it
- * `running` — the zero the repo forbids, and structurally unable to trip `maxRssBytes`.
- * `PIDs 0` is the field that distinguishes "no processes" from "idle".
- */
 describe('a container with no processes', () => {
   it('reports no reading rather than a zero', () => {
     const text = JSON.stringify({ ID: 'flap', CPUPerc: '0.00%', MemUsage: '0B / 1GiB', PIDs: '0' })
@@ -711,7 +617,6 @@ describe('a container with no processes', () => {
   })
 
   it('still reads a genuinely idle container that has a process', () => {
-    // Idle is not the same as absent: this one has a pid and a real memory figure.
     const text = JSON.stringify({ ID: 'calm', CPUPerc: '0.00%', MemUsage: '12.5MiB / 1GiB', PIDs: '1' })
     const reading = parseDockerStats(text).get('calm')
     expect(reading).toEqual(expect.objectContaining({ cpuPercent: 0 }))

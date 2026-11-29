@@ -40,13 +40,6 @@ function text(body: string, status = 200): Response {
   return new Response(body, { status })
 }
 
-/** ArkType's parsed output, with the error branch thrown away for the test. */
-
-/**
- * `update` is optional on the interface because a challenge-only provider has none.
- * Every provider these tests drive does, so this asserts it rather than scattering
- * non-null assertions through the file.
- */
 function updater(provider: DdnsProvider): NonNullable<DdnsProvider['update']> {
   if (provider.update === undefined)
     throw new Error(`${provider.id} has no update`)
@@ -91,9 +84,6 @@ describe('public IP detection', () => {
     expect(isPublicAddress('fd00::1', 'AAAA')).toBe(false)
     expect(isPublicAddress('2606:4700::1111', 'AAAA')).toBe(true)
 
-    // The ranges the prefix checks missed. Each of these passes `isIP(value) === 6`, so the guard
-    // is the only thing between them and a published AAAA record — and the function's own comment
-    // says it returns "the first address that is really public".
     for (const ip of [
       '::ffff:127.0.0.1', // IPv4-mapped loopback
       '::ffff:10.0.0.1', // IPv4-mapped private
@@ -109,14 +99,12 @@ describe('public IP detection', () => {
     ])
       expect(isPublicAddress(ip, 'AAAA'), ip).toBe(false)
 
-    // And a plain global unicast address is still accepted, so the rule is not simply "refuse".
     expect(isPublicAddress('2a00:1450:4001:80e::200e', 'AAAA')).toBe(true)
   })
 
   it('refuses documentation, benchmarking and multicast/reserved IPv4 ranges', () => {
     for (const ip of ['192.0.2.1', '198.51.100.7', '203.0.113.7', '198.18.0.1', '198.19.255.254', '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255'])
       expect(isPublicAddress(ip, 'A'), ip).toBe(false)
-    // The neighbours of each block are ordinary addresses.
     for (const ip of ['192.0.3.1', '198.51.101.1', '203.0.114.1', '198.17.255.1', '198.20.0.1', '223.255.255.254'])
       expect(isPublicAddress(ip, 'A'), ip).toBe(true)
   })
@@ -185,22 +173,12 @@ describe('cloudflare', () => {
     expect((calls[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok')
   })
 
-  /**
-   * A cached zone id is confirmed before it is used.
-   *
-   * It was returned outright, so a stale id — the zone deleted, the token swapped to another account,
-   * a restored `ddns.json` — addressed a zone the token cannot see on *every* later call, and the walk
-   * that would have found the right one never ran: the update failed permanently with the provider's
-   * error for a zone that is not even the host's. `findRecord` already validated its own cached id and
-   * fell back to the list; `resolveZone` did not, which is the asymmetry this pins.
-   */
   it('discards a cached zone the API no longer knows, and walks instead', async () => {
     const { fetch, calls } = recorder((url, init) => {
       if (url.endsWith('/zones/stale'))
         return json({ success: false, errors: [{ code: 10000, message: 'Unable to authenticate' }] }, 404)
       if (url.includes('/zones?name='))
         return url.includes('name=example.com') ? json({ success: true, result: [{ id: 'zone1', name: 'example.com' }] }) : json({ success: true, result: [] })
-      // A creation (POST) as well as a patch: the record does not exist yet under the real zone.
       if (init?.method === 'POST' || init?.method === 'PATCH')
         return json({ success: true, result: { id: 'rec2' } })
       return json({ success: true, result: [] })
@@ -212,7 +190,6 @@ describe('cloudflare', () => {
     )
 
     expect(result).toMatchObject({ ok: true, changed: true })
-    // The zone walk ran, and the corrected id is what gets cached for next time.
     expect(calls.some(call => call.url.includes('/zones?name=')), 'the walk must run').toBe(true)
     expect(result.cache).toEqual({ zoneId: 'zone1', recordId: 'rec2' })
     expect(calls.some(call => call.url.includes('/zones/stale/dns_records'))).toBe(false)
@@ -231,7 +208,6 @@ describe('cloudflare', () => {
       { credentials: { apiToken: 'tok' }, fetch },
     )
     expect(result).toMatchObject({ ok: true })
-    // One confirmation request, and no zone walk.
     expect(calls.some(call => call.url.includes('/zones?name=')), 'no walk when the cache holds').toBe(false)
   })
 
@@ -243,7 +219,6 @@ describe('cloudflare', () => {
     })
     const result = await updater(cloudflareProvider)(record(), { credentials: { apiToken: 'tok' }, fetch })
     expect(result).toMatchObject({ ok: true, changed: false })
-    // The ids are cached even though nothing was written, so a later change skips the lookups.
     expect(result.cache).toEqual({ zoneId: 'zone1', recordId: 'rec1' })
     expect(calls.some(call => call.init?.method === 'PATCH')).toBe(false)
   })
@@ -281,7 +256,6 @@ describe('cloudflare', () => {
     const write = calls.find(call => call.init?.method === 'POST')
     expect(write?.url).toBe('https://api.cloudflare.com/client/v4/zones/zone1/dns_records')
     expect(JSON.parse(String(write?.init?.body))).toEqual({ type: 'TXT', name: '_acme-challenge.git.example.com', content: 'token-1', ttl: 1 })
-    // The list is the only read: a challenge must never rewrite other records.
     expect(calls.filter(call => call.init?.method === 'PATCH')).toEqual([])
   })
 
@@ -302,8 +276,6 @@ describe('cloudflare', () => {
   })
 
   it('writes its own value even when another TXT record sits at the same name', async () => {
-    // A leftover from an earlier attempt is not a substitute: ACME validates the
-    // value, so answering "already there" would fail the challenge forever.
     const { fetch, calls } = recorder((url, init) => {
       if (url.includes('/zones?name='))
         return json({ success: true, result: [{ id: 'zone1', name: 'example.com' }] })
@@ -348,7 +320,6 @@ describe('cloudflare', () => {
 
     expect(result.ok).toBe(true)
     const deleted = calls.filter(call => call.init?.method === 'DELETE').map(call => call.url)
-    // Another challenge for the same name, or somebody's own TXT, must survive.
     expect(deleted).toEqual([
       'https://api.cloudflare.com/client/v4/zones/zone1/dns_records/txt2',
     ])
@@ -470,17 +441,6 @@ describe('simple token providers', () => {
     expect(calls[0]?.url).toContain('domains=home&token=t&ip=93.184.216.7')
   })
 
-  /**
-   * `KO` is permanent, and that is what stops the retry loop.
-   *
-   * DuckDNS answers `KO` when it rejects the token or the domain: the same inputs get the same answer,
-   * so retrying every interval is pointless. The provider reported it as transient with the raw body as
-   * the message, so a mistyped token produced `duckdns answered "KO"` on the settings page indefinitely,
-   * with nothing saying what to fix. `src/services/ddns.ts` reads `permanent` to end the record.
-   *
-   * The previous assertion here was `ok === false`, which a transient failure satisfies just as well —
-   * it could not see the difference this case exists for.
-   */
   it('duckdns reports KO as a permanent refusal that says what to check', async () => {
     const { fetch } = recorder(() => text('KO'))
     const result = await updater(duckdnsProvider)(record(), { credentials: { token: 't' }, fetch })
@@ -521,17 +481,6 @@ describe('simple token providers', () => {
 })
 
 describe('rest providers', () => {
-  /**
-   * A rejected credential is permanent, and every REST provider got this wrong.
-   *
-   * Only `cloudflare` and `duckdns` classified any failure at all. The rest reported everything as
-   * transient, so a mistyped API token produced a failure line on the settings page **forever**, with
-   * nothing saying the token was the problem. `src/services/ddns.ts` reads `permanent` to end a record.
-   *
-   * `wrote()` is where four of them end their write, so the status is classified once. Scoped to 401 and
-   * 403: those mean "your credentials are wrong" for every one of these APIs, while a 429 or a 5xx is
-   * the provider's problem and worth retrying.
-   */
   it('treats 401 and 403 as permanent, on the provider that shares wrote()', async () => {
     for (const status of [401, 403]) {
       const { fetch } = recorder(() => json({ message: 'denied' }, status))
@@ -542,7 +491,6 @@ describe('rest providers', () => {
   })
 
   it('keeps a 5xx transient, because the next try may succeed', async () => {
-    // Anti-vacuity for the case above: marking every failure permanent would satisfy it and break retry.
     const { fetch } = recorder(() => json({ message: 'boom' }, 500))
     const result = await updater(gandiProvider)(record(), { credentials: { token: 'ok' }, fetch })
     expect(result.ok).toBe(false)
@@ -610,11 +558,6 @@ describe('provider registry', () => {
     expect(errors.some(error => error.includes('unknown account'))).toBe(true)
   })
 
-  /**
-   * A `zone` is a short-circuit for the split heuristic, so one that does not contain the host is worse
-   * than useless: `splitHost` returns the **whole** fqdn as the record name. GoDaddy was then asked for
-   * `exmple.com/records/A/home.example.com` — a domain that is not the user's — and reported success.
-   */
   it('refuses a zone the host is not inside', () => {
     const withZone = (zone: string, host = 'home.example.com') => parseDdnsConfig({
       accounts: [{ id: 'gd', provider: 'godaddy' }],
@@ -624,14 +567,12 @@ describe('provider registry', () => {
     for (const zone of ['exmple.com', 'other.com'])
       expect(validateDdnsConfig(withZone(zone)), zone).toContainEqual(expect.stringContaining('which it is not inside'))
 
-    // A correct zone, a deeper host, and a zone that *is* the host all pass.
     for (const [zone, host] of [['example.com', 'home.example.com'], ['example.com', 'a.b.example.com'], ['home.example.com', 'home.example.com']] as const)
       expect(validateDdnsConfig(withZone(zone, host)), `${host} in ${zone}`).toEqual([])
   })
 })
 
 describe('namecheap through the XML API', () => {
-  /** A reply carrying the records a `getHosts` call would return. */
   function hostsReply(records: Array<{ name: string, type: string, address: string, ttl?: string, mxPref?: string }>): string {
     const rows = records.map(record => `<Host HostId="1" Name="${record.name}" Type="${record.type}" Address="${record.address}" MXPref="${record.mxPref ?? '10'}" TTL="${record.ttl ?? '1800'}" />`).join('')
     return `<?xml version="1.0"?><ApiResponse Status="OK"><Errors /><CommandResponse><DomainDNSGetHostsResult Domain="example.com" IsUsingOurDNS="true">${rows}</DomainDNSGetHostsResult></CommandResponse></ApiResponse>`
@@ -642,7 +583,6 @@ describe('namecheap through the XML API', () => {
 
   const credentials = { apiUser: 'me', apiKey: 'key', clientIp: '93.184.216.7' }
 
-  /** The `setHosts` parameters, as the API would read them. */
   function writtenRecords(url: string): Array<{ name: string, type: string, address: string, ttl: string }> {
     const params = new URL(url).searchParams
     const records: Array<{ name: string, type: string, address: string, ttl: string }> = []
@@ -677,14 +617,12 @@ describe('namecheap through the XML API', () => {
     const write = calls.find(call => call.url.includes('Command=namecheap.domains.dns.setHosts'))
     expect(write, 'the challenge should be written with setHosts').toBeDefined()
     const records = writtenRecords(write!.url)
-    // Every record survives: setHosts replaces the set, so anything left out is deleted.
     expect(records).toEqual([
       { name: '@', type: 'A', address: '198.51.100.1', ttl: '1800' },
       { name: 'www', type: 'CNAME', address: 'example.com.', ttl: '1800' },
       { name: '@', type: 'MX', address: 'mail.example.com.', ttl: '1800' },
       { name: '_acme-challenge.git', type: 'TXT', address: 'token-1', ttl: '60' },
     ])
-    // The MX preference is carried, or Namecheap resets it.
     expect(new URL(write!.url).searchParams.get('MXPref3')).toBe('10')
     const auth = new URL(write!.url).searchParams
     expect(auth.get('ApiUser')).toBe('me')
@@ -727,8 +665,6 @@ describe('namecheap through the XML API', () => {
 
     expect(result.ok).toBe(true)
     const records = writtenRecords(calls.find(call => call.url.includes('Command=namecheap.domains.dns.setHosts'))!.url)
-    // A second challenge's value at the same name, and an unrelated TXT, both stay:
-    // this call rewrites the whole zone, so anything left out is deleted for real.
     expect(records).toEqual([
       { name: '@', type: 'A', address: '198.51.100.1', ttl: '1800' },
       { name: '_acme-challenge.git', type: 'TXT', address: 'token-2', ttl: '1800' },
@@ -776,14 +712,11 @@ describe('namecheap through the XML API', () => {
 
   it('needs the API user, the key and a whitelisted address', () => {
     expect(namecheapApiProvider.validate(credentials)).toBeNull()
-    // The account name defaults to the API user, so only three fields are required.
     expect(namecheapApiProvider.validate({ apiUser: 'me', apiKey: 'key' })).toContain('clientIp')
     expect(namecheapApiProvider.validate({})).toContain('apiUser')
   })
 
   it('unescapes the values it read, so a rewrite does not corrupt them', () => {
-    // The whole-zone rewrite writes back what it read: escaping left in would turn
-    // `a&b` into `a&amp;b` on every challenge.
     const parsed = parseHosts(hostsReply([
       { name: 'txt', type: 'TXT', address: 'a&amp;b' },
       { name: 'redir', type: 'URL', address: 'https://x.test/?a=1&amp;b=2' },
@@ -822,17 +755,7 @@ describe('namecheap through the XML API', () => {
   })
 })
 
-/**
- * Every provider answers the same question: "can these credentials drive you?".
- *
- * `validate` is what the settings form and the config validator both call, and a provider whose
- * version says yes to nothing — or yes to everything — fails late: the account saves, and the DNS
- * update rejects it hours later, when a certificate is trying to renew. Only two of the fourteen
- * had it tested (cloudflare, namecheap-api), which is exactly how the other twelve would drift.
- *
- * The loop runs over the registry rather than a hand-written list, so a new provider is covered by
- * existing, not by remembering to add a case.
- */
+/** Loops over the registry, so a new provider is covered without adding a case. */
 describe('every ddns provider validates credentials', () => {
   it('refuses null and an empty object, naming what is missing', () => {
     for (const provider of DDNS_PROVIDERS) {
@@ -845,9 +768,6 @@ describe('every ddns provider validates credentials', () => {
 
   it('refuses blank values, not just absent ones', () => {
     for (const provider of DDNS_PROVIDERS) {
-      // A form leaves empty strings behind, so this is the shape a save actually carries. Both
-      // spellings are checked separately: `''` is the untouched input, `' '` is one a person
-      // typed a space into, and a provider that only trims for one of them lets the other through.
       for (const blank of ['', ' ']) {
         const blanks: Record<string, string> = {}
         for (const field of provider.fields)
@@ -873,52 +793,27 @@ describe('every ddns provider validates credentials', () => {
       expect(provider.docsUrl, `${provider.id} should link its own docs`).toMatch(/^https:\/\//)
       expect(provider.fields.length, `${provider.id} needs at least one field`).toBeGreaterThan(0)
       expect(provider.families.length, `${provider.id} needs a record family`).toBeGreaterThan(0)
-      // A duplicate key would make one field shadow another in the form.
       const keys = provider.fields.map(field => field.key)
       expect(new Set(keys).size, `${provider.id} has a duplicate field key`).toBe(keys.length)
     }
-    // Anti-vacuity: the registry is the thing being covered, so it must not be empty.
     expect(DDNS_PROVIDERS.length).toBeGreaterThanOrEqual(14)
   })
 
-  /**
-   * Both XML error shapes Namecheap uses are read, and the number is kept.
-   *
-   * `<Errors><Error Number="1017105">…</Error></Errors>` is the **documented** form — `docs/DDNS.md`
-   * tells a person that code means their client IP is not whitelisted — and it was not parsed at all:
-   * only `<Err1>…</ErrN>` was, so a reply carrying just the numbered shape answered "the API refused the
-   * request" with no reason. The fixture further up carries both shapes, which is exactly why this
-   * survived: the `<Err1>` half kept the assertion green.
-   */
   it('reads the numbered Error element, not only ErrN', () => {
     expect(
       describeErrors('<ApiResponse Status="ERROR"><Errors><Error Number="1017105">Parameter ClientIP is disabled or locked</Error></Errors></ApiResponse>'),
       'the documented shape must yield its message and its code',
     ).toBe('Parameter ClientIP is disabled or locked (error 1017105)')
 
-    // The other spelling still works, unchanged.
     expect(describeErrors('<ApiResponse Status="ERROR"><Errors><Err1>API Key is invalid</Err1></Errors></ApiResponse>')).toBe('API Key is invalid')
 
-    // Anti-vacuity: a reply with no error element at all still says something.
     expect(describeErrors('<ApiResponse Status="ERROR"></ApiResponse>')).toBe('the API refused the request')
 
-    // Both present: the two are reported once each, not deduplicated into nonsense.
     const both = describeErrors('<ApiResponse Status="ERROR"><Errors><Error Number="1017105">ClientIP not whitelisted</Error><Err1>ClientIP is not whitelisted</Err1></Errors></ApiResponse>')
     expect(both).toContain('1017105')
     expect(both).toContain('is not whitelisted')
   })
 
-  /**
-   * Porkbun's documented auth codes are **permanent**, and everything else stays retryable.
-   *
-   * The envelope field `code` was never declared, so it was never read: a rejected key answered with
-   * Porkbun's prose only, and nothing could tell it from a provider having a moment. `src/services/ddns.ts`
-   * reads `permanent` to end a record, so every failure was retried forever — a wrong key produced a
-   * failure line on the settings page indefinitely.
-   *
-   * `INVALID_API_KEYS_001` and `INVALID_USER` are named in Porkbun's own reference: "API key and secret
-   * combination is invalid" and "Account associated with the API key was not found or is not active".
-   */
   it('treats Porkbun\'s documented auth codes as permanent, and other failures as retryable', async () => {
     const reply = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     const creds = { apikey: 'pk1_x', secretapikey: 'sk1_y' }
@@ -934,7 +829,6 @@ describe('every ddns provider validates credentials', () => {
       expect(result.error, 'the code must reach the person').toContain(code)
     }
 
-    // Anti-vacuity: a provider-side failure and a codeless one must stay retryable, or retry breaks.
     for (const body of [{ status: 'ERROR', code: 'SOMETHING_ELSE', message: 'temporary' }, { status: 'ERROR', message: 'no code' }]) {
       const result = await call(body)
       expect(result.ok).toBe(false)
@@ -942,19 +836,7 @@ describe('every ddns provider validates credentials', () => {
     }
   })
 
-  /**
-   * A Namecheap failure reaches the person with the number the docs name.
-   *
-   * `call()` once returned a bare sentence built from `<Err1>` only; the `<Error Number="…">` element —
-   * the documented shape — was unread, so a rejected key reported *"the API refused the request"* with no
-   * reason at all. `docs/DDNS.md` tells a person that `1017105` means their client IP is not whitelisted.
-   *
-   * **No permanence assertion here**, and that is deliberate: this provider is DNS-01 only (its own
-   * comment says address updates belong to the Dynamic DNS entry), so its one path is the ACME challenge,
-   * and `acme-challenge.ts` answers `502` and lets the CA retry rather than reading a flag.
-   * `DdnsChallengeResult` has no `permanent` field. I wrote a classification here first and it was code
-   * nothing consumes.
-   */
+  /** No permanence assertion: this provider is DNS-01 only, and its challenge path lets the CA retry. */
   it('carries Namecheap\'s error number through to the message', async () => {
     const xml = (code: string) => `<?xml version="1.0"?><ApiResponse Status="ERROR"><Errors><Error Number="${code}">auth problem</Error></Errors></ApiResponse>`
     const call = async (code: string) => namecheapApiProvider.challenge!(

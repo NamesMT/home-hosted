@@ -48,12 +48,6 @@ describe('splitCommandLine', () => {
     expect(splitCommandLine('node "" --x')).toEqual(['node', '', '--x'])
   })
 
-  /**
-   * Node escapes an argument's own quote as `\"`. Reading that quote as a delimiter closed
-   * the argument early, so everything after it — including the *next* argument — was
-   * swallowed into the same word. An entry whose argv carries a quote then failed to
-   * recognize its own detached successor, which is the case `follow`/`reclaim` exist for.
-   */
   it('reads an escaped quote as a literal, not as a delimiter', () => {
     expect(splitCommandLine('node -e "a\\"b" x')).toEqual(['node', '-e', 'a"b', 'x'])
     expect(splitCommandLine('node -e "console.log(\\"hi\\")" --port 4000'))
@@ -71,8 +65,6 @@ describe('splitCommandLine', () => {
 
 describe('matchesSpawn', () => {
   it('accepts the image path when the argv follows it directly', () => {
-    // The image spelling differs from the resolved command, which is exactly the case the
-    // `imagePath` branch exists for: Windows reports both `ExecutablePath` and CommandLine.
     const argv = [process.execPath, '-e', 'setInterval(()=>{},1000)']
     expect(matchesSpawn({ words: argv, imagePath: process.execPath }, entrySpawn)).toBe(true)
   })
@@ -105,32 +97,16 @@ describe('matchesSpawn', () => {
     expect(matchesSpawn({ words: argv }, { ...entrySpawn, command: 'node' })).toBe(process.platform === 'win32')
   })
 
-  /**
-   * Two different files that share a basename are not the same program.
-   *
-   * The doc above `matchesSpawn` states this outright — "/tmp/evil/server.js never covers
-   * /srv/web/server.js" — but the comparison fell back to `path.basename` on **both** sides, so any
-   * executable with the same name matched wherever it lived. That is not cosmetic: a false match here
-   * makes the panel believe a process it did not spawn is its own entry, so `follow` adopts a
-   * stranger and `reclaim`/`kill` may remove one.
-   *
-   * The basename fallback is still needed for the case it was written for — the config says a bare
-   * `node`, the process table reports `/usr/bin/node` — which is why the rule is "only when the
-   * configured command carries no directory", not "drop the fallback".
-   */
   it('refuses a different file that merely shares a basename', () => {
     const entry = { command: '/srv/web/server.js', args: ['--port', '4000'], cwd: '/srv/web' }
     expect(matchesSpawn({ words: ['/tmp/evil/server.js', '--port', '4000'] }, entry)).toBe(false)
-    // And the reverse: the entry's own path must not be matched by another directory's copy.
     const other = { command: '/tmp/evil/server.js', args: ['--port', '4000'], cwd: '/tmp/evil' }
     expect(matchesSpawn({ words: ['/srv/web/server.js', '--port', '4000'] }, other)).toBe(false)
   })
 
   it('still accepts a bare configured command against a resolved image', () => {
-    // The case the fallback exists for, and the reason it is narrowed rather than removed.
     const entry = { command: 'node', args: ['-e', 'x'], cwd: '/srv/web' }
     expect(matchesSpawn({ words: ['/usr/bin/node', '-e', 'x'] }, entry)).toBe(true)
-    // A bare command with a different name still must not match.
     expect(matchesSpawn({ words: ['/usr/bin/other', '-e', 'x'] }, entry)).toBe(false)
   })
 
@@ -139,8 +115,6 @@ describe('matchesSpawn', () => {
   })
 
   it('keeps a whitespace argument distinct from a missing one', () => {
-    // Regression: comparing used to trim, so a lone-space argument matched a process
-    // with no argument there at all — a false positive that `reclaim` would act on.
     const spacey = { ...entrySpawn, args: [' '] }
     expect(matchesSpawn({ words: [process.execPath] }, spacey)).toBe(false)
     expect(matchesSpawn({ words: [process.execPath, ''] }, spacey)).toBe(false)
@@ -148,26 +122,19 @@ describe('matchesSpawn', () => {
   })
 
   it('never lets an argument be satisfied by a word that is not there', () => {
-    // The empty-argument trap: a config arg of `''` (or a missing one) must not be
-    // matched by a process that simply has no word in that position.
     const withEmpty = { ...entrySpawn, args: ['--flag', ''] }
     expect(matchesSpawn({ words: [process.execPath, '--flag'] }, withEmpty)).toBe(false)
     expect(matchesSpawn({ words: [process.execPath, '--flag', ''] }, withEmpty)).toBe(true)
   })
 
   it('matches an argument whose quotes a Windows command line escaped', () => {
-    // A Windows `CommandLine` cannot preserve quotes exactly: the OS escapes an argument's
-    // own quote as \" and drops the structural ones. Comparing the text alone is what
-    // makes an entry whose script contains a quote recognizable there at all.
+    // Windows CommandLine escapes an argument's own quote and drops the structural ones, so only the text compares.
     const scripted = { command: process.execPath, args: ['-e', 'require("node:http").createServer()'], cwd: '.' }
     const reported = `${process.execPath} -e "require(\\"node:http\\").createServer()"`
     expect(matchesSpawn({ words: splitCommandLine(reported) }, scripted)).toBe(true)
   })
 
   it('refuses an argument that merely shares a basename', () => {
-    // Regression: `sameWord`'s basename folding used to apply to arguments, so the
-    // entry's script matched a stranger's script in another directory — and `reclaim`
-    // kills what it matches.
     const scripted = { command: 'node', args: ['/srv/web/build/server.js', '--port', '4000'], cwd: '.' }
     expect(matchesSpawn({ words: ['/usr/bin/node', '/tmp/evil/build/server.js', '--port', '4000'] }, scripted)).toBe(false)
     expect(matchesSpawn({ words: ['/usr/bin/node', '/srv/web/build/server.js', '--port', '4000'] }, scripted)).toBe(true)
@@ -194,27 +161,13 @@ describe('identifyHolders', () => {
     expect(await identifyHolders('web', entrySpawn, [first, second])).toEqual([first, second])
   })
 
-  /**
-   * An argv is a list of words including empty ones, and the process table has to give back the
-   * same list.
-   *
-   * `/proc/<pid>/cmdline` ends every word with a NUL, so an argument of `''` is two adjacent NULs.
-   * Dropping every empty string read the trailing terminator away *and* every empty argument, so
-   * the words after one slid into its place: the entry's own successor no longer matched its own
-   * argv, and a stranger whose argv happened to hold an empty word matched an entry that did not
-   * (measured — `identifyHolders` returned the pid for an entry whose args had no empty word).
-   * `reclaim`/`follow` act on a match, so that is an adoption of a process the panel never started.
-   *
-   * Linux only: the readback is `/proc`. macOS asks `ps`, which cannot tell an empty word from a
-   * missing one.
-   */
+  /** Linux only: macOS reads argv through ps, which cannot tell an empty word from a missing one. */
   it.runIf(process.platform === 'linux')('reads an empty argument back as a word, not as nothing', async () => {
     const withEmpty = { ...entrySpawn, args: ['-e', 'setInterval(()=>{},1000)', ''] }
     const own = await successorWithoutMarker(withEmpty.args)
     expect(await processArgv(own)).toEqual([process.execPath, ...withEmpty.args])
     expect(await identifyHolders('web', withEmpty, [own])).toEqual([own])
 
-    // The reverse: a different command line that matches only once an interior empty word is gone.
     const stranger = await successorWithoutMarker(['-e', 'setInterval(()=>{},1000)', '--', '--name', '', 'x'])
     const shorter = { ...entrySpawn, args: ['-e', 'setInterval(()=>{},1000)', '--', '--name', 'x'] }
     expect(await identifyHolders('web', shorter, [stranger])).toEqual([])

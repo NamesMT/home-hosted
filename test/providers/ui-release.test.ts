@@ -20,12 +20,6 @@ import {
   releasesApiUrl,
 } from '#src/providers/ui-release'
 
-/**
- * The release side of installing a UI, off the network: `fetch` is the only thing
- * stubbed, with a real `Response` so the status, header and stream behaviour under
- * test is the platform's rather than a mock's.
- */
-
 const repo = { owner: 'a', name: 'b' }
 
 /** Where `downloadToTemp` actually put its temp directory, so cleanup is observable. */
@@ -34,7 +28,6 @@ const realMkdtemp = fs.promises.mkdtemp
 
 interface FetchCall { url: string, init: RequestInit | undefined }
 
-/** A `fetch` stub that records the URL and the init it was handed. */
 function stubFetch(respond: (url: string, init: RequestInit | undefined) => Response | Promise<Response>): FetchCall[] {
   const calls: FetchCall[] = []
   vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
@@ -122,7 +115,6 @@ describe('fetchRelease', () => {
     const release = await fetchRelease(repo, 'v1.2.3', context)
     expect(release).toEqual({ tag: 'v1.2.3', assets: [{ name: 'ui.zip', url: 'https://x/1' }] })
 
-    // The request went to the tag endpoint with our headers, and a token.
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe(releaseApiUrl(repo, 'v1.2.3'))
     expect(calls[0]!.init?.headers).toEqual(apiHeaders(context))
@@ -282,15 +274,8 @@ describe('downloadToTemp', () => {
   })
 
   /**
-   * A token must not follow a redirect off GitHub.
-   *
-   * `downloadToTemp` uses `redirect: 'follow'`, and an asset URL can 302 to a CDN — so the token
-   * that was deliberately gated to GitHub in `installFromUrl` would ride along unless the runtime
-   * strips it. It does: undici drops `authorization` on a cross-origin redirect. That is a property
-   * of the runtime, not of this code, which is exactly why it needs pinning — a swap to another
-   * fetch implementation, or a change to `redirect`, would reopen it silently.
-   *
-   * Driven against two real loopback servers, because a stubbed `fetch` cannot answer the question.
+   * undici strips authorization on a cross-origin redirect; pinned because a fetch or redirect change reopens it.
+   * Two real loopback servers, because a stubbed fetch cannot answer this.
    */
   it('does not carry the token across a cross-origin redirect', async () => {
     const seen: Array<{ host: string, authorization: string | null }> = []
@@ -379,7 +364,6 @@ describe('downloadToTemp', () => {
 
     stubFetch(() => new Response('', { status: 401 }))
     await expect(downloadToTemp(github, {}, context)).rejects.toThrow('GitHub rejected the token on the download (HTTP 401)')
-    // A 401 from anywhere else is just another failed download.
     await expect(downloadToTemp('https://example.com/ui.zip', {}, context)).rejects.toThrow('the download failed (HTTP 401)')
 
     stubFetch(() => new Response('', { status: 500 }))
@@ -393,7 +377,6 @@ describe('downloadToTemp', () => {
     await expect(downloadToTemp('https://example.com/ui.zip', {}, context)).rejects.toThrow(/larger than the 512MB a UI may be/)
     await expect(downloadToTemp('https://example.com/ui.zip', {}, context)).rejects.toThrow(/is 512\.0 MB/)
     expect(calls[0]).toBeDefined()
-    // Nothing was created and nothing was streamed: the declared size was enough.
     expect(tempDirs).toEqual([])
   })
 
@@ -495,7 +478,6 @@ describe('formatBytes', () => {
 
 describe('compareTags', () => {
   it('reads a tag with no numbers at all as "not a version", and orders it below one', () => {
-    // Both sides unparseable: the only remaining order is the string's own.
     expect(compareTags('nightly', 'alpha')).toBe('nightly'.localeCompare('alpha'))
     expect(compareTags('nightly', 'v1.0.0')).toBeLessThan(0)
     expect(compareTags('v1.0.0', 'nightly')).toBeGreaterThan(0)
@@ -532,11 +514,9 @@ describe('compareTags', () => {
     expect(compareTags('v1.2.3-rc.1', 'v1.2.3-rc.2')).toBeLessThan(0)
     expect(compareTags('v1.2.3-rc.2', 'v1.2.3-rc.1')).toBeGreaterThan(0)
     expect(compareTags('v1.2.3-rc.10', 'v1.2.3-rc.9')).toBeGreaterThan(0)
-    // Numeric identifiers rank below alphanumeric ones, per semver.
     expect(compareTags('v1.2.3-1', 'v1.2.3-alpha')).toBeLessThan(0)
     expect(compareTags('v1.2.3-alpha', 'v1.2.3-1')).toBeGreaterThan(0)
     expect(compareTags('v1.2.3-alpha', 'v1.2.3-beta')).toBeLessThan(0)
-    // Fewer identifiers first: `rc` precedes `rc.1`.
     expect(compareTags('v1.2.3-rc', 'v1.2.3-rc.1')).toBeLessThan(0)
     expect(compareTags('v1.2.3-rc.1', 'v1.2.3-rc')).toBeGreaterThan(0)
   })
@@ -567,7 +547,6 @@ describe('coverage of the defensive branches', () => {
   })
 
   it('names the available assets as "none" when nothing is on offer', async () => {
-    // `matchAsset` builds that message itself; an empty roster is its own edge.
     expect(matchAsset([], 'ghost')).toEqual({ ok: false, error: 'no asset matches "ghost" (available: none)' })
   })
 
@@ -583,7 +562,6 @@ describe('coverage of the defensive branches', () => {
     fs.promises.mkdtemp = recordingMkdtemp as typeof fs.promises.mkdtemp
 
     try {
-      // A stream that fails with a bare string, not an Error.
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('partial'))

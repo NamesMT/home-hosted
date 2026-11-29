@@ -20,11 +20,7 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/**
- * A real child process, which is the only thing a signal can be tested against.
- * It reports "ready" on stdout once its signal handler is installed — a signal
- * sent before then would race the runtime's own startup and prove nothing.
- */
+/** A real child that reports ready once its signal handler is installed, so a signal cannot race startup. */
 function spawnSleeper(options: { ignoreTerm?: boolean } = {}): Promise<number> {
   const handler = options.ignoreTerm === true ? 'process.on("SIGTERM", () => {}); ' : ''
   const script = `${handler}process.stdout.write("ready\\n"); setInterval(() => {}, 1000)`
@@ -54,18 +50,10 @@ async function freePort(): Promise<number> {
   return testPort()
 }
 
-/**
- * The zombie child of a parent that has **exec'd** away, so nothing will ever reap it. Found by
- * asking the process table for the parent's child rather than by guessing a pid.
- */
 async function waitForZombieChild(parentPid: number): Promise<number> {
   let found: number | null = null
   await waitFor(() => {
-    // `execFileSync` throws when `ps` itself fails — a fork limit, an EAGAIN under a loaded CI box —
-    // and a throw here failed the whole test rather than meaning "not yet". That is exactly how
-    // this flaked: `Error: Command failed: ps -o pid=,stat= --ppid …` on a full `--coverage` run,
-    // green on the same test in isolation. A transient failure is no evidence either way, so it is
-    // retried like an empty answer, and only a real timeout fails the test.
+    // A failing ps (fork limit, EAGAIN on a loaded box) is retried like an empty answer, not a failure.
     let output: string
     try {
       output = execFileSync('ps', ['-o', 'pid=,stat=', '--ppid', String(parentPid)], { encoding: 'utf8' })
@@ -103,28 +91,10 @@ describe('isProcessAlive', () => {
     expect(isProcessAlive(pid)).toBe(false)
   })
 
-  /**
-   * `EPERM` means the process exists but is not ours to signal — and reading it as gone was a real
-   * defect, not a detail.
-   *
-   * `nannyIsAlive` starts with this predicate, so a nanny owned by another user read as absent:
-   * `resumePersistent` then consumed its state file (deleting the only record of the running entry) and
-   * started a **second** copy, while the first kept running untracked. `helpers/daemon.ts` already
-   * treated `EPERM` as alive in its own copy; the two predicates disagreed and have now been unified.
-   *
-   * The branch is exercised through the real function rather than a mock: a pid we are allowed to
-   * signal is the `true` case, and an impossible-to-own pid would need root, so `ESRCH` gives the
-   * `false` case on both sides of the fix.
-   */
   it('treats an unserveable pid as alive, and a gone one as dead', () => {
-    // Signal 0 against a pid that cannot exist: `ESRCH`, which is genuinely not alive.
     expect(isProcessAlive(2 ** 30), 'no such process').toBe(false)
 
-    // The `EPERM` answer is the one that changed, and it needs a process owned by another user to
-    // happen for real — so `process.kill` is made to answer the way the OS does. Driving the
-    // predicate this way is what the previous version could not do: it read `port.ts` as *text* and
-    // looked for `code === 'EPERM'`, which passed while the branch was `'EPERM' && false` — the
-    // exact semantics bug it claimed to guard.
+    // A real EPERM needs another user's process, so process.kill is made to answer as the OS does.
     const original = process.kill
     try {
       process.kill = (() => {
@@ -148,22 +118,12 @@ describe('isProcessAlive', () => {
 })
 
 describe('processLiveness', () => {
-  /**
-   * The bug this exists for: a pid is not an identity.
-   *
-   * A stale `run.json` whose pid the OS had since handed to an unrelated process made `up` refuse
-   * with "already running", `status` report "running, but not answering", and `down` SIGTERM then
-   * SIGKILL that stranger. `startedAt` is the tiebreak: the daemon stamps its record during its own
-   * boot, so a pid born *after* that stamp cannot be the daemon.
-   */
   it('calls a pid born after the record recycled, and one born before it live', async () => {
     const pid = await spawnSleeper()
     const birth = await processBirth(pid)
     expect(birth, 'the platform must report a birth time for this test to mean anything').not.toBeNull()
 
-    // The record was written an hour after the process started: the process really is older.
     expect(await processLiveness(pid, birth!.startMs + 3600_000)).toBe('live')
-    // The record was written an hour before the pid was born: the OS handed that number out again.
     expect(await processLiveness(pid, birth!.startMs - 3600_000)).toBe('recycled')
   })
 
@@ -174,14 +134,7 @@ describe('processLiveness', () => {
     expect(await processLiveness(pid, Date.now())).toBe('gone')
   })
 
-  /**
-   * A zombie has exited but its parent has not reaped it, so signal 0 still succeeds. Treating that
-   * as "alive" is the second way a stale record survived — and a zombie cannot be the daemon, which
-   * would have been reaped by the very parent that owned it.
-   *
-   * Built from a real one rather than a mock: `sh` forks the background child and then **execs**, so
-   * the child is orphaned in place and nothing ever waits for it.
-   */
+  /** Built from a real zombie: sh forks a background child and then execs, so nothing ever reaps it. */
   it.runIf(process.platform === 'linux')('reads a zombie as gone, though signal 0 succeeds', async () => {
     const parent = spawn('sh', ['-c', 'sleep 0.3 & exec sleep 30'], { stdio: 'ignore' })
     children.push(parent)
@@ -195,10 +148,6 @@ describe('processLiveness', () => {
     }
   })
 
-  /**
-   * `unknown` must not collapse into `gone`: a platform that cannot report a birth time would
-   * otherwise have a **running** panel's record cleared out from under it.
-   */
   it('reports unknown when the platform cannot give a birth time', async () => {
     const pid = await spawnSleeper()
     expect(await processLiveness(pid, Date.now(), { readBirth: async () => null })).toBe('unknown')
@@ -210,16 +159,10 @@ describe('processLiveness', () => {
     expect(parsed!.zombie).toBe(false)
     expect(new Date(parsed!.startMs).getFullYear()).toBe(2026)
     expect(parsePsBirth('Z Wed Oct  7 19:43:26 2026')!.zombie).toBe(true)
-    // An empty read is "no answer", never a zero timestamp.
     expect(parsePsBirth('')).toBeNull()
     expect(parsePsBirth('S')).toBeNull()
   })
 
-  /**
-   * `/proc/<pid>/stat` counts fields after the **last** `)`: the comm field is parenthesised and may
-   * itself contain a `)` and spaces. Counting from the first would shift every offset by one for a
-   * process named like that, and this value decides whether a record is stale.
-   */
   it('counts /proc fields from after the last parenthesis in the command name', () => {
     // `S` (state) + 19 fields + starttime at field 22, with a command name containing `)`.
     const stat = `1234 (weird ) name) S ${Array.from({ length: 18 }).fill('0').join(' ')} 500`
@@ -232,29 +175,16 @@ describe('processLiveness', () => {
     expect(parseProcBirth('no parenthesis here', 1000)).toBeNull()
   })
 
-  /**
-   * The Windows epoch, pinned because getting it wrong is silent and severe.
-   *
-   * `DateTime.Ticks` counts 100ns from **0001**, while FILETIME counts from **1601** — 1600 years
-   * apart. Reading a `.Ticks` value with this FILETIME conversion put every Windows panel that far
-   * in the future, so `processLiveness` called a *live* panel `recycled` and it could no longer
-   * signal-stop itself. Nothing on Linux CI exercises the line, which is exactly why the arithmetic
-   * itself is asserted here against a known instant.
-   *
-   * 2026-01-01T00:00:00Z is `11644473600 + 1767225600` seconds after the FILETIME epoch.
-   */
+  /** 2026-01-01T00:00:00Z is 11644473600 + 1767225600 seconds after the FILETIME epoch. */
   it('converts FILETIME ticks from the 1601 epoch, not the 0001 one', () => {
     const expected = Date.UTC(2026, 0, 1)
     const filetimeTicks = (expected + 11644473600000) * 1e4
     expect(parseFiletime(filetimeTicks)).toBe(expected)
 
-    // The mistake this guards: a .NET DateTime's own Ticks for the same instant is 1600 years larger,
-    // and must never be accepted as-is.
     const dateTimeTicks = (expected + 62135596800000) * 1e4
     expect(dateTimeTicks).toBeGreaterThan(filetimeTicks)
     expect(parseFiletime(dateTimeTicks)).not.toBe(expected)
 
-    // No answer, rather than a nonsense epoch.
     expect(parseFiletime(Number.NaN)).toBeNull()
     expect(parseFiletime(0)).toBeNull()
     expect(parseFiletime(-1)).toBeNull()
@@ -271,8 +201,7 @@ describe('terminatePids', () => {
     expect(isProcessAlive(pid)).toBe(false)
   })
 
-  // Windows turns every signal into an immediate terminate, so "ignores SIGTERM"
-  // cannot be expressed there; the escalation itself is POSIX-only behaviour.
+  // Windows turns every signal into an immediate terminate, so ignoring SIGTERM cannot be expressed there.
   it.runIf(process.platform !== 'win32')('kills what ignores SIGTERM', async () => {
     const pid = await spawnSleeper({ ignoreTerm: true })
     const result = await terminatePids([pid], { graceMs: 300 })
@@ -313,8 +242,6 @@ describe('killPortHolders', () => {
     try {
       await waitFor(async () => (await listPortHolders(port)).includes(pid))
 
-      // The panel's own process tree is never a leftover to kill: a sibling entry
-      // under `onPortConflict: warn` shares a port without becoming a target.
       expect(await killPortHolders(port, new Set([pid]))).toEqual([])
       expect(isProcessAlive(pid)).toBe(true)
 
@@ -328,24 +255,10 @@ describe('killPortHolders', () => {
   })
 })
 
-/**
- * A docker-published port has no visible pid.
- *
- * The listener is `docker-proxy`, owned by root, so an unprivileged `lsof`/`fuser` returns nothing
- * for a port that refuses every bind. Docker itself answers without privileges, and names the
- * compose stack — without it the panel's advice was "nothing is listening", which is both false and
- * unactionable. Driven through a fake `docker` on `PATH` rather than a real one: the assertion is
- * about parsing and about docker being absent, not about running containers.
- */
-/**
- * The fixture is a `#!/bin/sh` shim, so these cannot run on Windows — it would spawn nothing and
- * report `null`, which is the answer a *missing* docker gives too. The production paths are
- * cross-platform; the shim is not, so the suite is gated rather than faked.
- */
+/** A #!/bin/sh shim: on Windows it would report null, the same answer a missing docker gives. */
 const posixShim = it.runIf(process.platform !== 'win32')
 
 describe('findDockerPortHolder', () => {
-  /** Runs `body` with a `docker` shim first on PATH, restoring PATH afterwards. */
   async function withFakeDocker(script: string, body: () => Promise<void>): Promise<void> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-docker-shim-'))
     const bin = path.join(dir, 'docker')
@@ -386,14 +299,6 @@ describe('findDockerPortHolder', () => {
   })
 })
 
-/**
- * Freeing a docker-published port means stopping the container.
- *
- * The socket belongs to a root-owned `docker-proxy`, so there is no pid this process may signal —
- * docker itself is the only way to release it, and `docker stop` needs no privileges beyond the
- * socket the user already has. This is what makes `free-port` work on a compose stack instead of
- * telling the person to run `docker compose down` themselves.
- */
 describe('releaseDockerPort', () => {
   posixShim('stops the named container and reports success', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-docker-rel-'))

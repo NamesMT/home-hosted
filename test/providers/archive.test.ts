@@ -6,11 +6,6 @@ import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createZip, extractZip, isInvalidPassword, isZipArchive, listZip } from '#src/providers/archive'
 
-/**
- * Backups are zips over a live tree someone else is editing, so the walk has to
- * tolerate a directory that goes away while it is being read.
- */
-
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
@@ -31,9 +26,7 @@ describe('createZip', () => {
 
     fs.mkdirSync(path.join(root, 'keep'), { recursive: true })
     fs.writeFileSync(path.join(root, 'keep', 'a.txt'), 'a')
-    // A directory a build step is cleaning up while the backup runs. It exists for
-    // the stat that classifies it, then is gone by the readdir — which used to sit
-    // outside the try/catch and reject `createZip` outright.
+    // A directory that exists for the stat that classifies it, then is gone by the readdir.
     const doomed = path.join(root, 'doomed')
     fs.mkdirSync(doomed, { recursive: true })
     const realReaddir = fs.readdirSync
@@ -56,8 +49,6 @@ describe('createZip', () => {
     expect(isZipArchive(out)).toBe(true)
     const names = (await listZip(out)).map(entry => entry.name)
     expect(names).toContain('keep/a.txt')
-    // The directory's own entry may be there — it was classified before it went —
-    // but nothing under it was invented, and the zip is a real one.
     expect(names.some(name => name.startsWith('doomed/') && name !== 'doomed/')).toBe(false)
   })
 })
@@ -119,20 +110,8 @@ describe('an interrupted archive', () => {
   })
 })
 
-/**
- * The bytes in an archive are somebody's data directory, and a data directory is where a person
- * keeps the file modes that matter: a `0600` key, a `0700` directory, a `0755` script.
- *
- * The round trip used to lose all three, because the writer never recorded a mode and the extractor
- * never applied one — so a restore produced `0644` for everything and a secret that was private on
- * the old machine was world-readable on the new one. That is the mirror image of a security defect:
- * a backup silently widening access to what it was taken to protect.
- */
 describe('permission bits survive the round trip', () => {
-  // Windows has no POSIX permission bits: `chmodSync` only toggles the read-only flag and
-  // `statSync().mode` reports a synthetic value, so neither the fixture nor the assertion can mean
-  // anything there. The capture half is POSIX-only by nature; the *restore* half still runs anywhere
-  // the archive carries a mode, which is why the format is what these cases pin.
+  // Windows has no POSIX permission bits, so neither the fixture nor the assertion means anything there.
   it.runIf(process.platform !== 'win32')('writes each entry\'s mode into the archive', async () => {
     const dir = await tempDir()
     const src = path.join(dir, 'src')
@@ -166,17 +145,12 @@ describe('permission bits survive the round trip', () => {
     const out = path.join(dir, 'out')
     await extractZip(zip, out, { names: ['api.key', 'locked/', 'locked/z.txt'] })
 
-    // The mask is the point: `createWriteStream` under the default umask would have produced 0644
-    // for the key, and a restore that leaves a secret readable is the defect this pins.
     expect(fs.statSync(path.join(out, 'api.key')).mode & 0o777).toBe(0o600)
-    // A directory's mode is applied after its contents, so the file under it is still written.
     expect(fs.statSync(path.join(out, 'locked')).mode & 0o777).toBe(0o700)
     expect(fs.readFileSync(path.join(out, 'locked', 'z.txt'), 'utf8')).toBe('z\n')
   })
 
   it('never restores a setuid, setgid or sticky bit from an archive', async () => {
-    // An archive may come from a machine this host does not trust; a privileged bit in it would
-    // install a binary that runs as whoever starts it. Mode capture keeps only `0o777`.
     const dir = await tempDir()
     const src = path.join(dir, 'src')
     fs.mkdirSync(src, { recursive: true })
@@ -205,15 +179,6 @@ describe('permission bits survive the round trip', () => {
   })
 })
 
-/**
- * A declared data path is the boundary a backup captures, and a symlink inside it used to move that
- * boundary silently.
- *
- * Measured on the built CLI before the fix: a declared `/tmp/…/leak/data` holding nothing but a
- * `media -> /tmp/…/leak/outside-big` link produced a 3.8 MB archive carrying the 4 MB
- * `media/video.mp4`, while `du -sh data` said zero. The panel had copied bytes from outside the path
- * the person declared — on a NAS-backed `media -> /mnt/nas` link that is the whole share.
- */
 describe('a declared tree is the capture boundary', () => {
   it('leaves out a link that resolves outside the declared path', async () => {
     const dir = await tempDir()
@@ -235,9 +200,6 @@ describe('a declared tree is the capture boundary', () => {
   })
 
   it('still captures a link that stays inside the declared path, once', async () => {
-    // An internal link is ordinary (a `current -> releases/v5` deploy layout), and dropping it
-    // would lose that tree from the archive. Following it duplicates the bytes though, so the walk
-    // records each real directory once — the first name it was reached by.
     const dir = await tempDir()
     const root = path.join(dir, 'data')
     fs.mkdirSync(path.join(root, 'releases', 'v5'), { recursive: true })
@@ -255,8 +217,6 @@ describe('a declared tree is the capture boundary', () => {
   })
 
   it('captures the target of a declared root that is itself a symlink', async () => {
-    // The rule is about links *inside* the declared path. A person who declares a symlinked
-    // directory meant the directory it points at, so the root resolves rather than being skipped.
     const dir = await tempDir()
     const real = path.join(dir, 'real-disk')
     fs.mkdirSync(real, { recursive: true })
@@ -271,15 +231,6 @@ describe('a declared tree is the capture boundary', () => {
   })
 })
 
-/**
- * The one thing that decides whether a person is told "the password is wrong".
- *
- * `isInvalidPassword` is a case-insensitive substring match, so it is worth pinning what the real
- * extraction path actually produces — these strings were read off zip.js rather than guessed. The
- * check being coarse was worth testing in both directions: a *false positive* would tell someone
- * their password is wrong when the archive is simply unreadable, and the two messages below are the
- * ones that could plausibly carry the word without meaning it.
- */
 describe('telling a wrong password from an unreadable archive', () => {
   it('recognises the rejection zip.js raises for a bad password', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-pw-'))
@@ -307,9 +258,7 @@ describe('telling a wrong password from an unreadable archive', () => {
   it('does not mistake an unreadable archive for a wrong password', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-pw-'))
     try {
-      // A path that does not exist — zip.js reports this without naming the file, so the message
-      // never carries the word "password" even when the filename does. Verified, not assumed: a
-      // message like `ENOENT: /x/my-password.zip` would have made this check misfire.
+      // zip.js reports a missing file without naming it, so the filename's "password" never reaches the message.
       const missing = path.join(dir, 'my-password-backup.zip')
       let thrown: unknown
       try {
@@ -321,10 +270,7 @@ describe('telling a wrong password from an unreadable archive', () => {
       expect(thrown, 'a missing archive must throw').toBeDefined()
       expect(isInvalidPassword(thrown), `must not read as a wrong password: ${(thrown as Error).message}`).toBe(false)
 
-      // Platform-dependent message, so asserted directly as well as through the real call above:
-      // Linux names the path (`ENOENT: … stat '/tmp/…/my-password-backup.zip'`), while macOS and a
-      // local run say `Unable to open file as blob`. The path one carries the word "password"
-      // because the caller chose the filename, and a substring test read that as a bad password.
+      // Asserted directly too: Linux's message names the path, while macOS says `Unable to open file as blob`.
       expect(isInvalidPassword(new Error('ENOENT: no such file or directory, stat \'/tmp/x/my-password-backup.zip\'')), 'a path is not a password rejection').toBe(false)
     }
     finally {

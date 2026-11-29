@@ -6,11 +6,6 @@ import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { parseServersFile } from '#src/config/parse'
 import { hookFailure, runBackupHook } from '#src/providers/backup-hook'
 
-/**
- * A `dump` hook is what makes a database backup consistent, so its failure has to be loud: an
- * archive that looks complete and is not is worse than no archive at all.
- */
-
 const dirs: string[] = []
 
 afterEach(() => {
@@ -24,10 +19,8 @@ function makeDir(): string {
   return dir
 }
 
-/** A parsed entry, so the template vars get the defaults a real config has. */
 function server(hook: Record<string, unknown>): ReturnType<typeof parseServersFile>['servers'][number] {
-  // Stamped with this release's schema: an unstamped config is read as the oldest layout and refused
-  // with "needs N migrations", which would make every assertion below meaningless.
+  // Stamped with this release's schema: an unstamped config is refused as needing migrations.
   const parsed = parseServersFile({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, servers: [{ id: 'db', command: 'node', ...hook }] }, {})
   return parsed.servers[0]!
 }
@@ -42,7 +35,6 @@ describe('the backup hook runner', () => {
 
     const result = await runBackupHook(entry.dump!, entry, dumpDir)
     expect(result.ok, result.output).toBe(true)
-    // The directory is created before the hook runs, so `mongodump` never has to make it.
     expect(fs.readFileSync(path.join(dumpDir, 'x'), 'utf8')).toBe('OK')
   })
 
@@ -57,13 +49,6 @@ describe('the backup hook runner', () => {
     const entry = server({ dump: { command: 'home-hosted-no-such-binary', args: [] } })
     const result = await runBackupHook(entry.dump!, entry, path.join(makeDir(), 'dump'))
     expect(result.ok).toBe(false)
-    /**
-     * The message is named, not merely required to exist.
-     *
-     * `toBeDefined()` passed on **any** failure — a timeout, a rejected child, a bug in the harness — so
-     * it could not tell "the spawn was refused" from "something else went wrong". That is the same
-     * weakness that let the archive-traversal assertion stand for a guard it never checked.
-     */
     expect(result.error, 'the refusal must say the command could not start').toContain('could not start')
   })
 
@@ -72,7 +57,6 @@ describe('the backup hook runner', () => {
     const result = await runBackupHook(entry.dump!, entry, path.join(makeDir(), 'dump'))
     expect(result.ok).toBe(false)
     expect(hookFailure('dump', entry, result)).toContain('auth failed')
-    // The entry is named, because "the backup failed" alone sends someone to the log to find out which.
     expect(hookFailure('dump', entry, result)).toContain('"db"')
   })
 

@@ -5,11 +5,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { LogTailer } from '#src/providers/log-tail'
 
-/**
- * The tailer reads a file another process owns, so the cases that matter are the ones
- * that process can create on its own: a half-written line, a rotation, a truncation.
- */
-
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
@@ -60,10 +55,6 @@ describe('logTailer', () => {
     expect(tailer.read().map(entry => entry.text)).toEqual(['after'])
   })
 
-  /**
-   * The writer rotates between two polls: whatever it appended to the old file since the last
-   * read is in `.1` now, and jumping straight to the new file's start never relayed it.
-   */
   it('drains what the old file gained before it was rotated', async () => {
     const file = await tempFile()
     const tailer = track(new LogTailer(file))
@@ -111,7 +102,6 @@ describe('logTailer', () => {
     expect(tailer.read().map(entry => entry.text)).toEqual(['kept'])
   })
 
-  /** The per-poll budget cuts at a byte count, which can land inside a multibyte character. */
   it('keeps a multibyte character that straddles the per-poll read budget', async () => {
     const file = await tempFile()
     const prefix = '{"ts":1,"stream":"stdout","text":"'
@@ -143,7 +133,6 @@ describe('logTailer', () => {
 
     const tailer = track(new LogTailer(file))
     expect(tailer.readTailLines(2).map(entry => entry.text)).toEqual(['two', 'three'])
-    // The offset moved with the backfill: those two are history, not news.
     expect(tailer.read()).toEqual([])
 
     fs.appendFileSync(file, line('four'))
@@ -162,13 +151,7 @@ describe('logTailer', () => {
   })
 
   it('keeps every line asked for when a window starts on a line boundary', async () => {
-    // Five lines of exactly 65536 bytes each. The reader starts with a 256 KiB window, whose
-    // offset is exactly the first byte of line 2, so no partial line is cut and `slice(1)`
-    // must not drop a complete one — the bug this test was written for.
-    //
-    // It used to expect four lines, because four was all a fixed 256 KiB window held. That was
-    // the truncation asserting itself: the request is for five. The window now grows until it
-    // has them, so the answer is all five — and the first is still not lost to the boundary.
+    // Five 64 KiB lines: the 256 KiB window opens on the first byte of line 2, so no partial line is cut.
     const file = await tempFile()
     const tailer = track(new LogTailer(file))
     const exactLine = (marker: string, bytes: number): string => {
@@ -182,14 +165,11 @@ describe('logTailer', () => {
 
     const backfill = tailer.readTailLines(5)
     expect(backfill.map(entry => entry.text.trimEnd().replace(/x+$/, ''))).toEqual(['one', 'two', 'three', 'four', 'five'])
-    // The offset still moved to EOF: the backfill is history, not news.
     expect(tailer.read()).toEqual([])
   })
 
   it('does not lose a real line to a blank leading fragment', async () => {
-    // The window starts inside a whitespace-only line, so the fragment filters out as
-    // blank — and then `slice(1)` removed the first *real* line behind it. Filtering
-    // has to happen after the fragment is dropped, not before.
+    // The window starts inside a whitespace-only line, so the fragment must be dropped before blanks are filtered.
     const file = await tempFile()
     const tailer = track(new LogTailer(file))
     fs.writeFileSync(file, `${' '.repeat(300_000)}\n${line('one')}${line('two')}`)
@@ -199,14 +179,6 @@ describe('logTailer', () => {
   })
 })
 
-/**
- * The request is in lines; the window was in bytes.
- *
- * A persistent entry's JSONL carries whatever its server printed, so a line can be a stack
- * trace. With a fixed 256 KiB window, ~1500-byte lines gave 178 of the 200 lines asked for,
- * and the oldest line handed back was not the oldest asked for — so a panel reattaching to a
- * running entry silently showed a shorter history than the entry's own logs held.
- */
 describe('a backfill with long lines', () => {
   it('returns every line asked for, oldest first', async () => {
     const file = await tempFile()
@@ -217,7 +189,6 @@ describe('a backfill with long lines', () => {
 
     const backfill = tailer.readTailLines(200)
     expect(backfill).toHaveLength(200)
-    // The oldest is the 200th from the end, not an arbitrary later one.
     expect(backfill[0]!.ts).toBe(1_700_000_000_000 + 1800)
     expect(backfill.at(-1)!.ts).toBe(1_700_000_000_000 + 1999)
   })
@@ -231,18 +202,6 @@ describe('a backfill with long lines', () => {
   })
 })
 
-/**
- * One `read()` must not drain an unbounded backlog.
- *
- * `MAX_BYTES_PER_READ` is documented as "one poll reads at most this much, so a burst cannot stall
- * the tick" — but the buffer it sizes is *refilled in a loop until EOF*, so the constant bounded the
- * allocation and not the bytes read. `LogRelay` calls `read()` every 250 ms, and the read is
- * synchronous, so a server that floods its log while the panel is busy stalls the event loop for the
- * whole catch-up.
- *
- * The test measures the number of bytes each read can hand back rather than asserting on internals:
- * a backlog several times the constant must leave work for the next poll.
- */
 describe('log tailer read bound', () => {
   it('leaves a large backlog for later polls instead of draining it in one', async () => {
     const file = await tempFile()
@@ -256,11 +215,9 @@ describe('log tailer read bound', () => {
     const first = tailer.read()
 
     expect(first.length, 'a first read must return lines').toBeGreaterThan(0)
-    // The bound, expressed in the units the comment uses: bytes consumed, not buffer size.
     const consumed = tailer.position
     expect(consumed, `one read consumed ${consumed} bytes`).toBeLessThanOrEqual(256 * 1024)
 
-    // And the rest is still there for the next poll, rather than lost.
     const second = tailer.read()
     expect(second.length).toBeGreaterThan(0)
     expect(tailer.position).toBeGreaterThan(consumed)

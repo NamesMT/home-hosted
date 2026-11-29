@@ -4,12 +4,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nannySpecPath, readNannyState, takeNannySpec } from '#src/providers/nanny'
 
-/**
- * A nanny's files cross panel versions: a panel upgraded under a running nanny reads that nanny's
- * state, and an older panel still running reads a newer nanny's. A key one side does not know must
- * not make the record unreadable — an unreadable state reads as "no nanny", and the panel would
- * spawn a twin beside the one that is still running.
- */
 const dirs: string[] = []
 
 afterEach(() => {

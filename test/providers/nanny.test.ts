@@ -10,24 +10,9 @@ import { nannyIsAlive, nannyStatePath, writeNannyState } from '#src/providers/na
 import { livePersistentEntries } from '#src/providers/nanny-sweep'
 import { isProcessAlive } from '#src/providers/port'
 
-/**
- * Is the process a state file names really the nanny it describes?
- *
- * A live pid proves nothing on its own: the OS reuses pids, and the nanny state file is written by
- * the process it describes, so a *recycled* pid plus a recent write reads as a running entry. Every
- * caller of this is destructive — `down --with-persistent` signals it, `resumePersistent` adopts it
- * as the entry's own process, `ProxyService.stop()` kills it.
- *
- * `startedAt` is the tiebreak, exactly as `run.json` uses it: the nanny stamps its own record during
- * its boot, so its process is necessarily born *before* that stamp. A pid born after it is a stranger
- * that inherited the number. Where the platform cannot report a birth time the live pid is all there
- * is, and that answer has to stay "alive" rather than guess.
- */
-
 const children: ChildProcess[] = []
 const homes: string[] = []
 
-/** A platform whose process table can answer a birth time, decided once. */
 const hasBirth = process.platform === 'linux' || process.platform === 'darwin'
 
 afterEach(() => {
@@ -39,7 +24,6 @@ afterEach(() => {
     fs.rmSync(home, { recursive: true, force: true })
 })
 
-/** A real long-lived process to name in a record, and its pid. */
 function spawnSleeper(): number {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
   children.push(child)
@@ -48,7 +32,6 @@ function spawnSleeper(): number {
   return child.pid
 }
 
-/** A `$HHOSTED_HOME` with one workspace's `.state` directory. */
 function makeHome(): { hhDir: string, stateDir: string } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-nanny-'))
   homes.push(home)
@@ -81,8 +64,6 @@ describe('nannyIsAlive', () => {
   })
 
   it.runIf(hasBirth)('accepts a nanny that really is the process the record names', async () => {
-    // The record predates the process, which is the true ordering: the nanny writes its state
-    // file during its own boot, so its birth time is before the stamp.
     const pid = spawnSleeper()
     const state = stateFor(pid, { startedAt: Date.now() + 60_000, heartbeatAt: Date.now() })
 
@@ -90,8 +71,6 @@ describe('nannyIsAlive', () => {
   })
 
   it('keeps the safe answer where the platform cannot report a birth time', async () => {
-    // No birth time is not "gone": guessing there would start a second copy of an entry that is
-    // already running, which is the duplicate this whole check exists to prevent.
     const pid = spawnSleeper()
     const record = stateFor(pid, { startedAt: Date.now() - 3_600_000, heartbeatAt: Date.now() })
 
@@ -104,8 +83,6 @@ describe('livePersistentEntries', () => {
   it('does not report an entry whose record is a recycled pid', async () => {
     const { hhDir, stateDir } = makeHome()
     const pid = spawnSleeper()
-    // `down --with-persistent` signals whatever this returns, so a stranger here is a stranger
-    // this CLI kills in the entry's name.
     writeNannyState(nannyStatePath(stateDir, 'keep'), stateFor(pid, { startedAt: Date.now() - 3_600_000 }))
 
     expect(await livePersistentEntries(hhDir)).toEqual([])
