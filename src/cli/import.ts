@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, green, invocation } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
 
 /**
  * `import pm2 <file> | import compose <file>` — carry an existing setup into a workspace. Plan first;
@@ -33,8 +33,14 @@ function readText(file: string): string {
   }
 }
 
+/** Flags that belong to the other kind; given anyway, they would be read by nothing. */
+const ONLY_FOR: Record<'pm2' | 'compose', ReadonlyArray<'env' | 'allow-js' | 'id'>> = {
+  pm2: ['id'],
+  compose: ['env', 'allow-js'],
+}
+
 /** A `.js` ecosystem is code, so evaluating it needs `--allow-js`; a `.json` one is parsed. */
-async function readEcosystem(file: string, options: { allowJs: boolean, env?: string }): Promise<unknown[]> {
+async function readEcosystem(file: string, options: { allowJs: boolean }): Promise<unknown[]> {
   const resolved = path.resolve(file)
   if (!fs.existsSync(resolved))
     fail(`no such file: ${file}`)
@@ -122,6 +128,9 @@ export const importCommand = defineCommand({
       fail(`import takes \`pm2\` or \`compose\` — \`${invocation()} import pm2 ecosystem.config.json\``)
     if (file.length === 0)
       fail(`which file? \`${invocation()} import ${kind} <file>\``)
+    const misplaced = ONLY_FOR[kind].find(flag => args[flag] !== undefined && args[flag] !== false)
+    if (misplaced !== undefined)
+      fail(`--${misplaced} is for \`import ${kind === 'pm2' ? 'compose' : 'pm2'}\` — \`import ${kind}\` has no use for it`)
 
     const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
     const { workspacesPath } = await import('#src/helpers/paths')
@@ -131,8 +140,16 @@ export const importCommand = defineCommand({
 
     const plan: ImportPlan = { entries: [], warnings: [], errors: [] }
     if (kind === 'pm2') {
-      const apps = await readEcosystem(file, { allowJs: args['allow-js'] === true, env: typeof args.env === 'string' ? args.env : undefined })
-      const mapped = (await import('#src/cli/import-plan')).planPm2Apps(apps as never[])
+      const { planPm2Apps, withEnvBlock } = await import('#src/cli/import-plan')
+      let apps = await readEcosystem(file, { allowJs: args['allow-js'] === true }) as never[]
+      if (typeof args.env === 'string') {
+        const env = args.env.trim()
+        const layered = env.length === 0 ? null : withEnvBlock(apps, env)
+        if (layered === null)
+          fail(`no app in ${file} has an \`env_${env}\` block — drop --env, or name one the file declares`)
+        apps = layered as never[]
+      }
+      const mapped = planPm2Apps(apps)
       plan.entries.push(...mapped.entries)
       plan.warnings.push(...mapped.warnings)
       plan.errors.push(...mapped.errors)
@@ -160,7 +177,7 @@ export const importCommand = defineCommand({
     if (args.json === true) {
       // One document on stdout; a refusal still exits non-zero.
       const result = writing ? await writePlan(plan, workspace) : { added: [], failed: [] }
-      process.stdout.write(`${JSON.stringify({ kind, workspace, plan, writing, ...result })}\n`)
+      printJson({ kind, workspace, plan, writing, ...result })
       if (plan.errors.length > 0 || result.failed.length > 0)
         process.exitCode = 1
       return

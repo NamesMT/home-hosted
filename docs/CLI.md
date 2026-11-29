@@ -27,6 +27,9 @@ the one you meant. Every command and flag on one screen: the README's
 - Anything that writes on your behalf without a terminal to ask at — `backup create`/`restore`,
   `import` — prints the plan and **exits 1** unless given `--confirm`, so a cron job without it fails
   loudly. `backup … --json` without `--confirm` is a plan request and exits 0.
+- `import` exits **0** when it wrote the plan (`--confirm`) or showed it at a terminal, and **1** when
+  any entry is refused or fails to write, or when it ran without a terminal and without `--confirm`.
+  With `--json` a plan request exits 0; a refused or failed entry still exits 1.
 
 ## The panel and one server
 
@@ -201,7 +204,8 @@ home-hosted import pm2 ecosystem.config.json --confirm  # and write it
 home-hosted import compose docker-compose.yml --id stack --confirm
 ```
 
-**pm2** — each `apps[]` element becomes one entry; `--env <name>` reads that `env_<name>` block:
+**pm2** — each `apps[]` element becomes one entry; `--env <name>` lays each app's `env_<name>` block
+over its `env`, as pm2 does (a name no app declares is refused):
 
 | pm2 | becomes |
 | --- | --- |
@@ -218,7 +222,8 @@ A `.js`/`.mjs`/`.cjs` ecosystem is code, so reading it means running it: pass `-
 JSON.
 
 **compose** — one entry per stack, running `docker compose -f <file> up`; `--id` names it (default:
-the file's directory name).
+the file's directory name). A flag that belongs to the other kind (`--env`/`--allow-js` on compose,
+`--id` on pm2) is refused.
 
 Nothing is started: `home-hosted start <id>` when you are ready.
 

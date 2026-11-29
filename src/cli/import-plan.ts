@@ -26,6 +26,23 @@ export interface ImportPlan {
   errors: string[]
 }
 
+/**
+ * pm2's `--env <name>`: each app's `env_<name>` laid over its `env`. `null` when no app declares that
+ * block — reading none of it would import the wrong environment without a word.
+ */
+export function withEnvBlock(apps: readonly Pm2App[], name: string): Pm2App[] | null {
+  const key = `env_${name}`
+  if (!apps.some(app => typeof (app as Record<string, unknown>)[key] === 'object' && (app as Record<string, unknown>)[key] !== null))
+    return null
+  return apps.map((app) => {
+    const block = (app as Record<string, unknown>)[key]
+    if (typeof block !== 'object' || block === null)
+      return app
+    const base = typeof app.env === 'object' && app.env !== null ? app.env : {}
+    return { ...app, env: { ...base, ...block } }
+  })
+}
+
 /** An id from a pm2 name: lowercase, anything outside `[a-z0-9_-]` collapsed to a dash. Can collide. */
 export function slugifyId(name: string): string {
   const slug = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-')

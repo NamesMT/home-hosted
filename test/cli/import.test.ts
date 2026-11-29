@@ -150,3 +150,43 @@ describe('home-hosted import compose', () => {
     expect(runCli(['import', 'compose', file, '--id', 'Bad Id', '--confirm'], { home }).status).toBe(1)
   })
 })
+
+describe('import refuses a flag the other kind owns', () => {
+  it('refuses --env and --allow-js on compose, and --id on pm2', async () => {
+    const dir = await scratch()
+    const home = homeAt(dir)
+    const compose = path.join(dir, 'docker-compose.yml')
+    fs.writeFileSync(compose, 'services:\n  web:\n    image: nginx\n')
+    const ecosystem = path.join(dir, 'ecosystem.config.json')
+    fs.writeFileSync(ecosystem, JSON.stringify(ECOSYSTEM))
+
+    for (const argv of [
+      ['import', 'compose', compose, '--env', 'prod', '--confirm'],
+      ['import', 'compose', compose, '--allow-js', '--confirm'],
+      ['import', 'pm2', ecosystem, '--id', 'x', '--confirm'],
+    ]) {
+      const result = runCli(argv, { home })
+      expect(result.status, argv.join(' ')).toBe(1)
+      expect(result.stderr, argv.join(' ')).toMatch(/--(?:env|allow-js|id) is for `import (?:pm2|compose)`/)
+    }
+    expect(serversIn(home)).toEqual([])
+  })
+})
+
+describe('import pm2 --env', () => {
+  it('lays the named env block over env, and refuses a block no app declares', async () => {
+    const dir = await scratch()
+    const home = homeAt(dir)
+    const file = path.join(dir, 'ecosystem.config.json')
+    fs.writeFileSync(file, JSON.stringify({ apps: [{ name: 'api', script: 'api.js', env: { NODE_ENV: 'development', PORT: '1' }, env_production: { NODE_ENV: 'production' } }] }))
+
+    const plan = runCli(['import', 'pm2', file, '--env', 'production', '--json'], { home })
+    expect(plan.status, plan.stderr).toBe(0)
+    const parsed = JSON.parse(plan.stdout) as { plan: { entries: Array<{ env?: Record<string, string> }> } }
+    expect(parsed.plan.entries[0]!.env).toEqual({ NODE_ENV: 'production', PORT: '1' })
+
+    const missing = runCli(['import', 'pm2', file, '--env', 'staging'], { home })
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('`env_staging`')
+  })
+})
