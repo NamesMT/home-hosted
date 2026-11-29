@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Prints the CHANGELOG.md section for one version — the body of the GitHub release.
- * changelogen generates the content (`npx changelogen --release -r <version>`), this
- * only lifts the section back out for `gh release create --notes-file`.
+ * Prints the GitHub release body for one version: every `.agentDocs/UPGRADING.md` section up to it,
+ * then the version's CHANGELOG.md section (written earlier by changelogen).
+ *
+ *   node scripts/release-notes.mjs <version>
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,24 +11,16 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const version = (process.argv[2] ?? '').trim().replace(/^v/, '')
-// Validated rather than escaped: escaping only the dots left every other metacharacter live, so
-// `0.7.18)` threw `Unmatched ')'` as a stack trace instead of the one-line usage error. Unreachable
-// from the workflow — `check-release-version.mjs` runs earlier in the same job and refuses this first
-// — but the script is runnable by hand, and a stack trace names the wrong problem.
+// Validated, so the version is safe to build a RegExp from below.
 if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Z.-]+)?$/i.test(version)) {
   console.error(`usage: release-notes.mjs <version>   (e.g. 0.7.18 or 0.7.18-rc.1)`)
   process.exit(1)
 }
 
 const file = path.join(fileURLToPath(new URL('..', import.meta.url)), 'CHANGELOG.md')
-// Split on any line ending. With CR-only the file is one line, so the anchored `^##` never matches
-// and this reports a missing section for a version that exists. Latent rather than live — CI is Linux
-// and a Windows `core.autocrlf` checkout gives CRLF, which works — but the failure is silent and
-// blames the changelog rather than the ending.
+// Any line ending: with CR-only the anchored `^##` would never match.
 const lines = fs.readFileSync(file, 'utf8').split(/\r\n|\r|\n/)
 const heading = new RegExp(`^##\\s+v?${version.replace(/\./g, '\\.')}\\s*$`)
-// module scope: some repos enable e18e/prefer-static-regex, which flags a regex
-// literal that would be re-created on every callback invocation
 const nextHeading = /^##\s/
 const start = lines.findIndex(line => heading.test(line))
 
@@ -48,23 +41,8 @@ if (end === -1)
 const changelog = lines.slice(start + 1, end).join('\n').trim()
 
 /**
- * Every migration a person upgrading to this version has to read.
- *
- * The CHANGELOG is derived from commit subjects, so it names *what changed* and never *what to do
- * about it* — a `fix(auth):` line with no `!` does not even read as breaking, and a BREAKING CHANGE
- * footer's prose stays in git. A release body is what most people read, so the migrations are lifted
- * from `.agentDocs/UPGRADING.md` and put above the commit list rather than left behind.
- *
- * **All of them up to this version, not only the one whose number matches.** This branch had
- * accumulated three releases' worth of breaking work — the account model, the 12-character exposure
- * bar, and jobs leaving the server entry — with a section written for each of `0.14.0`, `0.15.0` and
- * `0.16.0`, as though they would ship one after another. They will not: `package.json` was still at
- * `0.13.0`, so whichever single version gets dispatched ships all three changes while the body
- * printed the migration for **one** of them. The two it dropped are precisely the ones a person must
- * act on, which makes this worse than printing nothing.
- *
- * Sections are picked by comparing version triples numerically, so the order they appear in the file
- * does not matter and `0.14.0` sorts below `0.16.0` however the file is arranged.
+ * Every `.agentDocs/UPGRADING.md` section at or below `version`, oldest first, compared numerically.
+ * All of them, not just the matching one: a release may ship sections written for several versions.
  */
 function migrationsTo(version) {
   const upgrading = path.join(fileURLToPath(new URL('..', import.meta.url)), '.agentDocs', 'UPGRADING.md')
@@ -85,10 +63,7 @@ function migrationsTo(version) {
       if (candidate[index] !== target[index])
         return candidate[index] < target[index]
     }
-    // Equal triples: this is the version being released, and its own section belongs in the body.
-    // Returning `false` here is what dropped it — the first version of this only ever printed the
-    // sections *below* the target, so a release whose migration was written for exactly its own
-    // number shipped without it.
+    // Equal triples: the version being released, whose own section belongs in the body.
     return true
   })
 
@@ -111,10 +86,7 @@ function migrationsTo(version) {
 }
 
 const migrations = migrationsTo(version)
-/**
- * Oldest first, which is the order they must be applied in. One section needs no sub-heading; several
- * do, or a reader cannot tell which release each paragraph belongs to.
- */
+// Several sections get a sub-heading each, so a reader can tell which release each belongs to.
 const migration = migrations.length === 0
   ? null
   : migrations

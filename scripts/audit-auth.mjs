@@ -1,29 +1,15 @@
 /**
- * Two questions about the auth guard, asked of the running panel rather than of `src/app.ts`.
+ * Ask a running panel two questions about its auth guard, from the published spec:
+ *  1. does every write route refuse an anonymous caller (401/403)?
+ *  2. does a valid session reach them? (so the refusals were the guard, not broken routes)
  *
- * **1. Does every write route refuse an anonymous caller?** The middleware order says the guard is
- * mounted on `/api/*` before any route, but an order is a claim about the source. A route mounted
- * outside the guarded prefix, or a handler added before the guard, would show up here and nowhere else.
- *
- * **2. Does a valid session reach them?** The pair is the point. The first pass proves nothing is open;
- * this one proves the refusals were the guard refusing rather than the routes being broken. A route
- * that `401`s to *everyone* passes the first and fails the second.
- *
- * The session pass skips `POST /api/auth/logout`. Not a concession — walking every route with one cookie
- * means walking the route that **ends** that cookie, and a probe that logs itself out reports every later
- * route as a refusal and blames the panel. That is how this script's first version produced "58 of 60
- * write routes refuse a valid session" against a panel that was correct throughout.
- *
- * `/_hh` is excluded from both passes: it is the CLI's local channel and takes `run.json`'s token plus a
- * loopback peer, so a session cookie is the wrong credential to offer it and its refusal would be right.
- *
- * **It is a walk of a live panel, so it has to be run against one:**
+ * `/_hh` is excluded: it is the CLI's local channel, where a session is the wrong credential.
  *
  *     HHOSTED_HOME=/tmp/hh-audit node dist/cli.js up --foreground --port 6982 &
  *     HHOSTED_HOME=/tmp/hh-audit HHOSTED_SECRET=audit-secret-123456 node dist/cli.js account create audit --scope read,lifecycle,config,proxy,admin
  *     pnpm run audit:auth
  *
- * Every route the session pass would otherwise trip over is listed in `SESSION_SKIP` with its reason.
+ * `AUDIT_PORT`, `AUDIT_ID` and `AUDIT_SECRET` override the defaults above.
  */
 import process from 'node:process'
 
@@ -51,17 +37,8 @@ for (const [route, methods] of Object.entries(spec.paths ?? {})) {
 writes.sort()
 
 /**
- * Routes the session pass does not call, each for a reason that is not "it looked hard".
- *
- * `POST /api/proxy/engine` **downloads and installs an engine binary**; with a valid session it does the
- * work, so the probe would spend its whole budget in a download and tell us nothing about the guard —
- * the anonymous pass above already proves the route is behind it.
- *
- * `DELETE /api/auth/password` **turns the guard off**, which ends every session by design. Alphabetically
- * it comes before the account routes, so a walk that calls it leaves itself anonymous and every later
- * route answers `401` — a fourth instance of one mistake in this file: **the walk destroying the state it
- * is about to assert on.** The other three were `logout`, the account `DELETE`/`PATCH` ordering, and
- * sending `Set-Cookie` whole.
+ * Routes the session pass does not call. The walk must never destroy the session it asserts with
+ * (as `logout` would too, skipped below).
  */
 const SESSION_SKIP = new Map([
   ['POST /api/proxy/engine', 'installs an engine binary; the anonymous pass already proves it is guarded'],
@@ -129,14 +106,7 @@ else {
   if (made.status !== 200 && made.status !== 201)
     fail(`could not create the audit subject — status ${made.status}`)
 
-  /**
-   * The two account routes that **change the subject** are checked separately, in a safe order.
-   *
-   * Alphabetically `DELETE /api/auth/accounts/{id}` comes before `PATCH`, so a walk that offers both the
-   * same id deletes the record the patch then looks for — and the patch answers `401`, which reads as a
-   * guard defect. It is not: the panel refuses to revoke the *caller's* account (`CANNOT_REVOKE_SELF`), so
-   * the session survives and only the fixture does not.
-   */
+  // Checked separately, patch before delete: in alphabetical order the delete removes the subject first.
   const orderSensitive = new Set([
     'PATCH /api/auth/accounts/{id}',
     'DELETE /api/auth/accounts/{id}',
@@ -163,11 +133,6 @@ else {
     else
       reached += 1
   }
-  /**
-   * The order-sensitive pair, checked in the order that does not destroy the subject: patch first,
-   * then delete. Both must reach the route (not 401/403); the patch must then succeed and the delete
-   * must succeed, which together prove the guard let the session through and the handler did its work.
-   */
   for (const [method, expected] of [['PATCH', [200]], ['DELETE', [200]]]) {
     const path = `/api/auth/accounts/${SUBJECT}`
     let status

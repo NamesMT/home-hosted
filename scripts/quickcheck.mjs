@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 /**
- * The static half of the gate — lint, both type-checks, doc links — run in parallel, each with its
- * own on-disk cache, so a rerun after a small edit costs seconds instead of the ~100 s the four steps
- * took back to back. Every tool is started as `node <its JS entry>`: no shell and no `.cmd` shim, so
- * it behaves the same on Windows.
+ * The static half of the gate (eslint, tsc, vue-tsc per UI, doc links), run in parallel with on-disk
+ * caches under `node_modules/.cache/quickcheck/`. `--no-cache` runs everything from scratch.
  *
- * Caches live under `node_modules/.cache/quickcheck/` (git-ignored, dropped by a fresh install).
- * `--no-cache` runs everything from scratch, which is what CI does anyway.
+ * Every tool is started as `node <its JS entry>`: no shell and no `.cmd` shim, so Windows behaves the same.
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'

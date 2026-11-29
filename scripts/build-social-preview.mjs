@@ -1,12 +1,8 @@
 #!/usr/bin/env node
 /**
- * Builds `docs/branding/social-preview.svg` from the copy in this file.
- *
- * The banner's text used to be laid out by hand, with a pixel width guessed for every chip. Any
- * wording change then overflowed the pill it sat in, because nothing connected the two. Every run
- * here is measured with the same renderer that draws it — `measureText()` renders the string and
- * trims it — so a pill is always its label plus padding, and the layout asserts that the row fits
- * before writing anything.
+ * Builds `docs/branding/social-preview.svg` from the copy in this file. Every text run is measured
+ * with the renderer that draws it, so a pill is always its label plus padding, and the layout fails
+ * before writing if a row would not fit.
  *
  * Run via `pnpm run brand`, which also renders the PNG and the icons.
  */
@@ -62,17 +58,12 @@ const TAG_HEIGHT = 54
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-brand-'))
 
-/** Escape the five characters that cannot appear raw in XML text content. */
+/** Escape the characters that cannot appear raw in XML text or attribute content. */
 function esc(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-/**
- * The width `text` actually renders to, in this font at this size.
- *
- * Measured rather than estimated: the advance width depends on the font that resolves on this
- * machine, so a table of numbers would drift from what is drawn. `-trim` reports what was painted.
- */
+/** The width `text` renders to with the font this machine resolves; `-trim` reports what was painted. */
 function measureText(text, size, weight = 'normal') {
   const file = path.join(tmp, 'measure')
   fs.writeFileSync(`${file}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="400"><text x="0" y="300" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="#fff">${esc(text)}</text></svg>`)
@@ -173,6 +164,5 @@ fs.writeFileSync(path.join(brand, 'social-preview.svg'), svg)
 fs.rmSync(tmp, { recursive: true, force: true })
 process.stdout.write(`[brand] social-preview.svg: title ${titleWidth}px, tagline ${taglineWidth}px, tag row ${rowWidth}px of ${TEXT_MAX}px\n`)
 
-// Printed so the caller can see the layout the file was built from, without opening it.
 for (const pill of pills)
   process.stdout.write(`[brand]   ${pill.label}: text ${pill.text}px, pill ${pill.width}px\n`)

@@ -23,13 +23,7 @@ const CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other']
 
 const PLURAL_KEY = /^(.*)\[(\w+)\]$/
 
-/**
- * Folds `<key>[category]` rows into one message object per key.
- *
- * A key with any category row becomes an object in every language, even one that fills a single
- * form. Collapsing that to a plain string would read the same, but the object is what the catalog
- * holds today, so the generated JSON matches it exactly.
- */
+/** Folds `<key>[category]` rows into one message object per key, in every language. */
 function foldPlurals(catalog) {
   const folded = {}
   const plurals = new Map()
@@ -73,8 +67,7 @@ async function build(ui) {
     include: /\.csv$/,
     // Flat keys are the catalog's convention, and the plural rows have to keep their exact names.
     keyStyle: 'flat',
-    // The default rewrites a space before `!?:;` into a U+00A0. French wants that space, but it is
-    // a typographic choice for the sheets to make, not something to inject into what is committed.
+    // The default turns a space before `!?:;` into U+00A0; that is the sheets' choice to make.
     replacePunctuationSpace: false,
   }, sheetsDir)
 
@@ -84,7 +77,6 @@ async function build(ui) {
     const full = path.join(outDir, file)
     const catalog = foldPlurals(JSON.parse(fs.readFileSync(full, 'utf8')))
     keys = Math.max(keys, Object.keys(catalog).length)
-    // `JSON.stringify` with two spaces, so a generated file diffs readably if it is ever inspected.
     fs.writeFileSync(full, `${JSON.stringify(catalog, null, 2)}\n`)
   }
 

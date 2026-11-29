@@ -13,9 +13,7 @@ name: Release
 #   * optionally, last, `docs/media` is re-rendered and committed — `regenerate-media`
 #
 # A `dry-run` dispatch runs the gate too and stops before pushing, releasing and publishing.
-# `regenerate-media` is off by default: it is worth the minutes and the extra commit only when the
-# UI moved or the tour is stale, not for a patch that changes one function. It runs *after* the
-# publish because the README's media is served from GitHub, not shipped in the npm tarball.
+# `regenerate-media` is off by default: use it when the UI moved or the tour is stale.
 #
 # One-time setup before the first run:
 #   * publish the package once by hand: npm only lets you configure a trusted publisher for a
@@ -57,29 +55,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The platform gate: Windows and macOS must pass before anything is tagged or
-  # published. It runs from the same commit being released (`./.github/...`, not a branch
-  # ref), on a dry run as well — the gate is exactly what a rehearsal needs to exercise.
+  # Windows and macOS must pass, at the commit being released, before anything is tagged.
   cross-platform:
     uses: ./.github/workflows/cross-platform.yml
 
   release:
     needs: [cross-platform]
-    # `always()` because a skipped dependency would otherwise skip this job too, and
-    # `needs.*.result` is what makes the gate real: a red platform run stops the release.
-    # A dry run still runs the gate — that is the point of rehearsing it.
+    # `always()` so a skipped dependency does not skip this job; the result check is the gate.
     if: ${{ always() && needs.cross-platform.result == 'success' }}
     runs-on: ubuntu-latest
-    # Verify, lint/type/test, build the CLI and every UI, then tag and publish — a few
-    # minutes. A stalled runner here parks a release, so bound it rather than waiting out
-    # GitHub's 6-hour default.
+    # A few minutes; bounded so a stalled runner does not park a release for 6 hours.
     timeout-minutes: 30
     env:
       VERSION: ${{ inputs.version }}
       TAG: v${{ inputs.version }}
-      # The UI zip is built *before* changelogen bumps package.json, so the build is told
-      # which release it belongs to; each UI's built ui.json records it, and `ui-update`
-      # relies on that to stop re-installing the same UI on every boot.
+      # The UI zips are built before changelogen bumps package.json, so they are told the tag;
+      # `ui-update` relies on it to stop re-installing the same UI on every boot.
       HHOSTED_UI_TAG: v${{ inputs.version }}
     steps:
       - name: Checkout
@@ -102,8 +93,7 @@ jobs:
       - name: Use a recent npm (trusted publishing needs >= 11.5.1)
         run: npm install -g npm@latest
 
-      # `ALLOW_BREAKING_PATCH=1` is a manual dispatch input, so shipping a breaking change as a patch
-      # is always a recorded decision rather than a default.
+      # A breaking patch needs the `allow-breaking-patch` input, so it is always a recorded decision.
       - name: Check the requested version
         run: node scripts/check-release-version.mjs "$VERSION"
         env:
@@ -119,18 +109,8 @@ jobs:
       - name: Build the CLI, the stock UI and the UI bundles
         run: pnpm run build && pnpm run build:uis
 
-      # **Before the changelog commit and the tag**, which is the point: everything below this line
-      # publishes. `quickcheck && vitest` are both blind to what a browser sees, and every UI defect
-      # this project has shipped was invisible to them — a CSS band over a table's action buttons, a
-      # page scrolling sideways at a phone width, a title ellipsised in German but not English, a
-      # search hint cut mid-word in every language. The Chromium download was already paid for below
-      # (the media step installs it), but that runs *after* `npm publish`, so it could only report a
-      # defect on a release that had already shipped.
-      #
-      # `push` CI runs this too (`.github/workflows/smoke.yml`). Repeating it is deliberate: a tag can be
-      # cut from a commit whose push run failed, and the release is the last place a browser defect can
-      # be caught before users get it. A dry run runs this as well — the point of a dry run is to
-      # rehearse the parts most likely to fail, and this is one of them.
+      # Before the tag: everything below publishes. Repeats smoke.yml on purpose, since a tag can be
+      # cut from a commit whose push run failed.
       - name: Walk every route in Chromium, before anything is published
         run: |
           pnpm exec playwright install --with-deps chromium
@@ -188,17 +168,8 @@ jobs:
           npm publish --access public --provenance
           echo "published $VERSION — the registry may take a few minutes to show it"
 
-      # Optional, and last on purpose: the media is a build artifact the README references at its
-      # GitHub URL (`docs/media/tour.gif`), never a file in the npm tarball — `docs/media/*.png` is
-      # gitignored and `files` does not include the directory. So this cannot affect what was just
-      # published, and a failure here cannot invalidate a good release.
-      #
-      # Off by default. A small patch does not move the UI, and re-rendering the tour just to get an
-      # identical GIF back would add minutes and a commit to every release.
-      # A dry run renders this too. Rendering is the half with the unwritten assumptions — a
-      # browser, its system libraries, a panel that starts — so skipping it under `dry-run` would
-      # rehearse everything except the part most likely to fail on a real release. A dry run
-      # renders and discards; only the commit below is gated on not being a dry run.
+      # Last on purpose: the README serves `docs/media` from GitHub, not the npm tarball, so a failure
+      # here cannot affect what was published. A dry run renders too and discards the result.
       - name: Regenerate the README media
         if: ${{ inputs.regenerate-media == true }}
         run: |

@@ -14,19 +14,11 @@
  *   node scripts/capture-media.mjs uis        # served UIs only
  *   node scripts/capture-media.mjs gif        # rebuild the GIF from the frames on disk
  *
- * Playwright drives Chromium, and `gif` alone does not need it: the browser is imported only
- * when it is about to be launched, and the mode that just re-encodes frames already on disk
- * reaches none of it. Playwright's browser binary is a separate download (`pnpm exec
- * playwright install chromium`, ~150 MB into `~/.cache/ms-playwright`) — nothing in the normal
- * `pnpm install` fetches it, which is why the failure is a clear message rather than a crash.
- *
- * Two things a bare container usually lacks, both of which make Chromium die while rendering
- * (a Skia font panic, or a missing shared library):
+ * Needs `pnpm exec playwright install chromium` (except `gif`) and a built `dist/cli.js` for `uis`.
+ * In a bare container Chromium may also need:
  *
  *   FONTCONFIG_PATH=/path/to/conf   a fonts.conf with a <dir> holding any TTF
  *   LD_LIBRARY_PATH=/path/to/usr/lib   the X/NSS/Mesa libraries if the system has none
- *
- * With those set, `node scripts/capture-media.mjs` regenerates everything.
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -44,13 +36,7 @@ const { PNG } = pngjs
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-/**
- * The schema stamp every file the panel writes carries.
- *
- * Read from the source rather than hard-coded: a demo home with no stamp reads as schema 0, and the
- * migration guard correctly refuses to start on it (`needs 1 migration(s)`), which is how this script
- * broke — it wrote the configs before the stamp existed.
- */
+/** The schema stamp, read from source: an unstamped demo home reads as schema 0 and the panel refuses it. */
 const CONFIG_SCHEMA = Number(/export const CONFIG_SCHEMA = (\d+)/.exec(
   fs.readFileSync(path.join(root, 'src/config/migrations.ts'), 'utf8'),
 )?.[1] ?? Number.NaN)
@@ -63,12 +49,7 @@ const FULL = { width: 1600, height: 1000 }
 const TOUR = { width: 1120, height: 700 }
 const FRAME_MS = 2400
 
-/**
- * This machine's real temperature command, or null when it has none.
- *
- * Read from the panel's own settings rather than hardcoded: the demo then shows whatever the host
- * genuinely reports, and a box with no sensor still captures an honest `n/a`.
- */
+/** The installed panel's temperature command (read only), or null: the demo never fakes a reading. */
 function realTempCommand() {
   try {
     const settings = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.home-hosted', '.hh', 'settings.json'), 'utf8'))
@@ -190,9 +171,7 @@ async function makeHome(uiDist, label) {
     autostart: false,
   })
 
-  // `control` and `defaults` are panel-wide and live in the global settings; the workspace
-  // config holds only its own entries. Both files belong at `$HHOSTED_HOME/.hh`, one level
-  // below the directory the panel is pointed at — not beside `servers.config.json`.
+  // Panel-wide settings in `.hh/settings.json`; the workspace's own in `.hh/default/`.
   const port = await freePort()
   const hh = path.join(state, '.hh')
   fs.mkdirSync(path.join(hh, 'default'), { recursive: true })
@@ -201,14 +180,7 @@ async function makeHome(uiDist, label) {
     `${JSON.stringify({
       meta: META,
       control: { port, host: 'local', auth: { enabled: false }, ...(label ? { label } : {}) },
-      // A demo page has seconds, not an interval, to look alive: the default 15 s sampling leaves
-      // the CPU dial showing "—" (its honest first-sample state) in every screenshot. 5000 is the
-      // schema's minimum.
-      //
-      // `tempCommand` only when this machine actually reads a temperature. A screenshot showing
-      // `n/a` is honest where no sensor exists, but the front page is the wrong place to discover
-      // that this box cannot — and a *fabricated* number would be worse. So the demo borrows the
-      // real bridge when it is set up, and omits the field when it is not.
+      // 5000 ms (the schema minimum) so the CPU dial has a sample before the screenshot.
       host: { intervalMs: 5000, diskPaths: ['.'], ...(demoTempCommand === null ? {} : { tempCommand: demoTempCommand, tempCommandTimeoutMs: 5000 }) },
     }, null, 2)}\n`,
   )
@@ -310,19 +282,16 @@ async function captureUis(page) {
   for (const name of uis) {
     const dist = path.join(uisDir, name, 'dist')
     await withPanel(name, name === 'stock' ? null : dist, async (url) => {
-      // Past the first host sample, so the CPU dial shows a percentage rather than its honest
-      // "—" first-sample state — an unlabelled dash is a worse front-page image than a number.
+      // Past the first host sample, so the CPU dial shows a percentage rather than "—".
       await shoot(page, url, `ui-${name}`, { settle: 6200, expect: 'gateway' })
-      // The reverse proxy is panel-wide and one of the headline features, but it is not
-      // the landing page — so the tour would never show it without its own pass.
+      // The proxy page is not the landing page, so it needs its own shot.
       await shoot(page, `${url}proxy`, `ui-${name}-proxy`, { settle: 2200, expect: 'Reverse Proxy' })
     })
   }
 }
 
 async function buildGif() {
-  // The shipped UIs first (the actual product), then the design examples — and always from
-  // disk, so re-running just `uis gif` still produces the whole tour.
+  // The shipped UIs first, then the mockups — from disk, so a partial re-run still makes the whole tour.
   const frames = fs.readdirSync(mediaDir)
     .filter(entry => entry.endsWith('-tour.png'))
     .sort((left, right) => {
@@ -346,14 +315,7 @@ async function buildGif() {
   process.stdout.write(`[media] tour.gif — ${frames.length} frames, ${Math.round(size / 1024)} KB\n`)
 }
 
-/**
- * Chromium, or a message that says what to do.
- *
- * Playwright's own missing-browser panel is a boxed advertisement printed from inside its
- * stack, which reads like a crashed tool rather than an uninstalled one. The browser binary is
- * deliberately not an install-time dependency, so this is the expected first run on most
- * machines.
- */
+/** Chromium, or a message that says what to do: the browser binary is not an install-time dependency. */
 async function launchChromium() {
   let playwright
   try {

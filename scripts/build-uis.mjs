@@ -55,8 +55,7 @@ async function zipDirectory(sourceDir, target) {
   await writer.close()
 }
 
-// The catalogs are generated from each UI's `i18n/sheets/` and git-ignored, so build them before
-// Vite resolves the globs — a build from a stale sheet would ship the wrong strings.
+// The catalogs are generated and git-ignored; build them first so a stale one never ships.
 execFileSync(pnpm, ['run', 'build:locales'], { cwd: root, stdio: 'inherit' })
 
 for (const name of (wanted.length > 0 ? wanted : available)) {
@@ -76,13 +75,9 @@ for (const name of (wanted.length > 0 ? wanted : available)) {
 }
 
 /**
- * Records the release and the build time inside the built `ui.json`.
- *
- * Both describe *this build*, so neither can live in the source file: a UI zip is built
- * before the release is cut, so a committed `tag` is always a release behind the asset it
- * sits in — and a stale one made `ui-update` re-install the same UI on every boot, since
- * the recorded tag could never reach the panel's own version. `HHOSTED_UI_TAG` wins when
- * set, because the release workflow knows the version before `package.json` is bumped.
+ * Records the release and build time in the built `ui.json`, not the source: a committed `tag` lags
+ * the release, and `ui-update` would re-install the same UI forever. `HHOSTED_UI_TAG` wins, because
+ * the release workflow knows the version before `package.json` is bumped.
  */
 async function stampUiBuild(distDir) {
   const metaPath = path.join(distDir, 'ui.json')

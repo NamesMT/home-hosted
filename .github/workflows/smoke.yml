@@ -1,26 +1,8 @@
 name: Browser smoke
 
-# The suite `pnpm run smoke` — the only check that sees what a browser sees — plus
-# `pnpm run verify:actions`, which walks the mutating half over the API.
-#
-# It is deliberately **not** part of `pnpm run check`: it needs a Chromium binary `pnpm install` does not
-# fetch (~150 MB) and it boots a real panel, which together cost more than the whole unit suite. That
-# decision was right, but it left the suite running only when somebody remembered to type the command —
-# and every UI defect this project has shipped was invisible to `check` and obvious to a browser:
-#
-#   - the `scroll-hint-x` band painted over the Jobs table's `disable`/`remove` (a CSS background, so no
-#     hit-test saw it);
-#   - the accounts table 605 px wide in a 296 px box, scrolling the page sideways;
-#   - a German or Russian page title ellipsised while English read in full;
-#   - the command palette's hint cut mid-word in every language, English included.
-#
-# So it runs here, on every push and pull request, on Linux — one runner, one Chromium, about four
-# minutes. A platform-specific *layout* difference is rare and the cross-platform job covers runtime
-# behaviour; this is the same suite that found the four above, so Linux is where it earns its keep.
-#
-# `verify:actions` rides along in the same job: it needs the `pnpm run build` that is already here and
-# no browser at all, so it adds seconds to a job that costs minutes. It covers what a browser pass
-# cannot — that a value written through the API survives a read back from disk.
+# `pnpm run smoke` (the browser pass, over both UIs), `pnpm run verify:actions` (the mutating half
+# over the API) and `pnpm run audit:auth`, against the built panel, on every push and pull request.
+# Not part of `pnpm run check`: it needs a Chromium download and boots real panels.
 
 on:
   push:
@@ -40,8 +22,7 @@ jobs:
     name: Chromium
     runs-on: ubuntu-latest
 
-    # `pnpm run build` plus two passes over eight routes at two viewports is about four minutes; the
-    # margin is for a slow runner, not for a hung one.
+    # About four minutes; the margin is for a slow runner, not a hung one.
     timeout-minutes: 15
 
     steps:
@@ -60,8 +41,7 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # The browser is not a dependency, so it is cached separately — keyed on the Playwright version so
-      # a bump refetches rather than silently reusing a binary the driver no longer matches.
+      # Keyed on the lockfile, so a Playwright bump refetches a matching browser.
       - name: Cache Chromium
         id: browser
         uses: actions/cache@v5
@@ -73,26 +53,19 @@ jobs:
         if: ${{ steps.browser.outputs.cache-hit != 'true' }}
         run: pnpm exec playwright install --with-deps chromium
 
-      # `--with-deps` installs the system libraries only on a miss; a hit still needs them, and they are
-      # cheap to assert.
+      # A cache hit still needs the system libraries that `--with-deps` installs on a miss.
       - name: Install Chromium system libraries
         if: ${{ steps.browser.outputs.cache-hit == 'true' }}
         run: pnpm exec playwright install-deps chromium
 
-      # The smoke pass boots `dist/cli.js` and serves the stock UI from `uis/stock/dist`, so both have to
-      # exist. `prepack` does this on a publish; here it is explicit.
+      # The smoke pass boots `dist/cli.js`, which serves `uis/stock/dist`.
       - name: Build the panel and the stock UI
         run: pnpm run build
 
       - name: Walk every route in the stock UI
         run: pnpm run smoke
 
-      # The other half of what ships. `noc-console` is a release asset — the one a person installs
-      # deliberately — and it has its own route table and its own markup. Until this step existed, CI
-      # only ever walked stock, so every noc-console route went unchecked: measured locally, all seven
-      # failed, six on a case-sensitive heading comparison (its `<h1>servers</h1>` against the catalog's
-      # "Servers") and the settings form check on a selector that only knew stock's `type="number"`.
-      # Both are fixed; this step is what keeps the next such difference from hiding behind a green run.
+      # noc-console is a release asset with its own routes and markup, so it gets its own walk.
       - name: Walk every route in noc-console
         run: |
           pnpm exec -- node scripts/build-uis.mjs noc-console --zip
@@ -103,22 +76,12 @@ jobs:
           HHOSTED_SMOKE_URL=http://127.0.0.1:6979 HHOSTED_SMOKE_USER=smoke HHOSTED_SMOKE_SECRET=smoke-secret-12 pnpm run smoke
           HHOSTED_HOME="$RUNNER_TEMP/hh-noc" pnpm exec -- node dist/cli.js down || true
 
-      # The mutating half. `smoke` loads routes; this creates, patches, reads back and deletes, so a save
-      # that reports success and does not persist is caught. It needs the build above and nothing else —
-      # no browser, no fixtures — so it costs seconds on a runner that has already built the panel.
-      #
-      # It makes its own throwaway home and account and removes both, so it cannot collide with the
-      # state the two passes above leave behind.
+      # Creates, patches, reads back and deletes over the API, in its own throwaway home.
       - name: Walk every mutating action over the API
         run: pnpm run verify:actions
 
-      # The guard, asked of a running panel rather than of `src/app.ts`: no write route is reachable
-      # without a credential, and a valid session reaches all of them. Both halves, because either alone
-      # proves nothing — the first passes if every route 401s to everyone, the second if nothing is
-      # guarded. It needs a panel with a known account, which is the three lines below.
-      #
-      # The account **must hold `admin`**: the audit's session pass creates and patches an account, and a
-      # read-only one would report `TOKEN_SCOPE` on those routes — correctly, and uselessly.
+      # No write route without a credential, and a session reaches them all. The account must hold
+      # `admin`: the session pass creates and patches an account.
       - name: Audit the auth guard against a live panel
         run: |
           export HHOSTED_HOME="$RUNNER_TEMP/hh-auth"

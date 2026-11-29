@@ -10,13 +10,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const requested = (process.argv[2] ?? '').trim()
 const { version: current } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 
-/**
- * A version npm will accept.
- *
- * No leading zero, because semver forbids it in a numeric identifier and npm enforces that: `semver.valid('0.7.018')`
- * is null. The looser `\d+` accepted it, so a typo'd zero passed this guard and failed later at the
- * publishing step, where the message names changelogen or npm rather than the input.
- */
+/** A version npm will accept: semver forbids a leading zero in a numeric identifier. */
 if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Z.-]+)?$/i.test(requested)) {
   console.error(`[release] "${requested}" is not a version — expected 1.2.3 or 1.2.3-rc.1`)
   process.exit(1)
@@ -38,10 +32,8 @@ if (compare(requested, current) <= 0) {
 }
 
 /**
- * Below 1.0 the *minor* is the breaking channel, so the channel has to agree with the
- * commits being shipped: a patch carrying a `!`/`BREAKING CHANGE` publishes a breaking
- * change as a fix, and a minor with none is the usual sign that a patch was meant.
- * Returns the subjects of the breaking commits since the last tag.
+ * The subjects of the breaking commits (`!` or `BREAKING CHANGE`) since the last tag. Below 1.0 the
+ * minor is the breaking channel, so a patch must carry none.
  */
 function breakingCommits() {
   let range = 'HEAD'
@@ -78,15 +70,7 @@ const [currentMajor, currentMinor] = current.split('-')[0].split('.').map(Number
 const breaking = breakingCommits()
 const isPatch = requestedMajor === currentMajor && requestedMinor === currentMinor
 
-/**
- * The exception, and it has to be asked for by name.
- *
- * A breaking change sometimes has to ride a patch: the removal is real but narrow, nothing published
- * depends on the old shape, and leaving the fix unshipped costs more than the version number is
- * worth. That is a decision, not a slip, so it needs `HHOSTED_ALLOW_BREAKING_PATCH=1` and the reason
- * below is printed either way — a silent patch that hides a `!` is how a breaking change becomes a
- * surprise.
- */
+// A breaking patch must be asked for by name (`HHOSTED_ALLOW_BREAKING_PATCH=1`), and is printed either way.
 if (isPatch && breaking.length > 0) {
   const allowed = process.env.HHOSTED_ALLOW_BREAKING_PATCH === '1'
   const log = allowed ? console.warn : console.error

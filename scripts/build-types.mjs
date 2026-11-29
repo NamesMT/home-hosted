@@ -56,24 +56,10 @@ for (const entry of fs.readdirSync(out, { recursive: true, withFileTypes: true }
 }
 
 /**
- * The declarations must not need `@types/node`.
- *
- * A consumer is a browser, a Svelte app or a Bun script: it wants `createClient`'s types, not the
- * panel's process supervision. Measured on a browser tsconfig (`"types": []`, `skipLibCheck: false`)
- * against `dist/types`, importing the client produced **8 errors** — `Cannot find name
- * 'node:buffer'` and `Cannot find namespace 'NodeJS'` — because `AppType` transitively names
- * `ChildProcess`, `Buffer`, `NodeJS.Signals` and friends. Asking an app author to install
- * `@types/node` to read a client's types is the defect; the panel's own server types should not
- * decide what a browser project installs.
- *
- * Two rewrites, both mechanical, so nothing can drift from the source:
- *   - every `node:*` type import points at the shipped `node-compat.d.ts`, which declares the handful
- *     of names the public surface actually uses;
- *   - every `NodeJS.<X>` reference keeps working, because that file declares the namespace globally.
- *
- * The names are deliberately structural (`Buffer` as a `Uint8Array`, `ChildProcess` with the members
- * the types read) and never `any`: a consumer that passes one of these to a real Node API still gets
- * a useful check, and one that never touches them sees nothing at all.
+ * The declarations must not need `@types/node`: `AppType` transitively names `Buffer`, `ChildProcess`
+ * and `NodeJS.*`, and a browser client should not have to install Node's types. Every `node:*` import
+ * is pointed at a shipped `node-compat.d.ts` that declares those names structurally (never `any`) and
+ * the `NodeJS` namespace globally.
  */
 const NODE_COMPAT = `/**
  * The Node types the published declarations mention, declared locally.

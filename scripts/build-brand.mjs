@@ -2,11 +2,8 @@
 /**
  * Renders the brand PNGs and the ICO from the SVG sources.
  *
- * The SVGs are the source of truth: they are hand-authored geometry, so a PNG is a build
- * artefact and never edited. Run this after changing an SVG, and commit both.
- *
- * Needs `rsvg-convert` (librsvg) and ImageMagick for the ICO. Neither is a package
- * dependency — this is a maintainer script, not something `pnpm install` has to satisfy.
+ * The SVGs are the source; run this after changing one, and commit both. Needs `rsvg-convert`
+ * (librsvg) and ImageMagick, neither of which `pnpm install` provides.
  */
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'

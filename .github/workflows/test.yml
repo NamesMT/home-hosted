@@ -1,14 +1,12 @@
 name: test
 
-# A push or PR runs the tests its changes reach, measured against the last green run; the whole
-# suite with coverage is a manual dispatch here, and part of every release (release.yml).
+# A push or PR runs the tests its changes reach since the last green run; the whole suite with
+# coverage is a manual dispatch here, and part of every release (release.yml).
 #
-# `--sinceLastRun` cannot do this: it decides by file mtimes, and a checkout writes every file
-# fresh. So the same two halves are used with git instead — vitest records which modules each test
-# file loads (`experimental.recordDependencies`), the records are cached with the commit they were
-# taken at, and `HH_TEST_SINCE=<that commit>` makes `--changed` ask git what moved since
-# (`test/support/changed-since-commit.ts`). No cache, an unrelated history or a changed global input
-# (lockfile, configs, test support) runs everything.
+# Not `--sinceLastRun`: it uses mtimes, and a checkout writes every file fresh. vitest's dependency
+# records are cached with their commit, and `HH_TEST_SINCE=<commit>` makes `--changed` diff against
+# it (`test/support/changed-since-commit.ts`). No cache, an unrelated history or a changed global
+# input (lockfile, configs, test support) runs everything.
 
 on:
   push:

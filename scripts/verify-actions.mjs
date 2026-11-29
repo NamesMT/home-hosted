@@ -1,23 +1,10 @@
 /**
- * A mechanical walk of the panel's MUTATING actions against a real built panel.
+ * Walk the panel's mutating actions against the BUILT panel (`pnpm run build` first), reading every
+ * value back from the API: does a save persist, a create appear, a delete remove.
  *
- * This is not a substitute for an independent review — it is the empirical half: does a save actually
- * persist, does a create actually appear, does a delete actually remove. Every check reads the value
- * back from the API rather than from the field that was typed into.
- *
- * Two things it learned the hard way, both correct panel behaviour:
- *
- *  - `POST /api/backups` **rejects** `{ apply: false }` — the plan is what an unconfirmed call gets, and
- *    the key is not part of the request. A body naming it is a `400 INVALID_INPUT`.
- *  - The accounts routes need a **session**, not a credential. A bearer token is refused with `403`,
- *    which is the rule that keeps a leaked token from minting more tokens.
- *
- * Usage: `pnpm run verify:actions` — it makes its own throwaway home and account, boots the BUILT panel
- * on a free port, walks the actions and stops it again. Nothing outside `/tmp` is touched.
- *
- * Run it against a built tree (`pnpm run build` first), and after any change to a route's request or
- * response shape: this is the half a unit test cannot see — that a save survives the trip to disk and
- * back, and that a credential is refused where it should be.
+ * Usage: `pnpm run verify:actions`. It boots `dist/cli.js` on port `VERIFY_PORT` (default 6994) with its
+ * own account in a throwaway home, `HHOSTED_HOME` or `$TMPDIR/hh-verify`, which it deletes before and
+ * after. Run it after any change to a route's request or response shape.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -30,7 +17,7 @@ const BASE = `http://127.0.0.1:${PORT}`
 const HOME = process.env.HHOSTED_HOME ?? path.join(os.tmpdir(), 'hh-verify')
 const ACCOUNT = 'verify'
 const SECRET = 'verify-secret-123456'
-/** `<id>:<secret>`, set below once the account exists. */
+/** `<id>:<secret>`, the bearer form of the account created below. */
 const TOKEN = `${ACCOUNT}:${SECRET}`
 
 const results = []
@@ -115,17 +102,8 @@ async function main() {
     const found = (readBack.body.servers ?? []).find(s => s.id === 'verify1')
     record('a patched label reads back', found?.config?.label === 'Verified Label', `got ${JSON.stringify(found?.config?.label)}`)
 
-    /**
-     * A secret written through the API is **reported as set, never read back**.
-     *
-     * Two steps, and the order is the API's rule rather than a convenience: the entry's `secretEnv` is the
-     * **consent**, so a name it does not declare is refused before any value is touched. Only then does
-     * `PUT …/secrets` take `{ set }` — not the field name I first guessed — and answer `ok` with no echo.
-     *
-     * This is the one write whose failure would be worst and whose success is invisible: the value must
-     * reach the 0600 store and must never come back over the wire. So the check is the pair — `secretEnvSet`
-     * names it, and no response anywhere carries the value.
-     */
+    // A secret is reported as set, never read back. The entry must declare the name in `secretEnv`
+    // first: an undeclared name is refused before any value is stored.
     const secretValue = 'sk-verify-should-never-be-returned'
     const declare = await api('/api/servers/verify1', {
       method: 'PATCH',
@@ -182,11 +160,7 @@ async function main() {
     const after = await api('/api/settings')
     record('the label persists', after.body?.control?.label === 'Verification Panel', `was ${JSON.stringify(beforeLabel)}, now ${JSON.stringify(after.body?.control?.label)}`)
 
-    /**
-     * `POST /api/backups` **creates** — the plan-then-confirm flow belongs to the `/_hh` CLI channel,
-     * where `confirm=true` is what turns a plan into an archive. This body carries no `apply` key at
-     * all, which the route refuses (`apply must be removed`), and the archive it answers with is real.
-     */
+    // `POST /api/backups` creates; plan-then-confirm is the `/_hh` CLI channel's. An `apply` key is a 400.
     const backup = await api('/api/backups', { method: 'POST', body: JSON.stringify({}) })
     record(
       'a backup is taken and named in the list',
@@ -201,24 +175,8 @@ async function main() {
       `count ${(listedBackups.body.files ?? []).length}`,
     )
 
-    /**
-     * **Restore is the one path that overwrites a live host**, and it had no coverage at all.
-     *
-     * The check is deliberately conservative: the entry it restores into is the `verify1` this walk
-     * created moments ago, whose only content is a command line and a label — so a successful restore
-     * puts back exactly what a capture took and touches nothing a person cares about. What it proves is
-     * that the request schema accepts the documented shape, that the archive an earlier step wrote is
-     * readable, and that the answer reports what it did.
-     *
-     * **`include` is omitted, not empty.** Omitting it means every restorable item; `include: []` means
-     * nothing is selected*, and the panel answered exactly that — `applied` empty, `skipped` naming all
-     * seventeen items as `(not selected)`. That is the right behaviour and a good demonstration of an
-     * API that does not guess what an empty list meant.
-     *
-     * `exclude` is sent because the schema's own docblock records the bug where it was rejected: the same
-     * request worked on the `/_hh` channel and answered `exclude must be removed` on `/api`, so a script
-     * could never say "everything except these" on the destructive path.
-     */
+    // Restore into the scratch home just captured. `include` is omitted, not empty: `include: []`
+    // selects nothing. `exclude` must be accepted on `/api` as on `/_hh`.
     const restored = await api('/api/backups/restore', {
       method: 'POST',
       body: JSON.stringify({
@@ -251,19 +209,8 @@ async function main() {
       `servers ${(afterRestore.body.servers ?? []).length}`,
     )
 
-    /**
-     * **Deploy, on both channels.**
-     *
-     * `test/cli/deploy.test.ts` covers deploy **offline**, which is the path someone uses *because the
-     * panel is down*. The two *live* paths are different routes that happen to share a name:
-     * `/api/servers/:id/deploy` for a client, and `/_hh/servers/:id/deploy` for the CLI, which reaches it
-     * with `run.json`'s token instead of a session. A sweep of the spec against every test file found
-     * neither named anywhere.
-     *
-     * This comment used to claim it covered `/_hh` while calling `/api` — the same shape of error as a
-     * guard that checks one spelling of a class. Both are exercised now, and the entry declares one step
-     * that writes a file, so the check is evidence rather than an echo of the answer.
-     */
+    // Deploy on both live channels: `/api/servers/:id/deploy` (client) and `/_hh/servers/:id/deploy`
+    // (CLI, `run.json` token). The offline path is `test/cli/deploy.test.ts`'s.
     const marker = `deploy-marker-${Date.now()}`
     const declared = await api('/api/servers/verify1', {
       method: 'PATCH',
@@ -283,13 +230,7 @@ async function main() {
       `status ${deployRun.status}, ok ${JSON.stringify(deployRun.body.ok)}, failedStep ${JSON.stringify(deployRun.body.failedStep ?? null)}`,
     )
 
-    /**
-     * The same entry, through the **local channel** — the route the CLI actually uses.
-     *
-     * `/_hh` takes `run.json`'s token rather than a session, so it is a separate route with separate auth
-     * and the walk reaching it with a bearer would prove only that a bearer is refused. It is called with
-     * the local token, which the walk can read from the home it made.
-     */
+    // `/_hh` takes `run.json`'s token, not a bearer, so read it from the home this walk made.
     const localToken = JSON.parse(fs.readFileSync(path.join(HOME, '.hh', 'run.json'), 'utf8')).token
     const deployLocal = await fetch(`${BASE}/_hh/servers/verify1/deploy`, {
       method: 'POST',
@@ -304,20 +245,8 @@ async function main() {
       `status ${deployLocal.status}, ok ${JSON.stringify(deployLocalBody.ok)}`,
     )
 
-    /**
-     * **Notifications: a policy toggle and a destination, both read back.**
-     *
-     * The policy patch is the shape the schema's own docblock is emphatic about: it must be the
-     * hand-written `notificationPolicyPatchShape` and **not** a `.partial()` of the defaults schema,
-     * because ArkType keeps a `= false` / `= 120000` default through `.partial()` — so a body naming one
-     * toggle would validate into all seven keys and overwrite the rest. That is a silent data loss, and
-     * the only way to see it is to set one field and read the others back.
-     *
-     * A destination is **replaced whole as a list**, so adding one is "send the list with it in". Its
-     * credential lives apart from the list (`PUT …/token`), which is why this adds an *enabled* webhook
-     * with no token: the route must accept it and the list must report it, and a test that never sends
-     * a real URL is a test that never makes an outbound call.
-     */
+    // Patch one policy toggle and check the others survive: a patch derived with `.partial()` would
+    // inject the schema defaults and overwrite them.
     const beforePolicy = await api('/api/settings/workspace')
     const beforeDefaults = beforePolicy.body?.notifications?.defaults ?? {}
     const policyPatch = await api('/api/settings/workspace', {
@@ -333,10 +262,6 @@ async function main() {
       afterDefaults.onHost === true,
       `onHost ${JSON.stringify(afterDefaults.onHost)}`,
     )
-    /**
-     * The rest survived. This is the assertion that would have caught the `.partial()` bug: a derived
-     * patch injects the code defaults, so every field it did not name comes back **changed**.
-     */
     const collateral = Object.keys(beforeDefaults).filter(key =>
       key !== 'onHost' && JSON.stringify(beforeDefaults[key]) !== JSON.stringify(afterDefaults[key]))
     record(
@@ -345,6 +270,7 @@ async function main() {
       collateral.length ? `changed: ${collateral.join(', ')}` : `${Object.keys(afterDefaults).length} field(s) unchanged`,
     )
 
+    // Destinations are replaced whole as a list; the credential lives apart (`…/token`), so none is sent.
     const destination = { kind: 'webhook', id: 'verifyhook', enabled: true, url: 'https://example.invalid/hook' }
     const addDestination = await api('/api/settings/workspace', {
       method: 'PATCH',
@@ -360,14 +286,7 @@ async function main() {
       `${dests.length} destination(s): ${dests.map(d => `${d.kind}/${d.id}`).join(', ') || '(none)'}`,
     )
 
-    /**
-     * Clearing a destination's credential — `DELETE …/destinations/:id/token`.
-     *
-     * Local and idempotent, so it is walkable. Its sibling `PUT` is **not**: it calls Telegram to verify
-     * the token before storing it, which is a real outbound request to a third party, and a walk that
-     * makes one would be a walk that fails on a runner without egress. The delete has no such dependency
-     * and is the half a person uses to revoke a credential that leaked.
-     */
+    // The `PUT` sibling is not walked: it verifies the token with Telegram, an outbound call.
     const clearToken = await api('/api/notifications/destinations/verifyhook/token', { method: 'DELETE' })
     record(
       'clearing a destination credential is accepted (idempotent when none is set)',
@@ -428,13 +347,7 @@ async function main() {
     const spec = await api('/openapi/spec.json')
     record('the OpenAPI spec loads', spec.status === 200 && typeof spec.body === 'object', `status ${spec.status}`)
 
-    /**
-     * A workspace is a whole store and an ownership boundary, created and removed through the API.
-     *
-     * Worth its own checks because the id is **derived from the label** when omitted, and a workspace id
-     * keys everything downstream — SSE, buffers, routes. Creating one and then reading a resource through
-     * its id is what proves the derivation and the ownership wiring agree.
-     */
+    // A workspace created without an id gets one derived from its label.
     const wsCreated = await api('/api/workspaces', {
       method: 'POST',
       body: JSON.stringify({ label: 'Verify Workspace' }),
@@ -460,13 +373,7 @@ async function main() {
     const wsAfterRemove = await api('/api/workspaces')
     record('the workspace is gone', !(wsAfterRemove.body.workspaces ?? []).some(w => w.id === wsId))
 
-    /**
-     * The server lifecycle: start, stop, restart.
-     *
-     * Each answers `200` and the state frame then reports the status the action promised — an action that
-     * returns `ok` and leaves the entry `stopped` is exactly the "reports success, did nothing" shape this
-     * walk exists to catch. The entry runs `node -e 'setInterval(...)'`, so it really is startable here.
-     */
+    // Each action must also move the reported status, not just answer 200.
     const started = await api('/api/servers/verify1/start', { method: 'POST', body: JSON.stringify({}) })
     record('start a server', started.status === 200, `status ${started.status}`)
 
@@ -493,15 +400,8 @@ async function main() {
       `exitCode ${JSON.stringify(ran.body.exitCode)}`,
     )
 
-    /**
-     * How much of the write surface this walk actually touches.
-     *
-     * It exercises nine routes of the **73** the spec publishes as `POST`/`PATCH`/`PUT`/`DELETE`. Reporting
-     * that honestly is the point: a walk that covers a tenth of the surface and says "19/19 passed" reads
-     * as coverage it does not have. The number is printed rather than asserted at a floor, because a floor
-     * on a *sample* invites padding the sample; what the walk must keep covering is the paths a save
-     * travels, and those are named in the commit that added each one.
-     */
+    // Report how much of the published write surface this walk covers, and that every route it
+    // names still exists. Printed, not floored: a floor invites padding the sample.
     const writeRoutes = []
     for (const [route, methods] of Object.entries(spec.body.paths ?? {})) {
       for (const method of Object.keys(methods)) {
@@ -550,7 +450,6 @@ async function main() {
     await new Promise(r => setTimeout(r, 600))
     if (!up.killed)
       up.kill('SIGKILL')
-    // The throwaway home is this script's, so it cleans it up rather than leaving it for the next run.
     fs.rmSync(HOME, { recursive: true, force: true })
   }
 
