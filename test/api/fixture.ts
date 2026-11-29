@@ -365,6 +365,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       workspaces: [...workspaces.values()].map(workspace => workspace.runtime.view()),
       projectDir: dir,
       dataRoot: dir,
+      settingsPath: settings.path,
     }),
     create: (input: { id?: string, label?: string }) => {
       const workspace = registry.create(input)

@@ -241,6 +241,7 @@ export class PanelService {
       ...(proxy === null ? {} : { proxy: proxy.view() }),
       projectDir,
       dataRoot,
+      settingsPath: this.options.settings.path,
       version: appVersion(),
       settingsError: this.options.settings.configError === null
         ? null

@@ -1184,6 +1184,8 @@ export const appStateSchema = lazy(() => type({
   /** The directory the panel was started from; relative entry paths use it. */
   'projectDir': 'string',
   'dataRoot': 'string',
+  /** The panel-wide `settings.json`, as the OS spells it. */
+  'settingsPath?': 'string',
   'version?': 'string',
   /** Why the panel-wide `settings.json` could not be applied (the running settings are kept); `null` when fine. */
   'settingsError?': type({ message: 'string', path: 'string' }).or('null'),

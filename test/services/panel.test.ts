@@ -394,6 +394,7 @@ describe('panelService', () => {
       expect(state.control.port).toBe(3999)
       expect(state.workspaces.map(workspace => workspace.id)).toEqual(['default', 'staging'])
       expect(state.dataRoot).toBe(path.join(hhDir, '..').replace(/\/$/, ''))
+      expect(state.settingsPath, 'the file lives under .hh, not beside it').toBe(path.join(hhDir, 'settings.json'))
       expect(state.projectDir.length).toBeGreaterThan(0)
       expect(typeof state.version).toBe('string')
 
