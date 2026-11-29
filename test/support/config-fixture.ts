@@ -1,14 +1,8 @@
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 
 /**
- * A config fixture file, stamped as the schema this release understands.
- *
- * **Every raw write of a `settings.json` or `servers.config.json` in the suite has to go through
- * this.** An unstamped file reads as `UNSTAMPED_SCHEMA` — the oldest shape — which since
- * `CONFIG_SCHEMA` reached 2 means "needs a migration", and the reader refuses it. That is correct
- * behaviour for a real home, and 40-odd tests failed on it at once when the step landed, because
- * each wrote bare JSON. Passing the fixtures through one helper is what stops the next schema bump
- * from doing that again.
+ * Every raw write of a `settings.json` or `servers.config.json` must go through this:
+ * an unstamped file reads as the oldest schema and is refused as needing a migration.
  */
 export function configJson(config: unknown): string {
   return JSON.stringify({ ...(config as Record<string, unknown>), meta: { writtenBy: 'test', schema: CONFIG_SCHEMA } }, null, 2)

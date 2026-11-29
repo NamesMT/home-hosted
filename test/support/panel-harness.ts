@@ -1,6 +1,6 @@
 /**
- * The real `PanelService` over a throwaway home, for the `test/services/panel*.test.ts` suites. Each
- * file registers `beforeEach(resetPanelModules)` and `afterEach(cleanPanelHarness)` itself.
+ * The real `PanelService` over a throwaway home.
+ * Each file registers `beforeEach(resetPanelModules)` and `afterEach(cleanPanelHarness)` itself.
  */
 import type { AppState } from '#src/shared/contracts'
 import fs from 'node:fs'
@@ -30,7 +30,6 @@ export async function cleanPanelHarness(): Promise<void> {
 }
 
 export interface Harness {
-  /** The services the panel was built from, so a case can reach them by hand. */
   panel: import('#src/services/panel').PanelService
   registry: import('#src/config/workspaces').WorkspaceRegistry
   settings: import('#src/config/settings').GlobalSettingsStore
@@ -38,21 +37,14 @@ export interface Harness {
   hub: import('#src/services/events').EventHub
   dir: string
   hhDir: string
-  /** The UI service the panel serves from, so a case can install or revert a build. */
   ui: import('#src/services/ui').UiService
-  /**
-   * The reverse-proxy service, when `withProxy` asked for one.
-   *
-   * `PanelService` keeps it behind a `() => ProxyService | null` accessor and exposes no getter, so a
-   * case that needs to change proxy state has to be handed the instance directly.
-   */
+  /** Handed over directly: `PanelService` keeps the proxy behind an accessor with no getter. */
   proxy: import('#src/services/proxy').ProxyService | null
   /** Every frame the panel published, newest last. */
   frames: AppState[]
   dispose: () => Promise<void>
 }
 
-/** Polls until the expectation holds, so a test never guesses at a sleep. */
 export async function waitFor<T>(probe: () => T | undefined | false, timeoutMs = 10000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -70,7 +62,6 @@ export async function freePortNumber(): Promise<number> {
   return testPort()
 }
 
-/** Whether anything accepts a connection there, which is what a port being held means. */
 export async function portAcceptsOn(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ host: '127.0.0.1', port })
@@ -91,11 +82,8 @@ export async function portAcceptsOn(port: number): Promise<boolean> {
 }
 
 /**
- * Two real workspaces, one port: `default/owner` is up on it and `staging/borrower` wants it.
- *
- * The two entries deliberately differ in **id**, so the fixture never leans on the same-id
- * collision: it is the pid that crosses the boundary, which is the thing under test. Every other
- * line is what a person hand-writing the same service in two workspaces would produce.
+ * Two real workspaces, one port: `default/owner` holds it and `staging/borrower` wants it.
+ * The ids differ on purpose, so the pid, not an id collision, crosses the boundary.
  */
 export async function twoWorkspacePortFixture(options: { policy: 'block' | 'follow' }): Promise<{
   panel: Harness['panel']
@@ -147,7 +135,6 @@ export async function twoWorkspacePortFixture(options: { policy: 'block' | 'foll
 export async function makeHarness(options: {
   workspaces?: Array<{ id: string, label: string }>
   servers?: Record<string, unknown>[]
-  /** A real proxy service, so the frame carries one. */
   withProxy?: boolean
   autostart?: boolean
 } = {}): Promise<Harness> {
@@ -250,16 +237,13 @@ export async function makeHarness(options: {
   })
   panelRef = panel
 
-  // The frame the panel publishes is the only thing a UI ever sees, so observe it
-  // the way a client would.
   const frames: AppState[] = []
   hub.subscribe(null, (message) => {
     if (message.type === 'state' && message.state !== undefined)
       frames.push(message.state)
   })
 
-  // Seed each workspace's servers file *through the store the panel already built*,
-  // which is how a hand edit arrives too.
+  // Seeded through the store the panel already built, which is how a hand edit arrives too.
   if (options.servers !== undefined) {
     fs.writeFileSync(panel.requireWorkspace('default').store.path, JSON.stringify({
       $schema: './servers.config.schema.json',

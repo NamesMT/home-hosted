@@ -1,6 +1,6 @@
 /**
- * The supervisor suites share one harness: a real `Supervisor` over a scratch workspace, plus the
- * waits and probes its tests poll with. Each file registers `afterEach(runCleanups)` itself.
+ * A real `Supervisor` over a scratch workspace, plus the waits and probes its tests poll with.
+ * Each file registers `afterEach(runCleanups)` itself.
  */
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { ServerView } from '#src/shared/contracts'
@@ -26,14 +26,13 @@ import { testPort } from './ports'
 
 export const cleanups: Array<() => Promise<void> | void> = []
 
-/** A scratch dir swept after the test — the `hh-load`/`hh-dump` homes had no cleanup at all. */
+/** A scratch dir swept after the test. */
 export async function scratchDir(prefix: string): Promise<string> {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), prefix))
   cleanups.push(() => fs.promises.rm(dir, { recursive: true, force: true }))
   return dir
 }
 
-/** Runs and drops every cleanup a test registered, newest first. */
 export async function runCleanups(): Promise<void> {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 }
@@ -72,20 +71,14 @@ export interface SupervisorHarness {
   logDir: string
   logFiles: LogFiles
   history: HistoryStore
-  /** The workspace's secrets file: a test sets a `secretEnv` value here and sees it spawn. */
   secrets: SecretsStore
   /** How many times the supervisor has told the panel that something may have moved. */
   stateChanges: () => number
 }
 
 /**
- * A workspace's own state lives under one directory now: a `WorkspaceStore` for
- * its servers plus workspace settings, and a `GlobalSettingsStore` for the
- * panel-wide listener/auth policy. The supervisor itself only takes the pieces
- * it owns — it no longer builds the state frame (the panel does).
- *
- * `dir` reuses an existing state directory instead of a fresh one, which is how a second
- * panel is booted over the first one's state — the shape of a hard restart.
+ * A supervisor over a fresh workspace store and panel-wide settings.
+ * `dir` reuses an existing state directory, to boot a second panel over it (a hard restart).
  */
 export async function makeSupervisor(
   servers: Record<string, unknown>[],
@@ -133,10 +126,8 @@ export async function makeSupervisor(
       stateChanges += 1
     },
     nannyDir,
-    // The same file the fixture exposes as `secrets`, so a test can set a value and see it spawn.
     serverEnv: serverId => secrets.serverEnv(serverId),
-    // Wired as `PanelService` wires it, so the removal branch's reclaim is exercised, not just its
-    // declaration in the options type.
+    // Wired as `PanelService` wires it, so the removal branch's reclaim is exercised.
     forgetServerEnv: serverId => secrets.forgetServerEnv(serverId),
   })
 
@@ -180,11 +171,7 @@ export function httpServerConfig(port: number, overrides: Record<string, unknown
   }
 }
 
-/**
- * `spawnNanny()` re-runs this process's own entry point (`nannyEntryPoint()`), which
- * under vitest is the test worker. Pointing both at what `up` uses in production makes
- * the nanny a real one: this CLI, through tsx.
- */
+/** `spawnNanny()` re-runs this process's entry point (the vitest worker); point it at the real CLI instead. */
 export function armRealNannySpawn(): void {
   const argv1 = process.argv[1] ?? ''
   const execArgv = process.execArgv

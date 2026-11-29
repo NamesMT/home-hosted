@@ -33,9 +33,8 @@ export async function makeZip(file: string, entries: Record<string, string>): Pr
 }
 
 /**
- * A set-up home the CLI can act on — the files a first `up` writes, with no servers — plus the
- * `.backups` directory a person drops an archive into. Offline commands no longer seed a home, so a
- * bare directory would back up nothing.
+ * A set-up home (what a first `up` writes, no servers) plus its `.backups` directory.
+ * Offline commands do not seed a home, so a bare directory would back up nothing.
  */
 export function makeHome(): { home: string, backups: string } {
   const home = scratch('hh-outcome-')
@@ -51,7 +50,6 @@ export function makeHome(): { home: string, backups: string } {
   return { home, backups }
 }
 
-/** A real archive taken on this home — the shape a valid DR archive has. */
 export function takeArchive(home: string): string {
   const created = runCli(['backup', 'create', '--all', '--confirm'], { home, env: { NO_COLOR: '1' } })
   expect(created.status, created.output).toBe(0)
@@ -60,12 +58,7 @@ export function takeArchive(home: string): string {
   return name!
 }
 
-/**
- * Rewrite one file inside an archive, through the same provider the service uses.
- *
- * Reached only by this test: nothing in the product rewrites an archive, and no real archive can
- * carry a manifest from a release that has not shipped yet.
- */
+/** Rewrites one file inside an archive, through the same provider the service uses. */
 export async function rewriteArchive(archivePath: string, file: string, contents: string): Promise<void> {
   const work = scratch('hh-outcome-rewrite-')
   const entries = await listZip(archivePath)
@@ -75,12 +68,7 @@ export async function rewriteArchive(archivePath: string, file: string, contents
   await createZip(work, archivePath)
 }
 
-/**
- * One workspace whose entry declares `dump` and never `load`.
- *
- * That is the shape a real home has after someone adds a dump hook and forgets the load half: the
- * archive carries a dump, and the restore stages one nothing will replay.
- */
+/** One workspace whose entry declares `dump` but never `load`. */
 export function writeDumpingWorkspace(home: string): void {
   const dir = path.join(home, '.hh', 'default')
   fs.mkdirSync(dir, { recursive: true })

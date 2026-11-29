@@ -3,20 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 /**
- * Fails the whole run if anything wrote to the developer's real state directory.
- *
- * `test/support/test-home.ts` redirects `$HHOSTED_HOME` per test file, which is what should make
- * this impossible. This is the guard *on* that guard: a setup file only covers code that reads the
- * variable when it is set, and a test that deletes it (several reset it to exercise the fallback)
- * would reach the default again. A snapshot taken before the suite and compared after it catches
- * that however it happened — a new file, a changed file, or the directory appearing at all.
- *
- * `globalSetup` runs once, outside the workers, and a throw from its returned teardown makes the run
- * exit non-zero (verified — `TestProject._teardownGlobalSetup` reports it as an error during close).
- *
- * Snapshotted rather than assumed-absent: a developer who legitimately runs a panel on this machine
- * has a real `~/.home-hosted`, and failing every test run because of it would be the same "guard that
- * gets disabled" problem. What matters is that the suite did not *change* it.
+ * Fails the run if the suite changed the developer's real state directory or the WSL2 `%ProgramData%` helper.
+ * Snapshotted, not assumed absent: a developer may run a real panel on this machine.
  */
 
 /** Every file under `dir`, with size and mtime, so a rewrite is visible even when the name is the same. */
@@ -51,28 +39,15 @@ function snapshot(dir: string): Map<string, string> {
 }
 
 export interface RealHomeGuard {
-  /** The directory this run promised not to touch. */
   home: string
 }
 
-/**
- * The machine-wide spot besides the home: on a WSL2 guest the temperature helper and its library live
- * under the Windows host's `%ProgramData%`, shared by every home. A test run once wrote over and then
- * deleted a working helper there. `/mnt/c` is the usual system drive; elsewhere this is simply absent.
- */
+/** The one machine-wide location: the WSL2 temperature helper under the Windows host's `%ProgramData%`. */
 const HOST_PROGRAM_DATA = '/mnt/c/ProgramData/home-hosted'
 
 /**
- * Removes the per-file state a **killed** run left behind.
- *
- * `test-home.ts` registers an `afterAll` that deletes each file's home and `%ProgramData%` stand-in, which
- * covers every run that finishes. A run that is killed — a `timeout`, Ctrl-C, a cancelled CI job — never
- * reaches it, so those directories accumulate: **536** of them had built up on this machine before anyone
- * looked. They are small but they are unbounded, and the names are the same shape a stale run's leftovers
- * take, which makes "which of these is real?" a question nobody can answer later.
- *
- * Swept here because `globalSetup` runs **once per suite, in the runner, before any worker** — so nothing
- * this run creates exists yet and an old one cannot be mistaken for it.
+ * Removes per-file state a killed run left behind (its `afterAll` never ran).
+ * Safe here: `globalSetup` runs once, before any worker creates this run's dirs.
  */
 function sweepAbandonedTemp(): void {
   const prefixes = ['hh-test-programdata-', 'hh-test-home-']
@@ -87,7 +62,6 @@ function sweepAbandonedTemp(): void {
     if (!prefixes.some(prefix => name.startsWith(prefix)))
       continue
     const full = path.join(os.tmpdir(), name)
-    // A directory this run has not created yet is necessarily from an earlier, finished-or-killed run.
     try {
       fs.rmSync(full, { recursive: true, force: true })
     }
@@ -99,8 +73,7 @@ function sweepAbandonedTemp(): void {
 
 export async function setup(): Promise<() => Promise<void>> {
   sweepAbandonedTemp()
-  // `os.homedir()` here, not `#src/helpers/paths`: that module resolves at import time and this file
-  // must not drag the app's state into the runner before the per-file redirect is in place.
+  // `os.homedir()`, not `#src/helpers/paths`: that module resolves at import and must not load in the runner.
   const guarded = [path.join(os.homedir(), '.home-hosted'), HOST_PROGRAM_DATA]
   const before = new Map(guarded.map(dir => [dir, snapshot(dir)]))
 
@@ -114,7 +87,6 @@ export async function setup(): Promise<() => Promise<void>> {
       const removed = [...was.keys()].filter(key => !now.has(key))
       if (added.length + changed.length + removed.length === 0)
         continue
-      // Named, not just counted: the point is to be able to put it back and fix the test that did it.
       lines.push(
         `the test run changed ${dir}`,
         ...added.map(file => `  created  ${file}`),

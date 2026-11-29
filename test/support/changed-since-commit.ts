@@ -4,16 +4,8 @@ import path from 'node:path'
 import process from 'node:process'
 
 /**
- * `--sinceLastRun` for CI, where it cannot work as shipped.
- *
- * Vitest's flag is `--changed` + `experimental.recordDependencies` + the `mtime` provider, and it
- * forces the last one. A CI checkout writes every file fresh, so every mtime is newer than any record
- * and the whole suite runs. This provider keeps the other two parts and answers from git instead:
- * the files that differ from `HH_TEST_SINCE`, the commit the cached records were taken at (CI saves
- * them only after a green run, so that commit was green). Vitest maps the files to the test files
- * whose recorded imports reach them; a test file with no record runs anyway.
- *
- * Imports are not every dependency, so the selection is widened where they are known to be blind:
+ * `--sinceLastRun` for CI: changed files come from git against `HH_TEST_SINCE`, since fresh mtimes select all.
+ * WIDEN covers dependencies the recorded imports cannot see:
  */
 const WIDEN: Array<{ when: RegExp, run: RegExp, why: string }> = [
   // The CLI suites spawn `src/cli.ts`; what the child loads is not recorded in the parent.

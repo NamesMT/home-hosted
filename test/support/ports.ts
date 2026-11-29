@@ -2,22 +2,8 @@ import net from 'node:net'
 import process from 'node:process'
 
 /**
- * Ports for tests that start real listeners — panels, fixtures, stand-in servers.
- *
- * Two races made the process-heavy suites flaky under a full parallel run, both from "find a port
- * that is free *now*, release it, and use it later":
- *
- * - `listen(0)` then `close()` hands back an **ephemeral** port, and once it is closed the OS gives
- *   that same port to the next `listen(0)` anywhere on the machine. Fifteen workers open fixtures on
- *   ephemeral ports all run long, so a "port nothing else is holding" was regularly someone else's
- *   — and `down`, probing it, correctly refused.
- * - A fixed per-file range is still a check-then-use race against every other file that guessed the
- *   same range.
- *
- * Each vitest worker gets its own block, below every OS's ephemeral range (Linux starts at 32768,
- * macOS and Windows at 49152), so no `listen(0)` can land on it and no other worker shares it. A
- * worker runs one file at a time, so within the block a counter is enough; each candidate is still
- * probed, so a port a crashed earlier run left behind is skipped rather than reused.
+ * Each vitest worker gets its own block below every OS's ephemeral range, so no `listen(0)` lands there.
+ * Candidates are still probed, so a port a crashed run left behind is skipped.
  */
 const BASE = 20_000
 const BLOCK = 400

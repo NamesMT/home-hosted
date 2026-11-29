@@ -4,16 +4,8 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Running the TypeScript CLI from a test, the one way that works on every platform.
- *
- * `node_modules/.bin/tsx` is a `#!/bin/sh` shim. Linux and macOS hand it to the shell; Windows
- * cannot — what it has there is `tsx.cmd`/`tsx.ps1`, so `execFile` on the POSIX script starts nothing
- * and the test reads empty streams. The failure then names the output (`expected '' to match …`)
- * rather than the launcher, and only on the Windows runner.
- *
- * Node runs the loader itself instead. `process.execPath` is an executable everywhere, and
- * `--import=tsx` resolves from this repository's own `node_modules` — which is why the child's `cwd`
- * is the repository root, not the caller's.
+ * Runs the CLI as `node --import=tsx`: the `.bin/tsx` shim is a shell script Windows cannot execute.
+ * `cwd` is the repository root so `tsx` resolves from its `node_modules`.
  */
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const cli = path.join(root, 'src', 'cli.ts')
@@ -63,7 +55,6 @@ export function runCli(args: string[], options: CliRunOptions = {}): CliRun {
   return { status: result.status, stdout, stderr, output: `${stdout}${stderr}` }
 }
 
-/** A piped child prints no colour; stripping anyway keeps an assertion from matching inside one. */
 function plain(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\u001B\[[0-9;]*m/g, '')

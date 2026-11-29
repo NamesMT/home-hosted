@@ -5,19 +5,11 @@ import { fileURLToPath } from 'node:url'
 import { afterAll } from 'vitest'
 import { runCli } from './run-cli'
 
-/**
- * The spawned-process CLI smoke suites (`test/cli/cli-smoke*.test.ts`, `cli-status*.test.ts`).
- *
- * Each file gets its own throwaway home, so the suite stays away from a real one and two files
- * running in parallel never share state.
- */
+/** The spawned-process CLI smoke suites; each file gets its own throwaway home. */
 
 export const root = fileURLToPath(new URL('../..', import.meta.url))
 
-/**
- * A scratch home for the calling file, swept after it; a leaked temp dir fails no assertion.
- * Call it at the top level of a test file.
- */
+/** A scratch home for the calling file, swept after it. Call it at the top level of a test file. */
 export function smokeHome(prefix = 'hh-cli-smoke-'): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   afterAll(() => {

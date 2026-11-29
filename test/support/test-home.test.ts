@@ -5,15 +5,8 @@ import { dataRoot } from '#src/helpers/paths'
 import { DEFAULT_HOME } from './test-home'
 
 /**
- * The suite gives every test file a throwaway `$HHOSTED_HOME`, and the run fails if the real one is
- * touched (`test/support/real-home-guard.ts`).
- *
- * Both halves are worth pinning, because both fail silently. If `setupFiles` is dropped from
- * `vitest.config.ts`, this file's `dataRoot` is the developer's `~/.home-hosted` and the guard's
- * snapshot cannot notice — the suite simply starts writing there again, which is exactly how
- * `~/.home-hosted` came to be created by a test run in the first place. If the guard is dropped, a
- * file that *deletes* the variable (several reset it to exercise the default-home fallback) reaches
- * the real directory with nothing watching.
+ * Pins both halves of home isolation, the per-file `setupFiles` home and the real-home guard:
+ * each fails silently if dropped from `vitest.config.ts`.
  */
 describe('every test file is isolated from the real state directory', () => {
   it('resolves dataRoot into a scratch directory, not the developer’s home', () => {
@@ -25,9 +18,7 @@ describe('every test file is isolated from the real state directory', () => {
   it('points at a directory the setup file created for this file alone', () => {
     expect(process.env.HHOSTED_HOME, 'the variable the paths module read').toBe(dataRoot)
     expect(dataRoot).toContain('hh-test-home-')
-    // Created before the test file runs, so a test may write into it without a mkdir of its own.
     expect(fs.existsSync(dataRoot), 'the scratch home exists').toBe(true)
-    // Nothing of the app's own state has been written yet: the directory is this file's alone.
     expect(fs.existsSync(path.join(dataRoot, '.hh')), 'and starts empty').toBe(false)
   })
 

@@ -13,31 +13,22 @@ import { testPort } from './ports'
 import { cliArgv } from './run-cli'
 
 /**
- * The `server-action*` CLI suites: a throwaway home, a fake panel listening in this process, and
- * the run.json that points the CLI at it. Each file calls `cliPanelFixture()` once, at its top level,
- * and gets its own home and hooks.
+ * The `server-action*` CLI suites: a throwaway home, a fake in-process panel, and a run.json naming it.
+ * Call `cliPanelFixture()` once per file, at top level.
  */
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
 export interface Panel {
   url: string
-  /** The last **action** request — never the read-back `start` now makes. */
+  /** The last action request, never the read-back `start` makes. */
   seen: { path?: string, token?: string, readBack?: string }
 }
 
 export async function cliPanelFixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-server-cmd-'))
 
-  /**
-   * A control port nothing else can be holding.
-   *
-   * The fixture's `settings.json` is seeded by the first `--print-config` run, naming the default
-   * 3999 — so a developer with a panel on 3999 made `down`'s `configuredPanelAddress` probe find it and
-   * refuse, and this file failed against a perfectly good CLI. The port comes from this worker's own
-   * block (`ports.ts`): an ephemeral one, probed and released, was soon another fixture's, and `down`
-   * then refused for real.
-   */
+  /** From this worker's port block: the default 3999 may be a developer's real panel, which `down` would find. */
   const controlPort = await testPort()
   fs.mkdirSync(path.join(home, '.hh'), { recursive: true })
   fs.writeFileSync(path.join(home, '.hh', 'settings.json'), JSON.stringify({
@@ -79,8 +70,7 @@ export async function cliPanelFixture() {
       if (child.pid !== undefined && isProcessAlive(child.pid))
         child.kill('SIGKILL')
     }
-    // Dropped per test, not only at the end: a run.json naming this process is what `down`
-    // would signal, and leaving one behind made a later test shoot its own worker.
+    // Dropped per test: a leftover run.json naming this process is what `down` would signal.
     await fs.promises.rm(path.join(home, '.hh', 'run.json'), { force: true })
   })
 
@@ -93,10 +83,7 @@ export async function cliPanelFixture() {
     const seen: Panel['seen'] = {}
     const server = http.createServer((req, res) => {
       seen.token = req.headers['x-home-hosted-token'] as string | undefined
-      // A real panel answers a read-back as well as the action, and `start` now asks for one: a stub
-      // that replays the action's `{ ok: true }` for every request describes an entry with no
-      // `status`, which is exactly the shape `start` refuses. The read-back is recorded apart, so a
-      // test that asserts which *action* was sent still reads the action.
+      // `start` reads the entry back after the action, so answer that too; it is recorded apart from the action.
       if (req.method === 'GET' && req.url?.startsWith('/_hh/servers/')) {
         seen.readBack = req.url
         res.statusCode = 200
@@ -122,7 +109,6 @@ export async function cliPanelFixture() {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `${JSON.stringify({
       version,
-      // This process is alive, which is what `isProcessAlive` asks about.
       pid: overrides.pid ?? process.pid,
       url,
       probeUrl: url,
