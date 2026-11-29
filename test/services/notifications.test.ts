@@ -613,7 +613,7 @@ describe('a state change the cooldown swallowed', () => {
     }
   }
 
-  async function service(url: string): Promise<NotificationService> {
+  async function service(url: string, showWorkspace?: () => boolean): Promise<NotificationService> {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-notify-trailing-'))
     dirs.push(dir)
     const config = notificationsSchema({
@@ -621,7 +621,7 @@ describe('a state change the cooldown swallowed', () => {
     })
     if (config instanceof type.errors)
       throw new Error(config.summary)
-    return new NotificationService(new SecretsStore(path.join(dir, 'secrets.json')), () => config)
+    return new NotificationService(new SecretsStore(path.join(dir, 'secrets.json')), () => config, showWorkspace)
   }
 
   const unhealthy: NotificationEvent = { serverId: 'web', label: 'Web', reason: 'unhealthy', detail: 'down' }
@@ -638,6 +638,47 @@ describe('a state change the cooldown swallowed', () => {
       await new Promise(resolve => setTimeout(resolve, 600))
       expect(received(), 'the receiver must not be left reading "recovered"').toEqual(['unhealthy', 'recovered', 'unhealthy'])
     })
+  })
+
+  it('sends nothing held back once disposed', async () => {
+    await withReceiver(async (url, received) => {
+      const notifications = await service(url)
+      await notifications.dispatch(unhealthy)
+      await notifications.dispatch(recovered)
+      await notifications.dispatch(unhealthy)
+      notifications.dispose()
+
+      await new Promise(resolve => setTimeout(resolve, 600))
+      expect(received(), 'a removed workspace must not send later').toEqual(['unhealthy', 'recovered'])
+    })
+  })
+
+  it('names the workspace in the body, and in the text once the panel has more than one', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const server = http.createServer((req, res) => {
+      let raw = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk: string) => { raw += chunk })
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw) as Record<string, unknown>)
+        res.end('{"ok":true}')
+      })
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/alerts`
+      let many = false
+      const notifications = await service(url, () => many)
+      await notifications.dispatch({ ...unhealthy, workspaceId: 'media' })
+      many = true
+      await notifications.dispatch({ ...unhealthy, serverId: 'api', label: 'Api', workspaceId: 'media' })
+      expect(bodies.map(body => body.workspaceId)).toEqual(['media', 'media'])
+      expect(bodies[0]!.message).toContain('Web (web)')
+      expect(bodies[1]!.message).toContain('Api (media/api)')
+    }
+    finally {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
   })
 
   it('stays quiet when the flap ends in the state the receiver already has', async () => {

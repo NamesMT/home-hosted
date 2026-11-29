@@ -594,6 +594,7 @@ export class Supervisor {
       label: entry.config.label ?? entry.config.id,
       reason,
       detail,
+      workspaceId: this.options.workspaceId,
     })
   }
 

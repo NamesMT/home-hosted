@@ -473,7 +473,7 @@ export class PanelService {
     const secrets = new SecretsStore(workspaceSecretsPath(id), undefined, 'workspace')
     const logFiles = new LogFiles(workspaceLogsDir(id), () => store.logs)
     const history = new HistoryStore(workspaceHistoryPath(id))
-    const notifications = new NotificationService(secrets, () => store.notifications)
+    const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1)
     const ddns = new DdnsService({
       getConfig: () => store.ddns,
       getCredentials: (accountId, provider) => secrets.getDdnsCredentials(accountId, provider)?.values ?? null,
@@ -571,6 +571,7 @@ export class PanelService {
     runtime.history.dispose()
     runtime.ddns.dispose()
     runtime.jobs.dispose()
+    runtime.notifications.dispose()
   }
 
   private reportWorkspaceErrors(id: string): void {
