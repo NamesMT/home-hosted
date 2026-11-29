@@ -1,72 +1,62 @@
 # The API
 
-Everything the panel does goes through one HTTP API, so anything you build — a custom UI, a TUI, a
-desktop app, a script, an AI agent — can do it too. The stock UI is just one client of it.
+Everything the panel does goes through one HTTP API, so anything you build — a custom UI, a script,
+an AI agent — can do it too. The stock UI is just one client of it.
 
 - **Spec:** `GET /openapi/spec.json` (OpenAPI 3, no session needed), browsable at `/openapi/ui`.
-  It is generated from the same schemas the server validates with, so it cannot drift.
+  It is generated from the schemas the server validates with.
 - **Live data:** server-sent events on `GET /api/events`.
 - **Base URL:** wherever the panel listens — `http://127.0.0.1:3999` by default.
 
 ## Authenticating
 
-An **account** is one credential. Its `id` and `secret` sign in to the panel *and* authenticate the
-API — there is no separate token model.
+An **account** is one credential: its `id` and `secret` sign in to the panel *and* authenticate the
+API.
 
 | Client | Credential |
 | --- | --- |
 | A browser UI served by the panel | the `hh_session` cookie from `POST /api/auth/login` with `{ id, secret }` |
-| Anything else | `Authorization: Bearer <id>:<secret>` |
+| Anything else | `Authorization: Bearer <id>:<secret>` (a value with no `:` is refused) |
 
 ```bash
 home-hosted account create monitor --scope read   # prints the secret once; only a hash is stored
 curl -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/state
 ```
 
-The id travels **in** the credential, like a username beside a password: the panel cannot be asked
-"which account is this secret for" without comparing every stored hash, which is slower and a timing
-signal. A value with no `:` is refused rather than guessed.
+Accounts are also managed under **Global settings → Accounts** (`/api/auth/accounts`). Every account
+route needs a signed-in **session** whose account holds `admin`; a bearer credential may not create,
+edit or revoke one. A `401` with `code: "AUTH_REQUIRED"` means "show your login screen". A session's
+lifetime is an idle timeout; a secret does not expire until it is rotated.
 
-Or, signed in from anywhere: **Global settings → Accounts → Create account**, which is
-`POST /api/auth/accounts`. Every account route needs a **session** whose account holds `admin` — a
-credential may not create, edit or revoke one, because it could escalate past its own scopes. A `401`
-with `code: "AUTH_REQUIRED"` means "show your login screen". A session's lifetime is an idle
-timeout; the secret does not expire until it is rotated.
-
-While no account exists (authentication off, or on with none set yet), `/api` answers only this
-machine — a loopback request with no forwarding header — or a credential. Anything else, including
-a request relayed by a proxy on the same host, is `401 AUTH_DISABLED_REMOTE` (auth off) or
-`401 AUTH_UNARMED` (auth on, no account): create one first. `POST /api/auth/logout` needs no
-credential, so a browser whose session already expired can still clear its cookie.
+While no account is in force (authentication off, or on with none set yet), `/api` answers only this
+machine — a loopback request with no forwarding header — or a credential. Anything else, including a
+request relayed by a proxy on the same host, is `401 AUTH_DISABLED_REMOTE` (auth off) or
+`401 AUTH_UNARMED` (auth on, no account). `POST /api/auth/logout` needs no credential, so a browser
+whose session expired can still clear its cookie.
 
 > [!WARNING]
-> **`admin` is everything the panel's user can do.** An entry runs any command as that user, so an
-> admin credential is that user's account on this machine. Give a script only the scopes it needs
-> (`read` for a monitor, `read,lifecycle` for a deploy hook), limit it to its workspaces, and revoke
-> it when it may have leaked. Some operations are refused to a **bearer** credential entirely
-> (`403 SESSION_REQUIRED`) — creating or revoking an account, switching authentication off, installing
-> a custom UI, and restoring an archive that carries the panel's own credentials — so a stolen one
-> cannot make itself permanent. That is not a boundary against someone holding it.
+> **`admin` is everything the panel's user can do** — an entry runs any command as that user. Give a
+> script only the scopes it needs and revoke it when it may have leaked; the scope rules are in
+> [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something). Creating or
+> revoking an account, switching authentication off, installing a custom UI and restoring an archive
+> that carries the panel's own credentials are refused to a **bearer** credential
+> (`403 SESSION_REQUIRED`), so a stolen one cannot make itself permanent.
 
 ## Workspaces
 
 Workspace-scoped routes take `?workspace=<id>`. Omitting it means the panel's default workspace; an
 unknown id is `404 UNKNOWN_WORKSPACE`, never a fallback. **Query keys a route does not declare are
-refused** (`400 INVALID_INPUT`, naming the key) — a typo like `?worspace=staging` must not act on
-the default workspace. That includes cache-busters.
+refused** (`400 INVALID_INPUT`, naming the key), so a typo like `?worspace=staging` never acts on the
+default workspace. That includes cache-busters.
 
 A server id is unique only inside its workspace: key anything you store by `(workspaceId, serverId)`.
 
-Query **values** are typed, and a value outside its declared shape is a `400 INVALID_INPUT` rather
-than a silently different question:
+Query **values** are typed, and a value outside its shape is `400 INVALID_INPUT`:
 
-- A flag accepts `0`, `1`, `true` or `false` — and nothing else. `?logs=0` and `?logs=false` both drop
-  log frames; `stop-all?withPersistent=1` means true; `yes`, `on` and `TRUE` are refused. The value a
-  route reads is a boolean, so `false` can never be mistaken for "present".
+- A flag accepts `0`, `1`, `true` or `false` only (`yes`, `on` and `TRUE` are refused).
 - A count is a whole decimal integer inside the route's range — `/api/logs/:id?tail=` is 50–5000,
-  `/api/servers/:id/logs?limit=` is 1–100000. `tail=3` is **refused**, not raised to 50; `tail=abc`,
-  `tail=1.5` and `limit=-1` are refused, not defaulted. Asking for no value at all still gets the
-  route's default.
+  `/api/servers/:id/logs?limit=` is 1–100000. Out of range is refused, not clamped; leaving it out
+  gets the route's default.
 
 ## Errors
 
@@ -78,35 +68,21 @@ Every failure is one JSON envelope with a stable `code` to branch on:
 
 `detail` is present only when there is structure to report (validation issues, conflicting routes).
 A refused lifecycle action (`start`, `stop`, `restart`) also carries `ok: false` and `error` (the same
-text as `message`) for older clients, and its `code` names **which** refusal it was — so a client
-branches on the code instead of matching English:
+text as `message`) for older clients; its `code` is one of `UNKNOWN_SERVER`, `SERVER_DISABLED`,
+`SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED` or `ACTION_FAILED`. A dependency that is **up but
+unhealthy** does not refuse the dependent: the panel logs `starting anyway` and starts it.
 
-| `code` | what it means | what to do |
-| --- | --- | --- |
-| `UNKNOWN_SERVER` | no entry has that id (also the 404 for it) | fix the id |
-| `SERVER_DISABLED` | the entry is switched off (`enabled: false`) | switch it on |
-| `SERVER_BUSY` | a stop, or the same action, is already in flight | retry in a moment |
-| `PORT_IN_USE` | the entry's port is held (by a stranger, a container, or a process this platform cannot attribute) | free the port, or change it |
-| `DEPENDENCY_FAILED` | something in `dependsOn` could not be started | start that entry |
-| `ACTION_FAILED` | a refusal none of the above describes | read `error` |
-
-A dependency that is **up but unhealthy** does not refuse the dependent: the panel logs `starting
-anyway` and starts it, because that dependency is running and may recover.
-
-Status codes: `400` bad input, `401` no credential, `403`
+Status codes: `400` bad input (including a body that is not JSON), `401` no credential, `403`
 forbidden for this credential or origin, `404` unknown id, `409` the entry cannot do that now (or
-`CONFIG_CHANGED_ON_DISK`: the config file was edited since the panel read it — it reloads, so retry),
-`413` too large, `421` unknown host, `502` the reverse-proxy engine or its download failed.
-A body that is not valid JSON is `400 INVALID_INPUT`, like any other rejected input. A path under
-`/api`, `/_hh` or `/openapi` that matches no route — or any non-`GET` request that matches none — is
-`404 NOT_FOUND` in the same envelope, never the UI's `index.html`.
+`CONFIG_CHANGED_ON_DISK`: the config file was edited since the panel read it — retry), `413` too
+large, `421` unknown host, `502` the reverse-proxy engine or its download failed. A path under `/api`,
+`/_hh` or `/openapi` that matches no route — or any non-`GET` that matches none — is `404 NOT_FOUND`
+in the same envelope, never the UI's `index.html`.
 
 ### Every code
 
-`src/shared/error-codes.ts` is the one catalogue, and a test walks every literal `code:` in `src/` and
-fails on one that is not in it — so this table and the code cannot drift, in either direction. Use it
-to decide without a lookup: the left column is what a client branches on, the number is the status it
-arrives with.
+<details>
+<summary>The full catalogue (also served as <code>errorCodes</code> by <code>GET /api/meta</code>)</summary>
 
 | `code` | status | meaning |
 | --- | --- | --- |
@@ -195,7 +171,7 @@ arrives with.
 | `RESTORE_IN_PROGRESS` | 409 | a restore is already running |
 | `INVALID_UI` | 400 | the uploaded UI zip was rejected |
 | `UPLOAD_TOO_LARGE` | 413 | the upload is larger than the limit |
-| `CONFIG_COPY_CONFLICT` | 400 | a directory could not be copied over a non-directory (this used to leak the Node code `ERR_FS_CP_DIR_TO_NON_DIR`) |
+| `CONFIG_COPY_CONFLICT` | 400 | a directory could not be copied over a non-directory |
 | `TELEGRAM_TOKEN_REJECTED` | 400 | Telegram did not accept the bot token |
 | `TELEGRAM_LIST_FAILED` | 400 | listing chats from Telegram failed |
 | `WEBHOOK_SEND_FAILED` | 400 | the test webhook could not be delivered |
@@ -207,97 +183,80 @@ arrives with.
 | `SCRIPT_WRITE_FAILED` | 400 | the temperature helper could not be written |
 | `LIBRARY_INSTALL_FAILED` | 400 | LibreHardwareMonitor could not be installed |
 
+</details>
+
 ## Endpoints
 
 ✅ takes `?workspace=<id>`; everything else is panel-wide. The spec documents every `/api`, `/_hh`
-and `/healthz` operation with its body and responses — the two documents that describe it
-(`/openapi/spec.json` and `/openapi/ui`) are served but not listed in it.
+and `/healthz` operation with its body and responses.
 
 | Endpoint | What it is | |
 | --- | --- | --- |
-| `GET /api/state` | the whole snapshot: settings, every workspace and server, host vitals. An account with a `workspaces` limit gets only its own workspaces' subtrees | |
-| `GET /api/meta` | what this panel is, which credential answered and what that credential may not do (below) | |
-| `GET /api/events` | the live feed (below). Its `hello`/`state` frames are narrowed for a limited account the same way `/api/state` is | ✅ optional |
-| `GET`/`POST /api/workspaces`, `PATCH`/`DELETE /api/workspaces/:id` | the workspace registry. `GET` narrows to the workspaces a limited account names — each entry carries that workspace's servers | |
+| `GET /api/state` | the whole snapshot: settings, every workspace and server, host vitals. An account with a `workspaces` limit gets only its own workspaces | |
+| `GET /api/meta` | what this panel is and what this credential may not do ([below](#what-this-panel-is)) | |
+| `GET /api/events` | the live feed ([below](#live-events)), narrowed for a limited account like `/api/state` | ✅ optional |
+| `GET`/`POST /api/workspaces`, `PATCH`/`DELETE /api/workspaces/:id` | the workspace registry. `GET` narrows to the workspaces a limited account names | |
 | `GET`/`POST /api/servers` | one workspace's entries. A create answers an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line) | ✅ |
-| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200): the idempotent form for config management. **A `PUT` body must repeat the path `id`** — a mismatch is `400 ID_MISMATCH`, never a rename. It writes config only — see `restartRequired` below; `warnings` appears here too | ✅ |
-| `POST /api/servers/:id/{start,stop,restart,free-port,clear-logs}` | lifecycle; `free-port` asks whatever holds the port to stop (a supervised holder is refused). A refusal carries one of the lifecycle codes from the table above | ✅ |
-| `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the outcome; `?wait=false` answers `202` instead. Refusals name themselves: `NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED` | ✅ |
-| `POST /api/servers/orphans/:id/stop` | stop a process the panel started that no entry claims any more (the orphan list is on the workspace view) | ✅ |
+| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200); its body must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). See `restartRequired` below | ✅ |
+| `PUT /api/servers/:id/secrets` | `{ set?, unset? }` — the entry's secret environment values, write-only. A name the entry does not declare in `secretEnv` is refused | ✅ |
+| `POST /api/servers/:id/{start,stop,restart,free-port,clear-logs}` | lifecycle; `free-port` asks whatever holds the port to stop (a supervised holder is refused) | ✅ |
+| `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the outcome; `?wait=false` answers `202` instead (`NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED`) | ✅ |
+| `POST /api/servers/orphans/:id/stop` | stop a process the panel started that no entry claims any more (listed on the workspace view) | ✅ |
 | `POST /api/servers/{start-all,stop-all}` | the whole workspace (`?withPersistent=true` includes persistent entries) | ✅ |
-| `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines; a value outside that is a `400`, not a clamp) | ✅ |
+| `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |
 | `GET /api/servers/:id/stream` | one server's SSE: `server` frame, then its last 200 `log` lines, then live frames | ✅ |
-| `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&since=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000 and **refused outside it** rather than clamped; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (another name is `404 UNKNOWN_LOG_FILE`). `since`/`before` are **cursors** (a line's `ts`), exclusive on both ends: `since` pages forward and `before` backfills, so a client polling both ways never sees a line twice. A cursor older than the readable window is a `400 CURSOR_OUT_OF_RANGE`, never a short answer | ✅ |
+| `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&since=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `since`/`before` are **cursors** (a line's `ts`), exclusive on both ends, so a client paging both ways never sees a line twice. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
 | `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups, UI | |
 | `GET`/`PATCH /api/settings/workspace` | server defaults, log retention, notifications | ✅ |
 | `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |
 | `PUT`/`DELETE /api/notifications/destinations/:id/token`, `POST …/{test,detect-chats}`, `POST /api/notifications/test-webhook` | notification credentials and test sends | ✅ |
-| `GET`/`PATCH /api/proxy`, `POST /api/proxy/{engine,start,stop,apply,revert}`, `POST /api/proxy/routes/:id/retry-certificate`, `PUT`/`DELETE /api/proxy/certificates/:id` | the reverse proxy. `retry-certificate` drops and re-requests one name's certificate. A limited account's `routes`/`config.routes` and `dnsAccounts` hold only its own workspaces, and a `PATCH` row naming another workspace is `403 TOKEN_SCOPE` — the rows it may not touch are carried over, because a route list is replaced whole | |
-| `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `GET /api/backups/:name/download` | archives; `GET` is the selection model, fetch it when a dialog opens. `POST /api/backups` creates at once; a restore only plans unless `?confirm=true`. A missing archive is `404 BACKUP_NOT_FOUND` on every one of these | |
+| `GET`/`PATCH /api/proxy`, `POST /api/proxy/{engine,start,stop,apply,revert}`, `POST /api/proxy/routes/:id/retry-certificate`, `PUT`/`DELETE /api/proxy/certificates/:id` | the reverse proxy ([REVERSE_PROXY.md](./REVERSE_PROXY.md)). A limited account sees only its own workspaces' routes and DNS accounts; a `PATCH` row naming another workspace is `403 TOKEN_SCOPE`, and the rows it may not touch are carried over | |
+| `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `GET /api/backups/:name/download` | archives; `GET` is the selection model, fetch it when a dialog opens. A restore only plans unless `?confirm=true` | |
 | `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
-| `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout`, `POST`/`DELETE /api/auth/password` | the session and the password | |
-| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the panel's accounts. Session-only, and a new secret is shown once. Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin` (cumulative; `proxy` and `admin` cannot be narrowed by `workspaces`); `workspaces` limits one. The list carries `scopes: [{ scope, workspaceLimited }]` so a UI can mark the panel-wide ones. `DELETE` refuses the account making the request (`CANNOT_REVOKE_SELF`) and the last one that can sign in (`LAST_ACCOUNT`). A route's requirement is published as `x-required-scope` |
-| `GET`/`POST /api/jobs`, `PATCH`/`DELETE /api/jobs/:id` | a workspace's **jobs**: short-lived commands on cron schedules, in their own `jobs.config.json`. A job has no port, health check or restart policy — its exit code is the outcome. `workspaces` scope a job by its workspace rather than by an id |
-| `POST /api/jobs/:id/run`, `POST /api/jobs/:id/stop` | run one now and wait for its exit code (a non-zero exit is `200` with `exitCode`, because the run happened), or end a run in flight. A run already going is `409 JOB_RUNNING` rather than a queue |
-| `GET /api/jobs/:id/log` | a job's **own** log: what its runs wrote, one JSONL file per id under the workspace's `.logs/jobs/`. Takes a server log's `tail`/`search`/`stream`/`since`/`before` unchanged. `enabled: false` means the workspace keeps no logs, which is not the same as "it printed nothing" |
-| `PUT /api/jobs/:id/secrets` | a job's secret environment values, write-only: a name the job does not declare in `secretEnv` is refused, because the declaration is the consent |
-| `POST /api/auth/accounts/me/secret` | change **your own** secret, proving the current one (`CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_WRONG`). Keeps the session that made the change |
-| `GET`/`POST`/`DELETE /api/host/temperature` | the WSL2 temperature bridge: whether a helper is installed, install one, remove it (`supported: false` off WSL — hide the control) | |
-| `GET /api/metrics` | Prometheus text | |
-| `GET /healthz` | **no credential**: `200`/`503` and uptime; per-server counts with a session, the API token, or the local `run.json` token from this machine; to a caller on this machine, `home` — a fingerprint of the state directory, so the CLI can tell this home's panel from another one sharing the port | |
+| `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
+| `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
+| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `DELETE` refuses the account making the request (`CANNOT_REVOKE_SELF`) and the last one that can sign in (`LAST_ACCOUNT`). Each route's requirement is published in the spec as `x-required-scope` | |
+| `POST /api/auth/accounts/me/secret` | change **your own** secret, proving the current one (`CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
+| `GET`/`POST /api/jobs`, `PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands on cron schedules | ✅ |
+| `POST /api/jobs/:id/run`, `POST /api/jobs/:id/stop` | run one now and wait for its exit code (a non-zero exit is `200` with `exitCode`), or end a run in flight. A run already going is `409 JOB_RUNNING` | ✅ |
+| `GET /api/jobs/:id/log` | a job's own log; takes a server log's `tail`/`search`/`stream`/`since`/`before` | ✅ |
+| `PUT /api/jobs/:id/secrets` | a job's secret environment values, write-only, names declared in `secretEnv` only | ✅ |
+| `GET`/`POST`/`DELETE /api/host/temperature` | the WSL2 temperature bridge: status, install, remove (`supported: false` off WSL — hide the control) | |
+| `GET /api/metrics` | Prometheus text ([below](#metrics)) | |
+| `GET /healthz` | **no credential**: `200`/`503` and uptime; per-server counts with a credential or the local `run.json` token; to a caller on this machine, `home` — a fingerprint of the state directory | |
 
 An entry body is **partial**: send only the fields the person chose, and the workspace's server
 defaults fill the rest. Sending a default explicitly freezes it against later default changes.
 
 **A create or `PUT` writes config; the running process keeps what it was started with.** The server
-view's optional `restartRequired` is `true` when the running process predates a change to a field a
-restart re-reads — `command`, `args`, `cwd`, `env`, `envFile`, `secretEnv`, `dataEnvs`, `port`,
-`bind`, `persistent` and `stop` (`RestartRelevant` in
-`src/services/supervisor/restart-required.ts`). A change to anything else (`label`, `enabled`,
-`health`, `restart`, `resources`, `dependsOn`, log retention, backup paths, the port-conflict policy)
-takes effect live and does **not** set it. A stopped entry never sets it.
+view's optional `restartRequired` is `true` while a running process predates a change to `command`,
+`args`, `cwd`, `env`, `envFile`, `secretEnv`, `dataEnvs`, `port`, `bind`, `persistent` or `stop`.
+Every other field takes effect live.
 
 ## The local channel: `/_hh`
 
-The API above is what a UI and a remote script use. **`/_hh` is the other channel**: what the CLI talks
-to when it finds a panel already running on this machine. It exists so `home-hosted` commands work
-against a live panel without a session — `down`, `start`, `stop`, `backup` and `job run` all go through
-it.
+`/_hh` is what the CLI talks to when a panel is already running on this machine (`down`, `start`,
+`stop`, `backup`, `job run`, …). It is not a second public API:
 
-It is **not** a second public API, and it is guarded differently on purpose:
-
-- **Loopback only.** The caller must be this machine by `isLoopbackRequest` — a loopback peer with no
-  forwarding headers. The panel's own reverse proxy connects from `127.0.0.1`, which is why the header
-  check is part of the rule rather than an extra.
-- **The `run.json` token.** `$HHOSTED_HOME/.hh/run.json` (0600, written at boot) carries a token, sent
-  as `x-home-hosted-token`. It is compared in constant time, and it is the **only** credential on this
-  channel — which is why the check runs as middleware, before any body is parsed, so an unauthenticated
-  caller cannot make the panel buffer a payload of their choosing.
-- **No scopes.** Unlike an account, this token is not narrowed: it is what the person who owns
-  `$HHOSTED_HOME` already is. Treat it as the panel's own key, not as a credential to hand to anything.
+- **Loopback only** — a loopback peer with no forwarding headers, otherwise `403 NOT_LOOPBACK`.
+- **The `run.json` token** — `$HHOSTED_HOME/.hh/run.json` (0600, written at boot) carries a token, sent
+  as `x-home-hosted-token` and checked before any body is read (`403 INVALID_TOKEN`). It has no
+  scopes: it is the panel's own key, not a credential to hand to anything.
 
 ```bash
-# `run.json` carries both halves: the token and the port the panel actually bound.
+# run.json carries the token and the port the panel actually bound.
 HH="$HOME/.home-hosted/.hh"
 TOKEN=$(node -e "process.stdout.write(require('$HH/run.json').token)")
 PORT=$(node -e "process.stdout.write(String(require('$HH/run.json').port))")
 curl -sS -H "x-home-hosted-token: $TOKEN" "http://127.0.0.1:$PORT/_hh/usage"
 ```
 
-Reading the port from `run.json` rather than assuming `3999` matters: the panel may have been started on
-another one, and `run.json` is written at boot with the values it actually bound.
-
-Refusals name themselves: `403 INVALID_TOKEN` (wrong or absent token) and `403 NOT_LOOPBACK` (the caller
-came through something). Every operation is in `/openapi/spec.json` with its body, like `/api` — a client
-generated from the spec can drive this channel too.
-
-**Reach for `/api` unless you are the CLI.** A script with an account or a token has everything the
-`/_hh` operations do, over a credential you can scope and revoke.
+**Reach for `/api` unless you are the CLI**: an account does everything `/_hh` does, over a
+credential you can scope and revoke.
 
 ## What this panel is
 
-`GET /api/meta` answers in **one** request what a client otherwise probes for piecemeal — start here
-rather than hardcoding anything about a particular install.
+`GET /api/meta` answers in one request what a client would otherwise probe for:
 
 ```json
 {
@@ -305,45 +264,35 @@ rather than hardcoding anything about a particular install.
   "apiVersion": 1,
   "credential": { "kind": "token", "name": "monitor" },
   "actor": "agent",
-  "refused": ["auth.disable", "password.clear", "password.first", "restore.credentials", "token.generate", "token.revoke", "ui.install"],
+  "refused": ["password.clear", "password.first", "auth.disable", "token.generate", "token.revoke", "ui.install", "restore.credentials"],
   "features": { "proxy": true, "ddns": false, "temperature": false },
-  "errorCodes": ["INVALID_INPUT", "AUTH_REQUIRED", "…"],
-  "events": ["hello", "state", "server", "log", "ping"]
+  "errorCodes": ["INVALID_INPUT", "ID_MISMATCH", "…"],
+  "events": ["hello", "log", "ping", "server", "state"]
 }
 ```
 
-- **`version`** is the release running, and **`apiVersion`** the response-shape version (`1` today).
-  Check `apiVersion` once, then read defensively; a field only ever arrives as an optional addition.
-- **`credential.kind`** says what answered: `session` (a browser's cookie), `token` (an API token), or
-  `local` (authentication is off and the caller is this machine). For a token, `name` is the name it
-  was minted with — what tells two credentials apart — falling back to the readable head of the
-  secret only for a token migrated from before `0.14`, whose name was never recorded. Neither is
-  enough to use one. `actor` is the same credential as a history event names it (`user`, `agent`).
-- **`refused`** lists the actions this credential may **not** take, and is **empty** for a session
-  and for `local`. Each entry on a token's list is a way for a stolen token to *replace the person who
-  owns the panel* rather than merely drive it. **An API token is otherwise full admin** (it can run
-  commands through entries); read this list as "the moves that would take the panel over", never as
-  reduced authority.
-- **`features`** reports whether each optional subsystem is switched on **right now** (`proxy` from
-  the panel's settings, `ddns` if any workspace has it enabled, `temperature` if a temp command is
-  configured). It is derived per request, so it follows a settings change immediately — do not cache it
-  across a save.
-- **`errorCodes`** is the panel's whole catalogue, from `src/shared/error-codes.ts`; **`events`** are
-  the `event:` names its streams send. Both are safe to build a client's switch statements on.
+- **`version`** is the release running; **`apiVersion`** the response-shape version (`1` today).
+- **`credential.kind`** is `session` (a browser cookie), `token` (a bearer credential; `name` is the
+  account's label) or `local` (no account in force, and the caller is this machine). `actor` is how a
+  history event names it (`user`, `agent`).
+- **`refused`** lists the actions this credential may **not** take — the moves that would let a
+  stolen bearer credential take the panel over. It is empty for a session and for `local`. It is not
+  a measure of reduced authority: an `admin` credential can still run any command through an entry.
+- **`features`** says whether each optional subsystem is switched on **now** (`ddns` if any workspace
+  has it enabled, `temperature` if a temperature command is configured). Do not cache it across a
+  settings save.
+- **`errorCodes`** is the whole catalogue above; **`events`** the `event:` names streams send.
 
-`GET /api/auth/session` carries the same `credential` field, so a UI that already fetches the session
-neither needs this route nor disagrees with it. Its `defaultPassword` is **absent**, never `null`: the
-first-run password is shown on the machine that started the panel, never over the API.
+`GET /api/auth/session` carries the same `credential` field. Its `defaultPassword` is **absent**,
+never `null`: the first-run secret is shown on the machine that started the panel, never over the API.
 
 ## Live events
 
 `GET /api/events` is a standard SSE stream. Browsers use `EventSource` (cookie auth); anything else
 reads it with a streaming `fetch` and the bearer header.
 
-**Every frame's `data` is one JSON object carrying a `type` field** (`"hello"`, `"state"`,
-`"server"`, `"log"`, `"ping"`), and the `event:` line repeats it for `EventSource` users. Read the
-`type` when you parse the payload: a client that switches on the parsed object does not depend on the
-SSE machinery the transport happens to use.
+Every frame except `ping` carries one JSON object in `data` with a `type` field that repeats the
+`event:` name, so a client can switch on the parsed object alone.
 
 | `event:` | `data:` |
 | --- | --- |
@@ -351,100 +300,74 @@ SSE machinery the transport happens to use.
 | `state` | `{ type: "state", ts, state }` — something changed |
 | `server` | `{ type: "server", ts, workspaceId, serverId, server }` — one entry |
 | `log` | `{ type: "log", ts, workspaceId, serverId, lines }` — new output |
-| `ping` | `{ type: "ping", ts }`, every 15 s |
+| `ping` | the current time in ms (a bare number, not JSON), every 15 s |
 
-A stream is authorised when it opens **and** re-checked on every ping and whenever credentials
-change (sign-out, a password set, changed or cleared, the token rotated, auth settings saved): once
-the caller would no longer be let in, the panel ends the stream, and the reconnect meets the usual
-`401`. The re-check does not count as activity, so an open stream does not keep an idle session
-alive.
+Query: `?workspace=<id>` narrows `server`/`log` frames to one workspace, `&serverId=<id>` to one
+server of it (of the **default** workspace when `workspace` is omitted), and `?logs=0` drops log
+frames. Naming a workspace or server that does not exist is a `404` before the stream opens. Asking
+for a server in a workspace outside the credential's limit is `403 TOKEN_SCOPE` whether or not that
+id exists.
 
-### Resuming a stream
-
-**Every frame carries an `id:`**, the panel-wide sequence number of what it reports. The stream also
-sends `retry: 3000` **once, on its opening frame** — the reconnection delay, in ms — and never
-repeats it.
-
-A client that reconnects says where it got to, in whichever way suits it:
-
-| How | Who sends it |
-| --- | --- |
-| `Last-Event-ID: <seq>` header | an `EventSource` re-sends the last `id:` it saw, by itself |
-| `?since=<seq>` query | a `fetch`-based reader (the TypeScript client's `events({ since })`) |
-
-If both are present `?since=` wins, and a `Last-Event-ID` that is not a whole number is ignored
-rather than resumed from — it names nothing, so the stream starts fresh.
-
-**A resumed stream answers with one current snapshot first, then the replay.** Concretely: `hello`
-(current state), then the buffered `log` frames published after the sequence you named, oldest first.
-The snapshot is *newer* than the replay, and its `id:` is your resume point rather than a new number —
-so read as a cursor, everything you are sent after it is genuinely new to you. That ordering is the
-contract:
-
-- **Apply the snapshot as state; apply the replay to your log buffer only.** A `log` frame that
-  arrives before the snapshot's sequence is an old line you missed, not fresher state.
-- **`hello`, `state` and `server` frames are snapshots and are never replayed.** Replaying an older
-  one would roll your state backwards, which is exactly what the snapshot-first ordering avoids.
-- **Do not refetch `/api/state` on a successful resume** — `hello` already is that snapshot. Refetch
-  only when the connection could not be resumed (no `id:` was ever received, or the stream was
-  refused with a non-`200`).
-- **A gap is possible and is log-only.** Only the last 200 `log` frames (and at most 256 KB of them)
-  are kept, so a client away long enough resumes with the retained tail rather than the whole gap.
-  The log routes keep the full history: `/api/logs/:id?since=` pages forward from a line's `ts`, and
-  `/api/logs/:id/download` gives the rotation itself. State is never subject to a gap — `hello`
-  is always current.
-
-A per-server stream (`GET /api/servers/:id/stream`) resumes the same way, and seeds a **fresh** stream
-with that entry's last 200 buffered lines; a resumed one replays from the sequence instead, so the
-lines are not delivered twice.
+A stream is re-authorised on every ping and whenever credentials change (sign-out, a secret rotated,
+auth settings saved); once the caller would no longer be let in, the panel ends it. The re-check does
+not keep an idle session alive. A slow client never makes the panel buffer without bound: queued
+`state` and `server` frames are replaced by newer ones, and log frames are dropped once too many are
+waiting — treat every snapshot as complete and logs as best-effort.
 
 `state.settingsError` is `{ message, path }` while the panel-wide `settings.json` cannot be applied
 (the running settings are kept), `null` when it is fine, and absent on an older panel. A workspace's
 own config problem is `configError` on that workspace.
 
-Query: `?workspace=<id>` narrows `server`/`log` frames to one workspace, `&serverId=<id>` to one
-server of it — of the **default** workspace when `workspace` is omitted, since ids repeat across
-workspaces — and `?logs=0` (or `logs=false`) drops log frames. **Naming a workspace or a server that
-does not exist is a `404` before the stream opens** (`UNKNOWN_WORKSPACE` / `UNKNOWN_SERVER`), like
-every other route: a stream that opened and published nothing reads as "nothing is happening". A
-**workspace limit is answered first**, so asking for a server in a workspace the credential may not
-watch is `403 TOKEN_SCOPE` whether or not that id exists — the pair is not an existence oracle
-over the other workspace. A slow
-client never makes the panel buffer without bound: queued `state` and `server` frames are replaced by
-newer ones, and log frames are dropped once too many are waiting — so treat every snapshot as
-complete, and logs as best-effort (the log routes have the full history).
+### Resuming a stream
+
+Every frame carries an `id:`, the panel-wide sequence number. The opening frame also sends
+`retry: 3000` (the reconnect delay, in ms). A reconnecting client says where it got to with the
+`Last-Event-ID` header (an `EventSource` does this by itself) or `?since=<seq>` (a `fetch` reader);
+`?since=` wins if both are present, and a non-numeric `Last-Event-ID` starts a fresh stream.
+
+A resumed stream sends **one current snapshot first** (`hello`, or `server` on a per-server stream),
+whose `id:` is your resume point, **then** the buffered `log` frames published after it, oldest first:
+
+- Apply the snapshot as state, and the replay to your log buffer only.
+- `hello`, `state` and `server` frames are never replayed, and you need not refetch `/api/state` after
+  a successful resume.
+- Only the last 200 `log` frames (at most 256 KB) are kept, so a long absence loses log lines, never
+  state. `/api/logs/:id?since=` and `/api/logs/:id/download` have the full history.
+
+A fresh per-server stream (`GET /api/servers/:id/stream`) is seeded with the entry's last 200
+buffered lines; a resumed one replays from the sequence instead, so no line arrives twice.
 
 ## Metrics
 
-`GET /api/metrics` is Prometheus text behind the same credential as every `/api` route — scrape it
-with a bearer token. Every series is a gauge; none ends in `_total`. A series with no reading is
-**absent**, never `0`, so do not let a dashboard fill gaps with zero. `hh_host_cpu_used_percent`
-(0–100) is the CPU figure to alert on; `hh_host_load1_per_cpu` is runnable tasks per core. Host
-series also go absent when sampling is switched off, when the last sample is more than three
-intervals old, and per reading when the platform cannot take it (Windows has no load average; a
-failed macOS memory or swap read) — the state frame names those in `host.unmeasured`.
-`hh_server_restarts` is the current crash streak (reset by a manual start), so compare it directly
-rather than through `rate()`. `hh_server_uptime_ratio_24h` is the share of the last 24 hours a server
-was up **measured over the time the panel observed it**, so a server added ten minutes ago and up
-throughout reads `1`, not `0.0069`.
+`GET /api/metrics` is Prometheus text behind the same credential as every `/api` route. Every series
+is a gauge; none ends in `_total`. A series with no reading is **absent**, never `0` — do not let a
+dashboard fill gaps with zero. Host series go absent when sampling is off, when the last sample is
+more than three intervals old, and per reading when the platform cannot take it (Windows has no load
+average); the state frame names those in `host.unmeasured`.
+
+- `hh_host_cpu_used_percent` (0–100) is the CPU figure to alert on; `hh_host_load1_per_cpu` is
+  runnable tasks per core.
+- `hh_server_restarts` is the current crash streak (reset by a manual start): compare it directly,
+  not through `rate()`.
+- `hh_server_uptime_ratio_24h` is measured over the time the panel observed the server, so one added
+  ten minutes ago and up throughout reads `1`.
 
 ## Compatibility
 
-- Fields are only ever **added** to responses and frames, and a new field is optional — read
-  defensively, ignore what you do not know. Event names do not change.
-- Request bodies are strict: an undeclared key is a `400`, so a typo is never silently ignored.
-- `GET /api/state` → `version` is the panel's release.
-- `GET /api/meta` → `apiVersion` is the **response-shape** version (`1` today). Bump it only for a
-  change an older client cannot read; everything else is an optional field added beside the old one.
+- Fields are only ever **added** to responses and frames, and a new field is optional — ignore what
+  you do not know. Event names do not change.
+- Request bodies are strict: an undeclared key is a `400`.
+- `apiVersion` in `GET /api/meta` changes only for a change an older client cannot read.
 
 ## The TypeScript client
 
-`home-hosted/client` ships in the package: a **~3.5 kB** gzipped runtime over `hono/client`, typed from
-the panel's own route table — every path, parameter, body and response — plus the event stream.
+`home-hosted/client` ships in the package: a small runtime over `hono/client`, typed from the panel's
+own route table — every path, parameter, body and response — plus the event stream.
 
 ```ts
 import { createClient, HomeHostedError } from 'home-hosted/client'
 
+// `token` is an account's `<id>:<secret>`
 const hh = createClient({ baseUrl: 'http://127.0.0.1:3999', token: process.env.HH_TOKEN })
 
 const { servers } = await hh.json(hh.api.servers.$get({ query: { workspace: 'default' } }))
@@ -457,13 +380,11 @@ for await (const frame of hh.events({ workspace: 'default', logs: false })) {
 ```
 
 `hh.json(...)` returns the body or throws a `HomeHostedError` (`status`, `code`, `detail`). `hh.api`
-is the raw Hono client rooted at `/api`, for when you want the `Response`; `hh.rpc` is the same client
-at the root (`hh.rpc.healthz.$get()`). Pass `fetch` to use your own (tests, custom TLS).
-With a `token`, `createClient` refuses a `baseUrl` that is plain `http` to anything but this machine
-(`localhost`, `127.x`, `::1`) — the token is full admin and would cross the network readable. Use
-https, or pass `allowInsecureToken: true` for a network you trust end to end.
-Types such as `AppState`, `ServerView` and `SseMessage` are exported too. The client and the panel
-should come from the same release: the types describe the routes of the version they shipped with.
+is the raw Hono client rooted at `/api`; `hh.rpc` is the same client at the root
+(`hh.rpc.healthz.$get()`). Pass `fetch` to use your own. With a `token`, `createClient` refuses a
+plain-`http` `baseUrl` that is not this machine (`localhost`, `127.x`, `::1`); use https, or pass
+`allowInsecureToken: true` for a network you trust end to end. Types such as `AppState`, `ServerView`
+and `SseMessage` are exported too. Use the client from the same release as the panel.
 
 ## Generating a client in another language
 
@@ -471,13 +392,10 @@ should come from the same release: the types describe the routes of the version 
 pnpm dlx openapi-typescript http://127.0.0.1:3999/openapi/spec.json -o src/home-hosted.d.ts
 ```
 
-Any OpenAPI generator works: the document declares `bearerAuth`, gives every error a body and every
-2xx a schema. Inside this repository the UIs call the published client instead — `@shared/api-client`,
-which both UIs import and which validates each response against the same ArkType schema the route
-validates its request with.
+Any OpenAPI generator works: the document declares `bearerAuth` and gives every error a body and
+every 2xx a schema.
 
 ## For an AI agent
 
-Give it the token, `/openapi/spec.json`, `home-hosted status --json` (where everything lives) and
-[SERVERS.md](./SERVERS.md) (how an entry is declared). That is enough to run a home server without
-guessing.
+Give it a scoped account, `/openapi/spec.json`, `home-hosted status --json` (where everything lives)
+and [SERVERS.md](./SERVERS.md) (how an entry is declared).

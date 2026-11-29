@@ -10,10 +10,8 @@
 
 Point it at the things you run — a gateway, a media server, a bot, a database — and it starts them,
 watches them, restarts what dies, and shows you one page of what is going on. Split them into
-[workspaces](#-workspaces) when one panel holds more than one setup (a workspace is just a named
-group that owns its own servers, secrets and logs), and
-[bring your own UI](#-bring-your-own-ui-byou) (BYOU: a static site the panel serves instead of the
-stock one) when you want one that fits you exactly.
+[workspaces](#-workspaces) when one panel holds more than one setup, and
+[bring your own UI](#-bring-your-own-ui-byou) when you want one that fits you exactly.
 
 [![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
 [![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
@@ -72,7 +70,7 @@ stack.
 | ❌ **"Is it still running?"** | Health, CPU/memory, uptime and live logs per server |
 | ❌ **Silent deaths** | Restarted automatically, and you are told — in the panel, Telegram or a webhook |
 | ❌ **Fragile reboots** | `autostart` brings the stack back; one `down` stops it all cleanly |
-| ❌ **"Move it to the new box"** | One archive — config, **secret environment values** and declared data — restored on a blank host (your code travels in git or `backupPaths`) |
+| ❌ **"Move it to the new box"** | One archive — config, secret environment values and declared data — restored on a blank host |
 | ✅ **home-hosted** | Declare it once, watch it forever |
 
 It ships with **no servers configured**: a server is a command, its arguments and its environment.
@@ -86,7 +84,7 @@ It ships with **no servers configured**: a server is a command, its arguments an
 ## ⚡ Quick start
 
 ```bash
-npx home-hosted            # start it — detached, it keeps running — and print the first-run password
+npx home-hosted            # start it (detached) and print the first-run password
 npx home-hosted status     # where it is, what is running, the first-run password until you change it
 npx home-hosted down       # stop the panel *and* everything it started
 ```
@@ -98,23 +96,16 @@ settings → Authentication**. Then supervise something — **➕ Add server** i
 npx home-hosted add web --port 4000 -- node server.js   # declare it (panel up or not)
 npx home-hosted start web                               # and start it
 npx home-hosted ls                                      # what this workspace declares
-npx home-hosted secret set web DATABASE_URL             # a secret, prompted without echo (declare the
-                                                        #   name in `secretEnv` first — it never enters
-                                                        #   servers.config.json)
+npx home-hosted secret set web DATABASE_URL             # a secret, prompted (name declared in `secretEnv`)
 ```
 
-<sub>Needs Node 24+ — the CLI refuses to start on an older one and names the version it found, rather
-than failing somewhere inside. (`engines` in `package.json` is advisory and `npx`/`pnpm dlx` do not check
-it, so the check is in the CLI itself.) `pnpm dlx home-hosted …` works too. `--port`/`--host` on `up` are saved to
-`settings.json`, so the next plain `up` binds the same way.</sub>
+<sub>Needs Node 24+; the CLI refuses an older one and names the version it found. `pnpm dlx home-hosted …`
+works too.</sub>
 
 > [!IMPORTANT]
-> **Before you expose it to anything but this machine.** It listens on `127.0.0.1` until you say
-> otherwise, and it refuses to bind further — or to be put behind its own reverse proxy — while it
-> still has its first-run secret. So: set your own secret (12+ characters) first, *then* bind to `lan` (UI,
-> `settings.json`, or `up --host lan`). **Treat an `admin` account as that user's shell on this
-> machine**, and give every script the least scopes it needs. The whole model:
-> [SECURITY.md](./docs/SECURITY.md).
+> **Before you expose it beyond this machine**, set your own secret (12+ characters) — until then it
+> refuses to bind past `127.0.0.1` — *then* bind to `lan` (UI, `settings.json`, or `up --host lan`).
+> **Treat an `admin` account as a shell on this machine.** [SECURITY.md](./docs/SECURITY.md).
 
 <details>
 <summary><b>📦 Install it instead of npx-ing it</b></summary>
@@ -136,17 +127,10 @@ nothing of it is left behind.
 npx home-hosted init            # every step has a default; --yes takes them all
 ```
 
-The project's scripts all pass `--home ./state`, and its `.gitignore` commits the server
-definitions while keeping secrets, logs, TLS keys and archives local:
-
-```jsonc
-// package.json
-{ "scripts": { "up": "home-hosted up --home ./state", "down": "home-hosted down --home ./state", "status": "home-hosted status --home ./state" } }
-```
-
-Clone, `pnpm install`, `pnpm run up` — the same setup on any machine with Node. Give each project its
-own panel port (`control.port`, e.g. `4399`) so two can run side by side. Call it `pnpm run up`:
-`pnpm up` is pnpm's own update command. Worked example:
+The project's scripts all pass `--home ./state`, and its `.gitignore` commits the server definitions
+while keeping secrets, logs, TLS keys and archives local. Clone, `pnpm install`, `pnpm run up` — the
+same setup on any machine with Node (`pnpm up` is pnpm's own update command). Give each project its own
+panel port (`control.port`) so two can run side by side. Worked example:
 **[hhosted-ai-pack](https://github.com/NamesMT/hhosted-ai-pack)**.
 
 </details>
@@ -157,20 +141,18 @@ own panel port (`control.port`, e.g. `4399`) so two can run side by side. Call i
 ```bash
 hh service install              # a user service: systemd on Linux, launchd on macOS, Task Scheduler on Windows
 hh service install --system     # machine-wide, at boot (sudo / an administrator)
-hh service install --print      # just print the unit, install nothing
 hh service status               # installed? running?
 hh service uninstall
 ```
 
-The unit runs `up --foreground` with the absolute `node` and CLI path, this home and project, and your
-current `PATH` (so an nvm/fnm `node` still resolves at boot). A stop signals only the panel
-(`KillMode=process`), so persistent entries keep running, and it restarts only on a failure: stop it
-with `systemctl --user stop home-hosted` (or `down`, which it then leaves down). A Linux user service
-waits for a login after a reboot unless you run `loginctl enable-linger` — the install says so.
+The unit runs `up --foreground` and restarts the panel only after a failure; persistent entries keep
+running when it stops. On Linux, a user service waits for a login after a reboot unless you run
+`loginctl enable-linger`. Windows without an administrator, `--print`, containers:
+[CLI.md](./docs/CLI.md#starting-at-boot).
 
 > [!CAUTION]
 > **Under Docker, set the working directory** (`-w`) or `HHOSTED_PROJECT`: relative paths in your
-> servers (`cwd`, `{projectDir}`, `dataEnvs`) resolve against it. `service install` pins both for you.
+> servers (`cwd`, `{projectDir}`, `dataEnvs`) resolve against it.
 
 </details>
 
@@ -179,57 +161,31 @@ waits for a login after a reboot unless you run `loginctl enable-linger` — the
 ## 🤖 Agents, scripts and your own tools
 
 Everything the panel does goes through one HTTP API — the stock UI is just one client of it. Get a
-token, then plain HTTP:
+credential, then plain HTTP:
 
 ```bash
 home-hosted account create monitor --scope read,lifecycle   # prints the secret once
-                                        #   (or Global settings → Accounts → Create account)
 
 curl -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/state
 curl -H "Authorization: Bearer monitor:hh_…" -X POST 'http://127.0.0.1:3999/api/servers/gateway/restart?workspace=default'
 curl -N -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/events      # live SSE
-home-hosted status --json                                                             # where everything is
 ```
 
-Building in TypeScript? `import { createClient } from 'home-hosted/client'` — a ~3.5 kB gzipped client
-(8.5 kB raw) typed from the panel's own routes, with the live event stream
-([API.md](./docs/API.md#the-typescript-client)).
-Any other language: `GET /openapi/spec.json` documents every API route and its bodies (browse at
-`/openapi/ui`), so an OpenAPI generator gives you a typed client. `GET /healthz` needs no credential
-and is `503` while any server needs attention — point your uptime monitor at it.
+- **TypeScript:** `import { createClient } from 'home-hosted/client'` — a small client typed from the
+  panel's own routes, with the live event stream ([API.md](./docs/API.md#the-typescript-client)).
+- **Any other language:** `GET /openapi/spec.json` documents every route (browse at `/openapi/ui`), so an
+  OpenAPI generator gives you a typed client.
+- **Uptime monitors:** `GET /healthz` needs no credential and is `503` while any server needs attention.
 
-> [!WARNING]
-> **An `admin` account is everything.** It can create and start server entries, which run commands as
-> the panel's user. Give a script the least it needs (`--scope read`), and revoke it when it may have
-> leaked — a credential cannot create or revoke another, so a stolen one cannot make itself permanent.
-
-<details>
-<summary><b>🌐 The endpoints worth knowing</b></summary>
-
-✅ takes `?workspace=<id>` (omitted = the default workspace); ❌ is panel-wide.
-
-| | | |
-| --- | --- | --- |
-| `GET /api/state` | the full snapshot: settings, every workspace and server, host vitals | ❌ |
-| `GET /api/events` | SSE: `hello` (full state), then `state`, `server`, `log`, `ping` | optional |
-| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | entries — `PUT` is create-or-replace, so a re-run converges | ✅ |
-| `POST /api/servers/:id/{start,stop,restart,free-port}` | lifecycle | ✅ |
-
-Every error is one envelope — `{ "message", "code", "detail"? }` — with a stable `code` to branch on.
-Every endpoint, SSE frames, metrics and compatibility rules: **[API.md](./docs/API.md)**.
-
-</details>
+Every endpoint, SSE frame, error code and metric: **[API.md](./docs/API.md)**. An `admin` credential can
+run commands as the panel's user, so give a script the least `--scope` it needs.
 
 <details>
 <summary><b>🧑‍💻 Pointing an AI agent at it</b></summary>
 
-Give it four things and it can run your home server without guessing:
-
-1. an account id and secret (`home-hosted account create agent --scope read`),
-2. `http://127.0.0.1:3999/openapi/spec.json` — the API it may call,
-3. `home-hosted status --json` — where things are,
-4. [SERVERS.md](./docs/SERVERS.md) — how a server is declared,
-5. [JOBS.md](./docs/JOBS.md) — how a scheduled job is declared.
+Give it an account (`home-hosted account create agent --scope read`),
+`/openapi/spec.json`, `home-hosted status --json`, and [SERVERS.md](./docs/SERVERS.md) /
+[JOBS.md](./docs/JOBS.md) for how entries are declared.
 
 </details>
 
@@ -241,37 +197,29 @@ Give it four things and it can run your home server without guessing:
 
 | | |
 | --- | --- |
-| ♾️ **`persistent: true` survives the panel** | The entry runs under its own tiny supervisor (a **nanny** — this same CLI in a hidden mode) that owns its pipes and log file, so `down`, an upgrade or a crash leaves it serving; the next panel re-attaches |
-| 🔗 **`dependsOn` waits for *healthy*** | A dependent is held until the health probe of what it needs has passed — not until that process merely exists — so a web app never binds before its database accepts connections |
-| 🔄 **`onPortConflict: follow` adopts a self-restarting program** | A plugin that re-execs, or an updater that hands over to a new detached process, is recognised as *this entry's own successor* and taken over — pid, health, resources, stop — instead of blocking on its own port |
-| 👻 **The orphan list** | A process this panel started that no entry owns any more — a renamed or removed entry left it behind — is listed under **Servers** by id, pid and start time, with a **Stop it** button. Nothing is killed on a guess |
-
-The rest, one line each:
+| ♾️ **`persistent: true` survives the panel** | The entry runs under its own tiny supervisor (a **nanny**), so `down`, an upgrade or a crash leaves it serving; the next panel re-attaches |
+| 🔗 **`dependsOn` waits for *healthy*** | A dependent starts only once what it needs passes its health probe — a web app never binds before its database accepts connections |
+| 🔄 **`onPortConflict: follow`** | A program that restarts itself into a new process is recognised as the entry's own successor and taken over, instead of blocking on its own port |
+| 👻 **The orphan list** | A process this panel started that no entry owns any more is listed under **Servers** with a **Stop it** button. Nothing is killed on a guess |
 
 <details>
 <summary><b>📋 The full feature list</b></summary>
 
 | | |
 | --- | --- |
-| 🗂 **Workspaces** | One panel, many setups. Each owns its servers, secrets, logs and settings; listener, auth, backups, TLS and UI stay panel-wide |
-| 🚦 **Lifecycle** | Start, stop, restart from the panel, the CLI or the API; `autostart` entries come up with it |
-| 📝 **Hand edits welcome** | Edit `servers.config.json` or the panel's `settings.json` in an editor or `git checkout` — picked up in seconds. A file it cannot read is reported in the UI, and what is running is left alone |
+| 📝 **Hand edits welcome** | Edit `servers.config.json` or `settings.json` in an editor or `git checkout` — picked up in seconds; a file it cannot read is reported and what is running is left alone |
 | ♻️ **Auto-restart** | Exponential backoff on crash, with a retry budget that survives a panel restart |
-| 🩺 **Health that acts** | TCP or HTTP probes: a card warns after `unhealthyThreshold` failed probes (default 3). Forcing a restart after a set time is **opt-in** — `forceRestartAfterMs` defaults to `0`, which never fires. Ports are checked before starting, and a program that restarts itself can be [followed](./docs/SERVERS.md#when-a-program-restarts-itself) |
+| 🩺 **Health that acts** | TCP or HTTP probes; a card warns after `unhealthyThreshold` failures (default 3). A forced restart is opt-in (`forceRestartAfterMs`). Ports are checked before starting |
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
 | 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with an optional memory ceiling |
-| 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with thresholds that alert once per new breach and again on recovery |
+| 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with alert thresholds |
 | 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds and DNS changes |
-| 🌐 **Dynamic DNS** | Keep hostnames on your public IP — Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more |
+| 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more |
 | 🔀 **Reverse proxy** | One Caddy engine with automatic HTTPS: `git.example.com` → a Gitea entry, `panel.example.com` → the panel |
-| 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. A server's secret environment is in there too, so a move keeps working |
-
-| 🚀 **Deploy** | A `deploy` block of ordered steps (`git pull`, `pnpm build`, …) — **Deploy** on the card, `home-hosted deploy`, or the API. A failed step stops the sequence and **leaves the old process running**, because half-deployed is the state it exists to avoid |
-| 🗓 **Scheduled jobs** | An entry can be a **job** instead of a service: it runs to completion on a 5-field cron expression and its exit code is the outcome — **Run now** on the card, `home-hosted job run <id>`, or the API. A run that overlaps the previous one is skipped, a missed one runs once at boot, and a failed run notifies like a crash |
-
-| 🔐 **Per-server secrets** | Declare the **names** in the entry and set the values from the panel or `home-hosted secret set` — they live in the workspace secrets file (0600), never in the config, and a backup carries them |
-| 🤖 **API first** | Bearer tokens, OpenAPI, SSE — scripts, agents, TUIs and desktop apps get everything the UI gets |
-| 🎨 **Bring your own UI** | Upload a static build; `ui-update` follows its releases, `ui-revert` goes back |
+| 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host |
+| 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running** ([SERVERS.md](./docs/SERVERS.md#deploying)) |
+| 🗓 **Scheduled jobs** | A command on a 5-field cron expression whose exit code is the outcome; a failed run notifies like a crash ([JOBS.md](./docs/JOBS.md)) |
+| 🔐 **Per-server secrets** | Names in the entry, values in the workspace secrets file (0600) — never in the config, and a backup carries them |
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |
 | 🖥 **Cross-platform** | Linux, macOS and Windows — no shell utilities assumed |
 
@@ -281,24 +229,20 @@ The rest, one line each:
 
 ## 🗂 Workspaces
 
-A workspace is the ownership boundary: its own servers, secrets, logs and settings. The first boot
-creates `default`. A server id is unique only inside its workspace. A workspace id is its directory
-name: lowercase letters, digits, `-` and `_`, at most 40 characters, and never a Windows device name
-(`con`, `nul`, `com1`, …).
+A workspace owns its servers, secrets, logs and settings; listener, auth, backups, TLS and UI stay
+panel-wide. The first boot creates `default`. A server id is unique only inside its workspace. A
+workspace id is lowercase letters, digits, `-` and `_`, at most 40 characters, and never a Windows
+device name (`con`, `nul`, …).
 
-| page | url | scope |
-| --- | --- | --- |
-| **Overview** · **Servers** · **Logs** · **Settings** | `/w/<workspace>` · `…/servers` · `…/logs` · `…/settings` | one workspace |
-| **One server** | `/w/<workspace>/servers/<id>` | config, live logs, resources |
-| **Global overview** · **Global settings** | `/global/overview` · `/global/settings` | every workspace; listener, auth, backups, TLS, UI |
-| **Reverse proxy** | `/proxy` | panel-wide |
+Each workspace has its own **Overview**, **Servers**, **Logs** and **Settings** under `/w/<workspace>`;
+**Global overview**, **Global settings** and **Reverse proxy** are panel-wide.
 
 <details>
 <summary><b>🗂 What lives where</b></summary>
 
 | | |
 | --- | --- |
-| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (password + token hashes, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600) |
+| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600) |
 | per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.state/` |
 
 </details>
@@ -336,81 +280,79 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 
 ## 🛠 CLI
 
+`home-hosted <command>` (or `hh`). `<command> --help` prints what it takes; behaviour in depth:
+[CLI.md](./docs/CLI.md).
+
 | command | |
 | --- | --- |
-| `home-hosted up` | start the panel detached. With one already running: says where and exits `0` — **if the flags agree**. `--port`/`--host` naming something else is refused (exit `1`, "`--port X` was not honoured"), because a re-run must not report success for a move it did not make |
-| `home-hosted down` | stop it and everything it started — persistent entries stay unless `--with-persistent` |
-| `home-hosted restart [<id>]` | the panel (`down` then `up` — every non-persistent server restarts with it), or just one server, leaving the panel up. To move the panel's port or bind without stopping anything, use **Global settings → Listener** |
-| `home-hosted status` | running? where? how many servers up? every path (`--json`) |
-| `home-hosted add <id> -- <command…>` / `ls` | declare a server (`--port`, `--cwd`, `--persistent`, `--autostart`, `-w`) or list them — through the panel, or into `servers.config.json` when it is down |
-| `home-hosted import pm2\|compose <file>` | carry an existing setup in — a pm2 ecosystem (each app one entry) or a compose stack (one entry). Prints a plan; `--confirm` writes it. What it cannot carry (`watch`, `cron_restart`, cluster instances) is reported, not dropped |
-| `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's **or a job's** secret environment: `set` prompts without echo (or `--stdin`), `ls` prints the names and which have a value. **Never prints a value** (`-w`, `--json`) |
-| `home-hosted start <id>` / `stop <id>` | one server — `start` brings up what it `dependsOn` first; `stop` stops only that one, and works on a persistent entry with the panel down (`-w <workspace>`, `--free-port`) |
-| `home-hosted free-port <id>` | ask whatever holds that server's port to stop; supervised holders are refused |
-| `home-hosted logs [<id>]` | the panel's console, or one server's log (`--lines`, `--follow`, `--json`) |
-| `home-hosted usage` | CPU and memory per server, loudest first, plus starts and crashes over the history window |
+| `home-hosted up` / `down` / `restart [<id>]` | start the panel detached; stop it and everything it started; restart it, or one server |
+| `home-hosted status` | running? where? how many servers up? every path |
+| `home-hosted add <id> -- <command…>` / `ls` | declare a server, or list them — with the panel up or down |
+| `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up |
+| `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value |
+| `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
+| `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps; list, run or read scheduled jobs |
+| `home-hosted logs [<id>]` / `usage` | the panel's console or one server's log; CPU and memory per server |
 | `home-hosted backup` | `list`, `create`, `restore` — works with the panel stopped |
-| `home-hosted account` | `create`, `ls`, `secret`, `revoke`, `reset` — one credential that signs in *and* authenticates the API, without a browser |
-| `home-hosted migrate` | bring configs up to this release's schema (`--dry-run`) |
-| `home-hosted init` | scaffold a self-contained project |
+| `home-hosted account` / `token` | sign-in accounts and API tokens, without a browser |
+| `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |
 | `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |
-| `home-hosted setup-temp --wsl` | read the CPU temperature through the Windows host on WSL2 |
-| `home-hosted service install` | start the panel at boot (systemd, launchd, Task Scheduler); `uninstall`, `status`, `--print` |
+| `home-hosted setup-temp` / `service` | CPU temperature on WSL2; start the panel at boot |
 
 <details>
-<summary><b>⚙️ Every command and its flags</b></summary>
+<summary><b>⚙️ Flags: every command</b></summary>
 
 ```text
-up                -p/--port <port> --host <local|lan|ipv4> --open --no-autostart --foreground --print-config
-                  (--port and --host are saved to settings.json)
-down              --with-persistent
-restart           (no id) down, then up: up's flags plus --with-persistent
-restart <id>      one server through the panel: [-w/--workspace <id>] — up's flags are refused here
-status            --json
-add <id>          [--port <n>] [--cwd <dir>] [-w/--workspace <id>] [--persistent] [--autostart] -- <command> [args…]
-ls                [-w/--workspace <id>] --json
-secret set <id> NAME   [--stdin] [-w/--workspace <id>]   (prompts without echo; never prints the value)
-secret unset <id> NAME [-w/--workspace <id>]
-secret ls <id>         [-w/--workspace <id>] --json
-import pm2 <file>      [--confirm] [--dry-run] [--allow-js] [--env <name>] [-w/--workspace <id>] --json
-import compose <file>  [--confirm] [--dry-run] [--id <id>] [-w/--workspace <id>] --json
-deploy <id>            [-w/--workspace <id>] --json      (waits; exits 1 if a step fails)
-job ls                 [-w/--workspace <id>] --json      (id, expression, and whether it is scheduled, running or disabled)
-job run <id>           [-w/--workspace <id>] --json      (waits; exits 1 unless its exit code is 0)
-job log <id>           [-w/--workspace <id>] --json      (what its runs wrote, newest last)
+up                [-p/--port <port>] [--host <local|lan|ipv4>] [--open] [--no-autostart] [--foreground] [--print-config]
+down              [--with-persistent]
+restart           up's flags + [--with-persistent]          (the panel: down, then up)
+restart <id>      [-w/--workspace <id>]                     (one server; up's flags are refused)
+status            [--json]
+logs [<id>]       [--lines <n|all>] [--follow] [--json] [-w/--workspace <id>]
+usage             [--json]
 start <id>        [-w/--workspace <id>] [--free-port]
 stop <id>         [-w/--workspace <id>]
 free-port <id>    [-w/--workspace <id>]
-logs [<id>]       --lines <n≥1|all> --follow --json [-w/--workspace <id>]
-usage             --json
-backup list       --json
-backup create     (--include <ids> | --all) [--exclude <ids>] --password <text> --confirm --json
-backup restore    (<name> | --from <path>) (--include <ids> | --all) [--exclude <ids>] --password <text> --confirm --json
-init              --dir <dir> --name <name> --pm <pnpm|npm|yarn|bun> --no-install -y/--yes
-account create <id> [--scope <scopes>] [-w/--workspace <ids>]   (HHOSTED_SECRET to set your own)
-account ls | secret <id> | revoke <id> | reset [<id>] | disable-auth
-token create      --name <name> [--scope <scopes>] [-w/--workspace <ids>] --json
-token ls | revoke <id> --json                  (the panel may be down; the value prints once)
-migrate           --dry-run -y/--yes           (HHOSTED_MIGRATE=allow for a script)
-ui-switch         --repo <owner/name> --tag <tag> --asset <name> --file <path|url> [--insecure] --list --token <token> -y/--yes
-ui-update         --check --tag <tag> --asset <name> --old --repo <owner/name> --token <token> -y/--yes
-ui-revert         (no flags)
-setup-temp        --wsl [--download | --no-download] | --clear
-service           [install|uninstall|status] [--user | --system] [--print]   (--print: install only)
+add <id>          [--port <n>] [--cwd <dir>] [-w/--workspace <id>] [--persistent] [--autostart] -- <command> [args…]
+ls                [-w/--workspace <id>] [--json]
+secret set <id> NAME    [--stdin] [-w/--workspace <id>]   (prompts without echo)
+secret unset <id> NAME  [-w/--workspace <id>]
+secret ls <id>          [-w/--workspace <id>] [--json]
+import pm2 <file>       [--confirm] [--dry-run] [--allow-js] [--env <name>] [-w/--workspace <id>] [--json]
+import compose <file>   [--confirm] [--dry-run] [--id <id>] [-w/--workspace <id>] [--json]
+deploy <id>             [-w/--workspace <id>] [--json]
+job ls                  [-w/--workspace <id>] [--json]
+job run <id>            [-w/--workspace <id>] [--json]
+job log <id>            [-w/--workspace <id>] [--json]
+backup list             [--json]
+backup create           (--include <ids> | --all) [--exclude <ids>] [--password <text>] [--confirm] [--json]
+backup restore          (<name> | --from <path>) (--include <ids> | --all) [--exclude <ids>] [--password <text>] [--confirm] [--json]
+account create <id>     [--scope <scopes>] [-w/--workspace <ids>] [--label <text>] [--json]
+account ls              [--json]
+account secret <id>     (prompts, or HHOSTED_SECRET)
+account revoke <id>
+account reset [<id>]    [--json]
+account disable-auth
+token create            --name <name> --scope <scopes> [-w/--workspace <ids>] [--json]
+token ls                [--json]
+token revoke <id>
+migrate                 [--dry-run] [-y/--yes]
+init                    [--dir <dir>] [--name <name>] [--pm <pnpm|npm|yarn|bun>] [--no-install] [-y/--yes]
+ui-switch               [--repo <owner/name>] [--tag <tag>] [--asset <name>] [--file <path|url>] [--insecure] [--list] [--token <token>] [-y/--yes]
+ui-update               [--check] [--tag <tag>] [--asset <name>] [--old] [--repo <owner/name>] [--token <token>] [-y/--yes]
+ui-revert               (no flags)
+setup-temp              [--wsl [--download | --no-download]] | [--clear]
+service [install|uninstall|status]   [--user | --system | --startup] [--print]
 
-every command     --home <dir> --project <dir> -h/--help -v/--version   (or $HHOSTED_HOME, $HHOSTED_PROJECT)
+every command     --home <dir> --project <dir> -h/--help -v/--version
 help <command>    the same as <command> --help
-environment       HHOSTED_PASSWORD, HHOSTED_TOKEN, HHOSTED_MIGRATE=allow, HHOSTED_DDNS_SECRET,
-                  GITHUB_TOKEN / GH_TOKEN (ui-switch, ui-update)
+environment       HHOSTED_HOME, HHOSTED_PROJECT, HHOSTED_SECRET, HHOSTED_MIGRATE=allow,
+                  HHOSTED_DDNS_SECRET, GITHUB_TOKEN / GH_TOKEN
 ```
 
-- `--json` prints one document on stdout or nothing; refusals go to stderr. Branch on the exit code.
-  The exception is a stream: `logs --follow --json` prints one `{ path, line }` object per line.
-- A flag a command cannot honour is refused, and `backup create`/`restore` without a terminal need
-  `--confirm` (without it they show the plan and exit 1). Depth: [CLI.md](./docs/CLI.md).
-- Piping into `head`/`grep -q` exits 0, so `set -o pipefail` is safe.
-- `start web && curl …` works: `start` waits to confirm the process stayed up.
-- A misspelled command or flag suggests the one you meant.
+`--scope` is a comma-separated subset of `read`, `lifecycle`, `config`, `proxy`, `admin`.
+`--json` prints one document on stdout or nothing (`logs --follow --json` prints one object per line);
+refusals go to stderr, so branch on the exit code. A flag a command cannot honour is refused.
 
 </details>
 
@@ -422,22 +364,9 @@ home-hosted migrate --dry-run   # what would change
 home-hosted migrate             # asks once before any schema step, keeps a .bak beside each file
 ```
 
-A newer release always reads an older config, and unknown keys are kept and reported, never reset.
-A config it cannot read — a wrong value, a duplicate id, a newer schema — stops `up` with the exact
-problem instead of starting on defaults. Release notes say what each upgrade needs from you.
-**Coming from 0.6.x:** run the latest 0.7.x once first. Details:
-[CLI.md](./docs/CLI.md#upgrading).
-
-</details>
-
-<details>
-<summary><b>🤔 What <code>status --json</code> tells you</b></summary>
-
-`running` and `liveness` are always present. `liveness` is `live` (it is this panel), `unknown`
-(alive, start time unavailable — counted as running), `gone`, or `recycled` (the pid now belongs to
-another process — nothing is signalled). Then `answering: false` means the process exists but does not
-respond, and `exitedCleanly` says whether someone ran `down` or it died. There is more in that
-document (paths, ports, the missing-record cases) — [CLI.md](./docs/CLI.md#what-status-tells-you).
+A newer release always reads an older config. A config it cannot read — a wrong value, a duplicate
+id, a newer schema — stops `up` with the exact problem instead of starting on defaults. **Coming from
+0.6.x:** run the latest 0.7.x once first. [CLI.md](./docs/CLI.md#upgrading).
 
 </details>
 
@@ -445,33 +374,19 @@ document (paths, ports, the missing-record cases) — [CLI.md](./docs/CLI.md#wha
 
 ## 🔐 Security
 
-**Safe out of the box.** The panel listens on `127.0.0.1` only, behind a password generated on first
-start. It refuses to listen anywhere else — or to be served through its own reverse proxy — until you
-set your own password of at least 12 characters.
+**Safe out of the box.** The panel listens on `127.0.0.1` only, behind a secret generated on first
+start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
+you set your own of at least 12 characters.
 
 <details>
 <summary><b>🛡️ The three things you actually have to do</b></summary>
 
-1. **Set your own password (12+ characters) before exposing it**, then bind to `lan` (UI, config, or `up --host lan`).
-2. **Treat an API token as the account it runs as** — changing the password does *not* revoke it.
-3. **Forgot the secret?** Run `home-hosted account reset` on the machine for a fresh one; no login needed.
+1. **Set your own secret (12+ characters) before exposing it**, then bind to `lan`.
+2. **Treat an API credential as the account it runs as**, with the least scope it needs.
+3. **Locked out?** `home-hosted account reset` on the machine prints a fresh secret; no login needed.
 
-</details>
-
-<details>
-<summary><b>🔍 How a request is trusted</b></summary>
-
-| Check | Rule |
-| --- | --- |
-| **Host** | an IP, `localhost`, a local name (`.local`, `.lan`, `homeserver`, …), a panel proxy route, or listed in `control.allowedHosts` — otherwise `421`. This blocks DNS-rebinding attacks from web pages you visit |
-| **Origin** | a cookie-authenticated write must be same-origin; bearer-token requests are exempt (browsers never attach one by themselves) |
-| **"This machine"** | a loopback peer that also carries **none** of `Forwarded`, `X-Forwarded-For`, `X-Real-IP` or the `X-Forwarded-Proto`/`-Host`/`-Port`/`-Prefix` family. That is right for the panel's own reverse proxy and for any proxy that adds at least one of them — but it is a **heuristic, not a guarantee**: a proxy that strips them all is indistinguishable from a local client. Set `trustProxy` deliberately and never put the panel behind a header-stripping proxy |
-| **Lockout** | repeated failures lock out per client address; `trustProxy: "loopback"` (default) reads the real address from a proxy on this machine |
-
-Secrets never go in a config file: every secret file is `0600`, and `.hh` is `0700` from the moment
-any command creates it. DDNS
-credentials are also sealed under `HHOSTED_DDNS_SECRET` — set your own if you commit or share `.hh/`.
-Details: [SECURITY.md](./docs/SECURITY.md).
+How a request is trusted (Host, Origin, "this machine", lockout) and where secrets live:
+[SECURITY.md](./docs/SECURITY.md).
 
 </details>
 
@@ -480,15 +395,13 @@ Details: [SECURITY.md](./docs/SECURITY.md).
 ## 🔔 Notifications
 
 A message when something happens while you are not looking: a server that gave up restarting, a
-failing health check, a forced restart, a recovery, a host threshold, a DNS change. Alerts go to
-**destinations** — Telegram chats and webhooks — with event toggles and a throttle set once and
-inherited or overridden per destination. **Two minutes of setup: [NOTIFICATIONS.md](./docs/NOTIFICATIONS.md).**
+failing health check, a recovery, a host threshold, a DNS change — to Telegram chats and webhooks.
+**[NOTIFICATIONS.md](./docs/NOTIFICATIONS.md).**
 
 ## 🌐 Dynamic DNS
 
-**Workspace settings → Dynamic DNS** keeps hostnames pointed at this machine's public IP: add an
-account, paste credentials, add hostnames. A provider is called only when the address changed, and a
-permanent refusal (bad credentials) stops retrying until you fix it. **[DDNS.md](./docs/DDNS.md).**
+**Workspace settings → Dynamic DNS** keeps hostnames pointed at this machine's public IP; a provider
+is called only when the address changed. **[DDNS.md](./docs/DDNS.md).**
 
 ## 🔀 Reverse proxy
 
@@ -501,42 +414,28 @@ One Caddy engine in front of everything, installed and supervised by the panel, 
 ## 💾 Backups
 
 **Global settings → Backups** takes one `.zip` of the panel and the workspaces you pick — settings,
-servers, secrets, declared data — plain or AES-256, and puts it back.
+servers, secrets, declared data — plain or AES-256, on a schedule or by hand, and puts it back.
 
 ```bash
 home-hosted backup create --all --confirm
-home-hosted backup create --all --exclude global:secrets --confirm
+home-hosted backup create --all --exclude global:secrets --confirm   # keep credentials out
 home-hosted backup restore <name> --all --confirm
 home-hosted backup restore --from /media/usb/x.zip --all --confirm
 ```
 
-Both work with the panel **stopped**, which is when you usually need them. **Not in the archive:** a
-server's code (its `cwd`) and its `envFile` — keep the code in git, and declare anything else that must
-travel in the entry's `backupPaths`.
+Both work with the panel **stopped**. **Not in the archive:** a server's code (its `cwd`) and its
+`envFile` — keep the code in git, and declare anything else that must travel in `backupPaths`.
 
 <details>
-<summary><b>🚚 One archive is a whole setup</b></summary>
+<summary><b>🚚 One archive is a whole setup — and what not to restore</b></summary>
 
-Start a **blank** home-hosted anywhere, upload the archive, restore: workspaces come back, data lands
-where *this* machine's config says (`{projectDir}`, `{home}` follow the new host), and `autostart`
-entries come up. A restore never writes where no config declares. Older archives are migrated on the
-way in; archives from a newer release are refused.
-
-</details>
-
-<details>
-<summary><b>⏱️ Schedules, and what not to restore</b></summary>
-
-- A schedule writes an `auto-…` archive every N hours with its own retention, and never prunes the
-  ones you took by hand.
-- Pick per item: whole workspaces, or one secret, one data directory.
-- **The password and token hashes are secrets too** — restoring them reinstates the old machine's
-  credentials. Leave `global:secrets` unticked, or rotate afterwards.
+- Restore on a **blank** home-hosted anywhere: workspaces come back, data lands where *this* machine's
+  config says, and `autostart` entries come up. A restore never writes where no config declares.
+- **`global:secrets` reinstates the old machine's credentials.** Leave it out, or rotate afterwards.
 - **A live database copied file by file can be torn.** Stop it around the backup, or declare
-  `dump`/`load` hooks so the engine writes the backup itself.
+  `dump`/`load` hooks.
 
-That is the whole of what you have to decide before ticking a box. What an id selects, how retention
-counts, which paths follow a new host: [BACKUPS.md](./docs/BACKUPS.md).
+Item ids, schedules and retention: [BACKUPS.md](./docs/BACKUPS.md).
 
 </details>
 
@@ -554,8 +453,7 @@ takes a zip, `home-hosted ui-switch --asset noc-console` installs the NOC consol
 > Help me build a UI for `home-hosted`: a nostalgic game theme — servers as a party menu, health as HP
 > bars, logs in a text box. Follow `docs/UI_CREATION.md` and `docs/API.md`.
 
-[UI_CREATION.md](./docs/UI_CREATION.md) is the contract: install, `ui.json`, the rules of the road and
-a checklist.
+[UI_CREATION.md](./docs/UI_CREATION.md) is the contract: install, `ui.json`, the rules and a checklist.
 
 </details>
 
@@ -579,19 +477,9 @@ home-hosted usage             # what is eating the machine
 <summary><b>What happens to my servers when the panel stops?</b></summary>
 
 `down`, `SIGTERM` and `SIGINT` stop every server the panel started. `persistent` entries keep running
-under their **nanny** (the small supervisor described [above](#-features)) and are re-attached by the
-next panel; `down --with-persistent` stops them too.
-
-Being **killed** is the other case: a panel that dies hard cannot stop anything, so its servers keep
-running and the next panel adopts them — [SERVERS.md](./docs/SERVERS.md#orphaned-processes).
-
-</details>
-
-<details>
-<summary><b>Is it a systemd replacement?</b></summary>
-
-No — keep systemd for the panel itself and for system services; use home-hosted for what you run
-yourself.
+under their nanny and are re-attached by the next panel; `down --with-persistent` stops them too. A
+panel that is **killed** cannot stop anything, so its servers keep running and the next panel adopts
+them — [SERVERS.md](./docs/SERVERS.md#orphaned-processes).
 
 </details>
 
@@ -611,22 +499,6 @@ reached by IP). IPs and local names never need it.
 
 </details>
 
-<details>
-<summary><b>Where is my state?</b></summary>
-
-`~/.home-hosted/.hh` (or `$HHOSTED_HOME/.hh`) — see [What lives where](#-workspaces). `home-hosted status`
-prints every path.
-
-</details>
-
-<details>
-<summary><b>Windows support, really?</b></summary>
-
-Yes: process trees from Win32_Process, `taskkill` for stopping, `.cmd` shims resolved in
-`node_modules/.bin`, and configs saved by Notepad or PowerShell (BOM, UTF-16) read as-is.
-
-</details>
-
 ---
 
 ## 🗂 Working on it
@@ -638,36 +510,12 @@ pnpm run check:fast # while working: lint/types (cached) + only the tests your c
 pnpm run check      # before pushing: lint, types, doc links and the full suite with coverage
 ```
 
-```text
-src/          the panel. Top level: app.ts (Hono root), cli.ts, index.ts (all wiring),
-              client.ts (the published client), openapi.ts + openapi-reference.ts.
-              Then one directory per layer:
-              cli/ (one module per command)      api/ (one route factory per URL group)
-              services/ (stateful)               providers/ (OS/vendor leaves, plain data)
-              config/ (stores, parsing, migrations)   middleware/ (host, auth, loopback)
-              helpers/ (cross-layer utilities)   shared/ (schemas + code the UIs import too;
-                                                 no Vue, no node:)
-uis/          stock (ships in the package) and noc-console — Vite + Vue, static output.
-              Shared by both: vite.shared.ts (config, aliases, dev proxy) and tap-targets.css
-test/         vitest; one directory per src/ layer, plus support/ (harnesses), fixtures/
-              and scripts/ (tests that drive a script in scripts/)
-docs/         user docs, mockups/, media/, branding/, demo/
-scripts/      build, release and check helpers — quickcheck.mjs is the gate
-.agentDocs/   internals docs for agents; not published
-bin/          the published `home-hosted` / `hh` entry point
-```
+The code layout and the rules for changing it: [AGENTS.md](https://github.com/NamesMT/home-hosted/blob/main/AGENTS.md).
 
-| if you want to… | read |
-| --- | --- |
-| declare a server: every field, placeholders, port conflicts | [SERVERS.md](./docs/SERVERS.md) |
-| drive it from code: endpoints, SSE, errors, metrics | [API.md](./docs/API.md) |
-| every CLI command and what `status` means | [CLI.md](./docs/CLI.md) |
-| backups and restores in depth | [BACKUPS.md](./docs/BACKUPS.md) |
-| hostnames and HTTPS | [REVERSE_PROXY.md](./docs/REVERSE_PROXY.md) · [DDNS.md](./docs/DDNS.md) |
-| alerts | [NOTIFICATIONS.md](./docs/NOTIFICATIONS.md) |
-| the security model | [SECURITY.md](./docs/SECURITY.md) |
-| build a UI | [UI_CREATION.md](./docs/UI_CREATION.md) |
-| change the internals | [AGENTS.md](https://github.com/NamesMT/home-hosted/blob/main/AGENTS.md) |
+**The docs:** [servers](./docs/SERVERS.md) · [jobs](./docs/JOBS.md) · [CLI](./docs/CLI.md) ·
+[API](./docs/API.md) · [backups](./docs/BACKUPS.md) · [reverse proxy](./docs/REVERSE_PROXY.md) ·
+[DDNS](./docs/DDNS.md) · [notifications](./docs/NOTIFICATIONS.md) · [security](./docs/SECURITY.md) ·
+[building a UI](./docs/UI_CREATION.md).
 
 **Built on home-hosted:** [dsh-home-hosted](https://github.com/NamesMT/dsh-home-hosted) — server
 management with boot autostart inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
