@@ -1,7 +1,6 @@
 import { exec } from 'node:child_process'
 import process from 'node:process'
 
-/** Best-effort browser launch; a headless host simply logs instead. */
 export function openBrowser(url: string): void {
   const command = process.platform === 'darwin'
     ? `open "${url}"`

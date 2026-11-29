@@ -1,27 +1,11 @@
 import os from 'node:os'
 
-/**
- * How long the LAN address stays good.
- *
- * `os.networkInterfaces()` is not free — libuv enumerates every interface and address per call
- * (34–62 ms on a three-interface machine) — and `lanAddress()` runs per server inside a state frame,
- * so an uncached call blocks the one-second tick and `/healthz` behind it.
- *
- * A home server's address changes when DHCP moves it, a cable moves, or a VPN comes up; a
- * half-minute of staleness costs one stale link that the next frame corrects.
- */
+/** `os.networkInterfaces()` is slow and `lanAddress()` runs per server per state frame, so it is cached. */
 const LAN_ADDRESS_TTL_MS = 30_000
 
 let cached: { value: string | null, at: number } | null = null
 
-/**
- * This machine's first non-internal IPv4 address, or null when it has none.
- *
- * Cached for `LAN_ADDRESS_TTL_MS`: the call is expensive and its answer is read per server per
- * state frame. The cache is module state, which is acceptable here for the same reason
- * `appVersion()`'s is — the answer is a property of the host, not of a workspace, and nothing in
- * a test changes the interfaces it observes.
- */
+/** This machine's first non-internal IPv4 address, or null; cached for `LAN_ADDRESS_TTL_MS`. */
 export function lanAddress(now = Date.now()): string | null {
   if (cached !== null && now - cached.at < LAN_ADDRESS_TTL_MS)
     return cached.value
@@ -42,15 +26,11 @@ export function lanAddress(now = Date.now()): string | null {
   return value
 }
 
-/** Forgets the cached address. A test that simulates a network change calls this first. */
 export function forgetLanAddress(): void {
   cached = null
 }
 
-/**
- * The address a client on this machine connects to for a listener bound to `bound`: the wildcard
- * binds answer on loopback, a specific address only on itself.
- */
+/** The address a local client dials for a listener bound to `bound`: wildcard binds answer on loopback. */
 export function dialHost(bound: string): string {
   return bound === '0.0.0.0' || bound === '::' || bound.length === 0 ? '127.0.0.1' : bound
 }
@@ -63,7 +43,6 @@ export function bindHost(bind: string): string {
   return bind
 }
 
-/** Address a human should open, which is never `0.0.0.0`. */
 export function displayHost(bind: string): string {
   if (bind === 'local')
     return '127.0.0.1'
@@ -72,7 +51,6 @@ export function displayHost(bind: string): string {
   return bind
 }
 
-/** True when the bind value makes the port reachable from outside this machine. */
 export function isExposed(bind: string): boolean {
   return bindHost(bind) !== '127.0.0.1'
 }

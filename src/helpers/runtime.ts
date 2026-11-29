@@ -1,13 +1,8 @@
 import process from 'node:process'
 
 /**
- * How to run this CLI again in the same runtime. Under tsx that means passing the
- * resolved loader too, because a spawned child's working directory is the project's,
- * not the package's. Shared by `up` (which re-spawns itself detached) and by the
- * panel (which spawns a persistent entry's nanny).
- *
- * Nothing here reads a state directory, which is why the CLI can import it before
- * `--home`/`--project` have been applied.
+ * How to run this CLI again in the same runtime (under tsx, with the resolved loader). Reads no
+ * state directory, so the CLI can import it before `--home`/`--project` are applied.
  */
 export function runtimeArgs(): string[] {
   let resolved: string | null = null
@@ -22,12 +17,7 @@ export function runtimeArgs(): string[] {
   })
 }
 
-/**
- * The hidden command a persistent entry runs under. It is spawned by the panel and
- * never typed by a person, so it stays out of the curated CLI surface (help, the
- * unknown-command message, flag refusal) — but the argv has to be one definition,
- * because process identity reads it back: see `providers/identity.ts`.
- */
+/** The hidden command a persistent entry runs under; one definition, because `providers/identity.ts` reads the argv back. */
 export const NANNY_COMMAND = '__nanny'
 
 export function nannyArgv(entry: string, id: string, specPath: string, statePath: string): string[] {

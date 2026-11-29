@@ -28,12 +28,8 @@ export function parseEnvFile(text: string): Record<string, string> {
 }
 
 /**
- * Missing files are not an error: an env file is an optional override layer.
- *
- * Read through `readStateFile`: an entry's `envFile` is written by a person, not by this panel, so a
- * Windows editor's byte-order mark or UTF-16 save is the normal state of it. A `'utf8'` read made
- * every key carry a NUL — dropped by `resolveSpawn` as "an environment key containing a null byte" —
- * so the process started without the secret the file exists to keep out of the config.
+ * Missing files are not an error: an env file is an optional override layer. Read through
+ * `readStateFile` because a person writes it, often with a Windows BOM or UTF-16.
  */
 export function loadEnvFile(file: string): { env: Record<string, string>, path: string, error: string | null } {
   try {
@@ -49,7 +45,6 @@ export function loadEnvFile(file: string): { env: Record<string, string>, path: 
 
 const VARIABLE = /\$\{([A-Z_]\w*)\}/gi
 
-/** Expands `${VAR}` from the given vars; unknown references are left visible. */
 export function expandEnv(value: string, vars: Record<string, string | undefined>): string {
   return value.replace(VARIABLE, (match, name: string) => vars[name] ?? match)
 }

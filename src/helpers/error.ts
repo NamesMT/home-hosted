@@ -5,17 +5,7 @@ import { HTTPException } from 'hono/http-exception'
 import { ConfigError } from '#src/config/settings'
 import { logger } from '#src/helpers/logger'
 
-/**
- * The one error envelope this API speaks:
- *
- * ```json
- * { "message": "human readable", "code": "MACHINE_READABLE", "detail": … }
- * ```
- *
- * `@namesmt/utils`' `DetailedError` is the preferred way to fail — it carries the
- * status, a stable code and structured detail — so a client (and the OpenAPI
- * schema) can rely on the shape.
- */
+/** The one error envelope this API speaks: `{ message, code, detail? }`. Fail with a `DetailedError`. */
 export interface ApiErrorBody {
   message: string
   code: string
@@ -23,9 +13,8 @@ export interface ApiErrorBody {
 }
 
 /**
- * A store's refusal as the API answers it: `code` for an invalid value (400 unless `statusCode`
- * says otherwise), and `409 CONFIG_CHANGED_ON_DISK` for a save refused because the file was edited
- * since the panel read it — that one is about timing, not about the value, and a retry succeeds.
+ * A store's refusal as the API answers it: `code` for an invalid value, and `409
+ * CONFIG_CHANGED_ON_DISK` when the file was edited since the panel read it (a retry succeeds).
  */
 export function configFailure(error: ConfigError, code: string, statusCode = 400): DetailedError {
   if (error.code === 'CONFIG_CHANGED_ON_DISK')
@@ -34,7 +23,6 @@ export function configFailure(error: ConfigError, code: string, statusCode = 400
 }
 
 export const errorHandler: HonoErrorHandler = (raw, c) => {
-  // A route that does not catch a store's refusal still answers its conflict as a conflict.
   const error = raw instanceof ConfigError && raw.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(raw, raw.code) : raw
   const body = toErrorBody(error)
   const status = statusOf(error)
@@ -48,13 +36,11 @@ export const errorHandler: HonoErrorHandler = (raw, c) => {
 }
 
 function toErrorBody(error: unknown): ApiErrorBody {
-  // Hono's own 400s (a malformed JSON body, an unparsable form) are the client's input, and say so
-  // with the code every other rejected input carries.
+  // Hono's own 400s (malformed JSON, an unparsable form) are client input.
   if (error instanceof HTTPException)
     return { message: error.message, code: error.status === 400 ? 'INVALID_INPUT' : 'HTTP_EXCEPTION' }
 
-  // `DetailedError` can come from this code or from Hono's own parsing helpers,
-  // so a name check is safer than `instanceof` across module instances.
+  // A name check, not `instanceof`: the error may come from another module instance.
   if (isDetailedError(error)) {
     return {
       message: error.message,

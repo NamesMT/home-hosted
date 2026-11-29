@@ -2,10 +2,8 @@ import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 
 /**
- * Validates a value that is not a request target (a query string, a URL
- * parameter, a payload read by hand) and fails with the standard error envelope.
- * Request bodies and queries that a route reads once go through the `validate()`
- * middleware instead, which also carries the type into the handler.
+ * Validates a value that is not a request target (a URL parameter, a payload read by hand) into the
+ * standard error envelope. Request bodies and queries go through `validate()` instead.
  */
 export function parseOrThrow<T>(schema: (input: unknown) => unknown, input: unknown, label: string): T {
   const result = schema(input)

@@ -5,14 +5,8 @@ import path from 'node:path'
 import process from 'node:process'
 
 /**
- * Where home-hosted keeps everything it owns. `HHOSTED_HOME` overrides it —
- * which is how a project repo keeps its own state directory while the package
- * itself ships no configuration at all.
- *
- * Everything below `dataRoot/.hh`: the global panel state at its top level, and
- * one directory per workspace. A workspace owns its settings, servers, secrets,
- * logs and nanny state; only what is genuinely panel-wide (listener, auth,
- * host vitals, backups, TLS, UI, run.json) stays global.
+ * Where home-hosted keeps everything it owns; `HHOSTED_HOME` overrides it. Under `dataRoot/.hh`: the
+ * panel-wide state at the top level, and one directory per workspace.
  */
 export function resolveDataRoot(): string {
   const override = process.env.HHOSTED_HOME
@@ -24,9 +18,7 @@ export function resolveDataRoot(): string {
 export const dataRoot = resolveDataRoot()
 
 /**
- * The directory home-hosted was started from. Relative entry paths (`cwd`,
- * declared data directories) resolve against it, so the project's own launcher
- * decides the base instead of wherever the package happens to be installed.
+ * The directory home-hosted was started from; relative entry paths resolve against it.
  * `HHOSTED_PROJECT` pins it explicitly.
  */
 export function resolveProjectDir(): string {
@@ -38,43 +30,27 @@ export function resolveProjectDir(): string {
 
 export const projectDir = resolveProjectDir()
 
-/** The internal state root: global files here, one directory per workspace. */
 export const hhDir = path.join(dataRoot, '.hh')
 
 export const DEFAULT_WORKSPACE_ID = 'default'
 
 /**
- * Creates `dir` (and its parents) for state this home owns, with `.hh` itself at `0700`.
- *
- * `.hh` holds server output, configs with `env` values and the proxy's keys, so it is the owner's
- * alone. A bare `mkdirSync(..., { recursive: true })` under it made `.hh` `0755` whenever something
- * other than `up` got there first — `backup list` on a fresh home did. Every creator goes through
- * here, so the mode does not depend on which command ran first. A directory outside `.hh` is
- * created as asked.
+ * Creates `dir` (and its parents) for state this home owns, with `.hh` itself at `0700` whichever
+ * command gets there first. A directory outside `.hh` is created as asked.
  */
 export function ensureStateDir(dir: string = hhDir, mode?: number): void {
   const relative = path.relative(hhDir, dir)
   const inside = relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
   if (inside && !fs.existsSync(hhDir))
     fs.mkdirSync(hhDir, { recursive: true, mode: 0o700 })
-  /**
-   * `mode` is for the directories whose own contents are secret — the proxy's `bin/`, its engine data
-   * and the `.proxy/state` holding `admin.json` and `challenge.json`.
-   *
-   * A bare `mkdirSync(..., { mode: 0o700 })` is **not** the same thing: with `recursive: true` it
-   * creates every missing parent at the umask default, so `.hh` came out `0755` — world-readable —
-   * whenever the proxy got there before `up` did. This keeps the child's `0700` too, so neither half
-   * is traded for the other.
-   */
+  // `mode` is for directories whose contents are secret. A recursive `mkdirSync` with `mode` would
+  // create the missing parents (`.hh` included) at the umask default.
   fs.mkdirSync(dir, mode === undefined ? { recursive: true } : { recursive: true, mode })
 }
 
 /**
- * A stable, non-reversible name for a state root.
- *
- * The panel reports it on `/healthz` to a loopback caller, so a CLI with no `run.json` can tell its
- * own panel from another home's panel (or anything else) on the configured port — two homes may
- * share one. A hash, not the path, so the answer names no directory.
+ * A stable, non-reversible name for a state root, reported on `/healthz` to loopback callers so a CLI
+ * can tell its own panel from another home's on the same port.
  */
 export function homeFingerprint(root: string = dataRoot): string {
   let resolved = root
@@ -82,7 +58,6 @@ export function homeFingerprint(root: string = dataRoot): string {
     resolved = fs.realpathSync(root)
   }
   catch {
-    // Not created yet: the resolved path is still the same answer both sides compute.
   }
   return createHash('sha256').update(resolved).digest('hex').slice(0, 16)
 }
@@ -93,32 +68,24 @@ export function homeFingerprint(root: string = dataRoot): string {
 export const globalSettingsPath = path.join(hhDir, 'settings.json')
 /** Password hash + API token hash; written with mode 0600. */
 export const globalSecretsPath = path.join(hhDir, '.control-secrets.json')
-/** The workspace registry: ids and labels. */
 export const workspacesPath = path.join(hhDir, 'workspaces.json')
 /** Uploaded TLS PEM pair (the key is written 0600). */
 export const tlsDir = path.join(hhDir, '.tls')
-/** The panel's own console log. */
 export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')
-/** `run.json` records the live control plane. */
 export const runtimePath = path.join(hhDir, 'run.json')
-/** The installed UI; `UiService` owns everything under it. */
 export const uiDir = path.join(hhDir, '.ui')
 
 // ----------------------------------------------------------------- reverse proxy
 
-/** Everything the reverse proxy owns: engine binary, its data, its state and logs. */
 export const proxyDir = path.join(hhDir, '.proxy')
 /** The engine binary the panel installed, plus the record of what it installed. */
 export const proxyBinDir = path.join(proxyDir, 'bin')
 /** The engine's own data and configuration directories, pinned away from `$HOME`. */
 export const proxyEngineDir = path.join(proxyDir, 'engine')
-/** The generated engine configuration, rewritten on every change. */
 export const proxyConfigPath = path.join(proxyEngineDir, 'current.json')
 /** The last configuration that applied, kept so a rejected change can be reverted. */
 export const proxyPreviousConfigPath = path.join(proxyEngineDir, 'previous.json')
-/** The nanny's spec and state for the engine process, so it outlives the panel. */
 export const proxyStateDir = path.join(proxyDir, 'state')
-/** How the panel reaches a running engine's admin endpoint. */
 export const proxyAdminPath = path.join(proxyStateDir, 'admin.json')
 /** The PEM pair a route with `tls: "manual"` serves. */
 export const proxyTlsDir = path.join(proxyDir, 'tls')
@@ -131,24 +98,15 @@ export function workspaceDir(id: string): string {
   return path.join(hhDir, id)
 }
 
-/** Workspace-scoped settings: server defaults, logs, notifications, DDNS. */
 export function workspaceSettingsPath(id: string): string {
   return path.join(workspaceDir(id), 'settings.json')
 }
 
-/** The servers a workspace supervises. */
 export function workspaceServersPath(id: string): string {
   return path.join(workspaceDir(id), 'servers.config.json')
 }
 
-/**
- * A workspace's **jobs**: short-lived commands on cron schedules.
- *
- * A separate file from `servers.config.json` because a job is a different domain — it has no port, no
- * health check and no restart policy, and it lives on its own page. Keeping it in the servers file is
- * what forced `kind` onto every entry and half the Servers page to explain that one entry was not
- * really a server.
- */
+/** A workspace's jobs: short-lived commands on cron schedules, kept apart from its servers. */
 export function workspaceJobsPath(id: string): string {
   return path.join(workspaceDir(id), 'jobs.config.json')
 }
@@ -158,23 +116,18 @@ export function workspaceSecretsPath(id: string): string {
   return path.join(workspaceDir(id), '.secrets.json')
 }
 
-/** Rotated per-server JSONL logs. */
 export function workspaceLogsDir(id: string): string {
   return path.join(workspaceDir(id), '.logs')
 }
 
 /**
- * A workspace's **job** logs: one file per job id, rotated by size.
- *
- * A directory of its own, not `.logs/` beside the servers: a job id is unique only among jobs, so a job
- * and a server sharing a name would append two streams into one file. The subdirectory also keeps these
- * out of `LogFiles.prune()`.
+ * A workspace's job logs, one file per job id. Its own directory: a job and a server may share an id,
+ * and it keeps these out of `LogFiles.prune()`.
  */
 export function workspaceJobsLogsDir(id: string): string {
   return path.join(workspaceLogsDir(id), 'jobs')
 }
 
-/** Persisted restart/crash history for one workspace. */
 export function workspaceHistoryPath(id: string): string {
   return path.join(workspaceLogsDir(id), 'history.json')
 }
@@ -184,12 +137,7 @@ export function workspaceStateDir(id: string): string {
   return path.join(workspaceDir(id), '.state')
 }
 
-/**
- * The last public address each DDNS target was confirmed to serve.
- *
- * A name no server id can produce (ids carry no `.`): `ddns.json` is also the nanny state of a
- * persistent entry with the id `ddns`, and each overwrote the other.
- */
+/** The last address each DDNS target was confirmed to serve; the name no server id can produce (ids carry no `.`). */
 export function workspaceDdnsStatePath(id: string): string {
   return path.join(workspaceStateDir(id), 'ddns.cache.json')
 }
@@ -201,21 +149,13 @@ export function workspaceLegacyDdnsStatePath(id: string): string {
 
 // -------------------------------------------------------------------- legacy
 
-/**
- * Where a pre-workspace `$HHOSTED_HOME` kept its config and secrets: directly
- * under `dataRoot`. Nothing reads these; they only identify an instance this
- * release refuses to start against.
- */
+/** Where a pre-workspace home kept its config and secrets; only used to refuse starting against one. */
 export const legacy = {
   configPath: path.join(dataRoot, 'servers.config.json'),
   secretsPath: path.join(dataRoot, '.control-secrets.json'),
 } as const
 
-/**
- * True when a pre-workspace instance left state at the old paths **and** never
- * crossed into `.hh`: `workspaces.json` means the layout is current, so a stray
- * root-level copy beside it is not an old instance.
- */
+/** A pre-workspace layout that never crossed into `.hh` (`workspaces.json` means the layout is current). */
 export function hasLegacyLayout(): boolean {
   if (fs.existsSync(workspacesPath))
     return false

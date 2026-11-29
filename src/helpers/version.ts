@@ -5,13 +5,9 @@ import { fileURLToPath } from 'node:url'
 let cachedRoot: { dir: string, version: string } | null = null
 
 /**
- * The package's own directory and release, found by walking up to the manifest named `home-hosted`.
- *
- * The caller may be `src/**` under tsx, `dist/cli.js`, or a code-split chunk under `dist/chunks/`,
- * so no fixed relative path is right for all of them; a nested manifest is not trusted.
- *
- * `src/cli.ts` reaches this through a **relative** import, not `#src/*`: the bootstrap may only pull
- * in modules that load node builtins statically.
+ * The package's own directory and release, found by walking up to the manifest named `home-hosted`
+ * (callers may be `src/**`, `dist/cli.js` or a chunk). `src/cli.ts` imports this relatively: the
+ * bootstrap may only load modules with static node builtins.
  */
 function findPackage(): { dir: string, version: string } {
   if (cachedRoot !== null)
@@ -27,7 +23,6 @@ function findPackage(): { dir: string, version: string } {
       }
     }
     catch {
-      // no manifest here; keep walking up
     }
     const parent = path.dirname(dir)
     if (parent === dir)
@@ -38,7 +33,6 @@ function findPackage(): { dir: string, version: string } {
   return cachedRoot
 }
 
-/** The running release, read from the package manifest. */
 export function appVersion(): string {
   return findPackage().version
 }
@@ -48,11 +42,7 @@ export function packageRoot(): string {
   return findPackage().dir
 }
 
-/**
- * The one line to add when this CLI and the panel it is talking to are not the same
- * release — which is what a linked checkout, a global install and a project pin
- * produce. `null` when they agree.
- */
+/** The line to add when this CLI and the panel are different releases; `null` when they agree. */
 export function versionMismatchNote(panelVersion: string): string | null {
   const cli = appVersion()
   return cli === panelVersion ? null : `note: this CLI is ${cli}, the panel is ${panelVersion}`

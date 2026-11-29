@@ -9,14 +9,10 @@ export interface WriteFileOptions {
   mode?: number
 }
 
-/**
- * Write via a temp file in the same directory, then rename: readers never see a
- * half-written file, and a crash cannot truncate the previous config.
- */
+/** Write via a temp file in the same directory, then rename: readers never see a half-written file. */
 export function writeFileAtomic(file: string, content: string, options: WriteFileOptions = {}): void {
   ensureStateDir(path.dirname(file))
-  // Unique per call, not just per process: two writes to the same file in one
-  // process would otherwise share a temp name and the second rename would fail.
+  // Unique per call: two writes to one file in one process would otherwise share a temp name.
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
     fs.writeFileSync(tmp, content, options.mode === undefined ? undefined : { mode: options.mode })
@@ -25,8 +21,6 @@ export function writeFileAtomic(file: string, content: string, options: WriteFil
     fs.renameSync(tmp, file)
   }
   catch (error) {
-    // The temp name is unique per call, so a failed write would otherwise litter the
-    // directory with a file nothing will ever reuse.
     fs.rmSync(tmp, { force: true })
     throw error
   }

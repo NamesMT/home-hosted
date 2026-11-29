@@ -4,14 +4,11 @@ import { performance } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers/promises'
 import { DetailedError } from '@namesmt/utils'
 
-/** How long a tree operation may hold the event loop before the panel gets a turn. */
 const SLICE_MS = 10
 
 /**
- * A checkpoint that yields to the event loop once `SLICE_MS` of synchronous work has passed.
- *
- * Sync calls in slices, not `fs.promises`: every async call is a thread-pool round trip, which made a
- * tree of small files 10-20x slower to copy and walk than the sync calls it replaced.
+ * A checkpoint that yields to the event loop once `SLICE_MS` of synchronous work has passed. Sync
+ * calls in slices, because per-call `fs.promises` round trips are far slower on many small files.
  */
 export function eventLoopSlicer(): () => Promise<void> {
   let since = performance.now()
@@ -26,14 +23,8 @@ export function eventLoopSlicer(): () => Promise<void> {
 /**
  * `fs.cpSync(source, target, { recursive: true, force: true, filter })`, yielding between entries.
  *
- * Every non-directory entry is still copied by `cpSync`, so links, modes and special files behave as
- * they did; only the directory recursion is here, in cp's order — a directory this call creates gets
- * its source mode after its contents are written.
- *
- * The two roots are dereferenced: a declared `data -> /mnt/disk/data` *is* the data, so it is copied
- * as its target rather than as a link (which the archive walk then drops as outside the tree, leaving
- * an empty capture), and a restore writes into the directory a linked target names instead of
- * refusing it as a non-directory. Links *below* the roots are untouched.
+ * The two roots are dereferenced: a declared `data -> /mnt/disk/data` *is* the data. Links *below*
+ * the roots are untouched.
  */
 export async function copyTree(source: string, target: string, filter: (source: string, target: string) => boolean): Promise<void> {
   const slice = eventLoopSlicer()
@@ -43,7 +34,6 @@ export async function copyTree(source: string, target: string, filter: (source: 
     await slice()
     const stats = fs.lstatSync(from)
     if (!stats.isDirectory()) {
-      // `recursive` as before: a link to a directory is still copied as the link.
       fs.cpSync(from, to, { recursive: true, force: true })
       return
     }
@@ -61,7 +51,6 @@ export async function copyTree(source: string, target: string, filter: (source: 
   await visit(realpathOr(source), realpathOr(target))
 }
 
-/** The path a link names, or the path itself when it does not resolve (absent, dangling). */
 function realpathOr(target: string): string {
   try {
     return fs.realpathSync(target)

@@ -8,18 +8,13 @@ interface Frame {
   data: string
   /** Frames sharing a key supersede each other; `null` is a frame that never coalesces. */
   key: string | null
-  /** The SSE `id:` line: the panel-wide sequence, which is what a resume addresses. */
   id?: number
-  /** The SSE `retry:` line, a reconnect delay in ms. Sent once, on open, and never on a frame. */
   retry?: number
 }
 
 /**
- * One subscriber's outbound queue, bounded whatever the client does.
- *
- * A client that stops reading without disconnecting must not grow the panel's memory: a queued
- * `state` or `server` frame is replaced by the newer one (only the latest snapshot matters), and log
- * frames are dropped once too many are waiting.
+ * One subscriber's outbound queue, bounded: a queued `state`/`server` frame is replaced by the newer
+ * one, and log frames are dropped once too many are waiting.
  */
 export function sseChannel(stream: SSEStreamingApi) {
   const queue: Frame[] = []
@@ -59,11 +54,8 @@ export function sseChannel(stream: SSEStreamingApi) {
       queue.length = 0
     },
     /**
-     * Queue a frame: `key` makes it supersede a queued frame with the same key; `droppable` caps it.
-     *
-     * `id` and `retry` are the SSE control lines. A coalesced frame **takes the newer id** along with
-     * its newer data — keeping the superseded one would leave the queue holding an id behind the frame
-     * it carries, and a client resuming from it would be replayed frames it already has.
+     * Queue a frame: `key` supersedes a queued frame with the same key; `droppable` caps it. A coalesced
+     * frame takes the newer id with its newer data, or a resuming client would be replayed frames it has.
      */
     send(event: string, data: string, options: { key?: string, droppable?: boolean, id?: number, retry?: number } = {}): void {
       if (state.closed)
