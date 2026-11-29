@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { createOfflineBackup } from '#src/cli/backup-offline'
-import { bold, dim, fail, green, invocation, paint, prompt } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, paint, printJson, prompt } from '#src/cli/io'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { errorMessage } from '#src/shared/error-message'
@@ -293,7 +293,7 @@ export async function runBackupList(json: boolean): Promise<void> {
 function printList(view: { files?: BackupFileView[], dir?: string } | null, json: boolean): void {
   const files = view?.files ?? []
   if (json) {
-    process.stdout.write(`${JSON.stringify(view, null, 2)}\n`)
+    printJson(view)
     return
   }
   if (files.length === 0) {
@@ -353,7 +353,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
 
   if (!options.confirm) {
     if (options.json) {
-      process.stdout.write(`${JSON.stringify({ action: 'create', apply: false, entries: wanted }, null, 2)}\n`)
+      printJson({ action: 'create', apply: false, entries: wanted })
       return
     }
     process.stdout.write(`${bold('Plan')} — what a backup would capture; nothing has been written yet\n`)
@@ -402,7 +402,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     fail('the backup reported success but named no archive')
   const warnings = created?.warnings ?? []
   if (options.json) {
-    process.stdout.write(`${JSON.stringify({ action: 'create', apply: true, file, ...(warnings.length === 0 ? {} : { warnings }) }, null, 2)}\n`)
+    printJson({ action: 'create', apply: true, file, ...(warnings.length === 0 ? {} : { warnings }) })
     return
   }
   process.stdout.write(`${green('backup created')} ${file.name} ${dim(`(${human(file.sizeBytes)})`)}\n`)
@@ -473,7 +473,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   const refused = planRefusal(plan)
   if (refused !== null) {
     if (options.json)
-      process.stdout.write(`${JSON.stringify({ action: 'restore', apply: false, name: label, error: refused }, null, 2)}\n`)
+      printJson({ action: 'restore', apply: false, name: label, error: refused })
     fail(refused)
   }
 
@@ -486,7 +486,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     assertKnown(scope.ids, archiveItems, '--include', 'restore')
 
   if (options.json && !options.confirm) {
-    process.stdout.write(`${JSON.stringify({ action: 'restore', apply: false, name: label, items, skipped: (plan?.skipped ?? []) }, null, 2)}\n`)
+    printJson({ action: 'restore', apply: false, name: label, items, skipped: (plan?.skipped ?? []) })
     return
   }
 
@@ -539,7 +539,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     const applyRefused = planRefusal(outcome)
     if (applyRefused !== null) {
       if (options.json)
-        process.stdout.write(`${JSON.stringify({ action: 'restore', apply: true, name: label, error: applyRefused }, null, 2)}\n`)
+        printJson({ action: 'restore', apply: true, name: label, error: applyRefused })
       fail(applyRefused)
     }
 
@@ -549,7 +549,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     const notes = outcome.skipped ?? []
 
     if (options.json) {
-      process.stdout.write(`${JSON.stringify({
+      printJson({
         action: 'restore',
         apply: true,
         name: label,
@@ -559,7 +559,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
         ...(outcome.restartRequired === true ? { restartRequired: true } : {}),
         ...((outcome.createdWorkspaces ?? []).length === 0 ? {} : { createdWorkspaces: outcome.createdWorkspaces }),
         ...((outcome.replacedUnderRunning ?? []).length === 0 ? {} : { replacedUnderRunning: outcome.replacedUnderRunning }),
-      }, null, 2)}\n`)
+      })
       return
     }
     if (applied.length === 0)

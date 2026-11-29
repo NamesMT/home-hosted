@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, green, invocation, paint } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { shellQuote } from '#src/helpers/shell'
 
 /**
@@ -116,7 +116,7 @@ export async function runLs(input: { workspace?: string, json?: boolean }): Prom
   }
 
   if (input.json === true) {
-    process.stdout.write(`${JSON.stringify({ workspace: workspaceId, panelRunning: live, servers: rows }, null, 2)}\n`)
+    printJson({ workspace: workspaceId, panelRunning: live, servers: rows })
     return
   }
   if (rows.length === 0) {

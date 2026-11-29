@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, invocation, paint } from '#src/cli/io'
+import { bold, dim, fail, invocation, paint, printJson } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -78,7 +78,7 @@ export async function runUsage(input: { json?: boolean }): Promise<void> {
   const servers = body.servers ?? []
 
   if (input.json === true) {
-    process.stdout.write(`${JSON.stringify(toJson(body), null, 2)}\n`)
+    printJson(toJson(body))
     return
   }
 

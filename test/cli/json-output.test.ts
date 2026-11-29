@@ -51,6 +51,24 @@ describe('the CLI\'s machine-readable output', () => {
     expect(lines.some(line => line.trim() === '[' || line.trim() === ']')).toBe(false)
   })
 
+  it('prints every one-shot document the same pretty way', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-json-shape-'))
+    dirs.push(home)
+    for (const argv of [['token', 'ls', '--json'], ['account', 'ls', '--json']]) {
+      const result = runCli(argv, { home })
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout, argv.join(' ')).toBe(`${JSON.stringify(JSON.parse(result.stdout), null, 2)}\n`)
+    }
+  })
+
+  it('writes JSON to stdout only through printJson, except the --follow stream', () => {
+    const dir = path.join(process.cwd(), 'src', 'cli')
+    // TODO(job.ts): convert its four one-line documents to printJson and drop this exclusion.
+    const offenders = fs.readdirSync(dir).filter(name => name.endsWith('.ts') && name !== 'io.ts' && name !== 'job.ts').flatMap(name =>
+      fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(line => /process\.stdout\.write\(`\$\{JSON\.stringify/.test(line) && !line.includes('path: logPath, line')).map(line => `${name}: ${line.trim()}`))
+    expect(offenders).toEqual([])
+  })
+
   it('prints nothing on stdout and one message on stderr when a command refuses', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-logs-none-'))
     dirs.push(home)
