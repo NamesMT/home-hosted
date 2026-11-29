@@ -98,3 +98,24 @@ describe('changing an account', () => {
     expect(response.status).toBe(200)
   })
 })
+
+describe('signing in', () => {
+  it('answers a throttle as LOGIN_THROTTLED, apart from a wrong secret', async () => {
+    const created = await makeFixture({ password: 'correct horse' })
+    fixtures.push(created)
+    const attempt = async (): Promise<Response> => created.app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'default', secret: 'wrong' }),
+    })
+    const first = await attempt()
+    expect(first.status).toBe(401)
+    expect(await first.json()).toMatchObject({ code: 'LOGIN_FAILED' })
+    let last = first
+    for (let tries = 0; tries < 20 && last.status !== 429; tries++)
+      last = await attempt()
+    expect(last.status).toBe(429)
+    expect(last.headers.get('retry-after')).not.toBeNull()
+    expect(await last.json()).toMatchObject({ code: 'LOGIN_THROTTLED', detail: { retryAfterMs: expect.any(Number) } })
+  })
+})

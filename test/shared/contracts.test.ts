@@ -566,16 +566,16 @@ describe('account payloads', () => {
 })
 
 describe('account secret payload', () => {
-  it('accepts an omitted current secret but not an explicit undefined', () => {
-    expect(accountSecretSchema({ newSecret: 'a-good-password' }) instanceof type.errors).toBe(false)
+  it('requires the current secret', () => {
+    expect(accountSecretSchema({ newSecret: 'a-good-password' }) instanceof type.errors).toBe(true)
     expect(accountSecretSchema({ currentSecret: undefined, newSecret: 'a-good-password' } as unknown) instanceof type.errors).toBe(true)
     expect(accountSecretSchema({ currentSecret: 'old-one', newSecret: 'a-good-password' }) instanceof type.errors).toBe(false)
   })
 
   it('accepts any non-empty secret but rejects an empty one', () => {
-    expect(accountSecretSchema({ newSecret: 'a' }) instanceof type.errors).toBe(false)
-    expect(accountSecretSchema({ newSecret: 'hh' }) instanceof type.errors).toBe(false)
-    expect(accountSecretSchema({ newSecret: '' }) instanceof type.errors).toBe(true)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: 'a' }) instanceof type.errors).toBe(false)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: 'hh' }) instanceof type.errors).toBe(false)
+    expect(accountSecretSchema({ currentSecret: 'x', newSecret: '' }) instanceof type.errors).toBe(true)
   })
 })
 

@@ -97,7 +97,8 @@ in the same envelope, never the UI's `index.html`.
 | `AUTH_REQUIRED` | 401 | no valid session or token; show the login screen |
 | `AUTH_UNARMED` | 401 | authentication is on but no password is set, and the caller is not this machine |
 | `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
-| `LOGIN_FAILED` | 401 | a sign-in failed: wrong password (401), no password set (409), or too many attempts (429) |
+| `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
+| `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`). Older panels sent `LOGIN_FAILED` with the same 429 |
 | `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not an API token |
 | `TOKEN_SCOPE` | 403 | the API token's scopes do not cover this route, or its workspace limit excludes it — `detail` names what it needed and what it holds |
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
@@ -113,8 +114,7 @@ in the same envelope, never the UI's `index.html`.
 | `CANNOT_REVOKE_SELF` | 400 | that is the account making the request |
 | `LAST_ACCOUNT` | 400 | the last account that can sign in; revoking it would lock the panel |
 | `LAST_ADMIN` | 400 | the last enabled account with `admin`; taking it away would leave no one able to manage accounts from the panel |
-| `CURRENT_PASSWORD_REQUIRED` | 400 | changing an existing password needs `currentPassword` |
-| `CURRENT_PASSWORD_WRONG` | 401 | `currentPassword` was incorrect |
+| `CURRENT_PASSWORD_WRONG` | 401 | `currentSecret` was incorrect (the code keeps its older name) |
 | `PASSWORD_TOO_SHORT` | 400 | a password below the 12-character bar while the panel is exposed |
 | `EXPOSED_WITHOUT_PASSWORD` | 400 | this would expose the panel with authentication off or no password |
 | `EXPOSURE_BLOCKED` | 400 | the listener change would expose the panel without auth and a long-enough password |
@@ -226,7 +226,7 @@ and `/healthz` operation with its body and responses.
 | `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
 | `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
 | `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
-| `POST /api/auth/accounts/me/secret` | change **your own** secret, proving the current one (`CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
+| `POST /api/auth/accounts/me/secret` | change **your own** secret: `{ currentSecret, newSecret }`, both required (a missing `currentSecret` is `400 INVALID_INPUT`, a wrong one `401 CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
 | `GET`/`POST /api/jobs`, `PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands on cron schedules | ✅ |
 | `POST /api/jobs/:id/run`, `POST /api/jobs/:id/stop` | run one now and wait for its exit code (a non-zero exit is `200` with `exitCode`), or end a run in flight. A run already going is `409 JOB_RUNNING` | ✅ |
 | `GET /api/jobs/:id/log` | a job's own log; takes a server log's `tail`/`search`/`stream`/`since`/`before` | ✅ |

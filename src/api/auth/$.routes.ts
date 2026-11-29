@@ -53,7 +53,9 @@ export function createAuthRoute(deps: AppDeps) {
         responses: {
           200: { description: 'Signed in', content: jsonBody(sessionViewSchema) },
           400: ERROR_RESPONSES[400],
-          401: { description: 'Wrong account id or secret, or locked out (see `Retry-After`)' },
+          401: { description: 'Wrong account id or secret (`LOGIN_FAILED`)' },
+          409: { description: 'No account can sign in yet (`LOGIN_FAILED`)' },
+          429: { description: 'Too many failed attempts (`LOGIN_THROTTLED`); `Retry-After` and `detail.retryAfterMs` say when to try again' },
         },
       }),
       /**
@@ -69,7 +71,12 @@ export function createAuthRoute(deps: AppDeps) {
         if (!outcome.ok) {
           if (outcome.retryAfterMs !== undefined)
             c.header('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)))
-          throw new DetailedError(outcome.error, { statusCode: outcome.status, code: 'LOGIN_FAILED' })
+          // A throttle is its own code: waiting fixes it, retyping does not.
+          throw new DetailedError(outcome.error, {
+            statusCode: outcome.status,
+            code: outcome.status === 429 ? 'LOGIN_THROTTLED' : 'LOGIN_FAILED',
+            ...(outcome.retryAfterMs === undefined ? {} : { detail: { retryAfterMs: outcome.retryAfterMs } }),
+          })
         }
 
         c.header('Set-Cookie', serializeCookie(SESSION_COOKIE, outcome.token, {
@@ -214,7 +221,7 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Set a new secret for the signed-in account (signed-in session required)',
-        responses: { 200: { description: 'Updated', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
+        responses: { 200: { description: 'Updated', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
       }),
       validate('json', accountSecretSchema),
       (c) => {
@@ -224,8 +231,6 @@ export function createAuthRoute(deps: AppDeps) {
           throw new DetailedError('a session must belong to an account', { statusCode: 403, code: 'SESSION_REQUIRED' })
         const body = c.req.valid('json')
 
-        if (body.currentSecret === undefined)
-          throw new DetailedError('currentSecret is required to change an existing secret', { statusCode: 400, code: 'CURRENT_PASSWORD_REQUIRED' })
         if (!deps.auth.verifyAccountSecret(accountId, body.currentSecret))
           throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
 

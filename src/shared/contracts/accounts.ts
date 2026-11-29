@@ -15,10 +15,10 @@ export type LoginRequest = typeof loginSchema.infer
 /** Any non-empty secret is allowed; only a sanity cap on the length. */
 export const passwordValueSchema = lazy(() => type('1 <= string <= 512'))
 
-/** Changing your own secret; `currentSecret` is optional only for an account that has none. */
+/** Changing your own secret, proving the current one. */
 export const accountSecretSchema = lazy(() => type({
-  'currentSecret?': passwordValueSchema,
-  'newSecret': passwordValueSchema,
+  currentSecret: passwordValueSchema,
+  newSecret: passwordValueSchema,
 }).onUndeclaredKey('reject'))
 export type AccountSecretRequest = typeof accountSecretSchema.infer
 

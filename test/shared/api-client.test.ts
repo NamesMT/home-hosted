@@ -233,11 +233,10 @@ describe('the proxy contract is validated at the boundary', () => {
 })
 
 describe('auth and backups', () => {
-  it('omits currentSecret when there is none, and sends it when there is', async () => {
-    // ArkType rejects an explicit `undefined`, so a first-time set must omit the key entirely.
+  it('sends currentSecret, and refuses to send a change without it', async () => {
     let mock = stub({ ok: true })
-    await setMySecret(undefined, 'new-one')
-    expect(JSON.parse(String(lastCall(mock)[1]?.body))).toEqual({ newSecret: 'new-one' })
+    expect(() => setMySecret(undefined, 'new-one')).toThrow()
+    expect(mock, 'the panel would refuse it').not.toHaveBeenCalled()
     mock = stub({ ok: true })
     await setMySecret('old-one', 'new-one')
     expect(JSON.parse(String(lastCall(mock)[1]?.body))).toEqual({ currentSecret: 'old-one', newSecret: 'new-one' })

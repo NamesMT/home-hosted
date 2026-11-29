@@ -215,7 +215,7 @@ describe('auth routes', () => {
       body: JSON.stringify({ newSecret: 'next password' }),
     })
     expect(missing.status).toBe(400)
-    expect(await missing.json()).toMatchObject({ code: 'CURRENT_PASSWORD_REQUIRED' })
+    expect(await missing.json()).toMatchObject({ code: 'INVALID_INPUT' })
 
     const wrong = await created.app.request('/api/auth/accounts/me/secret', {
       method: 'POST',
