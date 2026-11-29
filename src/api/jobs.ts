@@ -1,50 +1,93 @@
+import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
+import type { JobsService } from '#src/services/jobs'
+import type { JobRun, LogLine } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { pageLogLines } from '#src/api/logs'
 import { ConfigError } from '#src/config/settings'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
-import { jobCreateSchema, jobEntryViewSchema, jobLogViewSchema, jobPatchSchema, jobsListSchema, logHistoryQuerySchema, okResponseSchema, serverSecretsSchema } from '#src/shared/contracts'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { jobCreateSchema, jobEntryViewSchema, jobLogViewSchema, jobPatchSchema, jobRunDetailSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, serverSecretsSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
 /** `/api/jobs` — a workspace's short-lived commands on cron schedules. */
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
+const runParam = lazy(() => type({ id: 'string >= 1', runId: 'string >= 1' }))
 const jobResponse = lazy(() => type({ job: jobEntryViewSchema }))
-const jobsQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
+const stopResponse = lazy(() => type({ ok: 'boolean', stopped: 'boolean' }))
+const runQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
 /** A job's log window: the same schema, bounds and filters as a server's log. */
-const jobLogQuery = lazy(() => logHistoryQuerySchema.merge(workspaceQuerySchema))
+const jobLogQuery = lazy(() => logPageQuerySchema.merge(workspaceQuerySchema))
+
+/** How long `?wait=true` holds the request before answering `202` with the run still going. */
+export const RUN_WAIT_MS = 30_000
 
 /** A jobs-file failure: `JOB_EXISTS` is a 409, anything else a 400 naming what to fix. */
-function jobFailure(error: ConfigError): DetailedError {
+function jobFailure(error: unknown): unknown {
+  if (!(error instanceof ConfigError))
+    return error
   const status = error.code === 'JOB_EXISTS' ? 409 : 400
   return new DetailedError(error.message, { statusCode: status, code: error.code ?? 'INVALID_JOB' })
 }
 
+export function unknownJob(id: string): DetailedError {
+  return new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
+}
+
+/**
+ * Starts a run, refusing a second copy (`409 JOB_RUNNING`) and an unknown or broken job (`404`).
+ * Shared with the local `/_hh` channel so both answer the same.
+ */
+export function startJobRun(jobs: JobsService, id: string): { runId: string, finished: Promise<JobRun> } {
+  const started = jobs.start(id, 'manual')
+  if (started.ok)
+    return started
+  if (started.reason === 'running')
+    throw new DetailedError(`job "${id}" is already running — stop it first, or wait for it to end`, { statusCode: 409, code: 'JOB_RUNNING' })
+  // `stopped`: the workspace is being removed or the panel is stopping, so the job is going away.
+  if (started.reason === 'unknown' && jobs.has(id))
+    throw new DetailedError(`job "${id}" cannot run: ${jobs.viewOf(id)?.problem ?? 'its entry is not valid'}`, { statusCode: 400, code: 'INVALID_JOB' })
+  throw unknownJob(id)
+}
+
+/**
+ * A job's log page: a server log's filters and `after`/`before` cursors, over the whole log or, with
+ * `run`, one run's lines. Shared with the local `/_hh` channel.
+ */
+export async function readJobLog(jobs: JobsService, id: string, query: { run?: string } & Parameters<typeof pageLogLines>[1]): Promise<LogLine[]> {
+  let reader = (lines: number): Promise<LogLine[]> => jobs.readLog(id, lines)
+  if (query.run !== undefined) {
+    const detail = await jobs.runDetail(id, query.run)
+    if (detail === null)
+      throw new DetailedError(`job "${id}" has no run "${query.run}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
+    reader = async () => detail.lines
+  }
+  return (await pageLogLines(reader, query, `the job's log file, ${jobs.logPath(id)}`)).lines
+}
+
 export function createJobsRoute(deps: AppDeps) {
+  const jobsOf = (c: Context): JobsService => workspaceOf(c, deps).jobs
+
   return appFactory.createApp()
     .get(
       '/jobs',
       describeRoute({
         tags: ['jobs'],
         summary: 'Every job in a workspace, with what each is doing',
+        description: 'A broken entry is listed with a `problem` and does not run; the others still do. `fileError` is set when the file as a whole cannot be read.',
         responses: { 200: { description: 'The jobs', content: jsonBody(jobsListSchema) }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        try {
-          return c.json({ jobs: runtime.jobs.list() })
-        }
-        catch (error) {
-          if (error instanceof ConfigError)
-            throw jobFailure(error)
-          throw error
-        }
+        const jobs = jobsOf(c)
+        const fileError = jobs.fileError
+        return c.json({ jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) })
       },
     )
 
@@ -57,22 +100,13 @@ export function createJobsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       validate('json', jobCreateSchema),
-      async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+      (c) => {
+        const jobs = jobsOf(c)
         try {
-          // The schema's defaults fill what the caller omitted, so the stored entry is complete.
-          const body = c.req.valid('json')
-          const { jobSchema } = await import('#src/shared/contracts')
-          const entry = jobSchema(body)
-          if (entry instanceof type.errors)
-            throw new DetailedError(entry.summary, { statusCode: 400, code: 'INVALID_INPUT' })
-          runtime.jobs.jobs.add(entry)
-          return c.json({ job: runtime.jobs.list().find(candidate => candidate.id === entry.id)! }, 201)
+          return c.json({ job: jobs.create(c.req.valid('json')) }, 201)
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw jobFailure(error)
-          throw error
+          throw jobFailure(error)
         }
       },
     )
@@ -82,24 +116,25 @@ export function createJobsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['jobs'],
         summary: 'Edit a job',
+        description: 'Only the keys sent change; `null` clears `label` or `description`. A new schedule, or enabling a job, waits for the next occurrence — it never runs a past one.',
         responses: { 200: { description: 'The job', content: jsonBody(jobResponse) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', jobPatchSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
+        let job
         try {
-          if (runtime.jobs.jobs.update(id, c.req.valid('json')) === null)
-            throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-          return c.json({ job: runtime.jobs.list().find(entry => entry.id === id)! })
+          job = jobs.update(id, c.req.valid('json'))
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw jobFailure(error)
-          throw error
+          throw jobFailure(error)
         }
+        if (job === null)
+          throw unknownJob(id)
+        return c.json({ job })
       },
     )
 
@@ -107,43 +142,113 @@ export function createJobsRoute(deps: AppDeps) {
       '/jobs/:id',
       describeRoute({
         tags: ['jobs'],
-        summary: 'Remove a job',
-        responses: { 200: { description: 'Removed', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404] },
-      }),
-      validate('query', workspaceQuerySchema),
-      validate('param', idParam),
-      (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        // A removed job must not keep running: its log and history would outlive the entry.
-        void runtime.jobs.stop(id)
-        if (!runtime.jobs.jobs.remove(id))
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-        // A re-declared job of the same id must start clean: no dead run's output or credentials.
-        runtime.jobs.clearLog(id)
-        runtime.secrets.forgetJobEnv(id)
-        return c.json({ ok: true })
-      },
-    )
-
-    /** Stop a run in flight, without removing the job. */
-    .post(
-      '/jobs/:id/stop',
-      describeRoute({
-        tags: ['jobs'],
-        summary: 'Stop a run in flight',
-        responses: { 200: { description: 'Stopped, or nothing was running', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404] },
+        summary: 'Remove a job, with its run history, log and stored secrets',
+        description: 'A run in flight is stopped first.',
+        responses: { 200: { description: 'Removed', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
-        if (runtime.jobs.get(id) === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-        // `false` means nothing was running, which is an answered question rather than an error.
-        await runtime.jobs.stop(id)
+        let removed: boolean
+        try {
+          removed = await jobs.remove(id)
+        }
+        catch (error) {
+          throw jobFailure(error)
+        }
+        if (!removed)
+          throw unknownJob(id)
         return c.json({ ok: true })
+      },
+    )
+
+    .post(
+      '/jobs/:id/run',
+      describeRoute({
+        tags: ['jobs'],
+        summary: 'Start a run now',
+        description: `Answers \`202\` with the \`runId\` as soon as the run starts; follow it in the state frame or \`GET /api/jobs/:id/runs/:runId\`. \`?wait=true\` holds the request until the run ends (\`200\` with \`run\`), for at most ${RUN_WAIT_MS / 1000} s, then answers \`202\`. A run already in flight is \`409 JOB_RUNNING\`, never queued. A failed run is a \`200\`: its \`outcome\` is the answer.`,
+        responses: {
+          200: { description: 'Ran, with `?wait=true`', content: jsonBody(jobRunStartedSchema) },
+          202: { description: 'Started', content: jsonBody(jobRunStartedSchema) },
+          400: ERROR_RESPONSES[400],
+          404: ERROR_RESPONSES[404],
+          409: ERROR_RESPONSES[409],
+        },
+      }),
+      validate('query', runQuery),
+      validate('param', idParam),
+      async (c) => {
+        const query = c.req.valid('query')
+        const { runId, finished } = startJobRun(jobsOf(c), c.req.valid('param').id)
+        if (query.wait !== true)
+          return c.json({ runId }, 202)
+        let timer: NodeJS.Timeout | undefined
+        const run = await Promise.race([finished, new Promise<null>((resolve) => {
+          timer = setTimeout(resolve, RUN_WAIT_MS, null)
+        })])
+        clearTimeout(timer)
+        return run === null ? c.json({ runId }, 202) : c.json({ runId, run }, 200)
+      },
+    )
+
+    .post(
+      '/jobs/:id/stop',
+      describeRoute({
+        tags: ['jobs'],
+        summary: 'Stop the run in flight',
+        description: 'Waits for the run to end. `stopped: false` means nothing was running.',
+        responses: { 200: { description: 'Stopped, or nothing was running', content: jsonBody(stopResponse) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      async (c) => {
+        const jobs = jobsOf(c)
+        const { id } = c.req.valid('param')
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        return c.json({ ok: true, stopped: await jobs.stop(id) })
+      },
+    )
+
+    .get(
+      '/jobs/:id/runs',
+      describeRoute({
+        tags: ['jobs'],
+        summary: 'A job\'s recent runs, newest first',
+        responses: { 200: { description: 'The runs', content: jsonBody(jobRunsListSchema) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        const jobs = jobsOf(c)
+        const { id } = c.req.valid('param')
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        return c.json({ runs: jobs.runs(id) })
+      },
+    )
+
+    .get(
+      '/jobs/:id/runs/:runId',
+      describeRoute({
+        tags: ['jobs'],
+        summary: 'One run and the lines it wrote',
+        responses: { 200: { description: 'The run', content: jsonBody(jobRunDetailSchema) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', runParam),
+      async (c) => {
+        const jobs = jobsOf(c)
+        const { id, runId } = c.req.valid('param')
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        const detail = await jobs.runDetail(id, runId)
+        if (detail === null)
+          throw new DetailedError(`job "${id}" has no run "${runId}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
+        return c.json(detail)
       },
     )
 
@@ -162,33 +267,8 @@ export function createJobsRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverSecretsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        const job = runtime.jobs.get(id)
-        if (job === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-
-        const body = c.req.valid('json')
-        const declared = new Set(job.secretEnv)
-        const writing = Object.keys(body.set ?? {})
-        const undeclared = writing.filter(name => !declared.has(name))
-        if (undeclared.length > 0) {
-          throw new DetailedError(
-            `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this job's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the job first`,
-            { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-          )
-        }
-
-        const clearing = body.unset ?? []
-        if (clearing.length > 0)
-          runtime.secrets.unsetJobEnv(id, clearing)
-        if (writing.length > 0) {
-          // The job map, not the server one: a job and a server may share an id.
-          const next = { ...runtime.secrets.jobEnv(id) }
-          for (const [name, value] of Object.entries(body.set ?? {}))
-            next[name] = value
-          runtime.secrets.setJobEnv(id, next)
-        }
+        const runtime = workspaceOf(c, deps)
+        writeJobSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
         return c.json({ ok: true })
       },
     )
@@ -198,97 +278,56 @@ export function createJobsRoute(deps: AppDeps) {
       '/jobs/:id/log',
       describeRoute({
         tags: ['jobs'],
-        summary: 'A job\'s own log lines, with search and a stream filter',
+        summary: 'A job\'s own log lines, with search, a stream filter and cursors',
+        description: 'Pages like `GET /api/logs/:id`: pass a line\'s `cursor` back as `?after=` or `?before=`.',
         responses: { 200: { description: 'Lines', content: jsonBody(jobLogViewSchema) }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', jobLogQuery),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        if (runtime.jobs.get(id) === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-
         const query = c.req.valid('query')
-        const tail = query.tail ?? 500
-        const info = runtime.jobs.logInfo(id)
-
-        // A filter reads the whole window, not the display tail, or it answers short.
-        const search = query.search?.trim() ?? ''
-        const stream = query.stream ?? ''
-        const window = search.length > 0 || stream.length > 0 || query.since !== undefined || query.before !== undefined
-          ? Math.max(tail, 5000)
-          : tail
-
-        let lines = await runtime.jobs.readLog(id, window)
-        if (stream.length > 0)
-          lines = lines.filter(line => line.stream === stream)
-
-        if (search.length > 0) {
-          const needle = search.toLowerCase()
-          lines = lines.filter(line => line.text.toLowerCase().includes(needle))
-        }
-
-        // Exclusive cursors on both ends, so a client polling both ways never sees a line twice.
-        if (query.since !== undefined)
-          lines = lines.filter(line => line.ts > query.since!).slice(0, tail)
-        else if (query.before !== undefined)
-          lines = lines.filter(line => line.ts < query.before!).slice(-tail)
-        else
-          lines = lines.slice(-tail)
-
+        const jobs = jobsOf(c)
+        const { id } = c.req.valid('param')
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        const info = jobs.logInfo(id)
         return c.json({
           jobId: id,
           enabled: info.enabled,
           sizeBytes: info.sizeBytes,
           files: info.files.map(file => file.name),
-          lines,
+          lines: await readJobLog(jobs, id, query),
         })
       },
     )
+}
 
-    /**
-     * Run one now, and wait for the exit code; `?wait=false` answers `202`. A run already in flight is
-     * `409 JOB_RUNNING`, never queued.
-     */
-    .post(
-      '/jobs/:id/run',
-      describeRoute({
-        tags: ['jobs'],
-        summary: 'Run a job now and wait for its exit code',
-        responses: {
-          200: { description: 'Ran', content: jsonBody(type({ 'ok': 'boolean', 'exitCode?': 'number | null', 'durationMs?': 'number', 'cancelled?': 'boolean', 'error?': 'string' })) },
-          202: { description: 'Started, with `?wait=false`', content: jsonBody(okResponseSchema) },
-          404: ERROR_RESPONSES[404],
-          409: ERROR_RESPONSES[409],
-        },
-      }),
-      validate('query', jobsQuery),
-      validate('param', idParam),
-      (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        if (runtime.jobs.get(id) === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-
-        if (c.req.valid('query').wait === false) {
-          void runtime.jobs.run(id)
-          return c.json({ ok: true }, 202)
-        }
-
-        return (async () => {
-          const record = await runtime.jobs.run(id)
-          if (record === null)
-            throw new DetailedError(`job "${id}" is already running`, { statusCode: 409, code: 'JOB_RUNNING' })
-          const durationMs = record.endedAt === null ? 0 : record.endedAt - record.startedAt
-          return c.json({
-            ok: record.exitCode === 0 && !record.cancelled,
-            exitCode: record.exitCode,
-            signal: record.signal,
-            durationMs,
-            cancelled: record.cancelled,
-          })
-        })()
-      },
+/**
+ * Writes or clears a job's secret values. A name the job does not declare is refused: declaring is
+ * the consent. The **job** map, never `serverEnv`: an id is unique only within its own domain.
+ */
+export function writeJobSecrets(
+  runtime: { jobs: JobsService, secrets: { jobEnv: (id: string) => Record<string, string>, setJobEnv: (id: string, values: Record<string, string>) => void, unsetJobEnv: (id: string, names: string[]) => void } },
+  id: string,
+  body: { set?: Record<string, string>, unset?: string[] },
+): void {
+  const job = runtime.jobs.get(id)
+  if (job === null)
+    throw unknownJob(id)
+  const declared = new Set(job.secretEnv)
+  const writing = Object.keys(body.set ?? {})
+  const undeclared = writing.filter(name => !declared.has(name))
+  if (undeclared.length > 0) {
+    throw new DetailedError(
+      `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this job's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the job first`,
+      { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
     )
+  }
+  const clearing = body.unset ?? []
+  if (clearing.length > 0)
+    runtime.secrets.unsetJobEnv(id, clearing)
+  if (writing.length > 0)
+    runtime.secrets.setJobEnv(id, { ...runtime.secrets.jobEnv(id), ...body.set })
+  // `secretEnvSet` in the jobs slice changed.
+  runtime.jobs.notifyChanged()
 }

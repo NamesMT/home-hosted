@@ -123,18 +123,22 @@ With the panel down it runs the same steps and says nothing was restarted.
 What a job is and how its schedule behaves: [JOBS.md](./JOBS.md).
 
 ```bash
-home-hosted job ls                         # id, expression, NEXT due, and scheduled, running or disabled
-home-hosted job ls --json                  # { jobs: [{ id, schedule, nextRunAt, lastRunAt, lastExitCode, running }] }
-home-hosted job run nightly-backup         # waits; exits 0 only when the job's exit code is 0
-home-hosted job run nightly-backup --json  # { job, ok, exitCode, signal, durationMs, cancelled }
-home-hosted job log nightly-backup         # what its runs wrote, newest last
-home-hosted job log nightly-backup --json  # { job, lines: [{ ts, stream, text }] }
+home-hosted job ls                              # id, expression, NEXT run, LAST outcome and duration, state
+home-hosted job ls --json                       # { jobs: [...] } — the same rows as GET /api/jobs
+home-hosted job run nightly-backup              # waits; exits 0 only when the run's outcome is ok
+home-hosted job run nightly-backup --json       # { job, ok, runId, outcome, exitCode, signal, startedAt, endedAt, … }
+home-hosted job run nightly-backup --detach     # starts it and prints the run id
+home-hosted job stop nightly-backup             # ends the run in flight
+home-hosted job enable|disable nightly-backup   # switches its schedule on or off
+home-hosted job runs nightly-backup             # the last runs, newest first
+home-hosted job log nightly-backup              # what its runs wrote, newest last
+home-hosted job log nightly-backup --run <id>   # one run's lines; --follow keeps printing new ones
 ```
 
 `job run` prints the outcome rather than streaming output (that goes to the job's log). It is refused
 while a run is already in flight (`JOB_RUNNING`), and every `job` command needs a running panel. `NEXT`
-reads `never` for an expression that cannot come due, and `—` for a disabled job. `ls` lists services
-only.
+reads `never` for an expression that cannot come due, and `—` for a disabled or broken job. `log
+--follow --json` prints one `{ job, line }` object per line. `ls` lists services only.
 
 ## What `status` tells you
 

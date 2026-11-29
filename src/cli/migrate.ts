@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { dim, fail, green, prompt } from '#src/cli/io'
+import { liftJobsDocument } from '#src/config/jobs'
 import { applyConfigMigrations, CONFIG_SCHEMA, planConfigMigrations } from '#src/config/migrations'
 import { parseGlobalSettings, parseServersFile, parseWorkspaceSettings, readConfigStamp, stampConfig } from '#src/config/parse'
 import { WorkspaceRegistry } from '#src/config/workspaces'
@@ -122,6 +123,7 @@ function planFile(target: Target, replacement?: Record<string, unknown>): Planne
 export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
   // First: a servers file holding a `job` cannot be parsed until the move.
   const moves = planJobMoves()
+  const jobLifts = planJobLifts(moves)
   const files = targets()
   const existing = files.filter(target => fs.existsSync(target.file))
   if (existing.length === 0)
@@ -145,6 +147,8 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
   for (const move of moves) {
     process.stdout.write(`moving ${move.ids.length} job(s) out of workspace ${move.workspaceId} servers: ${move.ids.join(', ')} → jobs.config.json\n`)
   }
+  for (const lift of jobLifts)
+    process.stdout.write(`migrating workspace ${lift.workspaceId} jobs: \`timeoutMs\` → \`timeoutSeconds\` on ${lift.ids.join(', ')}\n`)
 
   if (dryRun) {
     for (const entry of restamps)
@@ -162,6 +166,8 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
   if (dryRun) {
     if (jobCount > 0)
       done.push(green(`${jobCount} job(s) would be moved`))
+    if (jobLifts.length > 0)
+      done.push(green(`${jobLifts.length} jobs file(s) would be migrated`))
     if (lifts.length > 0)
       done.push(green(`${lifts.length} file(s) would be migrated`))
     if (restamps.length > 0)
@@ -178,11 +184,12 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
   // Asked once for all schema steps; a restamp needs none but waits, so "no" writes nothing at all.
   const consented = yes || (process.env.HHOSTED_MIGRATE ?? '').toLowerCase() === 'allow'
   // A job move asks the same question: it is the same consent.
-  if ((lifts.length > 0 || jobCount > 0) && !consented) {
+  if ((lifts.length > 0 || jobCount > 0 || jobLifts.length > 0) && !consented) {
     const steps = lifts.reduce((sum, entry) => sum + entry.plan.steps.length, 0)
     const wants = [
       steps > 0 ? `${steps} migration(s) to ${lifts.length} file(s)` : null,
       jobCount > 0 ? `move ${jobCount} job(s) into jobs.config.json` : null,
+      jobLifts.length > 0 ? `rename \`timeoutMs\` in ${jobLifts.length} jobs file(s)` : null,
     ].filter(part => part !== null).join(' and ')
     if (process.stdin.isTTY !== true)
       fail(`${wants} and this session cannot ask.\n  re-run with --yes, or set HHOSTED_MIGRATE=allow for unattended runs`)
@@ -198,6 +205,13 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
     process.stdout.write(`${green(`moved ${move.ids.length} job(s) to jobs.config.json`)} in workspace ${move.workspaceId}\n`)
   }
 
+  for (const lift of jobLifts) {
+    fs.copyFileSync(lift.jobsFile, `${lift.jobsFile}.bak`)
+    writeFileAtomic(lift.jobsFile, `${JSON.stringify(lift.document, null, 2)}\n`)
+    process.stdout.write(`${green('migrated workspace')} ${lift.workspaceId} jobs in ${lift.jobsFile}\n`)
+    process.stdout.write(`  ${dim(`previous file kept at ${lift.jobsFile}.bak`)}\n`)
+  }
+
   // A `.bak` beside each file this command rewrites, restamps included (docs promise it).
   for (const entry of [...restamps, ...lifts]) {
     fs.copyFileSync(entry.target.file, `${entry.target.file}.bak`)
@@ -210,6 +224,8 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
 
   if (jobCount > 0)
     done.push(green(`${jobCount} job(s) moved`))
+  if (jobLifts.length > 0)
+    done.push(green(`${jobLifts.length} jobs file(s) migrated`))
   if (lifts.length > 0)
     done.push(green(`${lifts.length} file(s) migrated`))
   if (restamps.length > 0)
@@ -305,6 +321,45 @@ export function planJobMoves(): JobMove[] {
     })
   }
   return moves
+}
+
+/**
+ * Jobs files that still say `timeoutMs` (before 0.20). The store lifts them on every read; this writes
+ * the lift down. A workspace with a planned move has its lift folded into the move's document.
+ */
+export interface JobLift {
+  workspaceId: string
+  jobsFile: string
+  ids: string[]
+  document: Record<string, unknown>
+}
+
+export function planJobLifts(moves: JobMove[]): JobLift[] {
+  const registry = new WorkspaceRegistry()
+  registry.load({ write: false })
+  const lifts: JobLift[] = []
+  for (const workspace of registry.all()) {
+    const move = moves.find(candidate => candidate.workspaceId === workspace.id)
+    if (move !== undefined) {
+      move.jobs = liftJobsDocument(move.jobs).document
+      continue
+    }
+    const jobsFile = workspaceJobsPath(workspace.id)
+    let raw: unknown
+    try {
+      raw = JSON.parse(readStateFile(jobsFile))
+    }
+    catch {
+      // Absent, or unreadable: the panel reports a broken file itself.
+      continue
+    }
+    if (!isRecord(raw))
+      continue
+    const { document, lifted } = liftJobsDocument(raw)
+    if (lifted.length > 0)
+      lifts.push({ workspaceId: workspace.id, jobsFile, ids: lifted, document })
+  }
+  return lifts
 }
 
 /** Writes a planned move, keeping a `.bak` of each file it touches. */

@@ -1301,6 +1301,80 @@ input[type='file'] {
   }
 }
 
+/* The job sheet's cron preview, under the expression it describes. */
+.schedule-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.schedule-preview__problem,
+.schedule-preview__summary,
+.schedule-preview__next {
+  margin: 0;
+}
+
+/* A job's runs: the list beside the chosen run's output; stacked on a phone. */
+.job-cmd {
+  /* A full interpreter path widens the row until the id scrolls out of view; the title keeps it whole. */
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.job-runs {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+.job-runs__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.job-runs__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.job-runs__item[aria-current='true'] {
+  border-color: var(--line);
+  background: var(--panel-2);
+}
+
+.job-runs__log {
+  min-width: 0;
+}
+
+@media (width <= 640px) {
+  .job-runs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .job-runs__list {
+    max-height: 30vh;
+  }
+}
+
 .rowbtns {
   display: inline-flex;
   gap: 0.25rem;

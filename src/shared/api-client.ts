@@ -1,5 +1,5 @@
 /** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
-import type { AppState, BackupSelection, DdnsConfig, DdnsView, FreePortResult, JobLogView, JobRunResultBody, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
+import type { AppState, BackupSelection, DdnsConfig, DdnsView, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
 import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
 import { parseState } from './live-frames'
@@ -570,72 +570,58 @@ export function deployServer(id: string, workspace?: string | null): Promise<{ o
   return request<{ ok: boolean }>(scoped(`/api/servers/${encodeURIComponent(id)}/deploy`, workspace), { method: 'POST' })
 }
 
-/** Runs a job now and waits: a non-zero exit answers `409 JOB_FAILED` with `exitCode` in `detail`. */
-export function runJob(id: string, workspace?: string | null): Promise<JobRunResultBody> {
-  return request<JobRunResultBody>(scoped(`/api/jobs/${encodeURIComponent(id)}/run`, workspace), { method: 'POST' })
+/*
+ * Jobs. Every call names its workspace (required, `null` for the panel's default): a job id is unique
+ * only inside its workspace, so a call that leaves it out reaches the default workspace's job of the
+ * same id.
+ */
+
+/** A Jobs page row, as `GET /api/jobs` and the state frame's `jobs` slice carry it. */
+export type JobRow = JobEntryView
+
+export function listJobs(workspace: string | null): Promise<JobsList> {
+  return request<JobsList>(scoped('/api/jobs', workspace))
 }
 
-/** A Jobs page row. The optional tail fills an edit form, so a save cannot reset what it did not see. */
-export interface JobRow {
-  id: string
-  label?: string
-  enabled: boolean
-  command: string
-  args: string[]
-  schedule: string
-  nextRunAt?: number | null
-  lastRunAt?: number
-  lastExitCode?: number | null
-  running: boolean
-  /** The secret environment **names** this job declares — never a value. */
-  secretEnv?: string[]
-  /** Which of `secretEnv` have a stored value. Names only, exactly as `serverView.secretEnvSet`. */
-  secretEnvSet?: string[]
-  timeoutMs?: number
-  cwd?: string
-  env?: Record<string, string>
-  /** The file this job's runs write their output to, when the panel keeps one. */
-  logPath?: string
-}
-
-export function listJobs(workspace?: string | null): Promise<{ jobs: JobRow[] }> {
-  return request<{ jobs: JobRow[] }>(scoped('/api/jobs', workspace))
-}
-
-export function createJob(input: {
-  id: string
-  label?: string | null
-  enabled?: boolean
-  command: string
-  args?: string[]
-  cwd?: string
-  env?: Record<string, string>
-  secretEnv?: string[]
-  schedule: string
-  timeoutMs?: number
-}, workspace?: string | null): Promise<{ job: JobRow }> {
+export function createJob(input: JobCreate, workspace: string | null): Promise<{ job: JobRow }> {
   return request<{ job: JobRow }>(scoped('/api/jobs', workspace), { method: 'POST', body: JSON.stringify(input) })
 }
 
-export function updateJob(id: string, patch: {
-  label?: string | null
-  enabled?: boolean
-  command?: string
-  args?: string[]
-  cwd?: string
-  env?: Record<string, string>
-  secretEnv?: string[]
-  schedule?: string
-  timeoutMs?: number
-}, workspace?: string | null): Promise<{ job: JobRow }> {
+/** Only the keys sent change; a list is replaced whole, so send one only when the form changed it. */
+export function updateJob(id: string, patch: JobPatch, workspace: string | null): Promise<{ job: JobRow }> {
   return request<{ job: JobRow }>(scoped(`/api/jobs/${encodeURIComponent(id)}`, workspace), { method: 'PATCH', body: JSON.stringify(patch) })
 }
 
-/** A job's own log. `enabled: false` means the panel keeps none, which is not an empty run. */
+/** Removes the job with its run history, log and stored secrets; a run in flight is stopped first. */
+export function deleteJob(id: string, workspace: string | null): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}`, workspace), { method: 'DELETE' })
+}
+
+/** Starts a run and answers at once with its id; follow it in the state frame. `409 JOB_RUNNING` when one is in flight. */
+export function runJob(id: string, workspace: string | null): Promise<JobRunStarted> {
+  return request<JobRunStarted>(scoped(`/api/jobs/${encodeURIComponent(id)}/run`, workspace), { method: 'POST' })
+}
+
+/** Ends the run in flight and waits for it; `stopped: false` when nothing was running. */
+export function stopJob(id: string, workspace: string | null): Promise<{ ok: boolean, stopped: boolean }> {
+  return request<{ ok: boolean, stopped: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}/stop`, workspace), { method: 'POST' })
+}
+
+/** A job's recent runs, newest first. */
+export function listJobRuns(id: string, workspace: string | null): Promise<{ runs: JobRun[] }> {
+  return request<{ runs: JobRun[] }>(scoped(`/api/jobs/${encodeURIComponent(id)}/runs`, workspace))
+}
+
+/** One run and the lines it wrote. */
+export function fetchJobRun(id: string, runId: string, workspace: string | null): Promise<JobRunDetail> {
+  return request<JobRunDetail>(scoped(`/api/jobs/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`, workspace))
+}
+
+/** A job's whole log, across runs. */
 export function fetchJobLog(
   id: string,
-  query: { tail?: number, search?: string, stream?: string } = {},
-  workspace?: string | null,
+  query: { tail?: number, search?: string, stream?: string },
+  workspace: string | null,
 ): Promise<JobLogView> {
   const params = new URLSearchParams()
   if (query.tail !== undefined)
@@ -644,24 +630,14 @@ export function fetchJobLog(
     params.set('search', query.search)
   if (query.stream !== undefined && query.stream.length > 0)
     params.set('stream', query.stream)
-  const suffix = params.size === 0 ? '' : `?${params.toString()}`
-  return request<JobLogView>(scoped(`/api/jobs/${encodeURIComponent(id)}/log${suffix}`, workspace))
-}
-
-/** Ends a run in flight. Its record is marked cancelled, so its non-zero status is not a failure. */
-export function stopJob(id: string, workspace?: string | null): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}/stop`, workspace), { method: 'POST' })
-}
-
-export function deleteJob(id: string, workspace?: string | null): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}`, workspace), { method: 'DELETE' })
+  return request<JobLogView>(scoped(`/api/jobs/${encodeURIComponent(id)}/log`, workspace, params))
 }
 
 /** Write-only: the panel never echoes a value; `unset` clears one, and an undeclared name is refused. */
 export function setJobSecrets(
   id: string,
   body: { set?: Record<string, string>, unset?: string[] },
-  workspace?: string | null,
+  workspace: string | null,
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(scoped(`/api/jobs/${encodeURIComponent(id)}/secrets`, workspace), {
     method: 'PUT',

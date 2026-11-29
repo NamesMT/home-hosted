@@ -119,6 +119,12 @@ export function formatDateTime(ts: number): string {
   return formatDateTimeIso(ts)
 }
 
+/** A weekday's short name in the page's language; 0 and 7 are both Sunday. */
+export function formatWeekdayShort(day: number): string {
+  // 2024-01-07 was a Sunday.
+  return new Intl.DateTimeFormat(activeLocaleTag(), { weekday: 'short' }).format(new Date(2024, 0, 7 + (day % 7)))
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes))
     return '—'

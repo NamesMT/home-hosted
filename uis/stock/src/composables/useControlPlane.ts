@@ -298,14 +298,6 @@ export function useControlPlane() {
       await api.deployServer(id, workspaceId)
       await refresh()
     },
-    /**
-     * Runs a job now and waits for its exit code. The refusal is **thrown**, like a deploy's: the
-     * card shows it beside the button that produced it, which is where the person is looking.
-     */
-    runJob: async (workspaceId: string, id: string): Promise<void> => {
-      await api.runJob(id, workspaceId)
-      await refresh()
-    },
     startAll: (workspaceId: string) => run(() => api.startAll(workspaceId), { title: t('toast.startAllFailed'), success: t('toast.startAllStarted') }),
     /**
      * Stops a process the panel started that no entry owns any more. The workspace view reports

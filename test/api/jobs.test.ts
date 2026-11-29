@@ -23,9 +23,9 @@ describe('the jobs API', () => {
     const listed = await (await created.app.request('/api/jobs')).json() as { jobs: Array<{ id: string }> }
     expect(listed.jobs.map(entry => entry.id)).toEqual(['hello'])
 
-    const ran = await created.app.request('/api/jobs/hello/run', { method: 'POST' })
+    const ran = await created.app.request('/api/jobs/hello/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)
-    expect(await ran.json()).toMatchObject({ ok: true, exitCode: 0 })
+    expect(await ran.json()).toMatchObject({ run: { outcome: 'ok', exitCode: 0 } })
     await created.cleanup()
   })
 
@@ -37,12 +37,11 @@ describe('the jobs API', () => {
       body: JSON.stringify({ id: 'bad', command: process.execPath, args: ['-e', 'process.exitCode = 3'], schedule: '0 3 * * *' }),
     })
 
-    const ran = await created.app.request('/api/jobs/bad/run', { method: 'POST' })
+    const ran = await created.app.request('/api/jobs/bad/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)
     const body = await ran.json() as Record<string, unknown>
-    expect(body).toMatchObject({ ok: false, exitCode: 3 })
-    expect(body).toHaveProperty('signal')
-    expect(body.signal).toBeNull()
+    expect(body).toMatchObject({ run: { outcome: 'failed', exitCode: 3, signal: null } })
+
     await created.cleanup()
   })
 
@@ -75,7 +74,7 @@ describe('the jobs API', () => {
     })
 
     expect((await created.app.request('/api/jobs/gone', { method: 'DELETE' })).status).toBe(200)
-    expect((await created.app.request('/api/jobs/gone/run', { method: 'POST' })).status).toBe(404)
+    expect((await created.app.request('/api/jobs/gone/run?wait=true', { method: 'POST' })).status).toBe(404)
     expect((await created.app.request('/api/jobs/gone', { method: 'DELETE' })).status).toBe(404)
     await created.cleanup()
   })
@@ -90,7 +89,7 @@ describe('the jobs API', () => {
 
     const stopped = await created.app.request('/api/jobs/stoppable/stop', { method: 'POST' })
     expect(stopped.status).toBe(200)
-    expect(await stopped.json()).toEqual({ ok: true })
+    expect(await stopped.json()).toEqual({ ok: true, stopped: false })
 
     expect((await created.app.request('/api/jobs')).status).toBe(200)
 
@@ -153,9 +152,9 @@ describe('the jobs API', () => {
     expect(listed.jobs[0]).toMatchObject({ secretEnv: ['BACKUP_TOKEN'], secretEnvSet: ['BACKUP_TOKEN'] })
     expect(JSON.stringify(listed)).not.toContain('tok-123')
 
-    const ran = await created.app.request('/api/jobs/secretive/run', { method: 'POST' })
+    const ran = await created.app.request('/api/jobs/secretive/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)
-    expect(await ran.json()).toMatchObject({ ok: true, exitCode: 0 })
+    expect(await ran.json()).toMatchObject({ run: { outcome: 'ok', exitCode: 0 } })
 
     expect(fs.readFileSync(out, 'utf8')).toBe('tok-123|undefined')
     await created.cleanup()
@@ -179,7 +178,7 @@ describe('the jobs API', () => {
     })
     expect(cleared.status).toBe(200)
 
-    await created.app.request('/api/jobs/clearable/run', { method: 'POST' })
+    await created.app.request('/api/jobs/clearable/run?wait=true', { method: 'POST' })
     expect(fs.readFileSync(out, 'utf8')).toBe('undefined')
     await created.cleanup()
   })
@@ -244,7 +243,7 @@ describe('the jobs API', () => {
     expect(created.secrets.jobEnv('nightly')).toEqual({})
     expect(created.secrets.serverEnv('nightly'), 'the server keeps its own').toEqual({ DB_PASS: 'server-only-value' })
 
-    const ran = await created.app.request('/api/jobs/nightly/run', { method: 'POST' })
+    const ran = await created.app.request('/api/jobs/nightly/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)
     expect(fs.readFileSync(out, 'utf8'), 'the server\'s value must not reach the job').toBe('undefined')
     await created.cleanup()
@@ -263,7 +262,7 @@ describe('the jobs API', () => {
       }),
     })
 
-    const ran = await created.app.request('/api/jobs/noisy/run', { method: 'POST' })
+    const ran = await created.app.request('/api/jobs/noisy/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)
 
     const log = await created.app.request('/api/jobs/noisy/log')
@@ -291,7 +290,7 @@ describe('the jobs API', () => {
         schedule: '0 3 * * *',
       }),
     })
-    await created.app.request('/api/jobs/mixed/run', { method: 'POST' })
+    await created.app.request('/api/jobs/mixed/run?wait=true', { method: 'POST' })
 
     const stderrOnly = await (await created.app.request('/api/jobs/mixed/log?stream=stderr')).json() as { lines: Array<{ text: string }> }
     expect(stderrOnly.lines.map(line => line.text)).toContain('it broke')
@@ -357,7 +356,7 @@ describe('the jobs API', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'gone', command: process.execPath, args: ['-e', 'console.log("old run")'], schedule: '0 3 * * *' }),
     })
-    await created.app.request('/api/jobs/gone/run', { method: 'POST' })
+    await created.app.request('/api/jobs/gone/run?wait=true', { method: 'POST' })
     await created.app.request('/api/jobs/gone', { method: 'DELETE' })
 
     await created.app.request('/api/jobs', {
@@ -429,5 +428,64 @@ describe('the jobs API', () => {
       expect(noToken.status).toBe(403)
       await created.cleanup()
     })
+  })
+})
+
+describe('runs over the API', () => {
+  const declare = async (app: { request: (path: string, init?: RequestInit) => Response | Promise<Response> }, body: Record<string, unknown>): Promise<void> => {
+    const made = await app.request('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schedule: '0 3 * * *', ...body }) })
+    expect(made.status).toBe(201)
+  }
+
+  it('answers 202 with a runId at once, and 409 while that run is in flight', async () => {
+    const created = await makeFixture()
+    await declare(created.app, { id: 'slow', command: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] })
+
+    const started = await created.app.request('/api/jobs/slow/run', { method: 'POST' })
+    expect(started.status).toBe(202)
+    const { runId } = await started.json() as { runId: string }
+    expect(runId).toBeTypeOf('string')
+
+    const again = await created.app.request('/api/jobs/slow/run', { method: 'POST' })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ code: 'JOB_RUNNING' })
+
+    const listed = await (await created.app.request('/api/jobs')).json() as { jobs: Array<{ running: boolean, current?: { runId: string } }> }
+    expect(listed.jobs[0]).toMatchObject({ running: true, current: { runId } })
+
+    const stopped = await created.app.request('/api/jobs/slow/stop', { method: 'POST' })
+    expect(await stopped.json()).toEqual({ ok: true, stopped: true })
+    await created.cleanup()
+  })
+
+  it('lists the runs, and serves one run with its own lines', async () => {
+    const created = await makeFixture()
+    await declare(created.app, { id: 'talk', command: process.execPath, args: ['-e', 'console.log("said " + Date.now())'] })
+    const first = await (await created.app.request('/api/jobs/talk/run?wait=true', { method: 'POST' })).json() as { runId: string }
+    await created.app.request('/api/jobs/talk/run?wait=true', { method: 'POST' })
+
+    const runs = await (await created.app.request('/api/jobs/talk/runs')).json() as { runs: Array<{ runId: string, outcome: string }> }
+    expect(runs.runs).toHaveLength(2)
+    expect(runs.runs[1]!.runId, 'newest first').toBe(first.runId)
+
+    const detail = await (await created.app.request(`/api/jobs/talk/runs/${first.runId}`)).json() as { run: { runId: string }, lines: Array<{ text: string }> }
+    expect(detail.run.runId).toBe(first.runId)
+    expect(detail.lines.filter(line => line.text.startsWith('said '))).toHaveLength(1)
+
+    const missing = await created.app.request('/api/jobs/talk/runs/nope')
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'UNKNOWN_JOB_RUN' })
+    await created.cleanup()
+  })
+
+  it('removes a running job only once the run has ended', async () => {
+    const created = await makeFixture()
+    await declare(created.app, { id: 'busy', command: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] })
+    await created.app.request('/api/jobs/busy/run', { method: 'POST' })
+    const removed = await created.app.request('/api/jobs/busy', { method: 'DELETE' })
+    expect(removed.status).toBe(200)
+    const listed = await (await created.app.request('/api/jobs')).json() as { jobs: unknown[] }
+    expect(listed.jobs).toEqual([])
+    await created.cleanup()
   })
 })

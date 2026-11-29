@@ -2,10 +2,8 @@ import type { HistoryEvent, ServerHistory } from '#src/shared/contracts'
 import fs from 'node:fs'
 import { writeFileAtomic } from '#src/helpers/atomic'
 
-/** The rolling window and the total ceiling; pinned `job-run` events are reserved out of it. */
+/** The rolling window and the total ceiling. */
 const MAX_EVENTS = 5000
-/** How many servers keep a pinned `job-run` — bounded so the ceiling stays meaningful. */
-const MAX_PINS = 200
 const SAVE_DEBOUNCE_MS = 2000
 const EVENTS_IN_VIEW = 8
 
@@ -32,7 +30,8 @@ export class HistoryStore {
     this.loaded = true
     try {
       const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { events?: HistoryEvent[] }
-      this.events = Array.isArray(parsed.events) ? parsed.events.slice(-MAX_EVENTS) : []
+      // A `job-run` was written here before jobs kept their own run history; it is not a server's event.
+      this.events = Array.isArray(parsed.events) ? parsed.events.filter(event => (event.type as string) !== 'job-run').slice(-MAX_EVENTS) : []
     }
     catch {
       this.events = []
@@ -43,28 +42,9 @@ export class HistoryStore {
     this.load()
     this.events.push({ serverId, ts, ...event })
     this.version += 1
-    // The newest `job-run` per server is pinned: the scheduler's boot catch-up reads it, and a chatty
-    // neighbour must not evict a quiet job's only record.
-    this.pinNewestJobRun()
+    if (this.events.length > MAX_EVENTS)
+      this.events = this.events.slice(-MAX_EVENTS)
     this.scheduleSave()
-  }
-
-  private pinNewestJobRun(): void {
-    const newest = new Map<string, HistoryEvent>()
-    for (const event of this.events) {
-      if (event.type !== 'job-run')
-        continue
-      const seen = newest.get(event.serverId)
-      if (seen === undefined || event.ts > seen.ts)
-        newest.set(event.serverId, event)
-    }
-    // Keep the most recently active `MAX_PINS` pins; the rest roll.
-    const ranked = [...newest.entries()].sort((left, right) => right[1].ts - left[1].ts)
-    const pinned = new Set(ranked.slice(0, MAX_PINS).map(([, event]) => event))
-    const rest = this.events.filter(event => !pinned.has(event))
-    const overflow = rest.length - Math.max(0, MAX_EVENTS - pinned.size)
-    const kept = overflow > 0 ? rest.slice(overflow) : rest
-    this.events = [...new Set([...kept, ...pinned])].sort((left, right) => left.ts - right.ts)
   }
 
   all(): HistoryEvent[] {

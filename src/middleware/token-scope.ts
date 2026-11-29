@@ -59,6 +59,8 @@ const RULES: Record<string, TokenScopeRule> = {
   'POST /api/jobs/:id/run': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/jobs/:id/stop': { scope: 'lifecycle', workspaceScoped: true },
   'GET /api/jobs/:id/log': { scope: 'read', workspaceScoped: true },
+  'GET /api/jobs/:id/runs': { scope: 'read', workspaceScoped: true },
+  'GET /api/jobs/:id/runs/:runId': { scope: 'read', workspaceScoped: true },
   'POST /api/servers/:id/clear-logs': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/servers/start-all': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/servers/stop-all': { scope: 'lifecycle', workspaceScoped: true },

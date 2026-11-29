@@ -48,7 +48,7 @@ const SYNOPSIS: Record<string, string> = {
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>] [--json]',
   'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
-  'job': 'home-hosted job ls|run|log [<id>] [--workspace <id>] [--json]',
+  'job': 'home-hosted job ls|run|stop|enable|disable|runs|log [<id>] [--detach] [--run <runId>] [--follow] [--workspace <id>] [--json]',
 }
 
 const SUMMARIES: Record<string, string> = {
@@ -75,7 +75,7 @@ const SUMMARIES: Record<string, string> = {
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
   'token': 'named, scoped API tokens — create, list or revoke',
   'deploy': 'run an entry\'s deploy steps and report the outcome',
-  'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` one now',
+  'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
   'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
 }
 
@@ -330,8 +330,15 @@ const DEPLOY_SECTION: OptionSection = {
 const JOB_SECTION: OptionSection = {
   heading: 'Options for job',
   lines: [
-    ['ls', 'what is scheduled, with each job\'s expression and state'],
-    ['run <id>', 'run it now and wait for its exit code (a failure exits 1)'],
+    ['ls', 'what is scheduled: expression, next run, how the last run ended'],
+    ['run <id>', 'run it now and wait for the outcome (anything but success exits 1)'],
+    ['--detach', 'with run: start it and return at once'],
+    ['stop <id>', 'end the run in flight'],
+    ['enable|disable <id>', 'switch its schedule on or off'],
+    ['runs <id>', 'its recent runs, newest first'],
+    ['log <id>', 'what its runs wrote, newest last'],
+    ['--run <runId>', 'with log: only that run\'s lines'],
+    ['-f, --follow', 'with log: keep printing new lines'],
     ['-w, --workspace <id>', 'the workspace that owns it (default: the panel\'s default workspace)'],
     ['--json', 'print one document on stdout'],
   ],

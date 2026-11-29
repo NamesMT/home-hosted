@@ -28,6 +28,8 @@ import * as api from '@/lib/api'
 const props = defineProps<{
   /** The job whose values these are. Empty while creating one — the panel keys values by job id. */
   jobId: string
+  /** The workspace the job lives in: a job id is unique only inside it. */
+  workspaceId: string | null
   /** The names as the **form draft** lists them. */
   declared: string[]
   /** What the **stored** job declares. A name in `declared` but not here is typed-not-saved. */
@@ -81,7 +83,7 @@ async function save(name: string): Promise<void> {
   error.value = null
   message.value = null
   try {
-    await api.setJobSecrets(props.jobId, { set: { [name]: value } })
+    await api.setJobSecrets(props.jobId, { set: { [name]: value } }, props.workspaceId)
     // Cleared the moment it is stored: the value must not sit in the page's model after the write.
     drafts[name] = ''
     message.value = t('secretEnv.saved', { name })
@@ -100,7 +102,7 @@ async function remove(name: string): Promise<void> {
   error.value = null
   message.value = null
   try {
-    await api.setJobSecrets(props.jobId, { unset: [name] })
+    await api.setJobSecrets(props.jobId, { unset: [name] }, props.workspaceId)
     message.value = t('secretEnv.removed', { name })
     emit('changed')
   }

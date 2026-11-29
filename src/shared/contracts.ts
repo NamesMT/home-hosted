@@ -140,16 +140,6 @@ const deployStatusSchema = lazy(() => type({
   'lastError?': 'string',
 }))
 
-/** Schedule state: `nextRunAt`/`lastRunAt` are epoch ms in host local time; `lastExitCode` is `null` when a signal ended the run. */
-const jobViewSchema = lazy(() => type({
-  'running': 'boolean',
-  'nextRunAt?': 'number | null',
-  'lastRunAt?': 'number | null',
-  'lastExitCode?': 'number | null',
-  /** Set when the panel skipped a run because the previous one was still going. */
-  'lastOverlapAt?': 'number',
-}).onDeepUndeclaredKey('ignore'))
-
 const bootstrapSchema = lazy(() => type({
   command: 'string',
   args: type('string[]').default(() => []),
@@ -239,10 +229,14 @@ export function entryHasJobFields(entry: Record<string, unknown>, command?: stri
   return `\`kind\` and \`schedule\` belong to a job now, not a server — remove them (a server is always a supervised service), or run ${migrate} if this entry is a job`
 }
 
+/** The longest one run may take: a day. Bounds a hung script, not a slow backup. */
+export const JOB_TIMEOUT_MAX_SECONDS = 86_400
+
 /** A short-lived command on a cron schedule; it has no `port`, `health`, `restart` or `persistent`. */
 export const jobSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'label?': labelOrNullSchema,
+  'description?': 'string',
   'enabled': 'boolean = true',
   'command': 'string >= 1',
   'args': type('string[]').default(() => []),
@@ -251,10 +245,10 @@ export const jobSchema = lazy(() => type({
   'secretEnv': secretEnvNamesSchema.default(() => []),
   /** 5-field cron expression, in the host's local timezone. */
   'schedule': cronExpressionSchema,
-  /** How long one run may take before the panel ends it. Bounds a hung script, not a slow backup. */
-  'timeoutMs': 'number >= 1000 = 3600000',
-  /** Kept for the file's own bookkeeping, so an entry can be marked as hand-written. */
-  'description?': 'string',
+  /** How long one run may take before the panel ends it, in seconds. */
+  'timeoutSeconds': type('1 <= number.integer <= 86400').default(3600),
+  /** Run a missed occurrence once when the panel starts (the most recent one only). */
+  'catchUp': 'boolean = true',
 }).onUndeclaredKey('reject'))
 export type JobConfig = typeof jobSchema.infer
 
@@ -267,35 +261,86 @@ export const jobsFileSchema = lazy(() => type({
   'jobs': jobSchema.array(),
 }).onUndeclaredKey('reject'))
 
+/** What started a run: its schedule, a person or client, or the boot catch-up of a missed occurrence. */
+export const jobTriggerSchema = lazy(() => type('"schedule" | "manual" | "catch-up"'))
+export type JobTrigger = typeof jobTriggerSchema.infer
+
+/**
+ * How a run ended. `timeout` is the panel ending it at `timeoutSeconds`, `cancelled` a stop,
+ * `spawn-error` a command that never started, `interrupted` a run the panel stopped watching because
+ * it exited mid-run. `running` only on the run in flight.
+ */
+export const jobOutcomeSchema = lazy(() => type('"running" | "ok" | "failed" | "timeout" | "cancelled" | "spawn-error" | "interrupted"'))
+export type JobOutcome = typeof jobOutcomeSchema.infer
+
+/** One run, as the job's durable run ledger keeps it. */
+export const jobRunSchema = lazy(() => type({
+  'runId': 'string',
+  'trigger': jobTriggerSchema,
+  /** The occurrence a scheduled or catch-up run was for, epoch ms. */
+  'scheduledFor?': 'number',
+  'startedAt': 'number',
+  'endedAt': 'number | null',
+  'outcome': jobOutcomeSchema,
+  'exitCode': 'number | null',
+  'signal': 'string | null',
+  /** Why a `spawn-error` run never started. */
+  'error?': 'string',
+}).onDeepUndeclaredKey('ignore'))
+export type JobRun = typeof jobRunSchema.infer
+
 export const jobEntryViewSchema = lazy(() => type({
   'id': 'string',
   'label?': 'string',
+  'description?': 'string',
   'enabled': 'boolean',
   'command': 'string',
   'args': 'string[]',
   'schedule': 'string',
-  /** The next time this will run, epoch ms — `null` for an expression that cannot occur. */
+  /** The next time this will run, epoch ms — `null` when disabled, broken, or the expression cannot occur. */
   'nextRunAt?': 'number | null',
+  'running': 'boolean',
+  /** The run in flight. */
+  'current?': type({ runId: 'string', startedAt: 'number', trigger: jobTriggerSchema }).onUndeclaredKey('ignore'),
+  /** The latest finished run. */
+  'last?': type({
+    runId: 'string',
+    outcome: jobOutcomeSchema,
+    exitCode: 'number | null',
+    signal: 'string | null',
+    startedAt: 'number',
+    endedAt: 'number',
+    durationMs: 'number',
+  }).onUndeclaredKey('ignore'),
+  /** Why this entry of the jobs file cannot run; the rest of the file still does. */
+  'problem?': 'string',
+  /** For older clients: the same facts as `last.endedAt` and `last.exitCode`. */
   'lastRunAt?': 'number',
   'lastExitCode?': 'number | null',
-  'running': 'boolean',
-  /** The run's JSONL log in the workspace's `jobs/` log directory, served by `GET /api/jobs/:id/log`. */
+  /** The job's JSONL log in the workspace's `jobs/` log directory. */
   'logPath?': 'string',
   /** Declared secret env names; `secretEnvSet` says which have a stored value. Values never travel. */
   'secretEnv?': 'string[]',
   'secretEnvSet?': 'string[]',
-  'timeoutMs?': 'number',
+  'timeoutSeconds?': 'number',
+  'catchUp?': 'boolean',
   'cwd?': 'string',
   'env?': 'Record<string, string>',
 }).onDeepUndeclaredKey('ignore'))
 export type JobEntryView = typeof jobEntryViewSchema.infer
 
-export const jobsListSchema = lazy(() => type({ jobs: jobEntryViewSchema.array() }))
+export const jobsListSchema = lazy(() => type({
+  'jobs': jobEntryViewSchema.array(),
+  /** Why the jobs file as a whole cannot be read; none of its jobs run until it is fixed. */
+  'fileError?': 'string',
+}).onDeepUndeclaredKey('ignore'))
+export type JobsList = typeof jobsListSchema.infer
 
 /** Creating a job. Everything the schema defaults is omittable; the schedule is not. */
 export const jobCreateSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'label?': labelOrNullSchema,
+  'description?': 'string',
   'enabled?': 'boolean',
   'command': 'string >= 1',
   'args?': 'string[]',
@@ -303,13 +348,15 @@ export const jobCreateSchema = lazy(() => type({
   'env?': 'Record<string, string>',
   'secretEnv?': 'string[]',
   'schedule': cronExpressionSchema,
-  'timeoutMs?': 'number >= 1000',
-  'description?': 'string',
+  'timeoutSeconds?': '1 <= number.integer <= 86400',
+  'catchUp?': 'boolean',
 }).onUndeclaredKey('reject'))
 export type JobCreate = typeof jobCreateSchema.infer
 
+/** Hand-written, never `.partial()`: a derived patch would carry the defaults. `null` clears a label or description. */
 export const jobPatchSchema = lazy(() => type({
   'label?': labelOrNullSchema.or(type('null')),
+  'description?': 'string | null',
   'enabled?': 'boolean',
   'command?': 'string >= 1',
   'args?': 'string[]',
@@ -317,10 +364,20 @@ export const jobPatchSchema = lazy(() => type({
   'env?': 'Record<string, string>',
   'secretEnv?': 'string[]',
   'schedule?': cronExpressionSchema,
-  'timeoutMs?': 'number >= 1000',
-  'description?': 'string',
+  'timeoutSeconds?': '1 <= number.integer <= 86400',
+  'catchUp?': 'boolean',
 }).onUndeclaredKey('reject'))
 export type JobPatch = typeof jobPatchSchema.infer
+
+/** `POST /api/jobs/:id/run`: the run started (`202`), or, waited for, how it ended (`200`). */
+export const jobRunStartedSchema = lazy(() => type({
+  'runId': 'string',
+  /** Present once the run has ended. */
+  'run?': jobRunSchema,
+}).onDeepUndeclaredKey('ignore'))
+export type JobRunStarted = typeof jobRunStartedSchema.infer
+
+export const jobRunsListSchema = lazy(() => type({ runs: jobRunSchema.array() }).onDeepUndeclaredKey('ignore'))
 
 export const serverSchema = lazy(() => type({
   id: '/^[a-z0-9][a-z0-9_-]*$/',
@@ -949,6 +1006,14 @@ export const logLineSchema = lazy(() => type({
 }))
 export type LogLine = typeof logLineSchema.infer
 
+/** One run and the lines it wrote; `truncated` when only the newest of them are here. */
+export const jobRunDetailSchema = lazy(() => type({
+  'run': jobRunSchema,
+  'lines': logLineSchema.array(),
+  'truncated?': 'boolean',
+}).onDeepUndeclaredKey('ignore'))
+export type JobRunDetail = typeof jobRunDetailSchema.infer
+
 /** Who caused an event: `policy` is the panel itself, `user` a session, `agent` an API token, `boot` autostart. */
 const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
 export type HistoryActor = typeof historyActorSchema.infer
@@ -956,15 +1021,12 @@ export type HistoryActor = typeof historyActorSchema.infer
 const historyEventSchema = lazy(() => type({
   'serverId': 'string',
   'ts': 'number',
-  'type': '"start" | "exit" | "crash" | "forced-restart" | "unhealthy" | "recovered" | "deploy" | "job-run"',
+  'type': '"start" | "exit" | "crash" | "forced-restart" | "unhealthy" | "recovered" | "deploy"',
   'detail': 'string',
-  /** How long the process had been up, recorded on exit, crash, deploy and a job run. */
+  /** How long the process had been up, recorded on exit, crash and deploy. */
   'runtimeMs': 'number?',
-  /**
-   * How a `deploy` or `job-run` ended. `running` is written at start and marks the occurrence as claimed;
-   * `overlap` is a run skipped because the previous one was still going; `cancelled` is a run a stop ended.
-   */
-  'outcome?': '"ok" | "failed" | "cancelled" | "overlap" | "running"',
+  /** How a `deploy` ended. */
+  'outcome?': '"ok" | "failed"',
   'actor?': historyActorSchema,
 }))
 export type HistoryEvent = typeof historyEventSchema.infer
@@ -1076,24 +1138,11 @@ export const serverViewSchema = lazy(() => type({
   /** The declared secret names that have a stored value: names only, never a value. */
   'secretEnvSet?': 'string[]',
   'deploy?': deployStatusSchema,
-  /** A job's schedule and run outcomes; absent on a service. */
-  'job?': jobViewSchema,
   /** The running process was started from a config that differs in a field a restart re-reads. */
   'restartRequired?': 'boolean',
 }).onDeepUndeclaredKey('ignore'))
 // `config` is emitted normalized (port is always `number | null`); the schema accepts both forms.
 export type ServerView = Omit<typeof serverViewSchema.infer, 'config'> & { config: ServerConfig }
-
-/** A job run's outcome, answered by both `/api/servers/:id/run` and `/_hh/servers/:id/run`. */
-export const jobRunResultSchema = lazy(() => type({
-  ok: 'boolean',
-  exitCode: 'number | null',
-  signal: 'string | null',
-  durationMs: 'number',
-  /** A stop ended the run, so its non-zero status says nothing about the work. */
-  cancelled: 'boolean',
-}))
-export type JobRunResultBody = typeof jobRunResultSchema.infer
 
 /** What `/healthz` answers on 200 and 503; the detail fields are only for an authenticated caller. */
 export const healthResponseSchema = lazy(() => type({
@@ -1172,6 +1221,9 @@ export const workspaceViewSchema = lazy(() => type({
   /** Processes this panel started that no current entry owns (renamed or deleted while running). */
   'orphans?': serverOrphanSchema.array(),
   'servers': serverViewSchema.array(),
+  /** The workspace's jobs, live: what runs now, what runs next, how the last run ended. */
+  'jobs?': jobEntryViewSchema.array(),
+  'jobsError?': 'string',
 }).onDeepUndeclaredKey('ignore'))
 export type WorkspaceView = typeof workspaceViewSchema.infer
 

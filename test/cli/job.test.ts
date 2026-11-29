@@ -5,41 +5,35 @@ import { cliPanelFixture } from '../support/cli-panel-fixture'
 /** `spawn`, never `spawnSync`: the panel is a listener in this process, and a sync wait freezes its event loop. */
 const { runCli, panel, writeRuntime } = await cliPanelFixture()
 
-const SUCCESS = { ok: true, exitCode: 0, signal: null, durationMs: 2500, cancelled: false }
+function ran(outcome: string, extra: Record<string, unknown> = {}) {
+  return { runId: 'r1', run: { runId: 'r1', trigger: 'manual', startedAt: 1_000, endedAt: 3_500, outcome, exitCode: outcome === 'ok' ? 0 : null, signal: null, ...extra } }
+}
 
 describe('run, a job now', () => {
-  it('posts to the job route and reports the exit code', async () => {
-    const created = await panel(200, JSON.stringify(SUCCESS))
+  it('posts to the job route and reports how the run ended', async () => {
+    const created = await panel(200, JSON.stringify(ran('ok')))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'nightly'])
     expect(result.status, result.stderr).toBe(0)
     expect(created.seen.path).toBe('/_hh/jobs/nightly/run')
     expect(result.stdout).toContain('ran nightly')
-    expect(result.stdout).toContain('exit code 0')
+    expect(result.stdout).toContain('finished in 2s')
+    expect(result.stdout).toContain('--run r1')
   })
 
-  it('carries the workspace through', async () => {
-    const created = await panel(200, JSON.stringify(SUCCESS))
+  it('carries the workspace through, and --detach asks for no wait', async () => {
+    const created = await panel(202, JSON.stringify({ runId: 'r1' }))
     writeRuntime(created.url)
 
-    const result = await runCli(['job', 'run', 'nightly', '--workspace', 'staging'])
+    const result = await runCli(['job', 'run', 'nightly', '--workspace', 'staging', '--detach'])
     expect(result.status, result.stderr).toBe(0)
-    expect(created.seen.path).toBe('/_hh/jobs/nightly/run?workspace=staging')
-  })
-
-  it('exits 1 on a failed run, and keeps the panel\'s sentence', async () => {
-    const created = await panel(409, JSON.stringify({ code: 'JOB_FAILED', message: 'the run failed (exit code 3)', exitCode: 3 }))
-    writeRuntime(created.url)
-
-    const result = await runCli(['job', 'run', 'nightly'])
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('exit code 3')
-    expect(result.stdout).toBe('')
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/run?detach=true&workspace=staging')
+    expect(result.stdout).toContain('started')
   })
 
   it('prints the panel\'s own sentence when a run is refused', async () => {
-    const created = await panel(409, JSON.stringify({ code: 'JOB_RUNNING', message: 'job "web" is already running — stop it, or read `job log web`' }))
+    const created = await panel(409, JSON.stringify({ code: 'JOB_RUNNING', message: 'job "web" is already running — stop it first' }))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'web'])
@@ -47,8 +41,8 @@ describe('run, a job now', () => {
     expect(result.stderr).toContain('already running')
   })
 
-  it('exits 1 when the job itself exited non-zero, though the request succeeded', async () => {
-    const created = await panel(200, JSON.stringify({ ok: false, exitCode: 3, signal: null, durationMs: 1200, cancelled: false }))
+  it('exits 1 when the run failed, though the request succeeded', async () => {
+    const created = await panel(200, JSON.stringify(ran('failed', { exitCode: 3 })))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'nightly'])
@@ -56,17 +50,26 @@ describe('run, a job now', () => {
     expect(result.stdout).toContain('exit code 3')
   })
 
+  it('says a timeout is a timeout, not a failure with a signal', async () => {
+    const created = await panel(200, JSON.stringify(ran('timeout', { signal: 'SIGTERM' })))
+    writeRuntime(created.url)
+
+    const result = await runCli(['job', 'run', 'nightly'])
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('timed out')
+  })
+
   it('says the run failed in its --json document, and still exits 1', async () => {
-    const created = await panel(200, JSON.stringify({ ok: false, exitCode: 3, signal: null, durationMs: 1200, cancelled: false }))
+    const created = await panel(200, JSON.stringify(ran('failed', { exitCode: 3 })))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'nightly', '--json'])
     expect(result.status).toBe(1)
-    expect(JSON.parse(result.stdout.trim())).toMatchObject({ job: 'nightly', ok: false, exitCode: 3 })
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ job: 'nightly', ok: false, outcome: 'failed', exitCode: 3 })
   })
 
-  it('exits 1 for a run that was cancelled, whatever its exit code', async () => {
-    const created = await panel(200, JSON.stringify({ ok: false, exitCode: 0, signal: null, durationMs: 900, cancelled: true }))
+  it('exits 1 for a run that was stopped', async () => {
+    const created = await panel(200, JSON.stringify(ran('cancelled')))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'nightly'])
@@ -74,14 +77,13 @@ describe('run, a job now', () => {
     expect(result.stdout).toContain('stopped')
   })
 
-  it('prints one document with --json, so a script reads the exit code', async () => {
-    const created = await panel(200, JSON.stringify(SUCCESS))
+  it('prints one document with --json, so a script reads the outcome', async () => {
+    const created = await panel(200, JSON.stringify(ran('ok')))
     writeRuntime(created.url)
 
     const result = await runCli(['job', 'run', 'nightly', '--json'])
     expect(result.status, result.stderr).toBe(0)
-    const body = JSON.parse(result.stdout.trim()) as Record<string, unknown>
-    expect(body).toMatchObject({ job: 'nightly', ok: true, exitCode: 0, cancelled: false })
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ job: 'nightly', ok: true, outcome: 'ok', exitCode: 0, runId: 'r1' })
   })
 
   it('needs an id, and says where to find one', async () => {
@@ -130,7 +132,7 @@ describe('ls lists the workspace\'s jobs', () => {
     const result = await runCli(['job', 'ls'])
     expect(result.status, result.stderr).toBe(0)
     const [header, soon, never, off] = result.stdout.trim().split('\n')
-    expect(header).toMatch(/ID\s+SCHEDULE\s+NEXT\s+STATE/)
+    expect(header).toMatch(/ID\s+SCHEDULE\s+NEXT\s+LAST\s+STATE/)
 
     expect(soon).toContain('in 2 hours')
     expect(never).toContain('never')
@@ -217,13 +219,14 @@ describe('log reads a job\'s own output', () => {
     expect(body.lines).toEqual([])
   })
 
-  it('says the panel keeps nothing when persistence is off, instead of showing an empty log', async () => {
-    const created = await panel(200, JSON.stringify({ jobId: 'nightly', enabled: false, sizeBytes: 0, files: [], lines: [] }))
+  it('narrows to one run, and asks for it by id', async () => {
+    const created = await panel(200, JSON.stringify({ jobId: 'nightly', enabled: true, sizeBytes: 0, files: [], lines: [{ ts: 1, stream: 'stdout', text: 'only this run' }] }))
     writeRuntime(created.url)
 
-    const result = await runCli(['job', 'log', 'nightly'])
+    const result = await runCli(['job', 'log', 'nightly', '--run', 'r1'])
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('persist')
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/log?run=r1')
+    expect(result.stdout).toContain('only this run')
   })
 
   it('needs an id, and refuses without a panel', async () => {
@@ -257,5 +260,35 @@ describe('log reads a job\'s own output', () => {
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(1)
     expect(result.stderr).toContain('Unexpected argument')
     expect(created.seen.path).toBeUndefined()
+  })
+})
+
+describe('stop, enable, disable and runs', () => {
+  it('stops the run in flight, and says when nothing was running', async () => {
+    const created = await panel(200, JSON.stringify({ ok: true, stopped: false }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'stop', 'nightly'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/stop')
+    expect(result.stdout).toContain('was not running')
+  })
+
+  it('switches a job off through the local channel', async () => {
+    const created = await panel(200, JSON.stringify({ job: { id: 'nightly', enabled: false, schedule: '0 3 * * *', command: 'x', args: [], running: false } }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'disable', 'nightly'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/enabled')
+    expect(result.stdout).toContain('disabled nightly')
+  })
+
+  it('lists the runs newest first, each with how it ended', async () => {
+    const created = await panel(200, JSON.stringify({ runs: [ran('timeout').run, ran('ok').run] }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'runs', 'nightly'])
+    expect(result.status, result.stderr).toBe(0)
+    const [, first, second] = result.stdout.trim().split('\n')
+    expect(first).toContain('timed out')
+    expect(second).toContain('finished')
   })
 })

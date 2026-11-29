@@ -54,7 +54,7 @@ it.
 | a server gave up restarting | `onCrash` | ✅ |
 | a server exceeded its memory limit | `onCrash` | ✅ |
 | a deploy failed | `onCrash` | ✅ |
-| a [job](./JOBS.md) run failed | `onCrash` | ✅ |
+| a [job](./JOBS.md) run failed, timed out or did not start | `onCrash` | ✅ |
 | a health check is failing | `onUnhealthy` | ✅ |
 | a server was force-restarted (health timeout) | `onForcedRestart` | ✅ |
 | a force-restarted server is serving again | `onForcedRestart` | ✅ |

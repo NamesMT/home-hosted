@@ -339,7 +339,7 @@ export class PanelService {
       // The registry first: a refusal there leaves the runtime, its watchers and its files intact.
       const entry = this.options.registry.remove(id)
       this.runtimes.delete(id)
-      await runtime.supervisor.dispose({ withPersistent: true })
+      await Promise.all([runtime.supervisor.dispose({ withPersistent: true }), runtime.jobs.shutdown()])
       this.disposeRuntime(runtime)
       fs.rmSync(workspaceDir(id), { recursive: true, force: true })
       logger.info(`workspace "${id}" removed`)
@@ -379,6 +379,7 @@ export class PanelService {
     for (const runtime of this.workspaces()) {
       const before = new Set(runtime.store.servers.map(server => server.id))
       runtime.store.load()
+      runtime.jobs.reload()
       this.pruneLogs(runtime)
       this.reportWorkspaceErrors(runtime.id)
       this.startRestored(runtime, before)
@@ -431,7 +432,7 @@ export class PanelService {
     clearInterval(this.timer)
     this.settingsWatch.dispose()
     this.options.backups.dispose()
-    await Promise.all(this.workspaces().map(runtime => runtime.supervisor.dispose(options)))
+    await Promise.all(this.workspaces().flatMap(runtime => [runtime.supervisor.dispose(options), runtime.jobs.shutdown()]))
     for (const runtime of this.workspaces()) this.disposeRuntime(runtime)
   }
 
@@ -506,25 +507,22 @@ export class PanelService {
       logs: () => store.logs,
       onStateChange: () => this.scheduleState(),
       // A job's own map, not `serverEnv`: a job and a server may share an id.
-      serverEnv: jobId => secrets.jobEnv(jobId),
-      onRunFinished: (job, record) => {
-        // The history event also decides whether the first tick after boot owes a missed occurrence.
-        history.record(job.id, {
-          type: 'job-run',
-          detail: record.cancelled
-            ? 'run stopped'
-            : record.exitCode === 0 ? 'run finished' : `run failed with exit code ${record.exitCode ?? record.signal ?? 'unknown'}`,
-          runtimeMs: record.endedAt === null ? 0 : record.endedAt - record.startedAt,
-          outcome: record.cancelled ? 'cancelled' : record.exitCode === 0 ? 'ok' : 'failed',
+      secrets: { read: jobId => secrets.jobEnv(jobId), forget: jobId => secrets.forgetJobEnv(jobId) },
+      onRunFinished: (job, run) => {
+        if (run.outcome !== 'failed' && run.outcome !== 'timeout' && run.outcome !== 'spawn-error')
+          return
+        // `job:` keeps a job apart from a server of the same id in the throttle and the webhook body.
+        notifications.notify({
+          workspaceId: id,
+          serverId: `job:${job.id}`,
+          label: job.label ?? job.id,
+          reason: 'job-failed',
+          detail: run.outcome === 'timeout'
+            ? `run timed out after ${job.timeoutSeconds}s`
+            : run.outcome === 'spawn-error'
+              ? `run could not start: ${run.error ?? 'unknown error'}`
+              : `run failed with ${run.signal === null ? `exit code ${run.exitCode ?? 'unknown'}` : `signal ${run.signal}`}`,
         })
-        if (!record.cancelled && record.exitCode !== 0) {
-          notifications.notify({
-            serverId: job.id,
-            label: job.label ?? job.id,
-            reason: 'job-failed',
-            detail: `run failed with exit code ${record.exitCode ?? record.signal ?? 'unknown'}`,
-          })
-        }
       },
     })
 
@@ -550,6 +548,7 @@ export class PanelService {
         notifications,
         ddns,
         supervisor,
+        jobs,
       }),
     }
 

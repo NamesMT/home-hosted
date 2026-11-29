@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-const sent: Array<{ method: string, url: string, body: Record<string, unknown> | null }> = []
+const sent: Array<{ method: string, url: string, body: Record<string, unknown> | null, workspace: string | null }> = []
 
 const JOB = {
   id: 'nightly-backup',
@@ -14,13 +14,13 @@ const JOB = {
   schedule: '0 3 * * *',
   running: false,
   cwd: '/srv/app',
-  timeoutMs: 900_000,
+  timeoutSeconds: 900,
+  catchUp: false,
   secretEnv: ['BACKUP_TOKEN'],
   secretEnvSet: ['BACKUP_TOKEN'],
-  // Pinned to the mocked tick below: the last run two hours ago, the next in three.
-  lastRunAt: 1_700_000_000_000 - 2 * 3_600_000,
+  // Pinned to the mocked tick below: the next run in three hours.
   nextRunAt: 1_700_000_000_000 + 3 * 3_600_000,
-  lastExitCode: 0,
+  last: { runId: 'r1', outcome: 'failed', exitCode: null, signal: 'SIGKILL', startedAt: 1, endedAt: 2_001, durationMs: 2000 },
 }
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -29,19 +29,24 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     listJobs: async () => ({ jobs: [JOB] }),
-    updateJob: async (id: string, patch: Record<string, unknown>) => {
-      sent.push({ method: 'PATCH', url: `/api/jobs/${id}`, body: patch })
+    updateJob: async (id: string, patch: Record<string, unknown>, workspace: string | null) => {
+      sent.push({ method: 'PATCH', url: `/api/jobs/${id}`, body: patch, workspace })
       return { job: JOB }
     },
-    createJob: async (input: Record<string, unknown>) => {
-      sent.push({ method: 'POST', url: '/api/jobs', body: input })
+    createJob: async (input: Record<string, unknown>, workspace: string | null) => {
+      sent.push({ method: 'POST', url: '/api/jobs', body: input, workspace })
       return { job: JOB }
+    },
+    runJob: async (id: string, workspace: string | null) => {
+      sent.push({ method: 'POST', url: `/api/jobs/${id}/run`, body: null, workspace })
+      return { runId: 'r2' }
     },
   }
 })
 
 vi.mock('@/composables/useControlPlane', () => ({
-  useControlPlane: () => ({ now: { value: 1_700_000_000_000 } }),
+  // The live state frame's jobs slice, for the workspace in the URL only.
+  useControlPlane: () => ({ now: { value: 1_700_000_000_000 }, workspaceById: (id: string) => (id === 'staging' ? { jobs: [JOB] } : undefined) }),
 }))
 
 /** The trigger is in the wrapper; the sheet it opens is portalled to `document.body`. */
@@ -59,7 +64,7 @@ async function mountJobs() {
     history: createMemoryHistory(),
     routes: [{ path: '/w/:workspaceId/jobs', component: { template: '<div />' } }],
   })
-  await router.push('/w/default/jobs')
+  await router.push('/w/staging/jobs')
   await router.isReady()
   return mount(View, { global: { plugins: [router] } })
 }
@@ -96,6 +101,8 @@ describe('the Jobs page edits a job', () => {
     expect(field('Schedule').value).toBe('0 3 * * *')
     expect(field('Working directory').value).toBe('/srv/app')
     expect(field('Timeout (s)').value).toBe('900')
+    // The args box takes several lines, one argument each.
+    expect(inBody<HTMLTextAreaElement>('textarea')[0]!.value).toBe('--full\n--keep=14')
     wrapper.unmount()
   })
 
@@ -137,10 +144,12 @@ describe('the Jobs page edits a job', () => {
       command: './scripts/backup.sh',
       args: ['--full', '--keep=14'],
       cwd: '/srv/app',
-      timeoutMs: 900_000,
+      timeoutSeconds: 900,
       // The patch is whole-field, so untouched fields travel with the values the form showed.
       enabled: false,
+      catchUp: false,
     })
+    expect(patch!.workspace, 'the job of this workspace, not the default one').toBe('staging')
     wrapper.unmount()
   })
 
@@ -170,17 +179,38 @@ describe('the Jobs page edits a job', () => {
     wrapper.unmount()
   })
 
-  it('puts the previous run in the past, not at "now"', async () => {
+  it('shows a run killed by a signal as a failure, and counts down to the next', async () => {
     const wrapper = await mountJobs()
     await wrapper.vm.$nextTick()
+    const cells = wrapper.findAll('tbody tr')[0]?.findAll('td') ?? []
+    const badge = cells[3]?.find('span span')
+    expect(badge?.text()).toBe('failed')
+    expect(badge?.classes().join(' '), 'a null exit code is not neutral').toMatch(/danger/)
+    // Disabled: no next run, whatever the panel computed.
+    expect(cells[2]?.text()).toBe('—')
+    wrapper.unmount()
+  })
 
-    const row = wrapper.findAll('tbody tr')[0]
-    const cells = row?.findAll('td').map(cell => cell.text().replace(/\s+/g, ' ').trim()) ?? []
-    const last = cells[3] ?? ''
+  it('runs the job of the workspace in the URL', async () => {
+    sent.length = 0
+    const wrapper = await mountJobs()
+    await wrapper.vm.$nextTick()
+    await wrapper.findAll('button').find(node => node.text() === 'Run now')!.trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(sent.find(entry => entry.url.endsWith('/run'))?.workspace).toBe('staging')
+    wrapper.unmount()
+  })
 
-    expect(last, 'a two-hour-old run is not "now"').not.toMatch(/\bnow\b/)
-    expect(last, 'it reads as an elapsed time').toMatch(/2h ago/)
-    expect(cells[2], 'the next run keeps its countdown').toMatch(/^in /)
+  it('names a schedule that does not parse as it is typed, and will not save it', async () => {
+    const wrapper = await mountJobs()
+    await wrapper.vm.$nextTick()
+    await openEdit(wrapper)
+    const schedule = field('Schedule')
+    schedule.value = '0 99 * * *'
+    schedule.dispatchEvent(new Event('input'))
+    await wrapper.vm.$nextTick()
+    expect(document.body.textContent, 'the parse error is shown as it is typed').toMatch(/hour/)
+    expect(bodyButton('Save')?.disabled).toBe(true)
     wrapper.unmount()
   })
 })

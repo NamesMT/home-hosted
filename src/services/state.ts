@@ -2,7 +2,7 @@ import type { GlobalSettingsStore } from '#src/config/settings'
 import type { AuthService } from '#src/services/auth'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { TlsStore } from '#src/services/tls'
-import type { AppState, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
+import type { AppState, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
 import { limitAllows } from '#src/helpers/workspace'
 import { checkExposure } from '#src/services/exposure'
 
@@ -21,6 +21,8 @@ export interface WorkspaceViewSource {
   notifications: { defaults: () => NotificationDefaults, destinations: () => DestinationStatusView[] }
   ddns: { view: DdnsStatus }
   supervisor: { views: () => ServerView[], orphans?: () => ServerOrphan[] }
+  /** Built from memory: the frame is assembled every second. */
+  jobs?: { list: () => JobEntryView[], fileError: string | null }
 }
 
 /** Configured, live, security and TLS state merged here so the UI never has to reconcile them. */
@@ -63,6 +65,7 @@ export function buildControlView(
 
 export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
   const servers = source.supervisor.views()
+  const jobsError = source.jobs?.fileError ?? null
   return {
     id: source.id,
     label: source.label,
@@ -83,6 +86,8 @@ export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
     crashedCount: servers.filter(server => server.status === 'crashed').length,
     orphans: source.supervisor.orphans?.() ?? [],
     servers,
+    ...(source.jobs === undefined ? {} : { jobs: source.jobs.list() }),
+    ...(jobsError === null ? {} : { jobsError }),
   }
 }
 

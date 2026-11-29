@@ -286,8 +286,9 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
         file: path.join(workspaceDir(declaration.id), 'jobs.config.json'),
         logDir: path.join(workspaceDir(declaration.id), '.logs', 'jobs'),
         logs: () => store.logs,
-        // The job map, not the server one: a job and a server may share an id.
-        serverEnv: jobId => secrets.jobEnv(jobId),
+        stateDir: path.join(workspaceDir(declaration.id), '.state', 'jobs'),
+        secrets: { read: jobId => secrets.jobEnv(jobId), forget: jobId => secrets.forgetJobEnv(jobId) },
+        watch: false,
       }),
       watches: [],
       logsDir: logFiles.directory,

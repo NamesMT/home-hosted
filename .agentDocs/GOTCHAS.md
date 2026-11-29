@@ -38,6 +38,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **Startup is dominated by module load** — a "slow" start is the import graph, not a loop.
 - **A compose entry's containers outlive its wrapper** — a stop resolves `composeTarget` and decides from a fresh listing, never the signal or `docker stop`'s exit code. (`src/providers/docker.ts`)
 - **A notification throttle window armed by a failed send silences the next alert** — the send gives back only the deadline it armed (`releaseCooldown`). (`src/services/notifications.ts`)
+- **A job's first sight covers whatever is already due** — only the boot catch-up may run a past occurrence, and its "last ran" comes from the run ledger, never memory; a clock kept across a disable or a schedule edit fired the old occurrence on re-enable. (`src/services/scheduler.ts`; `test/services/scheduler.test.ts`)
 - **A WSL2 guest exposes no temperature, and Windows' `MSAcpi_ThermalZoneTemperature` can be a constant 20 °C** — `n/a` is the honest default. (`src/providers/wsl-temperature.ts`)
 
 ## Metrics

@@ -169,32 +169,13 @@ describe('forget', () => {
   })
 })
 
-describe('pinning the newest job-run', () => {
-  it('keeps one per server even when the window rolls far past it', async () => {
-    const { history } = await makeHistory()
-    history.record('quiet', { type: 'job-run', detail: 'run started', outcome: 'running' }, 1)
-    // Enough noise to roll the 5000-event window past the pin; fewer events pass with the pin removed.
-    for (let index = 0; index < 5200; index += 1)
-      history.record('chatty', { type: 'start', detail: `start ${index}` }, 1000 + index)
-
-    const kept = history.all().filter(event => event.serverId === 'quiet' && event.type === 'job-run')
-    expect(kept, 'the catch-up input must not be evicted').toHaveLength(1)
-    expect(kept[0]!.outcome).toBe('running')
-    expect(history.all().length).toBeLessThanOrEqual(5000)
-  })
-})
-
-describe('bounded pinning', () => {
-  it('keeps the total within the ceiling even with more ids than pins', async () => {
-    const { history } = await makeHistory()
-    for (let id = 0; id < 260; id += 1)
-      history.record(`s${id}`, { type: 'job-run', detail: 'run started', outcome: 'running' }, 1 + id)
-    for (let index = 0; index < 5200; index += 1)
-      history.record('chatty', { type: 'start', detail: `start ${index}` }, 10_000 + index)
-
-    const kept = history.all()
-    expect(kept.length).toBeLessThanOrEqual(5_200)
-    expect(kept.some(event => event.serverId === 's259' && event.type === 'job-run')).toBe(true)
-    expect(kept.some(event => event.serverId === 's0' && event.type === 'job-run')).toBe(false)
+describe('job runs from before 0.20', () => {
+  it('are dropped on load: a job keeps its own run history, and is not a server', async () => {
+    const { history, file } = await makeHistory()
+    fs.writeFileSync(file, JSON.stringify({ events: [
+      { serverId: 'nightly', ts: 1, type: 'job-run', detail: 'run finished', outcome: 'ok' },
+      { serverId: 'nightly', ts: 2, type: 'start', detail: 'started' },
+    ] }))
+    expect(history.all().map(event => event.type)).toEqual(['start'])
   })
 })

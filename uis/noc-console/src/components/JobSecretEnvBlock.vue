@@ -18,6 +18,8 @@ import * as api from '@/lib/api'
  * the stored entry does not declare, and saying why once beats a `400` to decode.
  */
 const props = defineProps<{
+  /** The workspace that owns the job: a job id is unique only inside its workspace. */
+  workspaceId: string
   /** The job id whose values these are. Empty while creating — no values can exist yet. */
   jobId: string
   /** The names as the **form draft** lists them. */
@@ -70,7 +72,7 @@ async function save(name: string): Promise<void> {
   error.value = null
   message.value = null
   try {
-    await api.setJobSecrets(props.jobId, { set: { [name]: value } })
+    await api.setJobSecrets(props.jobId, { set: { [name]: value } }, props.workspaceId)
     // Cleared the moment it is stored, so the value does not sit in the page's model afterwards.
     drafts[name] = ''
     message.value = `${name} was stored`
@@ -89,7 +91,7 @@ async function remove(name: string): Promise<void> {
   error.value = null
   message.value = null
   try {
-    await api.setJobSecrets(props.jobId, { unset: [name] })
+    await api.setJobSecrets(props.jobId, { unset: [name] }, props.workspaceId)
     message.value = `${name} was removed`
     emit('changed')
   }
