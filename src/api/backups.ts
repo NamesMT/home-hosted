@@ -56,10 +56,7 @@ export function createBackupsRoute(deps: AppDeps) {
       validate('json', backupCreateSchema),
       async (c) => {
         const body: BackupCreate = c.req.valid('json')
-        // `include` and `exclude` together are allowed, and mean what the CLI means by them: the
-        // exclusion applies after the selection. The pair stays coherent because `create` reads
-        // both through one `selectionOf`, and a scope that leaves nothing refuses there rather
-        // than writing an empty archive.
+        // `include` and `exclude` together: the exclusion applies after the selection, as in the CLI.
         const result = await deps.backups.create({ password: body.password, include: body.include, exclude: body.exclude })
         if (!result.ok)
           throw backupFailed(result.error)
@@ -80,13 +77,8 @@ export function createBackupsRoute(deps: AppDeps) {
         if (file === null)
           throw new DetailedError('unknown backup', { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
 
-        // Streamed, not read into memory. An archive has **no size ceiling** — it carries whatever the
-        // declared data paths hold — and `readFileSync` blocked the event loop for the whole read
-        // (82 ms for 100 MB, 1.3 s for 1 GB), holding every state frame and health probe behind it.
-        //
-        // `createReadStream`, not `FileHandle.readableWebStream`: consuming the latter to the end
-        // leaves the handle **open**, so every download would leak a descriptor. `createReadStream`
-        // destroys itself on end *and* on a client that disconnects.
+        // Streamed: an archive has no size ceiling. `createReadStream`, not `readableWebStream`, which
+        // leaves the handle open when consumed to the end.
         const stats = await fs.promises.stat(file)
         return c.body(Readable.toWeb(createReadStream(file)) as ReadableStream, 200, {
           'Content-Type': 'application/zip',
@@ -112,16 +104,10 @@ export function createBackupsRoute(deps: AppDeps) {
     )
 
     /**
-     * Restore from a stored backup (`{ "name": "..." }`) or an uploaded one.
-     * Without `confirm` it answers with the plan and changes nothing; `password`
-     * unlocks a protected archive, and `include`/`exclude` select the items to apply.
-     *
-     * The body is declared so a generated client can send one: this is the only `/api` write route
-     * that reads a JSON body, and it was the only one the document gave no `requestBody` — so
-     * `openapi-typescript` and Scalar's "try it" produced a restore call with nowhere to put
-     * `name`, while the README tells an agent this document *is* the API it may call. An upload is
-     * `multipart/form-data` with the same fields as JSON strings, which is why the schema is named
-     * but not required.
+     * Restore from a stored backup (`{ "name": "..." }`) or an uploaded one. Without `confirm` it answers
+     * with the plan and changes nothing; `password` unlocks a protected archive, and `include`/`exclude`
+     * select the items. An upload is `multipart/form-data` with the same fields, so the JSON body is
+     * named but not required.
      */
     .post('/backups/restore', describeRoute({
       tags: ['backups'],
@@ -129,15 +115,7 @@ export function createBackupsRoute(deps: AppDeps) {
       requestBody: { required: false, content: { 'application/json': { schema: resolver(restoreRequestSchema) } } },
       responses: { 200: { description: 'The plan', content: jsonBody(restorePlanSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 413: ERROR_RESPONSES[413] },
     }), validate('query', restoreQuery),
-    /**
-     * Bound the body **while it arrives**, not after.
-     *
-     * The handler's own checks read `Content-Length` first — a header a chunked request simply does
-     * not send — and then compare `file.size` after `parseBody()` has already buffered the whole
-     * body into memory. So an upload with no length is buffered in full and *then* refused: the
-     * ceiling was a memory limit rather than a guard. This middleware counts chunks and aborts at the
-     * cap, which is the half the header check cannot do.
-     */
+    // Bound the body while it arrives: a chunked upload sends no `Content-Length`.
     createBodyCeiling(MAX_UPLOAD_BYTES), async (c) => {
       const confirm = c.req.valid('query').confirm === true
       const contentType = c.req.header('content-type') ?? ''
@@ -148,12 +126,7 @@ export function createBackupsRoute(deps: AppDeps) {
 
       try {
         if (contentType.includes('multipart/form-data')) {
-          // `parseInt` is deliberate here and is not the prefix bug it resembles elsewhere: this
-          // value is a header Node has already validated. A non-decimal `Content-Length` gets a
-          // 400 from the HTTP parser before any handler runs (verified by sending a raw
-          // `Content-Length: 1e12`), so the only shapes that arrive are decimal — and a partial
-          // parse cannot make an oversized upload pass. This is a pre-flight check anyway; the
-          // body is parsed and counted below.
+          // Node's HTTP parser rejects a non-decimal `Content-Length` with a 400, so `parseInt` is safe here.
           const declared = Number.parseInt(c.req.header('content-length') ?? '0', 10)
           if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES)
             throw new DetailedError(`the upload is larger than ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB`, { statusCode: 413, code: 'UPLOAD_TOO_LARGE' })
@@ -168,13 +141,10 @@ export function createBackupsRoute(deps: AppDeps) {
           const uploads = path.join(deps.backups.directory, 'uploads')
           ensureStateDir(uploads)
           uploadedTo = path.join(uploads, `upload-${crypto.randomUUID()}.zip`)
-          // 0600: the archive holds whatever the config declares as data, possibly in
-          // the clear, and sits here until the request finishes.
+          // 0600: the archive may hold declared data in the clear.
           fs.writeFileSync(uploadedTo, Buffer.from(await file.arrayBuffer()), { mode: 0o600 })
           archive = uploadedTo
-          // A multipart body can only carry strings, so each selection is JSON. Both directions are
-          // read the same way: `include` and `exclude` are one idea (`selectionOf`) and a body that
-          // could carry only one of them made "everything except these" inexpressible on an upload.
+          // A multipart body only carries strings, so each selection arrives as JSON.
           const jsonField = (key: 'include' | 'exclude'): unknown => {
             const raw = typeof body[key] === 'string' && body[key].length > 0 ? body[key] : null
             if (raw === null)
@@ -203,10 +173,8 @@ export function createBackupsRoute(deps: AppDeps) {
             throw new DetailedError('unknown backup', { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
         }
 
-        // A restore that writes `global:secrets` replaces the password and token hashes of *this*
-        // panel, so it needs the same bar as clearing the password: a session, not a token. Measured
-        // before this guard, a token-only upload restore left the owner locked out with the
-        // attacker's hash in the file.
+        // Restoring `global:secrets` replaces this panel's password and token hashes, so it needs a
+        // session, like clearing the password.
         if (confirm && selectionWritesCredentials({ include: request.include, exclude: request.exclude })) {
           if (requestIdentity(c, deps.auth).method !== 'cookie') {
             throw new DetailedError(`restoring the panel's own credentials needs a signed-in session, not an API token — sign in, or run this from the machine with \`${invocation()} backup restore\``, {
@@ -220,8 +188,6 @@ export function createBackupsRoute(deps: AppDeps) {
           confirm,
           password: request.password,
           include: request.include,
-          // The exclusion is what makes "everything but the credentials" expressible over HTTP, the
-          // same pair the CLI and the docs recommend: leave the password and token hashes behind.
           exclude: request.exclude,
         })
         // A wrong or missing password is a prompt, not a failure.

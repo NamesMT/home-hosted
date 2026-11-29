@@ -98,10 +98,8 @@ export function createSettingsRoute(deps: AppDeps) {
       if (exposure.blockedReason !== null)
         throw new DetailedError(exposure.blockedReason, { statusCode: 400, code: 'EXPOSURE_BLOCKED' })
 
-      // Turning authentication off is also an exposure *through the proxy*: a route with
-      // `target: "panel"` serves this control panel on a public hostname, and the proxy's
-      // own guard cannot see a later settings write. Without this, a panel route written
-      // while auth was on stays served after auth is switched off.
+      // Turning auth off is also an exposure through a `target: "panel"` proxy route, which the proxy's
+      // own guard cannot see.
       const proxyExposure = checkProxyExposure(
         deps.proxy.config,
         patch.control?.auth?.enabled ?? current.auth.enabled,
@@ -113,15 +111,8 @@ export function createSettingsRoute(deps: AppDeps) {
       if (proxyExposure !== null)
         throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
 
-      /*
-       * Switching authentication off is the third way a token could end up holding the panel, after
-       * clearing the password and restoring `global:secrets` — and it is the cheapest. Measured with
-       * nothing but a bearer token: `PATCH {"control":{"auth":{"enabled":false}}}` answered 200, and
-       * `/api/state` then answered with no credential at all. So it takes the same bar as those two,
-       * which is what makes "rotate the password to re-secure the panel" true.
-       *
-       * Turning it *on* stays open to a token: that only adds protection.
-       */
+      // Switching auth off needs a session, like clearing the password or restoring `global:secrets`;
+      // turning it on stays open to a token.
       if (patch.control?.auth?.enabled === false && requestIdentity(c, deps.auth).method !== 'cookie') {
         throw new DetailedError(`switching authentication off needs a signed-in session, not a bearer credential — sign in, or run \`${invocation()} account disable-auth\` on the machine`, {
           statusCode: 403,
@@ -129,13 +120,8 @@ export function createSettingsRoute(deps: AppDeps) {
         })
       }
 
-      // A schedule scope may only name something this panel can capture.
-      //
-      // Checked here, where a person is present to be told, rather than at pass time: a scope id
-      // outlives the thing it names (a workspace can be deleted), and that must not make the panel
-      // refuse a config it wrote itself. What it *must* not do is accept a typo on the way in — an
-      // unknown `only` id narrows the archive and an unknown `except` id widens it back over what
-      // was meant to be left out, and nobody is watching the pass that does it.
+      // Refuse an unknown scope id while a person is present: at pass time an unknown `only` narrows
+      // the archive and an unknown `except` widens it, unwatched.
       const scope = patch.backups?.schedule?.scope
       if (scope !== undefined && scope !== null) {
         const unknown = unknownBackupIds(scope.ids, deps.backups.selection().entries)
@@ -173,9 +159,8 @@ export function createSettingsRoute(deps: AppDeps) {
       let targetUrl: string | null = null
 
       if (endpointChanged || proxyChanged || tlsChanged) {
-      // Moving the listener kills the connection serving this very response, so
-      // it happens after the response is written. A failure reverts the config
-      // and shows up as `restartRequired` in the next state frame.
+      // Moving the listener kills the connection serving this response, so it happens afterwards; a
+      // failure reverts the config and shows as `restartRequired`.
         const nextProtocol = tlsChanged ? (next.tls.enabled ? 'https' : 'http') : deps.controlServer.endpoint.protocol
         targetUrl = `${nextProtocol}://${displayHost(next.host)}:${next.port}`
 
@@ -200,8 +185,7 @@ export function createSettingsRoute(deps: AppDeps) {
       }
 
       return c.json({
-      // `control` describes the listener that is live *right now*; `targetUrl`
-      // is where it is about to be, which is what the client should open.
+      // `control` is the listener live now; `targetUrl` is where it is about to be.
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
         backups: deps.backups.view(),
@@ -212,30 +196,19 @@ export function createSettingsRoute(deps: AppDeps) {
     })
 
   /**
-   * Replace the panel's UI with an uploaded static build. The archive is validated
-   * and staged before it is swapped in, so a bad upload changes nothing.
+   * Replace the panel's UI with an uploaded static build, validated and staged before the swap.
    */
     .post('/settings/ui', describeRoute({
       tags: ['panel'],
       summary: 'Replace the panel UI with an uploaded static build',
-      /**
-       * The body is `multipart/form-data` with one part, `file`: a zip of the built UI.
-       *
-       * It was documented nowhere, so `openapi-typescript` and Scalar's "try it" produced an install
-       * call with nowhere to put the archive — while the README tells an agent this document *is* the
-       * API it may call. The same omission was fixed on `POST /api/backups/restore`; an upload is now
-       * described wherever one exists.
-       */
+      // `multipart/form-data` with one part, `file`: a zip of the built UI.
       requestBody: {
         required: true,
         content: { 'multipart/form-data': { schema: multipartFileBody } },
       },
       responses: { 200: { description: 'Installed', content: jsonBody(uiInstallResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'An API token may not install a UI' }, 413: ERROR_RESPONSES[413] },
     }),
-    /**
-     * A UI is script served on the panel's own origin, to every browser that signs in. Installing
-     * one is a person's act, like minting a token — refused to a token before the upload is read.
-     */
+    // A UI is script on the panel's own origin, so installing one needs a session, checked before the upload is read.
     async (c, next) => {
       if (requestIdentity(c, deps.auth).method === 'token') {
         throw new DetailedError(`installing a UI needs a signed-in session, not an API token — sign in at the panel, or run \`${invocation()} ui-switch --file <zip>\` on the machine`, {
@@ -245,16 +218,9 @@ export function createSettingsRoute(deps: AppDeps) {
       }
       await next()
     },
-    /**
-     * Bound the body **while it arrives**, not after. The checks below read `Content-Length`, which a
-     * chunked request does not send, and compare `file.size` only after `parseBody()` has buffered
-     * everything — so an upload with no declared length was read into memory in full and then refused.
-     * See the same reasoning in `api/backups.ts`.
-     */
+    // Bound the body while it arrives: a chunked upload sends no `Content-Length`.
     createBodyCeiling(MAX_UI_UPLOAD_BYTES), async (c) => {
-      // Pre-flight only; `file.size` below is the authoritative check for a *declared* length.
-      // `parseInt` is safe because Node's HTTP parser rejects a non-decimal `Content-Length` with a
-      // 400 before any handler runs — see the same note in `api/backups.ts`.
+      // Pre-flight only. `parseInt` is safe: Node rejects a non-decimal `Content-Length` first.
       const declared = Number.parseInt(c.req.header('content-length') ?? '0', 10)
       if (Number.isFinite(declared) && declared > MAX_UI_UPLOAD_BYTES)
         throw new DetailedError(`the upload is larger than ${Math.round(MAX_UI_UPLOAD_BYTES / 1024 / 1024)}MB`, { statusCode: 413, code: 'UPLOAD_TOO_LARGE' })
@@ -323,14 +289,12 @@ export function createSettingsRoute(deps: AppDeps) {
             runtime.store.updateDefaults(patch.defaults)
           if (patch.logs !== undefined) {
             runtime.store.updateLogs(patch.logs)
-            // `keep` bounds the directory, not the next rotation: a quiet entry can go days
-            // without filling a file, and "I lowered it" must not mean "eventually".
+            // `keep` bounds the directory now, not at the next rotation.
             runtime.logFiles.prune()
           }
           if (patch.notifications !== undefined) {
             const saved = runtime.store.updateNotifications(patch.notifications)
-            // A removed destination must not leave its bot token behind: the id keys the secret, so
-            // a later destination reusing that id would silently inherit another bot's token.
+            // A removed destination's bot token goes too, or a later destination reusing the id inherits it.
             runtime.secrets.forgetTelegramTokens(saved.destinations.map(destination => destination.id))
           }
         }

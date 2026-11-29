@@ -29,8 +29,7 @@ const certificateParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 /** The patch, applied to the live config the way the store would apply it. */
 function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): ProxyConfig {
   const merged: Record<string, unknown> = { ...current }
-  // The same merge the store will apply, so what is validated is what is committed:
-  // a spread here would replace `dns01` where `updateProxy` merges it.
+  // The same merge the store will apply, so what is validated is what is committed.
   applyPatch(merged, patch, PROXY_MERGE_KEYS)
   const parsed = proxyConfigSchema(merged)
   if (parsed instanceof type.errors)
@@ -39,27 +38,18 @@ function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): 
 }
 
 /**
- * The reverse proxy is panel-wide: one engine, one route table, one set of ports.
- * Routes name a workspace for the entries they point at, because an id is only
- * unique inside one.
+ * The reverse proxy is panel-wide: one engine, one route table, one set of ports. Routes name the
+ * workspace of the entry they point at.
  */
 export function createProxyRoute(deps: AppDeps) {
   const proxy = () => deps.proxy
-  /**
-   * The view, narrowed to what the credential may act on.
-   *
-   * Every route here answers `view()` — the writes too — and the table names a workspace per row, so
-   * narrowing only the GET left the same rows on a `PATCH` answer. `narrowProxyFor` is the one
-   * definition, shared with `GET /api/state` and the live feed's snapshots.
-   */
+  /** The view, narrowed to what the credential may act on — writes answer it too. */
   const answer = (c: Context) => c.json(narrowProxyFor(proxy().view(), workspaceLimit(c)))
 
   /** Everything that has to hold before a change is written to disk. */
   const guard = (candidate: ProxyConfig): void => {
     const checked = validateProxyConfig(candidate, (ref, workspaceId) => proxy().checkDnsAccount(ref, workspaceId))
-    // The engine leaves an unroutable route out rather than refusing the table, so a save that
-    // would serve it is the one place a new or edited one is refused. While the proxy is off nothing
-    // is served, and the route view is where the problem shows.
+    // The engine drops an unroutable route rather than refusing the table, so a save is where it is refused.
     const problems = checked.length > 0 || !candidate.enabled ? checked : proxy().routeProblems(candidate)
     if (problems.length > 0)
       throw new DetailedError(`invalid reverse proxy configuration: ${problems.join('; ')}`, { statusCode: 400, code: 'INVALID_PROXY', detail: problems })
@@ -74,8 +64,7 @@ export function createProxyRoute(deps: AppDeps) {
     const config = proxy().config
     try {
       if (!config.enabled) {
-        // Switching it off has to end the engine: `status()` calls a disabled proxy
-        // "off" by definition, so it can never be the thing that decides this.
+        // Switching it off has to end the engine.
         await proxy().stop()
         return
       }
@@ -99,17 +88,7 @@ export function createProxyRoute(deps: AppDeps) {
         summary: 'Reverse proxy policy, engine and resolved routes',
         responses: { 200: { description: 'The proxy view', content: jsonBody(proxyViewSchema) } },
       }),
-      /*
-       * The route table names a workspace per row, and the DNS-account picker is flattened across
-       * every workspace, so a limit narrows both.
-       *
-       * A route names an entry as `<workspace>/<server>` and an account as `<workspace>/<account>`,
-       * which is why `view()` lists them all — but each row names the workspace that owns it, so a
-       * `staging`-limited `read` account read `default`'s route id, public hostname and the entry it
-       * forwards to here. The same class as the two panel-wide snapshots: the route names no
-       * workspace and the answer does. `narrowProxyFor` is the one definition, shared with
-       * `GET /api/state` and the live feed's snapshots.
-       */
+      // Every row names its workspace, so a limit narrows the route table and the DNS-account picker.
       answer,
     )
 
@@ -124,19 +103,9 @@ export function createProxyRoute(deps: AppDeps) {
       async (c) => {
         const limit = workspaceLimit(c)
         /**
-         * A workspace limit confines the **rows** of the route table, not the engine's own knobs.
-         *
-         * A route names the entry it forwards to, so writing one into another workspace is acting on
-         * that workspace — and the write side is worse than the read side, because a patch *replaces*
-         * the list: a `staging`-limited `admin` account that sent its own one route deleted every
-         * other workspace's, and one that named `default` redirected a public hostname at `default`'s
-         * entry.
-         *
-         * So the rows it may not touch are kept in place, and a row naming a workspace outside the
-         * limit is refused rather than silently dropped — the same pair `GET` answers with, one
-         * direction each. The panel-wide settings (`enabled`, ports, the engine, `dns01`,
-         * `certificates`) name no workspace, so a limit does not reach them: they are the panel's,
-         * exactly as `PATCH /api/settings` is.
+         * A workspace limit confines the rows of the route table, not the engine's own knobs. A patch
+         * replaces the list, so rows outside the limit are kept in place, and a row naming a workspace
+         * outside the limit is refused.
          */
         let patch = c.req.valid('json')
         if (limit !== null && patch.routes !== undefined) {
@@ -147,8 +116,7 @@ export function createProxyRoute(deps: AppDeps) {
               { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: limit } },
             )
           }
-          // The list is a replacement, so what it does not name would be deleted: carry over every row
-          // that names a workspace this account cannot write.
+          // Carry over every row this account cannot write, or the replacement would delete it.
           const kept = proxy().config.routes.filter(route => route.workspace.length > 0 && !limit.includes(route.workspace))
           patch = { ...patch, routes: [...kept, ...patch.routes] }
         }

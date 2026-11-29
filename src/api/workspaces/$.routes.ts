@@ -18,8 +18,7 @@ const removedResponse = lazy(() => type({ ok: 'boolean', removed: type({ id: 'st
 /** A registry failure is an API failure: unknown ids are 404, conflicts 409, the rest 400. */
 function workspaceFailure(error: unknown): never {
   if (error instanceof WorkspaceError) {
-    // The exception carries the kind. Matching the message would misroute a *validation* failure
-    // whose summary happened to begin `unknown workspace` or end `already exists`.
+    // Branch on the code, not the message.
     const unknown = error.code === 'UNKNOWN_WORKSPACE'
     const conflict = error.code === 'WORKSPACE_EXISTS'
     throw new DetailedError(error.message, {
@@ -40,17 +39,8 @@ export function createWorkspacesRoute(deps: AppDeps) {
         summary: 'Every workspace, with its live state',
         responses: { 200: { description: 'The workspaces', content: jsonBody(workspacesResponse) } },
       }),
-      /*
-       * A workspace-limited credential lists only the workspaces it names.
-       *
-       * Declared panel-wide, and deliberately so — the selector has to learn what it may name, and a
-       * new workspace is an addition to the panel rather than an act inside one. But the answer is
-       * not a registry of ids and labels: each entry is the workspace's **full view**, `servers[]`
-       * included, so a `staging`-limited `read` account read `default`'s server ids,
-       * `config.command`, live pid and status out of it while `GET /api/servers?workspace=default`
-       * refused it `403 TOKEN_SCOPE`. The list stays open; what it carries is narrowed, exactly as
-       * `GET /api/state` now is.
-       */
+      // Every workspace is listed (the selector needs them), but each entry carries its full view, so a
+      // limited credential gets only its own.
       (c) => {
         const limit = workspaceLimit(c)
         return c.json({ workspaces: deps.panel.workspaces().filter(workspace => limitAllows(limit, workspace.id)).map(workspace => workspace.view()) })

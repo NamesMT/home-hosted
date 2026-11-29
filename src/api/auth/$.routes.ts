@@ -56,14 +56,8 @@ export function createAuthRoute(deps: AppDeps) {
         },
       }),
       /**
-       * Unauthenticated by nature, so the body is bounded tighter than the panel-wide 1 MB.
-       *
-       * **Not `hono/body-limit`**: it re-wraps the request to re-read its stream, and srvx's
-       * `PatchedRequest` constructor unwraps `_request` before `super(...)`, whose URL is relative —
-       * `Failed to parse URL`, a `500`. That middleware is gone from this project for that reason; the
-       * panel-wide guard at `/api/*` refuses a chunked body with `411` before this runs, so the broken
-       * path was unreachable here, but leaving the only remaining copy in the codebase would invite it
-       * back. `createBodyCeiling` counts the stream and answers `413`.
+       * Unauthenticated, so bounded tighter than the panel-wide 1 MB. Not `hono/body-limit`: it re-wraps
+       * the request, which breaks under srvx's `PatchedRequest` (a 500).
        */
       createBodyCeiling(4096, 'the login request is too large', 'PAYLOAD_TOO_LARGE'),
       validate('json', loginSchema),
@@ -108,12 +102,8 @@ export function createAuthRoute(deps: AppDeps) {
     )
 
     /**
-     * Create an account. Session only, and `admin`-scoped.
-     *
-     * A credential that could mint another would let a leaked one escalate: it could create an
-     * account it knows the secret of and hold that after its own is revoked. `admin` alone is not
-     * enough either — the actor must be a session, so a stolen token cannot turn itself into a
-     * permanent one.
+     * Create an account. Session only, and `admin`-scoped: a token that could mint another credential
+     * could make itself permanent.
      */
     .post(
       '/auth/accounts',
@@ -160,8 +150,7 @@ export function createAuthRoute(deps: AppDeps) {
       }),
       (c) => {
         requireAdminSession(c, deps, 'listing accounts')
-        // The catalogue rides with the list: it is the only place a UI needs it, and shipping it here
-        // keeps the asterisk on a panel-wide scope from being a rule each UI re-decides.
+        // The catalogue rides with the list so no UI re-decides which scopes are panel-wide.
         return c.json({ accounts: deps.auth.listAccounts(), scopes: scopeCatalogue() })
       },
     )
@@ -210,13 +199,7 @@ export function createAuthRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Change **your own** secret.
-     *
-     * The current secret is required, for the same reason the password change demanded it: a stolen
-     * cookie must not become a permanent takeover. The session that made the change stays signed in —
-     * being thrown out of the page you just used reads as a failure.
-     */
+    /** Change your own secret. The current one is required, so a stolen cookie cannot take over for good. */
     .post(
       '/auth/accounts/me/secret',
       describeRoute({
@@ -237,9 +220,7 @@ export function createAuthRoute(deps: AppDeps) {
         if (!deps.auth.verifyAccountSecret(accountId, body.currentSecret))
           throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
 
-        // A secret too short for exposure would leave an exposed panel refusing its next start, so it
-        // is refused while the listener (or a proxy route to the panel) is exposed. On loopback any
-        // length is accepted.
+        // A secret too short for exposure would make an exposed panel refuse its next start.
         if (passwordLength(body.newSecret) < EXPOSED_PASSWORD_MIN_LENGTH) {
           const control = deps.panel.settings.control
           const reason = checkExposure({ ...control, host: deps.controlServer.endpoint.host }, true, false, true).blockedReason
@@ -273,12 +254,8 @@ export function createAuthRoute(deps: AppDeps) {
           throw new DetailedError('authentication required', { statusCode: 401, code: AUTH_REQUIRED_CODE })
 
         /**
-         * A **session**, not merely an identity, because clearing the password is the other way
-         * authentication goes away. A bearer token must not be able to do it: `POST` refuses to
-         * rewrite a password it already has without `currentPassword` (so a stolen token cannot
-         * arm the panel), and a token that could `DELETE` instead would reach the same end —
-         * `DELETE`, then `POST` a new password with none set, needing no current one. The refusal
-         * names the two real paths, both of which the person can follow.
+         * A session, not a token: a token that could `DELETE` the password and then `POST` a new one would
+         * bypass the `currentPassword` requirement.
          */
         if (identity.method !== 'cookie') {
           throw new DetailedError(`turning authentication off needs a signed-in session, not a bearer credential — sign in at the panel, or run \`${invocation()} account disable-auth\` on the machine`, {
@@ -295,16 +272,12 @@ export function createAuthRoute(deps: AppDeps) {
           })
         }
 
-        // Clearing the password is the other way authentication goes away, so the
-        // proxy's own exposure rule has to hold here too: a route with `target: "panel"`
-        // serves this control panel on a public hostname, and that guard only runs when a
-        // route is written.
+        // A `target: "panel"` proxy route serves this panel publicly; its guard only runs on a route write.
         const proxyExposure = checkProxyExposure(deps.proxy.config, false, false, false, [deps.controlServer.endpoint.port, deps.panel.settings.control.port])
         if (proxyExposure !== null)
           throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
 
-        // The accounts are **not** deleted: switching the guard off is not the same as losing the way
-        // in, and a person who does this by mistake can switch it back on without re-creating one.
+        // The accounts are kept, so switching auth back on needs no re-creation.
         deps.auth.logoutAll()
         deps.panel.settings.updateControl({ auth: { enabled: false } })
         return c.json({ ok: true })
@@ -313,11 +286,8 @@ export function createAuthRoute(deps: AppDeps) {
 }
 
 /**
- * A signed-in **session**, not merely a bearer credential.
- *
- * Managing credentials is the one class of action a credential may not perform on itself: an account
- * that could create or revoke another could escalate past its own scopes, and a stolen secret could
- * make itself permanent. Returns the identity so a caller can compare the acting account.
+ * A signed-in session, not a bearer credential: a credential managing credentials could escalate
+ * past its scopes or make itself permanent. Returns the identity.
  */
 function requireSession(c: Context, deps: AppDeps, what: string): AuthIdentity {
   const identity = requestIdentity(c, deps.auth)

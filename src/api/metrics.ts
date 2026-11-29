@@ -8,24 +8,12 @@ import { limitAllows, workspaceLimit } from '#src/helpers/workspace'
 import { hostReadings } from '#src/shared/host-readings'
 import { lazy } from '#src/shared/lazy'
 
-/**
- * This scrape takes no query keys, and says so.
- *
- * Prometheus appends nothing, but an operator's `?cb=123` pasted from a dashboard, or a typo, used
- * to answer `200` with an identical body — while every other route refused an undeclared key. The
- * documented contract (docs/API.md) has no cache-buster exception, and a scrape that silently
- * ignores what it was asked is the wrong half to leave open on the one route a monitoring system
- * polls unattended.
- */
+/** This scrape takes no query keys, and refuses any, like every other route. */
 const metricsQuery = lazy(() => type({}).onUndeclaredKey('reject'))
 
 /**
- * Escapes a value for the quoted form of a Prometheus label, per the exposition
- * format: only `\\`, `"` and a newline are special, and each needs a backslash.
- *
- * A raw Windows path is the reachable case — `diskPaths` is user config and
- * `C:\Users\me` emits `\U`, which is not a valid escape, so the scraper rejects the
- * whole sample. The ids are charset-constrained by their schemas, but the paths are not.
+ * Escapes a value for a quoted Prometheus label: `\\`, `"` and newline. A Windows path in `diskPaths`
+ * is the reachable case.
  */
 function labelValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')
@@ -37,11 +25,8 @@ function labels(server: ServerView): string {
 }
 
 /**
- * Prometheus text for whatever wants to scrape the panel (Beszel, Grafana,
- * `curl`). Lives under `/api`, so it needs a session like every other route.
- *
- * It aggregates every workspace: each per-server sample carries its
- * `workspace` label so a same-named server in another unit is still distinct.
+ * Prometheus text for whatever scrapes the panel; under `/api`, so it needs auth. Every per-server
+ * sample carries a `workspace` label.
  */
 export function createMetricsRoute(deps: AppDeps) {
   return appFactory.createApp()
@@ -50,21 +35,13 @@ export function createMetricsRoute(deps: AppDeps) {
       summary: 'Prometheus text for whatever scrapes the panel',
       responses: { 200: { description: 'Prometheus text exposition', content: { 'text/plain': {} } } },
     }), validate('query', metricsQuery), (c) => {
-      /*
-       * A workspace-limited account scrapes only its own workspaces. "There is no `?workspace=` to
-       * narrow" is true of the query and false of the data: every sample carries a `workspace` label.
-       * `limit === null` keeps the whole panel, as the live feed does.
-       */
+      // A workspace-limited account scrapes only its own workspaces.
       const limit = workspaceLimit(c)
       const servers = deps.panel.serverViews().filter(server => server.workspaceId !== undefined && limitAllows(limit, server.workspaceId))
       const host = hostReadings(deps.panel.getState().host)
       const lines: string[] = []
 
-      /*
-       * Nothing here is a counter: every value is a snapshot a stop, a delete or a manual start
-       * can lower. A name must therefore never end in `_total`, which is Prometheus' word for
-       * "monotonically increasing since the process started" — the scrape test fails on one.
-       */
+      // Nothing here is a counter, so no name ends in `_total` (the scrape test fails on one).
       const metric = (name: string, help: string, samples: string[]): void => {
         if (samples.length === 0)
           return
@@ -72,22 +49,13 @@ export function createMetricsRoute(deps: AppDeps) {
       }
 
       metric('hh_control_up', 'Control plane is serving', ['hh_control_up 1'])
-      // Adding or removing an entry moves this either way, so it is a count of what is configured
-      // now — not a running total.
       metric('hh_servers', 'Configured servers', [`hh_servers ${servers.length}`])
 
       const up = servers.map(server => `hh_server_up{${labels(server)}} ${server.status === 'running' ? 1 : 0}`)
       metric('hh_server_up', 'Server process is running', up)
 
-      /*
-       * `restarts` is the retry budget spent on the **current** crash sequence, which a start
-       * someone asked for resets to zero (`Supervisor.start()`). It was published as
-       * `hh_server_restarts_total`; the `_total` suffix promises Prometheus' counter contract, and a
-       * value an operator can reset makes `rate()` see a phantom reset (measured `2` → `0`). The
-       * name carries no suffix now, and the HELP says the reset out loud so a dashboard author
-       * reading only the scrape knows why `rate()` is the wrong query. `hh_server_crashes_24h` is
-       * the series that only grows inside its window.
-       */
+      // The retry budget of the current crash sequence, reset by a requested start: not a counter, so
+      // no `_total`, and the HELP says so.
       const restarts = servers.map(server => `hh_server_restarts{${labels(server)}} ${server.restarts}`)
       metric('hh_server_restarts', 'Restart attempts spent on the current crash sequence; a start someone asked for resets it to 0', restarts)
 
@@ -97,11 +65,7 @@ export function createMetricsRoute(deps: AppDeps) {
       const uptime = servers
         .filter(server => server.history.uptimeRatio !== null)
         .map(server => `hh_server_uptime_ratio_24h{${labels(server)}} ${server.history.uptimeRatio!.toFixed(4)}`)
-      /*
-       * The denominator is the time this server was **observed**, not the whole window: a server added
-       * ten minutes ago and up throughout reads `1`, which is what "up" means. The HELP states it, so an
-       * alert written against the old sentence can see the change.
-       */
+      // The denominator is the time this server was observed, not the whole window.
       metric('hh_server_uptime_ratio_24h', 'Share of the last 24h the server was up, measured over the time it was observed (a server seen for ten minutes and up throughout reads 1)', uptime)
 
       const response = servers
@@ -119,28 +83,12 @@ export function createMetricsRoute(deps: AppDeps) {
         .map(server => `hh_server_cpu_percent{${labels(server)}} ${server.resources!.cpuPercent}`)
       metric('hh_server_cpu_percent', 'CPU percent of the server process tree, or the summed containers of a compose entry', cpu)
 
-      /*
-       * Every host gauge exists only once the host has actually been sampled.
-       *
-       * `emptyHostView()` is what `HostMonitor` starts from, and it answers `sampledAt: null` with
-       * every value at zero. Emitting those published `hh_host_memory_used_percent 0` on a fresh
-       * panel — or on one whose sampling is switched off — which is the one reading a homelab
-       * dashboard must not invent: a memory or disk alert rule (`> 90`) stays quiet while the
-       * series looks healthy and present, and `hh_host_load1_per_cpu 0.000` says "idle". The
-       * rule is `hostReadings` (`src/shared/host-readings.ts`), which the panel's own pages read
-       * too — one home, so the scrape and the page cannot disagree about whether anything was
-       * measured. `enabled: false` is not enough on its own: a panel switched off *after*
-       * sampling keeps its last view, which is stale, not empty.
-       */
+      // Host gauges exist only once the host was sampled: an unsampled view is all zeros, which would
+      // read as healthy. `hostReadings` is the rule the pages share.
       const disks = host.disks.map(disk => `hh_host_disk_used_percent{mount="${labelValue(disk.path)}"} ${disk.usedPercent.toFixed(2)}`)
       metric('hh_host_disk_used_percent', 'Disk usage percent per configured path', disks)
 
-      /*
-       * `cpuUsedPercent` is `null` on the first sample, which has no window to measure.
-       * `loadAvg` is a **count of runnable tasks**, not a share, so it is a different unit from
-       * this one and neither substitutes for the other — a dashboard that wants host CPU was
-       * reaching for `hh_host_load1_per_cpu` and reading it as a percentage.
-       */
+      // `cpuUsedPercent` is `null` on the first sample. `loadAvg` is a task count, not a share.
       metric('hh_host_cpu_used_percent', 'Share of this machine\'s CPU capacity in use, 0-100', host.cpuUsedPercent === null
         ? []
         : [`hh_host_cpu_used_percent ${host.cpuUsedPercent.toFixed(2)}`])

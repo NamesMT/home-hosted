@@ -23,12 +23,7 @@ import { booleanParam, integerParam } from '#src/shared/query-params'
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const serverResponse = lazy(() => type({ server: serverViewSchema }))
 const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
-/**
- * A write answers the *stored* entry, not a view: `addServer`/`updateServer` return the
- * `ServerConfig` they committed, which is flat and carries no live status. Declaring the
- * view here was wrong and quietly misled clients — a consumer reading `server.config`
- * off a create got `undefined` with no error anywhere.
- */
+/** A write answers the stored `ServerConfig`, not a view. */
 // `serverSchema` rejects undeclared keys at every depth (it validates writes); an answer must not,
 // or a generated client refuses the next field a newer panel adds.
 const storedServerResponse = lazy(() => serverWriteResponseSchema)
@@ -36,34 +31,16 @@ const storedServerResponse = lazy(() => serverWriteResponseSchema)
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
 const deployResultSchema = lazy(() => type({ ok: 'boolean' }))
 const bufferedLogsQuery = lazy(() => logQuerySchema.merge(workspaceQuerySchema))
-/**
- * The stream route's query: the workspace, plus how far back to resume.
- *
- * `?since=<seq>` is what a `fetch`-based reader sends; an `EventSource` sends `Last-Event-ID` by
- * itself. The workspace schema is the **argument**, which is what keeps the merged schema strict.
- */
+/** The stream route's query: the workspace, plus `?since=<seq>` for a `fetch`-based reader. */
 const streamQuery = lazy(() => type({
   'since?': integerParam(0, 9_999_999_999_999),
 }).merge(workspaceQuerySchema))
-/**
- * The answer to a create or a `PUT`, with a warning beside it when the entry cannot start.
- *
- * `warnings` is **omitted** when there are none rather than sent as an empty list: a warning is an
- * exception to report, and a client testing `warnings.length` on every ordinary create is noise.
- */
+/** A create or `PUT` answer, with `warnings` when the entry cannot start (omitted when none). */
 function withWarnings(answer: { server: ServerConfig }): { server: ServerConfig, warnings?: string[] } {
   const warnings = serverWarnings(answer.server)
   return warnings.length === 0 ? answer : { ...answer, warnings }
 }
-/**
- * `stop-all`'s own query: the workspace, plus `withPersistent`.
- *
- * Declared rather than read with `c.req.query('withPersistent')`, because `workspaceQuerySchema`
- * refuses a key it does not name — so the raw read would have been a `400` for the flag the route
- * exists to accept. The workspace schema is the **argument** of the merge, which is the side whose
- * `onUndeclaredKey` the result carries: `workspaceQuerySchema.merge(extra)` would have lost the
- * rejection and this route's typo rule with it.
- */
+/** `stop-all`'s own query: the workspace (as the merge argument, to stay strict), plus `withPersistent`. */
 const stopAllQuery = lazy(() => type({ 'withPersistent?': booleanParam }).merge(workspaceQuerySchema))
 
 export function createServersRoute(deps: AppDeps) {
@@ -103,11 +80,7 @@ export function createServersRoute(deps: AppDeps) {
     )
 
     /**
-     * Declare an entry whether or not it exists — "make it so", for config management.
-     *
-     * `POST` refuses a duplicate and `PATCH` only merges, so a deploy script had to GET, diff and
-     * then pick one; a re-run of an unchanged declaration answered `400 INVALID_SERVER` for its
-     * trouble. The body is the whole entry (the create schema), never a patch, so a re-run
+     * Declare an entry whether or not it exists. The body is the whole entry, never a patch, so a re-run
      * converges: 201 when it created, 200 when it replaced.
      */
     .put(
@@ -145,12 +118,7 @@ export function createServersRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Stop a process the panel started that no entry claims any more.
-     *
-     * The orphan list is on the workspace view; this is the action that makes it recoverable from
-     * the panel instead of from `ps` and `kill` in a shell.
-     */
+    /** Stop a process the panel started that no entry claims any more. */
     .post(
       '/orphans/:id/stop',
       describeRoute({
@@ -165,8 +133,7 @@ export function createServersRoute(deps: AppDeps) {
         const id = c.req.valid('param').id
         const result = await runtime.supervisor.stopOrphan(id)
         if (!result.ok) {
-          // 404 when nothing is running under that id; 409 when a process is there and refused to
-          // die — two different fixes, and the declared 409 had no path to it.
+          // 404 when nothing is running under that id; 409 when a process refused to die.
           const survived = result.error?.includes('survived the stop') === true
           throw new DetailedError(result.error ?? `could not stop the orphaned process "${id}"`, {
             statusCode: survived ? 409 : 404,
@@ -184,8 +151,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        // The caller's actor, never `boot`: this route is the panel's boot path only when the panel
-        // itself calls it, and history has to say whether a person or a script brought these up.
+        // The caller's actor, never `boot`: history says who brought these up.
         await runtime.supervisor.startAll({ actor: requestActor(c, deps.auth) })
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -201,9 +167,6 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', stopAllQuery),
       async (c) => {
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        // A client that omits `withPersistent` keeps the behaviour it has always had: the flag is
-        // optional and defaults to false. `0`/`false`/`1`/`true` all mean what they say; anything
-        // else is refused by the schema rather than read as the wrong one.
         await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false })
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -235,8 +198,6 @@ export function createServersRoute(deps: AppDeps) {
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
 
-        // Bounded by the schema (`logQuerySchema`), so a negative or fractional value never reaches
-        // `logLines` to slice from the wrong end — it is a `400` naming the parameter.
         return c.json({ lines: runtime.supervisor.logLines(id, c.req.valid('query').limit) })
       },
     )
@@ -260,12 +221,10 @@ export function createServersRoute(deps: AppDeps) {
         const since = resumePoint(c, c.req.valid('query').since)
 
         return serveEventStream(c, deps.auth, (send, resumeFrom) => {
-          // The snapshots go first, always: a resuming client gets current state before the replay,
-          // and neither is replayed later (they are snapshots, and an older one regresses state).
+          // Snapshots first, always; they are never replayed.
           const server = runtime.supervisor.views().find(entry => entry.id === id)
           send({ type: 'server', ts: Date.now(), workspaceId: runtime.id, serverId: id, server } as StreamFrame)
-          // A fresh stream is seeded with its buffered lines. A resume replays from the sequence
-          // instead, so seeding here would duplicate what the replay carries.
+          // A fresh stream is seeded with buffered lines; a resume's replay already carries them.
           if (resumeFrom === null)
             send({ type: 'log', ts: Date.now(), workspaceId: runtime.id, serverId: id, lines: runtime.supervisor.logLines(id, 200) } as StreamFrame)
 
@@ -320,8 +279,7 @@ export function createServersRoute(deps: AppDeps) {
       (c) => {
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
         const { id } = c.req.valid('param')
-        // `200 {"ok":true}` for an id that never existed is a lie a script believes: it cannot
-        // tell "cleared" from "I typo'd the id".
+        // An id that never existed must not answer `{"ok":true}`.
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
         runtime.supervisor.clearLogs(id)
@@ -330,9 +288,8 @@ export function createServersRoute(deps: AppDeps) {
     )
 
     /**
-     * The escape hatch for `port x is already in use (pid x)`: it re-lists the
-     * listeners itself, so what is killed is the process holding the port now —
-     * never a pid quoted in an old message, and never one this panel supervises.
+     * The escape hatch for `port x is already in use`: it re-lists the listeners itself, so only the
+     * process holding the port now is killed — never a quoted pid, never one this panel supervises.
      */
     .post(
       '/:id/free-port',
@@ -352,8 +309,7 @@ export function createServersRoute(deps: AppDeps) {
         const { id } = c.req.valid('param')
         const result = await runtime.supervisor.freePort(id)
         if (!result.ok) {
-          // `UNKNOWN_SERVER` for a missing id, because that is the fix the caller needs; every
-          // other refusal here is genuinely about the port.
+          // `UNKNOWN_SERVER` for a missing id; every other refusal is about the port.
           throw new DetailedError(result.error ?? `could not free the port for "${id}"`, {
             statusCode: statusForAction(result),
             code: actionCode(result) === 'UNKNOWN_SERVER' ? 'UNKNOWN_SERVER' : 'FREE_PORT_FAILED',
@@ -376,8 +332,7 @@ export function createServersRoute(deps: AppDeps) {
         }
         catch (error) {
           if (error instanceof ConfigError) {
-            // Branch on the exception's *code*, not its message: `startsWith('unknown server')` read
-            // any future message with that prefix — "unknown serverless runtime" — as a missing id.
+            // Branch on the code, not the message.
             const status = error.code === 'UNKNOWN_SERVER' ? 404 : 400
             throw configFailure(error, status === 404 ? 'UNKNOWN_SERVER' : 'INVALID_SERVER', status)
           }
@@ -386,13 +341,7 @@ export function createServersRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Run this entry's deploy steps, then restart it.
-     *
-     * **Waits by default**, because a deploy is an action with an outcome and a script wants the
-     * answer. `?wait=false` answers `202` at once for a caller that will watch the stream instead —
-     * the same trade a restore makes, and the reason both accept a query flag rather than two routes.
-     */
+    /** Run this entry's deploy steps, then restart it. Waits by default; `?wait=false` answers `202`. */
     .post(
       '/:id/deploy',
       describeRoute({
@@ -433,14 +382,9 @@ export function createServersRoute(deps: AppDeps) {
     )
 
     /**
-     * A server's secret environment: **write-only**.
-     *
-     * The values live in the workspace's `.secrets.json` — never in the config, which is copied into
-     * backups, printed by `status` and served over the API. So this answers `ok` and nothing else: a
-     * route that echoed a value back would publish what the file's 0600 mode exists to protect.
-     *
-     * The entry's `secretEnv` is the **consent**: a name it does not declare is refused, so a stale
-     * value for a former entry of the same id can never reach a child.
+     * A server's secret environment: write-only. The values live in the workspace's `.secrets.json`,
+     * never in the config, so nothing is echoed back. A name the entry's `secretEnv` does not declare
+     * is refused, so a stale value from a former entry of the same id never reaches a child.
      */
     .put(
       '/:id/secrets',
@@ -464,9 +408,6 @@ export function createServersRoute(deps: AppDeps) {
         const declared = new Set(entry.secretEnv)
         const writing = Object.keys(body.set ?? {})
         const undeclared = writing.filter(name => !declared.has(name))
-        // Declaring the name is what consents to a value: an entry that does not name a variable must
-        // not receive one, or a leftover value from a removed entry of the same id would reach the
-        // child. Also the one error a person fixes by editing `secretEnv` first, so it names that.
         if (undeclared.length > 0) {
           throw new DetailedError(
             `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this server's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the entry first`,

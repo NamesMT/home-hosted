@@ -15,10 +15,8 @@ import { booleanParam } from '#src/shared/query-params'
 const installQuery = lazy(() => type({ 'download?': booleanParam }).onUndeclaredKey('reject'))
 
 /**
- * The helper's location, or null when the Windows drive is not mounted.
- *
- * It lives on the *Windows* side: `powershell.exe` cannot read the guest's Linux home, so a script
- * written there is invisible to it.
+ * The helper's location, or null when the Windows drive is not mounted. It lives on the Windows
+ * side: `powershell.exe` cannot read the guest's Linux home.
  */
 function scriptPath(): string | null {
   return wslScriptPath()
@@ -29,34 +27,14 @@ function status(deps: AppDeps): WslTemperatureStatus {
 }
 
 /**
- * The last live probe, and how long an answer from it may be reused.
- *
- * `GET /api/host/temperature` is declared `read`, and its probe **spawns `host.tempCommand`** through
- * a shell. Unbounded, that makes a reading route a process-spawn amplifier: `read` is the scope a
- * monitor gets and is documented as "the readings", so a leaked monitor credential could spawn as
- * many processes as it had sockets — one per repeat of the same request. The panel's own page calls
- * this route once on mount, so a cache costs it nothing.
- *
- * Deliberately not "only probe when the command changed": the point of the route is a live reading,
- * and a temperature is one number, so a short reuse window is the honest trade — the same shape
- * `TlsStore.status` uses for its own per-frame filesystem work.
+ * The probe spawns `host.tempCommand` from a `read`-scoped route, so a short cache keeps it from
+ * being a process-spawn amplifier.
  */
 const PROBE_CACHE_MS = 5000
 
-/**
- * The WSL2 temperature bridge, over the panel's own settings.
- *
- * Panel-wide (a temperature is the machine's, not a workspace's), and deliberately three small
- * routes rather than one: read the state, install it, test it. Installing writes a file and changes
- * a setting, so it is the one that can fail and has to say why.
- */
+/** The WSL2 temperature bridge, over the panel's own settings: read, install, test. */
 export function createWslTemperatureRoute(deps: AppDeps) {
-  /**
-   * One in-flight probe, shared by every concurrent caller, plus its last answer.
-   *
-   * A cache alone is not enough: twenty requests arriving together all miss it and all spawn. So the
-   * promise is stored, not just its result — concurrent callers await the same shell.
-   */
+  /** One in-flight probe shared by concurrent callers, so they do not each spawn a shell. */
   let probing: Promise<{ celsius: number | null, error: string | null }> | null = null
   let probedAt = 0
   let last: { celsius: number | null, error: string | null } | null = null
@@ -87,8 +65,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
       }),
       async (c) => {
         const current = status(deps)
-        // Probe only when the command is configured, so the page can show a live reading — a setup
-        // that was never saved must not spawn a PowerShell on every page load.
+        // Probe only when configured: an unsaved setup must not spawn PowerShell on every page load.
         if (!current.configured)
           return c.json(current)
         const probe = await probeOnce()
@@ -119,10 +96,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
           writeWslTemperatureScript(target)
         }
         catch (error) {
-          // `EACCES`/`EPERM` on a file that already exists is a different problem from an unwritable
-          // directory: an earlier helper can be owned by another Windows account, and `%ProgramData%`
-          // on a 9p mount maps that to an ACL this process cannot write through. Bare "permission
-          // denied" sent a reader to check the mount; naming the stale file is the actual fix.
+          // `EACCES`/`EPERM` on an existing file: an earlier helper may be owned by another Windows account.
           const code = (error as NodeJS.ErrnoException).code
           const stale = (code === 'EACCES' || code === 'EPERM') && fs.existsSync(target)
           throw new DetailedError(stale
@@ -133,9 +107,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
           })
         }
 
-        // The helper only prints a number; the sensor comes from a third-party Windows binary the
-        // panel does not ship. The first press says so and asks; a second press carries
-        // `?download=true` and installs it. Never on the same click that did not mention a download.
+        // The sensor library is a third-party binary: the first press asks, `?download=true` installs it.
         if (!lhmInstalled()) {
           if (c.req.valid('query').download !== true)
             return c.json({ ...status(deps), needsDownload: true })
@@ -143,12 +115,8 @@ export function createWslTemperatureRoute(deps: AppDeps) {
           if (install.error !== null)
             throw new DetailedError(`LibreHardwareMonitor could not be installed: ${install.error}`, { statusCode: 400, code: 'LIBRARY_INSTALL_FAILED' })
         }
-        // The command is what the panel will run; saving it here is the whole point, so the person
-        // does not have to copy a path out of a log.
         const command = tempCommandFor(target)
-        // Probe **before** saving: a command that cannot work must not reach the config, or the panel
-        // runs a failing PowerShell every sample while the page says a source is configured. The
-        // helper file stays on disk — it is what the person re-runs after installing the library.
+        // Probe before saving: a command that cannot work must not reach the config.
         const probe = await probeWslTemperature(command, 5000)
         if (probe.celsius === null) {
           return c.json({
@@ -171,9 +139,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
       }),
       async (c) => {
         deps.panel.settings.updateHost({ tempCommand: '' })
-        // The setting is cleared either way — that is what stops the helper being used. But if the
-        // file survives, saying "cleared" is a lie the next setup attempt pays for: it cannot write
-        // over a helper it does not own.
+        // The setting is cleared either way, but a surviving file must be reported.
         const removed = removeWslTemperatureScript(scriptPath())
         if (!removed)
           throw new DetailedError(`the setting is cleared, but the helper at ${scriptPath()} could not be deleted — it is owned by another account. Remove it from an elevated PowerShell: Remove-Item -LiteralPath '${scriptPath()}' -Force`, { statusCode: 400, code: 'SCRIPT_WRITE_FAILED' })

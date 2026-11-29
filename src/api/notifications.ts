@@ -9,11 +9,8 @@ import { forgetBots } from '#src/providers/telegram'
 import { deliveryResultSchema, destinationIdParamSchema, destinationTestSchema, notificationActionSchema, okResponseSchema, telegramChatsSchema, telegramTokenSchema } from '#src/shared/contracts'
 
 /**
- * A destination's credential is written straight to a workspace's secrets file and never into a
- * servers config, so notification *policy* and the *credential* stay separate.
- *
- * Notifications belong to a workspace, and every route is scoped to one. The token is keyed by the
- * **destination id**, which is what lets a workspace point at more than one Telegram chat.
+ * Notifications belong to a workspace. A destination's credential goes to the workspace's secrets
+ * file, keyed by destination id, never into a config.
  */
 export function createNotificationsRoute(deps: AppDeps) {
   const runtimeFor = (workspace: string | undefined) =>
@@ -74,15 +71,8 @@ export function createNotificationsRoute(deps: AppDeps) {
       async (c) => {
         const runtime = runtimeFor(c.req.valid('query').workspace)
         const id = c.req.valid('param').id
-        /*
-         * The code names the *transport*, because one route serves both kinds and a client
-         * branching on it was told `TELEGRAM_SEND_FAILED` for a webhook. Measured on a webhook
-         * destination whose receiver was down: `{"message":"fetch failed","code":"TELEGRAM_SEND_FAILED"}`.
-         * `test-webhook` (the draft route) already answers `WEBHOOK_SEND_FAILED`, so the same
-         * failure had two names depending on which one the page called. An id that does not exist
-         * keeps the Telegram wording, which is what `sendTest` itself answers ("no such
-         * destination") — there is no kind to read.
-         */
+        // The code names the transport (`WEBHOOK_SEND_FAILED` vs `TELEGRAM_SEND_FAILED`); an unknown id
+        // keeps the Telegram wording `sendTest` answers.
         const kind = runtime.notifications.destinations().find(destination => destination.id === id)?.kind
         const result = await runtime.notifications.sendTest(id, c.req.valid('json'))
         if (!result.ok) {
@@ -95,12 +85,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Tests a webhook the page has **not saved yet**.
-     *
-     * The target travels whole, so a URL and its headers can be tried before they are stored — and
-     * so a destination's own button tests that destination rather than the first in the list.
-     */
+    /** Tests a webhook the page has not saved yet: the target travels whole. */
     .post(
       '/notifications/test-webhook',
       describeRoute({

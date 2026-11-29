@@ -6,13 +6,9 @@ import { logger } from '#src/helpers/logger'
 import { isLoopbackRequest } from '#src/middleware/loopback'
 
 /**
- * The ACMEProxy endpoint the reverse-proxy engine calls for a DNS-01 challenge.
- *
- * Deliberately outside `/api` — the engine is not a session — and outside `/_hh`,
- * which carries the panel's own local token. Two things guard it: only a loopback
- * peer is answered, and the engine must present the Basic credentials the panel
- * generated for it. The engine never holds DNS credentials; this endpoint writes
- * the record through the workspace account a route names.
+ * The ACMEProxy endpoint the reverse-proxy engine calls for a DNS-01 challenge. Outside `/api` and
+ * `/_hh`; answered only to a loopback peer presenting the Basic credentials the panel generated.
+ * The engine never holds DNS credentials.
  */
 export function createAcmeChallengeRoute(deps: AppDeps) {
   return appFactory.createApp()

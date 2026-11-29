@@ -22,11 +22,8 @@ import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
 /**
- * The local control channel used by `home-hosted down` and `home-hosted start|stop`.
- *
- * It is deliberately outside `/api` (so no session is needed) and guarded by a
- * token that only the owner of `run.json` can read, plus a loopback check: a
- * different local user, or anyone on the network, gets nothing.
+ * The local control channel used by `down`, `start`, `stop` and friends: outside `/api`, guarded by
+ * the `run.json` token plus a loopback check.
  */
 /** The local channel's query keys, declared so a typo is refused and the spec names them. */
 const shutdownQuery = lazy(() => type({ 'withPersistent?': booleanParam }).onUndeclaredKey('reject'))
@@ -42,8 +39,7 @@ export function createControlRoute(deps: AppDeps) {
   /** The one place the local channel's credentials are read. */
   function assertLocalCall(c: Context, action: string): void {
     const token = c.req.header('x-home-hosted-token')
-    // Constant-time: this channel is outside `/api`, so the token is the only thing guarding it, and a
-    // byte-by-byte timing recovery by another local user is exactly what it exists to stop.
+    // Constant-time: the token is the only thing guarding this channel.
     if (token === undefined || !secretEqual(token, deps.runtimeToken))
       throw new DetailedError('invalid token', { statusCode: 403, code: 'INVALID_TOKEN' })
     if (!isLoopbackRequest(c))
@@ -51,18 +47,8 @@ export function createControlRoute(deps: AppDeps) {
   }
 
   /**
-   * The credential check, as **middleware**, so it runs before anything reads the body.
-   *
-   * `assertLocalCall` was called from inside each handler, which put it *after* `validate('json', …)`:
-   * the body is parsed to validate it, so an unauthenticated caller could make the panel buffer and
-   * schema-walk a payload of its choosing before being refused — a 2 MB body answered `400
-   * INVALID_INPUT` naming a field rather than `403` — and leaked a privileged route's expected body
-   * shape to a caller that had proved nothing. Pre-auth work proportional to the request, on a channel
-   * whose whole design is "the token is the only guard".
-   *
-   * Only the routes that read a body need this (`POST /_hh/servers` and
-   * `POST /_hh/servers/secrets/:id`); the rest answer from the query string, where validation is a
-   * few bytes of URL and the handler's own check is already the first thing that looks at anything.
+   * The credential check as middleware, so it runs before `validate('json', …)` parses the body — no
+   * pre-auth work, and no leaking the expected body shape.
    */
   function requireLocalCall(action: string) {
     return async (c: Context, next: () => Promise<void>): Promise<void> => {
@@ -83,9 +69,7 @@ export function createControlRoute(deps: AppDeps) {
       (c) => {
         assertLocalCall(c, 'stop the control panel')
 
-        // `?withPersistent=true` is `down --with-persistent`: a persistent entry survives this
-        // shutdown by design, so only an explicit ask ends it — and doing it here, while the
-        // panel is still alive, is what records the stop.
+        // A persistent entry survives shutdown unless asked; ending it here, while alive, records the stop.
         const withPersistent = c.req.valid('query').withPersistent ?? false
         // Deferred: the answer has to reach `down` before the process goes away.
         afterResponse(() => deps.onShutdown({ withPersistent }), error => logger.error('shutdown failed', error))
@@ -110,10 +94,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Every server in one workspace, over the local channel — `home-hosted ls`. The same views
-     * `GET /api/servers` answers, so the CLI and the panel cannot disagree about what is declared.
-     */
+    /** Every server in one workspace — `home-hosted ls`; the same views `GET /api/servers` answers. */
     .get(
       '/servers',
       describeRoute({
@@ -129,15 +110,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * A workspace's jobs, over the local channel — `home-hosted job ls` while the panel runs.
-     *
-     * Jobs had a CLI (`job ls`, `job run`) whose only path was the **browser** client: `listJobs`
-     * built a relative `/api/jobs`, which a terminal cannot resolve, and `job run` posted to
-     * `/_hh/jobs/:id/run`, a route nobody had written. `job ls` died on the URL and `job run` on the
-     * 404, so the command's own doc comment described a working pair that did not exist. These two
-     * routes are the missing halves, on the channel the CLI already uses.
-     */
+    /** A workspace's jobs — `home-hosted job ls` while the panel runs. */
     .get(
       '/jobs',
       describeRoute({
@@ -153,13 +126,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * A job's own log, over the local channel — `home-hosted job log <id>` while the panel runs.
-     *
-     * The same lines `GET /api/jobs/:id/log` serves, and the same reader behind both. The CLI needs
-     * this because a run's output is **no longer** in the panel log: it goes to the job's own file, so
-     * a command that told a person to read the panel log was pointing at the wrong place.
-     */
+    /** A job's own log — `home-hosted job log <id>`; the same reader as `GET /api/jobs/:id/log`. */
     .get(
       '/jobs/:id/log',
       describeRoute({
@@ -186,13 +153,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Run one job now and wait for its exit code, over the local channel.
-     *
-     * `POST`, and it **waits**: a job's exit code is its outcome, and `job run` exits 1 on failure, so
-     * an "accepted" answer would leave a script believing a backup ran that it did not. The same
-     * service the `/api` route calls, so the history event and the notification cannot drift.
-     */
+    /** Run one job now and wait for its exit code: `job run` exits 1 on failure. */
     .post(
       '/jobs/:id/run',
       describeRoute({
@@ -222,14 +183,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Run one entry's deploy steps, over the local channel — `home-hosted deploy` while the panel
-     * runs.
-     *
-     * `POST` like every other `/_hh` write, and it **waits** for the outcome: the CLI prints what
-     * happened, and a "started" answer would leave the caller believing a deploy succeeded that may
-     * still be on its first step.
-     */
+    /** Run one entry's deploy steps and wait for the outcome — `home-hosted deploy`. */
     .post(
       '/servers/:id/deploy',
       describeRoute({
@@ -251,12 +205,8 @@ export function createControlRoute(deps: AppDeps) {
     )
 
     /**
-     * A server's secret environment, over the local channel — `home-hosted secret` while the panel
-     * runs.
-     *
-     * `POST`, because the local channel has no `PUT`: `requestControl` speaks GET and POST and every
-     * `/_hh` write already uses POST. The body is the same shape `PUT /api/servers/:id/secrets`
-     * takes, and nothing is echoed back.
+     * A server's secret environment — `home-hosted secret`. `POST`, because the local channel speaks
+     * only GET and POST; the body matches `PUT /api/servers/:id/secrets` and nothing is echoed back.
      */
     .post(
       '/servers/secrets/:id',
@@ -295,19 +245,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * A **job's** secret environment, over the local channel — the job half of the server route above.
-     *
-     * `docs/JOBS.md` documents `home-hosted secret set <job> BACKUP_TOKEN` and `secret ls <job>`, and
-     * both were broken: `src/cli/secret.ts` resolves its id against `servers.config.json` only, so a
-     * job id answered `unknown server "nightly-backup"` — telling a person to declare a server that
-     * must not exist, for a command the docs say works. The panel's own `PUT /api/jobs/:id/secrets`
-     * has existed since a job's `secretEnv` first reached a process; this is the local channel's copy
-     * of it, so the CLI has something to call when the panel runs.
-     *
-     * The two maps are separate by design (`jobEnv` beside `serverEnv`), so an id that is both a job
-     * and a server never has one overwrite the other.
-     */
+    /** A job's secret environment. Job and server maps are separate, so a shared id never collides. */
     .post(
       '/jobs/secrets/:id',
       describeRoute({
@@ -350,11 +288,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * Add one entry, over the local channel — `home-hosted add` while the panel is up. The same body,
-     * validation and refusals as `POST /api/servers` (`addServerEntry`); like it, the entry is not
-     * started, `autostart` or not.
-     */
+    /** Add one entry — `home-hosted add`; the same rules as `POST /api/servers`, and it is not started. */
     .post(
       '/servers',
       describeRoute({
@@ -376,14 +310,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /**
-     * One server's live view, over the local channel.
-     *
-     * A read, like `GET /_hh/usage`: `start` returns the moment the process is spawned, which is
-     * right for the panel but wrong for a script — `start x && curl x` raced every boot, and an
-     * entry whose command exits immediately still reported "started". The CLI asks this a moment
-     * later and tells the truth, rather than re-deriving the state from a second source.
-     */
+    /** One server's live view, so the CLI can report what a `start` actually led to. */
     .get(
       '/servers/:id',
       describeRoute({
@@ -419,9 +346,6 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    // The panel's own `restart` is the daemon; this is one entry. The UI has had a Restart
-    // button on every server card, and the supervisor has always had `restart()`, so the
-    // shell was the only client that could not do it.
     .post(
       '/servers/:id/restart',
       describeRoute({
@@ -438,10 +362,7 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    // The UI has had a **Free port** button; the shell could not reach it. It is a destructive
-    // action (it signals processes the panel does not own), so it is a command of its own with the
-    // same refusals rather than a flag on `start` — `start --free-port` is the convenient spelling
-    // and adds nothing to the rules.
+    // Destructive (it signals processes the panel does not own), so it is its own command.
     .post(
       '/servers/:id/free-port',
       describeRoute({
@@ -459,17 +380,11 @@ export function createControlRoute(deps: AppDeps) {
         assertLocalCall(c, 'free a server\'s port')
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
         const result = await runtime.supervisor.freePort(c.req.param('id'))
-        // `ok: false` carries the sentence a person acts on, and the status says which kind of
-        // failure it was — the same pair the `/api` route answers, so the two cannot disagree.
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
 
-    /**
-     * Backups over the local channel, so an operator (or a cron job) can take and restore one
-     * without a browser session. The panel stays the only writer: these call the same service the
-     * `/api/backups` routes do, so the archive shape and the allowlist cannot drift.
-     */
+    /** Backups over the local channel; the same service as `/api/backups`. */
     .get(
       '/backups',
       describeRoute({
@@ -484,15 +399,7 @@ export function createControlRoute(deps: AppDeps) {
     )
 
     /**
-     * Every server's live resource reading, over the local channel.
-     *
-     * A read, like `GET /_hh/backups`: `home-hosted usage` is the operator's "which of my twelve
-     * services is eating memory" question, and the answer already exists on every view. Putting it
-     * on `/_hh` keeps the CLI on its own token-plus-loopback channel instead of opening an `/api`
-     * route or inventing a browser session.
-     *
-     * Absent readings stay absent — a stopped entry sends no `cpuPercent`/`rssBytes` rather than a
-     * zero, which is the same rule the metrics scrape follows.
+     * Every server's live resource reading — `home-hosted usage`. Absent readings stay absent, never `0`.
      */
     .get(
       '/usage',
@@ -517,26 +424,18 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', backupQuery),
       async (c) => {
         assertLocalCall(c, 'create a backup')
-        // Query, not body: the local channel's request helper sends no payload, and `workspace`
-        // already travels this way. The password is in the URL on loopback only, which is the same
-        // trust boundary as the token in the header.
+        // Query, not body: the local request helper sends none. Loopback only, like the token.
         const password = c.req.valid('query').password
         const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
         const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-        // Without `confirm` this answers the plan and writes nothing, so a script can read what a
-        // backup would capture before taking one.
+        // Without `confirm` this answers the plan and writes nothing.
         if (c.req.valid('query').confirm !== true) {
-          // `selection()` for the entries, `view()` for `includePaths`: the model is off the state
-          // frame now, and a plan still needs both halves.
           const view = deps.backups.selection()
           const includePaths = deps.backups.view().includePaths
-          // The service's own selection rule, so the plan cannot disagree with what an apply writes —
-          // that divergence is exactly how `--exclude` would work on backup and do nothing in a plan.
+          // The service's own selection rule, so the plan matches what an apply writes.
           const selects = selectionOf({ include, exclude })
-          // Leaves are filtered as well as entries: a plan naming a leaf the apply will leave out is
-          // a plan for a different backup.
-          // A leaf selection keeps its parent entry in the plan: `--include workspace:default:servers`
-          // captures that one file, and a plan showing nothing for it describes no backup at all.
+          // A plan naming a leaf the apply leaves out is a plan for a different backup; a leaf selection
+          // keeps its parent entry in the plan.
           const namesLeafOf = (id: string): boolean =>
             include !== undefined && include.some(entry => entry.startsWith(`${id}:`))
           const entries = view.entries
@@ -564,17 +463,8 @@ export function createControlRoute(deps: AppDeps) {
         const confirm = c.req.valid('query').confirm === true
         const name = c.req.valid('query').name
         const from = c.req.valid('query').from
-        // `name` (an allowlist entry in the backups directory) or `from` (a file anywhere) — exactly
-        // one. Both name the same thing, so taking one silently would be a guess on the destructive
-        // path, and `--from` is additive: a caller still passing `name` keeps the behaviour it had.
-        //
-        // `from` is a new input class, so the question "can it escape the restore allowlist" is
-        // answered here: it changes only where the bytes are *read* from. A restore writes to a
-        // staging directory it creates, then only to the paths the live config declares, and every
-        // entry is checked by `admitArchive` — so an arbitrary path cannot reach a write target that
-        // a name-in-the-directory could not. Nor does it widen who may call: the local channel needs
-        // run.json's token and a loopback peer, which is the same user who could read that file
-        // without the panel at all.
+        // `name` (in the backups directory) or `from` (any file) — exactly one. `from` only changes where
+        // bytes are read from: writes still go only to declared paths, checked by `admitArchive`.
         if (from !== undefined && from.length > 0 && name !== undefined && name.length > 0)
           throw new DetailedError('pass name or from, not both', { statusCode: 400, code: 'NAME_AND_FROM' })
         if (from === undefined || from.length === 0) {
@@ -589,8 +479,7 @@ export function createControlRoute(deps: AppDeps) {
           return c.json(await deps.backups.restore(archive, { confirm, password: c.req.valid('query').password, include, exclude }))
         }
 
-        // Absolute only: this process's working directory is not the caller's, so a relative path
-        // would silently read a different file than the one the person typed.
+        // Absolute only: this process's working directory is not the caller's.
         if (!path.isAbsolute(from))
           throw new DetailedError('from must be an absolute path — the panel would resolve a relative one against its own directory', { statusCode: 400, code: 'FROM_NOT_ABSOLUTE' })
         const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
@@ -600,21 +489,11 @@ export function createControlRoute(deps: AppDeps) {
     )
 }
 
-/**
- * Every server's live reading, flattened across workspaces.
- *
- * Built from the same views the state frame publishes, so the CLI and the page cannot disagree
- * about what a server is using. A reading is copied as a **value**: an entry with no sample omits
- * the key rather than sending `0`, because a `0` on a CPU gauge reads as "idle" and hides a server
- * the sampler is not measuring at all.
- */
+/** Every server's live reading, flattened across workspaces; a missing sample omits the key, never `0`. */
 function buildUsage(deps: AppDeps): { servers: Array<Record<string, unknown>>, sampledAt?: number } {
   const state = deps.panel.getState()
   const servers = state.workspaces.flatMap(workspace => workspace.servers.map((server) => {
     const resources = server.resources
-    // The window's behaviour, from the same `ServerView.history` the page reads — a live snapshot
-    // cannot say "this has restarted nine times in the last hour", which is what a flapping entry
-    // looks like from a terminal.
     const history = server.history
     return {
       id: server.id,

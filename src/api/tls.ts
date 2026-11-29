@@ -10,11 +10,8 @@ import { buildControlView } from '#src/services/state'
 import { tlsReviewResponseSchema, tlsUploadSchema } from '#src/shared/contracts'
 
 /**
- * Uploads the PEM pair used for https on the control panel.
- *
- * When TLS is already enabled the listener has to be rebuilt with the new pair,
- * which kills the connection serving this request — so the swap is deferred, and
- * the response tells the client where the panel will be.
+ * Uploads the PEM pair used for https on the control panel. With TLS already on, the listener is
+ * rebuilt, which kills this request's connection — so the swap is deferred.
  */
 export function createTlsRoute(deps: AppDeps) {
   const review = () => ({
@@ -62,14 +59,11 @@ export function createTlsRoute(deps: AppDeps) {
         deps.tls.clear()
         if (deps.panel.settings.control.tls.enabled) {
           afterResponse(async () => {
-            // The result is checked, as on the POST above: `restart()` closes the listener first, so a
-            // failed bind leaves the panel listening **nowhere** — and discarding this made that
-            // completely silent, with the panel still reporting a certificate that is no longer on disk.
+            // `restart()` closes the listener first, so a failed bind leaves the panel listening nowhere.
             const result = await deps.controlServer.restart()
             if (!result.ok)
               logger.error(`could not reload TLS after removing the pair: ${result.error ?? 'unknown error'}`)
-            // Not `endpoint.url`: it is computed once in the constructor, so it still says whatever the
-            // protocol was at boot. What the listener actually serves is `tls.enabled && servable()`.
+            // Not `endpoint.url`: it is computed at boot and may name the old protocol.
             else logger.info(`control panel reloaded — ${deps.panel.settings.control.tls.enabled && deps.tls.servable() !== null ? 'https' : 'http'}`)
           }, error => logger.error('tls reload failed', error))
         }

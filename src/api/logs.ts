@@ -13,20 +13,12 @@ import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
 import { logHistoryQuerySchema, logLinesResponseSchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 
-/**
- * The tail window's top, and what a request that names no `tail` gets.
- *
- * The floor lives in `logHistoryQuerySchema` with the top, because a query schema is where a query
- * value is decided: `?tail=3` is a `400` naming the parameter, never a silent clamp to 50.
- */
+/** The tail window's top, and the default. The floor lives in `logHistoryQuerySchema`. */
 const MAX_TAIL = 5000
 const DEFAULT_TAIL = 500
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
-// The workspace schema is the **argument** in both, and that is what keeps these strict: `merge`
-// takes the argument's `onUndeclaredKey`, so `extra.merge(workspaceQuerySchema)` refuses a
-// misspelt key while `workspaceQuerySchema.merge(extra)` would have lost the rejection and run the
-// request against the default workspace.
+// The workspace schema is the `merge` argument, which keeps the result strict.
 const downloadQuery = lazy(() => type({ 'file?': 'string' }).merge(workspaceQuerySchema))
 const historyQuery = lazy(() => logHistoryQuerySchema.merge(workspaceQuerySchema))
 
@@ -69,21 +61,13 @@ export function createLogsRoute(deps: AppDeps) {
           throw unknownServerError(id)
 
         const query = c.req.valid('query')
-        // Parsed and bounded by `logHistoryQuerySchema`, so it is already the number asked for: a
-        // value outside `MIN_TAIL`–`MAX_TAIL` was refused at the boundary rather than clamped here.
         const tail = query.tail ?? DEFAULT_TAIL
 
         const info = runtime.logFiles.info(id)
         const search = query.search?.trim() ?? ''
         const stream = query.stream ?? ''
 
-        /**
-         * `since`/`before` are cursors, not counts: they select *which* lines to answer with, and the
-         * window they can select is bounded like `tail` is. A cursor with no reachable line inside the
-         * readable window is refused rather than answered with a silently short list — "here are 0 of
-         * the 5000 you asked for" reads as "nothing was logged", which is the one answer a log route
-         * must never give when it simply did not look far enough.
-         */
+        // `since`/`before` are cursors: they select which lines, within a window bounded like `tail`.
         const since = query.since
         const before = query.before
         if (since !== undefined && before !== undefined && since >= before) {
@@ -93,27 +77,17 @@ export function createLogsRoute(deps: AppDeps) {
           })
         }
 
-        /**
-         * A filter that keeps only *some* of the lines has to read a wider window than the
-         * display tail, or "the last 500 stderr lines" silently means "the stderr lines among
-         * the last 500 overall" — 50 of them, in a log where every tenth line is stderr, and
-         * 500 exist. `search` already widened for exactly this reason; `stream` is the same
-         * shape of filter and did not, so it was short whenever the two streams interleave.
-         */
+        // A filter reads a wider window than the display tail, or "the last 500 stderr lines" would mean
+        // the stderr lines among the last 500.
         const filterWindow = search.length > 0 || stream.length > 0 ? Math.max(tail, MAX_TAIL) : tail
-        // A cursor may name a line anywhere in the readable history, so it reads the widest window
-        // this route offers: sizing by `tail` would answer "nothing after that cursor" for a cursor
-        // older than `tail`, which reads as "nothing was logged".
+        // A cursor may name any line in the readable history, so it reads the widest window.
         const window = since !== undefined || before !== undefined ? MAX_TAIL : filterWindow
 
         let lines = await runtime.logFiles.readTail(id, window)
         if (stream.length > 0)
           lines = lines.filter(line => line.stream === stream)
 
-        // What the search actually looked at, which is not always what it asked for: a log
-        // shorter than the window yields fewer lines, and the UI prints this number verbatim
-        // ("searched 5000 lines"). Reporting the *requested* window told a person reading a
-        // 100-line log that 5000 lines had been searched.
+        // What the search actually looked at (the UI prints it), which a short log makes smaller.
         const windowLines = lines.length
 
         if (search.length > 0) {
@@ -121,13 +95,8 @@ export function createLogsRoute(deps: AppDeps) {
           lines = lines.filter(line => line.text.toLowerCase().includes(needle))
         }
 
-        /**
-         * A cursor older than everything this route reads is **refused**, not answered with a short
-         * list: the window is capped at `MAX_TAIL` lines, so a cursor below the oldest line here means
-         * lines are on disk that were not read. Answering `[]` (or just the visible remainder) would
-         * say "nothing was logged in between" — the one thing a log route must never claim when it did
-         * not look far enough. The refusal names the way to look properly.
-         */
+        // A cursor older than everything read is refused, not answered short: lines on disk were not
+        // read, and `[]` would claim nothing was logged.
         const windowFull = windowLines >= window
         const oldest = lines[0]?.ts
         if (windowFull && (since !== undefined || before !== undefined)) {
@@ -142,13 +111,8 @@ export function createLogsRoute(deps: AppDeps) {
           }
         }
 
-        /**
-         * The cursors are exclusive on both ends — "after this line" / "before this line" — so a client
-         * polling in both directions never sees a line twice. Each keeps at most `tail` lines **in the
-         * direction it is paging** (`since` hands back the oldest first, so a client can continue from
-         * the last id it received; `before` hands back the newest), and a page that comes back exactly
-         * `tail` long means "ask again from the new cursor".
-         */
+        // Exclusive cursors. Each keeps at most `tail` lines in its paging direction (`since` oldest
+        // first, `before` newest); a full page means "ask again from the new cursor".
         if (since !== undefined) {
           lines = lines.filter(line => line.ts > since)
           return c.json({
@@ -205,14 +169,7 @@ export function createLogsRoute(deps: AppDeps) {
           throw new DetailedError('unknown log file', { statusCode: 404, code: 'UNKNOWN_LOG_FILE' })
 
         const file = path.join(runtime.logFiles.directory, requested)
-        /**
-         * Streamed, not read into memory. `logs.maxBytes` bounds one rotation at up to 100 MB and
-         * `keep` holds 10 of them, so a person downloads exactly when a log is large: `readFileSync`
-         * cost **+199 MB RSS** for one download of a real 100 MB rotation, **+402 MB** for four
-         * together, and `/healthz` went from 4 ms to p95 859 ms.
-         *
-         * `stat` gives the same `Content-Length` a progress bar needs without the buffer.
-         */
+        // Streamed, not read into memory: a rotation may be up to 100 MB.
         const stats = await fs.promises.stat(file)
         return c.body(Readable.toWeb(createReadStream(file)) as ReadableStream, 200, {
           'Content-Type': 'application/x-ndjson; charset=utf-8',

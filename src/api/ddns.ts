@@ -18,13 +18,8 @@ import { lazy } from '#src/shared/lazy'
 const accountParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 
 /**
- * Dynamic DNS is configured as one whole block, not as settings patches: its
- * accounts and hostnames are lists, and a key-by-key merge would leave a removed
- * account or hostname behind. Provider credentials never come back over the API —
- * the view only says which accounts have them.
- *
- * It is workspace-scoped: each workspace keeps its own hostnames, credentials and
- * DDNS state under its directory.
+ * Dynamic DNS is written as one whole block: its accounts and hostnames are lists, and a key-by-key
+ * merge would leave a removed one behind. Credentials never come back; the view says which exist.
  */
 export function createDdnsRoute(deps: AppDeps) {
   const view = (runtime: WorkspaceRuntime) => {
@@ -33,9 +28,8 @@ export function createDdnsRoute(deps: AppDeps) {
       config,
       status: runtime.ddns.view,
       providers: ddnsProviderInfos(),
-      // An id with a stored secret counts as saved even before the account itself is
-      // — that is the draft flow. Once the config declares it, the provider has to
-      // match the entry, or the badge would claim credentials that cannot be used.
+      // A stored secret counts before its account is saved (the draft flow); once declared, the provider
+      // must match.
       credentials: runtime.secrets.ddnsAccountIds.filter((id) => {
         const account = config.accounts.find(entry => entry.id === id)
         return account === undefined || runtime.secrets.getDdnsCredentials(id, account.provider) !== null
@@ -83,8 +77,7 @@ export function createDdnsRoute(deps: AppDeps) {
           throw error
         }
 
-        // A removed account takes its stored secret with it; without this, a token
-        // typed for a draft that was never saved would sit in the file forever.
+        // A removed account takes its stored secret with it.
         const pruned = runtime.secrets.pruneDdnsCredentials(config.accounts.map(account => account.id))
         if (pruned > 0)
           logger.info(`ddns: dropped stored credentials for ${pruned} account(s) the config no longer declares`)
