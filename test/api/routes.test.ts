@@ -302,6 +302,27 @@ describe('servers route', () => {
     expect((await request(created.app, '/api/servers/web', 'DELETE')).status).toBe(404)
   })
 
+  it('keeps the entry when its stop fails, so no process is left unowned', async () => {
+    const created = await withServer()
+    created.supervisor.stop = async () => ({ ok: false, error: 'the process survived the stop', reason: 'busy' })
+
+    const refused = await request(created.app, '/api/servers/web', 'DELETE')
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ ok: false, code: 'SERVER_BUSY', message: 'the process survived the stop' })
+    expect(created.store.getServer('web'), 'the entry still owns its process').toBeDefined()
+  })
+
+  it('stops a removed entry as the caller, not as the panel', async () => {
+    const created = await withServer()
+    const actors: unknown[] = []
+    created.supervisor.stop = async (_id, options) => {
+      actors.push(options?.actor)
+      return { ok: true }
+    }
+    expect((await request(created.app, '/api/servers/web', 'DELETE')).status).toBe(200)
+    expect(actors).toEqual(['user'])
+  })
+
   it('resolves a server id within the workspace the request names', async () => {
     const created = await fixture({
       views: [makeView('web')],

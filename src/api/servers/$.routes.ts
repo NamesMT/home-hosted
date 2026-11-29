@@ -431,22 +431,34 @@ export function createServersRoute(deps: AppDeps) {
 
     .delete(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'Stop and remove a server', responses: { 200: { description: 'Removed', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Stop and remove a server',
+        description: 'The entry is removed only once its process is stopped; a stop that fails answers `409` with the lifecycle result, and the entry stays.',
+        responses: {
+          200: { description: 'Removed', content: jsonBody(okResponseSchema) },
+          404: ERROR_RESPONSES[404],
+          409: { description: 'The stop failed (`code` names why, as for `POST /stop`), or the config file was edited on disk (`CONFIG_CHANGED_ON_DISK`)', content: jsonBody(actionResultSchema) },
+        },
+      }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
         const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
         const { id } = c.req.valid('param')
+        const stopped = await runtime.supervisor.stop(id, { actor: requestActor(c, deps.auth) })
+        // An entry the supervisor does not know (never synced) has nothing to stop; the store decides 404.
+        if (!stopped.ok && statusForAction(stopped) !== 404)
+          return c.json(actionAnswer(stopped), 409)
         try {
-          await runtime.supervisor.stop(id)
           runtime.store.removeServer(id)
-          return c.json({ ok: true })
         }
         catch (error) {
           if (error instanceof ConfigError)
-            throw error.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(error, error.code) : unknownServerError(id)
+            throw error.code === 'UNKNOWN_SERVER' ? unknownServerError(id) : configFailure(error, 'INVALID_SERVER')
           throw error
         }
+        return c.json({ ok: true })
       },
     )
 }

@@ -206,7 +206,7 @@ and `/healthz` operation with its body and responses.
 | `GET /api/events` | the live feed ([below](#live-events)), narrowed for a limited account like `/api/state` | ✅ optional |
 | `GET`/`POST /api/workspaces`, `PATCH`/`DELETE /api/workspaces/:id` | the workspace registry. `GET` narrows to the workspaces a limited account names | |
 | `GET`/`POST /api/servers` | one workspace's entries. A create answers an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line) | ✅ |
-| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200); its body must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). See `restartRequired` below | ✅ |
+| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200); its body must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `DELETE` stops the entry first and keeps it when the stop fails (`409`, with the lifecycle `code`). See `restartRequired` below | ✅ |
 | `PUT /api/servers/:id/secrets` | `{ set?, unset? }` — the entry's secret environment values, write-only. A name the entry does not declare in `secretEnv` is refused | ✅ |
 | `POST /api/servers/:id/{start,stop,restart,free-port,clear-logs}` | lifecycle; `free-port` asks whatever holds the port to stop (a supervised holder is refused) | ✅ |
 | `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the outcome; `?wait=false` answers `202` instead (`NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED`) | ✅ |
