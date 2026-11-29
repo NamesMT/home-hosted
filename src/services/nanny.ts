@@ -23,23 +23,15 @@ function signalOwnGroup(signal: NodeJS.Signals): boolean {
 }
 
 /**
- * The nanny of one persistent entry: it spawns the child, owns its pipes, writes its
- * output to the entry's JSONL log and mirrors the child's exit.
- *
- * This is the whole reason a persistent entry survives the panel. The pipes belong to
- * a process that is not the panel, so a panel stop, restart or SIGKILL cannot break
- * them; the log keeps being written; and the exit code the panel would have collected
- * as a parent is left in the state file for whoever comes back.
- *
- * It deliberately does *not* restart anything: retries, backoff and health stay the
- * panel's business, so there is only ever one supervisor making that decision.
+ * The nanny of one persistent entry: it spawns the child, owns its pipes (so a panel stop or SIGKILL
+ * cannot break them), writes its log and leaves the exit in the state file. It never restarts
+ * anything: retries, backoff and health stay the panel's business.
  */
 export async function runNanny(spec: NannySpec, statePath: string): Promise<void> {
   const id = spec.serverId
   const startedAt = Date.now()
   const logFile = nannyLogFile(spec.logDir, id)
-  // The file is this entry's log *transport*, not its retention policy: the panel
-  // still decides whether that history is served. So it is always written.
+  // The file is the log's transport, not its retention policy, so it is always written.
   const logFiles = new LogFiles(spec.logDir, () => ({ ...spec.logs, persist: true }))
 
   let childPid: number | null = null
@@ -64,18 +56,15 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
     logFiles.append(id, { ts: Date.now(), stream, text })
   }
 
-  // The traps go up before the child exists, and before anything about this nanny is on
-  // disk: a stop that lands in between would otherwise kill a nanny that had not taken
-  // over its child yet, orphaning that child with no record of it anywhere.
+  // Traps go up before the child exists: a stop in between would orphan an unrecorded child.
   let stopping = false
   let pending: NodeJS.Signals | null = null
   let spawned: ChildProcess | null = null
 
   const stopChild = (child: ChildProcess, signal: NodeJS.Signals): void => {
     emit('system', `${signal} — stopping this entry (grace ${spec.stop.graceMs}ms)`)
-    // The panel signals this pid alone (`nannyStopOptions`), so `killGroup` is honoured here: one
-    // signal to this group reaches the child and what it spawned exactly once, and the copy this
-    // nanny receives is ignored. The escalation stays on the child's pid — the group holds us too.
+    // The panel signals this pid alone, so `killGroup` is honoured here with one signal to our group.
+    // The escalation stays on the child's pid — the group holds us too.
     if (spec.stop.killGroup && NANNY_TRAPPED_SIGNALS.has(spec.stop.signal) && signalOwnGroup(spec.stop.signal)) {
       const escalate = setTimeout(() => {
         try {
@@ -96,20 +85,16 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
     if (stopping)
       return
     stopping = true
-    // Nothing to stop yet: the spawn is right behind this, and it reads `pending`.
     if (spawned === null)
       pending = signal
     else
       stopChild(spawned, signal)
   }
 
-  // The same set `stopPersistentEntries` reads: a signal outside it ends this process without
-  // forwarding anything, so the sweep has to signal the child itself.
   for (const signal of NANNY_TRAPPED_SIGNALS)
     process.on(signal, () => onSignal(signal))
 
-  // Not detached: the child shares this nanny's process group, which is the group the
-  // panel signals — one `kill(-pid)` still reaches the whole tree.
+  // Not detached: the child shares the group the panel signals.
   const child = spawnManaged(
     { command: spec.command, args: spec.args, cwd: spec.cwd, env: spec.env },
     { detached: false },
@@ -118,7 +103,6 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
   childPid = child.pid ?? null
   persistState()
   emit('system', `persistent: nanny pid ${process.pid} runs this entry`)
-  // A stop that arrived before the spawn still has to reach the child it just made.
   if (pending !== null)
     stopChild(child, pending)
 
@@ -126,8 +110,7 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
   const stderr = new LineSplitter((stream, text) => emit(stream, text))
   child.stdout?.on('data', chunk => stdout.push('stdout', chunk))
   child.stderr?.on('data', chunk => stderr.push('stderr', chunk))
-  // 'exit' can fire while the pipes still hold output: a crash's last 2 MB (its stack trace) was
-  // mostly lost when the nanny exited on it. Listened for from the spawn, so an early end counts.
+  // 'exit' can fire while the pipes still hold output (a crash's stack trace).
   const drained = Promise.all([child.stdout, child.stderr].map(stream => new Promise<void>((resolve) => {
     if (stream === null || stream.readableEnded || stream.destroyed)
       return resolve()
@@ -149,9 +132,6 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
       stdout.flush('stdout')
       stderr.flush('stderr')
       lastExit = { code, signal, at: Date.now(), runtimeMs }
-      // The same formatter the panel uses, so the reason an entry died reads identically in the
-      // nanny's mirror and in the panel's own log. Hand-rolling it here meant this line lost the
-      // exit-code hint that the panel's line gained.
       emit('system', note ?? `persistent: exited with ${describeNannyExit(lastExit)}`)
       persistState()
       logFiles.dispose()
@@ -167,18 +147,11 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
       void Promise.race([drained, cap]).then(() => finish(code, signal, runtimeMs))
     })
     child.once('error', (error: Error) => {
-      // A command that cannot even be spawned: the panel reports it as "did not start".
-      // Through the same formatter the panel uses, so a missing working directory is named
-      // here too — this nanny is the only spawner a persistent entry has.
       finish(null, null, 0, `persistent: could not start the entry: ${describeSpawnError(error as NodeJS.ErrnoException, spec.command, spec.cwd)}`)
     })
   })
 
-  // This nanny lives exactly as long as the child it owns, and says so by exiting.
-  // Lingering is what an inherited pipe would do to us — a successor that kept our
-  // stdout open refs the event loop — and a nanny that outlives its child is worse
-  // than useless: the panel would report a healthy entry while the real server is a
-  // detached process it can neither stop nor read. Exiting hands the entry back to
-  // the panel, which is where `reclaim` can put it under a fresh nanny.
+  // Exit explicitly: an inherited pipe held by a successor would otherwise keep this nanny alive,
+  // reporting a healthy entry the panel can neither stop nor read.
   process.exit(exitCode)
 }

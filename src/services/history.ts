@@ -2,33 +2,16 @@ import type { HistoryEvent, ServerHistory } from '#src/shared/contracts'
 import fs from 'node:fs'
 import { writeFileAtomic } from '#src/helpers/atomic'
 
-/**
- * The rolling window — **and the total ceiling**. Nothing adds to it.
- *
- * At most `MAX_EVENTS` events are retained, of which up to `MAX_PINS` are pinned one-`job-run`-per-
- * server, because the scheduler's boot catch-up reads that to decide whether an occurrence is owed.
- * The pin budget is reserved *out of* the window (`MAX_EVENTS - pinned.size`), so pins displace
- * ordinary events rather than sitting beside them.
- */
+/** The rolling window and the total ceiling; pinned `job-run` events are reserved out of it. */
 const MAX_EVENTS = 5000
-/**
- * How many servers keep a pinned `job-run`.
- *
- * The pin exists so the scheduler's boot catch-up cannot lose its only input to a busy neighbour. It
- * needs to be bounded or the cap stops meaning anything: 200 is far more jobs than a home panel has,
- * and keeps the real ceiling at `MAX_EVENTS + MAX_PINS`.
- */
+/** How many servers keep a pinned `job-run` — bounded so the ceiling stays meaningful. */
 const MAX_PINS = 200
 const SAVE_DEBOUNCE_MS = 2000
 const EVENTS_IN_VIEW = 8
 
 /**
- * Bounded event log per server, persisted as JSON so uptime and crash counts
- * survive a restart of the control plane.
- *
- * Uptime is derived from recorded runtimes (each exit stores how long the process
- * was up) rather than from sampling, so it stays accurate without a background
- * poller.
+ * Bounded event log per server, persisted as JSON. Uptime is derived from recorded runtimes (each
+ * exit stores how long the process was up) rather than from sampling.
  */
 export class HistoryStore {
   private events: HistoryEvent[] = []
@@ -60,25 +43,12 @@ export class HistoryStore {
     this.load()
     this.events.push({ serverId, ts, ...event })
     this.version += 1
-    /**
-     * The newest `job-run` per server is **pinned** past the cap.
-     *
-     * It is no longer only a display value: the scheduler's boot catch-up reads it to decide whether an
-     * occurrence is owed, so evicting it re-opens the double-start the `running` claim exists to
-     * prevent — a busy workspace plus a reboot and a long run is enough. The cap is workspace-wide, so
-     * without this a chatty neighbour could evict a quiet job's only defence.
-     */
+    // The newest `job-run` per server is pinned: the scheduler's boot catch-up reads it, and a chatty
+    // neighbour must not evict a quiet job's only record.
     this.pinNewestJobRun()
     this.scheduleSave()
   }
 
-  /**
-   * Keeps one `job-run` event per server even when the window rolls past it.
-   *
-   * Bounded in its own right: a workspace with more servers than `MAX_PINS` keeps the most recently
-   * active ones and lets the rest roll. Without a bound, a workspace with six thousand ids would pin
-   * six thousand events and the documented ceiling would be a lie.
-   */
   private pinNewestJobRun(): void {
     const newest = new Map<string, HistoryEvent>()
     for (const event of this.events) {
@@ -88,8 +58,7 @@ export class HistoryStore {
       if (seen === undefined || event.ts > seen.ts)
         newest.set(event.serverId, event)
     }
-    // Keep the most recently active pins, and let the rest roll: a workspace with more ids than
-    // `MAX_PINS` must not quietly exceed the documented ceiling.
+    // Keep the most recently active `MAX_PINS` pins; the rest roll.
     const ranked = [...newest.entries()].sort((left, right) => right[1].ts - left[1].ts)
     const pinned = new Set(ranked.slice(0, MAX_PINS).map(([, event]) => event))
     const rest = this.events.filter(event => !pinned.has(event))
@@ -103,14 +72,7 @@ export class HistoryStore {
     return [...this.events]
   }
 
-  /**
-   * Drops every event for a server that no longer exists.
-   *
-   * An id is only unique *while* it exists. Nothing pruned on removal, so re-adding an id — a
-   * rename-back, a restore, a config edit — inherited the old entry's crash time and event list, and
-   * the card showed "Last crash" for a server that had never been started. Bounded (5000 events) so it
-   * was never a leak, but wrong in the same way the log files were.
-   */
+  /** Drops every event for a removed server, so a re-added id does not inherit its history. */
   forget(serverId: string): void {
     this.load()
     const kept = this.events.filter(event => event.serverId !== serverId)
@@ -121,13 +83,7 @@ export class HistoryStore {
     this.scheduleSave()
   }
 
-  /**
-   * When a server last recorded an event of one type, or `null` when it never has.
-   *
-   * The scheduler's boot catch-up asks this: a `job-run` event is the **durable** record of a run
-   * (the panel's in-memory clock is not), so it is what decides whether a panel that was down across
-   * an occurrence still owes one. Bounded by the same event log every other read is.
-   */
+  /** When a server last recorded an event of one type, or `null`. */
   lastEventAt(serverId: string, type: HistoryEvent['type']): number | null {
     this.load()
     for (let index = this.events.length - 1; index >= 0; index -= 1) {
@@ -145,10 +101,7 @@ export class HistoryStore {
     const mine = this.events.filter(event => event.serverId === serverId)
     const recent = mine.filter(event => event.ts >= since)
 
-    // Each recorded runtime ends at its own event, so only the part that falls inside the window
-    // counts. `Math.min(runtimeMs, windowMs)` alone kept the *whole* run: a 24h run that ended 12h
-    // before `now` sits half outside a 24h window, and was reported as 100% up. Clipping the start
-    // against `since` is what makes the number mean "up during this window".
+    // Only the part of each run inside the window counts: clip its start against `since`.
     let upMs = 0
     for (const event of recent) {
       if (event.runtimeMs === undefined)
@@ -159,8 +112,7 @@ export class HistoryStore {
     if (runningSince !== null)
       upMs += Math.max(0, now - Math.max(runningSince, since))
 
-    // The ratio is over the part of the window this server existed for: a server first seen ten
-    // minutes ago and up the whole time is 100% up, not 0.7% of a day.
+    // The ratio is over the part of the window this server existed for.
     const firstSeen = Math.min(...mine.map(event => event.ts - (event.runtimeMs ?? 0)), runningSince ?? now)
     const observedMs = Math.max(1, now - Math.max(since, firstSeen))
 

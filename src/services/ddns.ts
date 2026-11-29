@@ -110,11 +110,8 @@ function fingerprint(input: unknown): string {
 }
 
 /**
- * Keeps a list of hostnames pointed at this machine's public address.
- *
- * Detection is cheap and runs on the interval; a provider is only called when
- * the address differs from the one it last confirmed, which is what keeps the
- * simple token endpoints (FreeDNS, No-IP) inside their rate limits.
+ * Keeps a list of hostnames pointed at this machine's public address. A provider is only called when
+ * the address differs from the one it last confirmed, to stay inside rate limits.
  */
 export class DdnsService {
   private readonly results = new Map<string, ResultEntry>()
@@ -139,7 +136,6 @@ export class DdnsService {
     return this.deps.now?.() ?? Date.now()
   }
 
-  /** What the state frame and the settings page read. */
   get view(): DdnsStatus {
     return {
       enabled: this.deps.getConfig().enabled,
@@ -152,7 +148,6 @@ export class DdnsService {
     }
   }
 
-  /** One entry per configured target, with whatever the last pass learned. */
   private records(): DdnsRecordView[] {
     const config = this.deps.getConfig()
     const views: DdnsRecordView[] = []
@@ -194,10 +189,7 @@ export class DdnsService {
     }
   }
 
-  /**
-   * Cheap enough to call every supervisor tick, and deliberately non-blocking:
-   * a slow provider must never hold up health probes.
-   */
+  /** Non-blocking: a slow provider must never hold up health probes. */
   tick(now = this.now()): void {
     if (this.disposed || this.running)
       return
@@ -219,8 +211,7 @@ export class DdnsService {
     this.running = true
 
     const config = this.deps.getConfig()
-    // One deadline per request, the pass-wide one only as a backstop: a single 60 s signal for the
-    // whole pass timed out the later records of a long domain list before they were even sent.
+    // One deadline per request; the pass-wide one is only a backstop.
     const runSignal = AbortSignal.timeout(this.deps.timeouts?.runMs ?? RUN_TIMEOUT_MS)
     const requestSignal = (): AbortSignal => AbortSignal.any([runSignal, AbortSignal.timeout(this.deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS)])
     const fetchImpl = this.deps.fetchImpl ?? ((input, init) => fetch(input, init))
@@ -351,7 +342,6 @@ export class DdnsService {
     return this.view
   }
 
-  /** Only the families a configured target actually asks for. */
   private wantedFamilies(config: DdnsConfig): { ipv4: boolean, ipv6: boolean } {
     return {
       ipv4: config.ipv4.enabled && config.domains.some(domain => domain.enabled && domain.types.includes('A')),
@@ -363,7 +353,6 @@ export class DdnsService {
     this.results.set(key, { state, ip, message, updatedAt: this.now(), ...(stopped ? { stopped: true } : {}) })
   }
 
-  /** Counts only: the detected addresses are shown beside it, and are the status's own. */
   private describe(changed: number, unchanged: number, failed: number, skipped: number, stopped: number): string {
     const parts = [
       changed > 0 ? `${changed} updated` : null,

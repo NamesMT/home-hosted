@@ -1,34 +1,18 @@
 import type { SseMessage } from '#src/shared/contracts'
 import { serverKey } from '#src/shared/server-key'
 
-/**
- * `seq` is the panel-wide sequence number the hub assigns to every published frame: it is what the
- * SSE `id:` line carries, and what a resume (`Last-Event-ID`, `?since=`) addresses.
- */
+/** `seq` is the panel-wide frame number: the SSE `id:` line, and what a resume addresses. */
 export type EventListener = (message: SseMessage, seq: number) => void
 
 const ALL = '*'
 
-/**
- * How much is kept for a resume: the last 200 `log` frames, and never more than this many bytes.
- *
- * A slow or long-gone client must not make the panel buffer without bound, and a log frame can be a
- * large batch, so the frame count alone is not a bound — both ceilings apply and the oldest goes
- * first.
- */
+/** Kept for a resume: both ceilings apply (a log frame can be a large batch), oldest first out. */
 const MAX_BUFFERED_FRAMES = 200
 const MAX_BUFFERED_BYTES = 256 * 1024
 
-/**
- * Only `log` frames are retained, and that is deliberate.
- *
- * `hello`/`state`/`server` frames are **snapshots**: a resume sends one current one, and replaying an
- * older snapshot after it would regress the state the client just received. Log lines are the one
- * thing a snapshot cannot express, so they are the one thing worth replaying.
- */
+/** Only `log` frames: replaying an older snapshot frame would regress the state a resume just sent. */
 const REPLAYABLE = new Set(['log'])
 
-/** A rough byte size, cheap enough for the publish path: only log frames are measured. */
 function frameBytes(message: SseMessage): number {
   if (message.type !== 'log')
     return 0
@@ -36,31 +20,20 @@ function frameBytes(message: SseMessage): number {
   return message.lines.reduce((sum, line) => sum + line.text.length + 48, 64)
 }
 
-/**
- * Fan-out for SSE subscribers, optionally scoped to one server.
- *
- * The scope is `workspaceId/serverId`, never the bare id: server ids are only
- * unique *within* a workspace, so keying on the id alone would deliver one
- * workspace's log lines to a subscriber watching another workspace's server of
- * the same name.
- */
-// One definition, in `src/shared`: the UIs subscribe with the same key, and a divergence here would
-// route frames to the wrong bucket with nothing to error on. Re-exported so callers are unchanged.
+/** Fan-out for SSE subscribers, optionally scoped to one server by `workspaceId/serverId`. */
 export { serverKey } from '#src/shared/server-key'
 
 export class EventHub {
   private readonly listeners = new Map<string, Set<EventListener>>()
-  /** Per panel, not per stream: one counter makes an `id` meaningful across a reconnect. */
+  /** Per panel, not per stream, so an `id` is meaningful across a reconnect. */
   private seq = 0
   private readonly buffer: Array<{ seq: number, message: SseMessage, bytes: number }> = []
   private bufferedBytes = 0
 
-  /** The sequence the panel is at: an opening snapshot is "state as of this sequence". */
   get lastSeq(): number {
     return this.seq
   }
 
-  /** How many frames a resume can still replay. Zero when nothing chatty has been published. */
   get bufferedFrames(): number {
     return this.buffer.length
   }
@@ -79,12 +52,8 @@ export class EventHub {
   }
 
   /**
-   * A subscriber that first receives the buffered frames after `since`, then live ones.
-   *
-   * The replay runs synchronously before the subscription exists, so no frame can land in the gap
-   * between them, and the frames arrive in the order they were published. A `since` older than the
-   * buffer replays what is retained: the caller's opening snapshot is current, and the log routes
-   * hold the full history, so a gap costs log lines rather than state.
+   * Replays the buffered frames after `since`, then subscribes. The replay is synchronous, so no frame
+   * can land in the gap.
    */
   subscribeFrom(key: string | null, since: number, listener: EventListener): () => void {
     for (const entry of this.buffer) {
@@ -131,10 +100,7 @@ export class EventHub {
   }
 }
 
-/**
- * Whether a subscriber scoped to `key` receives `message` — the same rule `publish` dispatches by,
- * so a replay cannot deliver a frame the live subscription would have filtered out.
- */
+/** The same rule `publish` dispatches by, so a replay cannot deliver a frame live would filter. */
 function matches(key: string | null, message: SseMessage): boolean {
   if (key === null)
     return true

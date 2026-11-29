@@ -4,20 +4,10 @@ import { LogTailer } from '#src/providers/log-tail'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * Live logs for persistent entries.
- *
- * A normal entry's output reaches the panel through the pipe the panel owns, so it is
- * pushed the moment the child writes. A persistent entry's output is written by its
- * nanny, so the panel has to *read* it back: this service watches the entries it was
- * asked to follow and hands new lines to the supervisor, which treats them exactly
- * like lines that came down a pipe.
- *
- * Polling rather than `fs.watch`: the file is rotated (renamed) under us, and a
- * watcher would have to be re-established on a path that briefly does not exist —
- * for a handful of stat+read calls four times a second, the simple thing wins.
+ * Live logs for persistent entries, whose output the nanny writes to a file the panel reads back.
+ * Polling rather than `fs.watch`: the file is rotated (renamed) under us.
  */
 
-/** Fast enough that a live log reads as live; cheap enough to ignore. */
 const TAIL_INTERVAL_MS = 250
 
 export interface LogRelayOptions {
@@ -33,11 +23,8 @@ export class LogRelay {
   constructor(private readonly options: LogRelayOptions) {}
 
   /**
-   * Idempotent: following the same file again keeps the position already read.
-   *
-   * With `backfill`, the last lines already on disk are returned *and* the live position
-   * is set past them by the same tailer, so the caller can fill a buffer without a line
-   * being both history and news. Without it, the live stream simply starts at the end.
+   * Idempotent. With `backfill`, the last lines on disk are returned and the live position is set
+   * past them by the same tailer, so no line is both history and news.
    */
   follow(serverId: string, file: string, options: { backfill?: number } = {}): LogLine[] {
     if (this.closed)
@@ -59,14 +46,7 @@ export class LogRelay {
     return history
   }
 
-  /**
-   * Stops following and hands back whatever the file still held unread.
-   *
-   * A nanny writes its last lines and exits in the same breath, so the tailer can be
-   * dropped between two polls with its final lines — the child's crash output — still
-   * on disk. Losing them here is what made a persistent entry's crash silent in the
-   * panel, so the caller gets them to ingest rather than an empty hand.
-   */
+  /** Stops following and hands back what is still unread — often the child's crash output. */
   unfollow(serverId: string): LogLine[] {
     const current = this.followed.get(serverId)
     const rest = current === undefined ? [] : current.tailer.readRemaining()
@@ -89,8 +69,7 @@ export class LogRelay {
     if (this.timer !== null)
       return
     this.timer = setInterval(() => {
-      // A throw here must not become an unhandled rejection: on Node 24 that ends the
-      // panel, and this timer is what keeps every persistent entry's log flowing.
+      // A throw here must not take down the timer every persistent entry's log depends on.
       try {
         this.poll()
       }

@@ -8,24 +8,15 @@ import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
 
 /**
- * Running an entry's `deploy` steps: in order, in its own environment, and stopping at the first
- * failure.
- *
- * The shape is `runBootstrap`'s — the panel has one idea of what a declared command is, and both are
- * "run this, stream its output into the entry's log, and let a stop interrupt it". What is different
- * is the **outcome**: a bootstrap is best-effort on the way to a start, while a deploy *is* the
- * action, so a failed step stops the sequence, notifies and leaves the running process alone —
- * half-deployed is the state this exists to avoid, and the old process is the thing a person still
- * has.
+ * Running an entry's `deploy` steps in order, in its own environment. Unlike a best-effort bootstrap,
+ * a failed step stops the sequence and leaves the running process alone.
  */
 
-/** What a deploy run produced. */
 export interface DeployOutcome {
   ok: boolean
   /** Which step failed, 1-based, and its message — absent on success. */
   failedStep?: number
   error?: string
-  /** How long every step took together. */
   durationMs: number
 }
 
@@ -33,35 +24,18 @@ export interface DeployOutcome {
 export interface DeployContext {
   log: (stream: 'stdout' | 'stderr' | 'system', text: string) => void
   /**
-   * The environment every step runs with — the **entry's own**, resolved the way its spawn resolves
-   * it: `env` < `envFile` < `dataEnvs` < `secretEnv`.
-   *
-   * Supplied rather than re-derived here, because only the supervisor holds the secrets store and the
-   * `envFile` loader. Re-deriving a subset was a real defect: a step saw the tracked `env` and neither
-   * `envFile` nor a declared secret, so a deploy needing a registry token silently ran without it —
-   * while the comment claimed the opposite.
-   *
-   * A function, so it is resolved when the deploy runs rather than when it was configured.
-   *
-   * **Required**, deliberately. When it was optional the offline CLI path forgot it and silently fell
-   * back to a subset — the exact bug this field was added to fix — so a caller now has to say what
-   * environment its steps run with, even if the answer is "only the tracked `env` and `dataEnvs`".
+   * The entry's own environment, resolved as its spawn does (`env` < `envFile` < `dataEnvs` <
+   * `secretEnv`). Supplied because only the supervisor holds the secrets store and `envFile` loader;
+   * required so no caller silently falls back to a subset.
    */
   env: () => Record<string, string>
-  /** Injected so a test's child is real but the panel's process module is not. */
   spawn?: typeof spawnManaged
   now?: () => number
 }
 
 /**
- * Runs every step, then answers whether the whole deploy worked.
- *
- * **Never throws for a step failure** — a failed deploy is an outcome the caller records and reports,
- * not an exception that leaves a route halfway through its answer.
- *
- * `cancelled()` is re-checked between steps *and* while one runs: a stop during a deploy kills the
- * step's process group (`spawnManaged` gives it one), and the sequence ends there rather than
- * carrying on to install the second half of a stopped entry.
+ * Runs every step. **Never throws for a step failure.** `cancelled()` is re-checked between steps and
+ * while one runs, so a stop kills the step's process group and ends the sequence.
  */
 export async function runDeploy(
   config: ServerConfig,
@@ -82,17 +56,12 @@ export async function runDeploy(
     if (cancel.cancelled())
       return { ok: false, failedStep: position, error: 'the deploy was stopped', durationMs: (context.now?.() ?? Date.now()) - started }
 
-    // A step's own `cwd` is resolved the same way the entry's is, then against the entry's — so a
-    // step may name a subdirectory, or a project-relative path, and both mean what they look like.
+    // A step's `cwd` resolves against the entry's.
     const cwd = step.cwd === undefined ? baseCwd : path.resolve(baseCwd, step.cwd)
     const args = resolveTemplates(step.args, vars)
     const command = resolveCommand(step.command, cwd, projectDir)
     context.log('system', `deploy ${position}/${deploy.steps.length}: ${step.command} ${args.join(' ')}`.trim())
 
-    // One splitter per stream, tagged `deploy` so a person reading the log sees which phase a line
-    // came from — the same reason a bootstrap line is prefixed.
-    // The line's own stream is kept: a deploy's stderr reading as stdout would hide the one thing a
-    // failure is usually told by.
     const emit = (stream: 'stdout' | 'stderr' | 'system', text: string): void => {
       if (text.trim().length > 0)
         context.log(stream, `[deploy] ${text}`)
@@ -102,8 +71,6 @@ export async function runDeploy(
 
     let child: ChildProcess
     try {
-      // The entry's own environment, from the caller that resolved it — the same one the service
-      // spawns with, so a step that needs a registry token reads the variable it already has.
       child = spawnImpl({ command, args, cwd, env: context.env() })
     }
     catch (error) {
@@ -122,22 +89,13 @@ export async function runDeploy(
     let timedOut = false
     let exitCode: number | null = null
     let spawnError: string | null = null
-    /**
-     * Resolves on exit, on an error, or **the moment the deploy is cancelled**.
-     *
-     * The cancellation poll is what makes a stop take effect: waiting only for `exit` meant the caller
-     * was parked until the step's own timeout even though the stop had killed its process group, so
-     * `POST /stop` appeared to hang for minutes. The poll is the caller's own `cancelled()` — cheap,
-     * and it also covers a stop that raced the spawn.
-     */
+    // Resolves on exit, on an error, or the moment the deploy is cancelled — else a stop waits for the timeout.
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         timedOut = true
-        // Its own group, so a step that started something gets that too.
         forceKillTree(child)
       }, step.timeoutMs)
-      // Declared before the closures that clear it: a child that exits on its first tick settles
-      // before `poll` is assigned, and referencing it there would throw in the temporal dead zone.
+      // Declared before `settle`: a child exiting on its first tick would otherwise hit the TDZ.
       let poll: ReturnType<typeof setInterval> | undefined
       const settle = (): void => {
         clearTimeout(timer)
@@ -156,12 +114,7 @@ export async function runDeploy(
         settle()
       })
       child.once('error', (error) => {
-        /**
-         * Node reports a bad **`cwd`** and a missing **command** with the same words:
-         * `spawn node ENOENT` with `path: 'node'`, even when `node` is on PATH and only the cwd is
-         * missing. Passed through, it sends someone to fix the wrong field. Deploy steps carry both,
-         * so the message says which one was checked.
-         */
+        // Node reports a bad `cwd` and a missing command with the same `spawn <cmd> ENOENT`.
         const detail = (error as Error).message
         spawnError = /^spawn \S+ ENOENT$/.test(detail) && step.cwd !== undefined
           ? `${detail} — the command "${step.command}" or the step's cwd "${step.cwd}" does not exist`

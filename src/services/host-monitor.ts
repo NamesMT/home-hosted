@@ -16,7 +16,6 @@ const STALE_INTERVALS = 3
  */
 export class HostMonitor {
   private current: HostView
-  /** The unsampled frame shown while the last sample is stale; built once, not per frame. */
   private staleView: HostView | null = null
   private lastSampleAt = 0
   /** The breach kinds last notified: a new kind is news even while another is standing. */
@@ -26,20 +25,13 @@ export class HostMonitor {
   constructor(
     private readonly getConfig: () => HostConfig,
     private readonly resolvePath: (target: string) => string,
-    /**
-     * Every workspace's notification service: host vitals are panel-wide, so a
-     * breach reaches each workspace that asked for host alerts.
-     */
+    // Every workspace's: host vitals are panel-wide.
     private readonly notifications: HostNotifier | HostNotifier[],
   ) {
     this.current = emptyHostView(getConfig())
   }
 
-  /**
-   * The frame's host view. A sample older than a few intervals (a sampler that stopped returning)
-   * is published as unsampled rather than as the machine's state: readings stay absent until a
-   * fresh sample lands.
-   */
+  /** A stale sample (a sampler that stopped returning) is published as unsampled. */
   get view(): HostView {
     const sampledAt = this.current.sampledAt
     if (sampledAt === null || !this.current.enabled)
@@ -56,13 +48,10 @@ export class HostMonitor {
     for (const service of targets) service.notify(event)
   }
 
-  /** Cheap when the interval has not elapsed; safe to call every tick. */
   async tick(now = Date.now()): Promise<void> {
     const config = this.getConfig()
     if (!config.enabled) {
-      // The last sample stays, stamped, so a surface can say how old it is; `enabled: false` is what
-      // makes `hostReadings` (and the scrape) treat it as no reading. A standing alert is closed so
-      // the receiver is not left reading a breach nothing watches.
+      // `enabled: false` makes the kept sample read as no reading; close any standing alert.
       if (this.current.enabled)
         this.current = { ...this.current, enabled: false }
       this.staleView = null

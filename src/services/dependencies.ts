@@ -1,11 +1,6 @@
 import type { ServerConfig } from '#src/shared/contracts'
 
-/**
- * Orders servers so every dependency comes before its dependents.
- *
- * Cycles and unknown ids are ignored here — the config store reports them as
- * config errors — so this can never throw and stall supervision.
- */
+/** Dependencies before dependents. Cycles and unknown ids are ignored (the store reports them). */
 export function orderByDependencies(servers: ServerConfig[]): ServerConfig[] {
   const byId = new Map(servers.map(server => [server.id, server]))
   const ordered: ServerConfig[] = []
@@ -28,14 +23,8 @@ export function orderByDependencies(servers: ServerConfig[]): ServerConfig[] {
 }
 
 /**
- * The transitive dependencies of a server, **deepest first** — the order they have to be started in, so
- * every dependency is up before something that depends on it.
- *
- * A dependency is pushed *after* its own dependencies are walked, which is what makes that hold. Pushing
- * it before (the shape this used to have) yielded a list that was not topological: for
- * `a -> [b, c], b -> [x], c -> [b]` it returned `[b, x, c]`, where `b` precedes `x` even though `b`
- * depends on `x` — so `startDependencies` started `b` without `x` running and awaited a readiness that
- * could not arrive.
+ * The transitive dependencies of a server, **deepest first** (start order). A dependency is pushed
+ * only after its own dependencies are walked, which keeps the list topological.
  */
 export function dependenciesOf(server: ServerConfig, servers: ServerConfig[]): ServerConfig[] {
   const byId = new Map(servers.map(entry => [entry.id, entry]))
@@ -48,12 +37,7 @@ export function dependenciesOf(server: ServerConfig, servers: ServerConfig[]): S
         continue
       seen.add(dependency)
       const target = byId.get(dependency)
-      // The walk starts at `server`, so a cycle leads back to it — and a config may name it
-      // directly (`a -> a`). Either way it is not its own dependency: `startDependencies` would
-      // find `this.entries.get(that.id)` to be the entry it is starting, log
-      // `starting dependency "a" first`, and then wait the full `health.startTimeoutMs`
-      // (20 s by default) for the entry that is itself still starting. A cycle is a warning,
-      // not a refusal (`validateCrossField`), so it does reach here.
+      // A cycle (a warning, not a refusal) leads back to `server`, which is not its own dependency.
       if (!target || target.id === server.id)
         continue
       walk(target)

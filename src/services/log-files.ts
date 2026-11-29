@@ -6,10 +6,7 @@ import { ensureStateDir } from '#src/helpers/paths'
 import { parseLogLine } from '#src/providers/log-tail'
 
 /**
- * Append-only JSONL per server, one line per log entry, rotated by size.
- *
- * JSONL keeps the tail readable without parsing a stream, and appending needs no
- * rewrite of the existing file. Writes are batched on a short timer so a chatty
+ * Append-only JSONL per server, rotated by size. Writes are batched on a short timer so a chatty
  * child cannot turn into a syscall per line.
  */
 const FLUSH_INTERVAL_MS = 250
@@ -22,17 +19,12 @@ export interface LogFileInfo {
 }
 
 export interface AppendOptions {
-  /**
-   * `false` while another process owns this file's rotation — a persistent entry's nanny, which
-   * writes the same `<id>.log`. Two writers that each rotate on size rotated it twice: the second
-   * rename moved the first one's fresh, nearly empty file into `.1` and pushed real history out.
-   */
+  /** `false` while another process (a persistent entry's nanny) owns this file's rotation. */
   rotate?: boolean
 }
 
 export class LogFiles {
   private readonly pending = new Map<string, LogLine[]>()
-  /** Servers whose pending batch includes a line appended with `rotate: false`. */
   private readonly noRotate = new Set<string>()
   private timer: NodeJS.Timeout | null = null
   private closed = false
@@ -103,9 +95,7 @@ export class LogFiles {
       try {
         const stats = fs.statSync(file)
         files.push({ name: path.basename(file), sizeBytes: stats.size })
-        // The whole retained set, not just the newest file: this is summed into the page's
-        // "on disk" total, and a server whose current file had just rotated read as nearly
-        // empty while its rotations sat beside it.
+        // The whole retained set, not just the newest file.
         sizeBytes += stats.size
       }
       catch {
@@ -117,23 +107,13 @@ export class LogFiles {
   }
 
   /**
-   * Reads the last `tail` lines, newest file first, padding from the rotations behind it.
-   *
-   * With `persist` off there is nothing this panel is willing to serve, even though a
-   * persistent entry's nanny still writes its file: that file is the log's transport —
-   * there is no pipe to carry it — and `persist` decides what counts as history.
-   *
-   * Every *retained* file is a source, not just `.1`: `keep` is the number of rotations the
-   * person asked to keep, so a 5000-line window over a 10 MB rotation could not be filled by
-   * the current file and `.1` alone. It read two of eleven files and returned "no matches" for
-   * a line that was on disk — a search that answers "nothing found" while the log holds the
-   * match is worse than a shorter window.
+   * Reads the last `tail` lines across every retained file, newest first. With `persist` off nothing
+   * is served, even though a persistent entry's nanny still writes its file as the log's transport.
    */
   async readTail(serverId: string, tail: number): Promise<LogLine[]> {
     if (!this.getConfig().persist)
       return []
 
-    // Newest first, so each file's lines go in front of the ones already read.
     const sources = this.retained(serverId)
     const parts: LogLine[][] = []
     let found = 0
@@ -150,13 +130,10 @@ export class LogFiles {
   }
 
   clear(serverId: string): void {
-    // The batch that has not been flushed yet is still this server's, and `flush()` would write it
-    // straight back — so the lines a delete was meant to remove reappeared a moment later.
+    // Otherwise `flush()` writes the unflushed batch straight back.
     this.pending.delete(serverId)
     this.noRotate.delete(serverId)
-    // Every file this id has, not the ones `keep` would name: lowering `keep` leaves rotations
-    // numbered above it, and those are still this server's bytes. Deleting "all the logs" and
-    // leaving five files behind is the worst version of this bug, because nothing lists them.
+    // Every file this id has, including rotations above a since-lowered `keep`.
     for (const file of this.ownedFiles(serverId)) {
       try {
         fs.rmSync(file, { force: true })
@@ -167,14 +144,7 @@ export class LogFiles {
     }
   }
 
-  /**
-   * Drops rotations above the current `keep`, for every server, now.
-   *
-   * `rotate` prunes too, but it only runs when a file fills — which on a quiet entry can be days
-   * after the person lowered the ceiling. A retention setting that takes effect "eventually, once
-   * the server is chatty enough" is not the promise the page makes, so the settings save calls
-   * this directly.
-   */
+  /** Drops rotations above the current `keep`, for every server, now — not only on the next rotation. */
   prune(): void {
     let names: string[]
     try {
@@ -207,8 +177,7 @@ export class LogFiles {
     const file = this.currentPath(serverId)
     ensureStateDir(this.dir)
 
-    // A batch is split at the size limit: writing it whole would sail past
-    // maxBytes long before the next rotation check runs.
+    // Split at the size limit, or a large batch sails past maxBytes before the next rotation check.
     let encoded: string[] = []
     let bytes = 0
 
@@ -236,13 +205,7 @@ export class LogFiles {
     commit()
   }
 
-  /**
-   * Drops this id's rotations numbered above `keep`.
-   *
-   * They are left over from a higher ceiling (or an older release). Renaming up only ever shifts
-   * them further out of reach, so they have to be removed outright: a retention setting is a
-   * promise about the directory, not about a rename loop.
-   */
+  /** Drops this id's rotations numbered above `keep`, left over from a higher ceiling. */
   private pruneServer(serverId: string): void {
     const { keep } = this.getConfig()
     const current = this.currentPath(serverId)
@@ -283,15 +246,7 @@ export class LogFiles {
     return path.join(this.dir, `${serverId}.log.${index}`)
   }
 
-  /**
-   * Every file this id owns on disk, newest first, found by reading the directory.
-   *
-   * The count comes from the directory rather than from `keep` because the two disagree the
-   * moment a person lowers it: `rotate` only renames *up* to the new ceiling, so it never removes
-   * the rotations numbered above it. Those files stayed, were invisible to `info()`, were served
-   * by no reader, and survived a `clear` — growth the retention setting promised to bound, in
-   * files nothing would ever show. Reading the directory is also what makes them prunable.
-   */
+  /** Every file this id owns on disk, newest first — from the directory, not `keep`, which can lag it. */
   private ownedFiles(serverId: string): string[] {
     const current = this.currentPath(serverId)
     const prefix = `${serverId}.log.`
@@ -311,37 +266,25 @@ export class LogFiles {
       .sort((a, b) => a.index - b.index)
       .map(entry => path.join(this.dir, entry.name))
 
-    // Newest first, which is the order `info()` lists and the order a tail walks.
     return fs.existsSync(current) ? [current, ...rotated] : rotated
   }
 
-  /**
-   * The files `keep` still covers, newest first — what `info` lists and what a tail may read.
-   *
-   * The current file is always first and never counted against `keep`, which is what the UI
-   * promises ("before rolling to .1, .2, …").
-   */
+  /** The files `keep` still covers, newest first; the current file is never counted against `keep`. */
   private retained(serverId: string): string[] {
     const { keep } = this.getConfig()
     const owned = this.ownedFiles(serverId)
     if (owned.length === 0)
       return []
     const [current, ...rotated] = owned
-    // `rotated` is ascending from `.1`, so the first `keep` of it are the newest rotations.
     const covered = rotated.slice(0, keep)
     return current === undefined ? covered : [current, ...covered]
   }
 }
 
 /**
- * The last `tail` parseable lines of one file, oldest first.
- *
- * Reads backwards one chunk at a time, carrying the bytes before a chunk's first newline into
- * the next (older) chunk, so every byte is read and parsed once and the cost is what is returned.
- * The previous reader grew a window by a fixed step and re-read and re-parsed all of it each
- * time, synchronously: 5000 lines of 8 KB took seconds with the event loop held throughout.
- * Lines are cut on the `\n` byte, which never occurs inside a UTF-8 sequence, so no character is
- * split. A blank line, a torn write at the end and anything that does not parse are skipped.
+ * The last `tail` parseable lines of one file, oldest first. Reads backwards one chunk at a time,
+ * carrying a split line into the next (older) chunk, so every byte is read once. Cutting on the `\n`
+ * byte never splits a UTF-8 character. Blank, torn and unparseable lines are skipped.
  */
 async function readFileTail(file: string, tail: number): Promise<LogLine[]> {
   if (tail <= 0)
@@ -359,8 +302,7 @@ async function readFileTail(file: string, tail: number): Promise<LogLine[]> {
     const text = bytes.toString('utf8')
     if (text.trim().length === 0)
       return
-    // Checked, not cast: a hand-edited or foreign line (`{}`) reached search as a LogLine without
-    // `text`, and the route answered 500. A partial or torn line is skipped the same way.
+    // Checked, not cast: a hand-edited or torn line is skipped.
     const parsed = parseLogLine(text)
     if (parsed !== null)
       found.push(parsed)

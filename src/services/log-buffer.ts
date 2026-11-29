@@ -5,14 +5,7 @@ import { Utf8Chunks } from '#src/helpers/utf8-chunks'
 /** A partial line past this size is emitted rather than buffered further. */
 const MAX_PENDING_CHARS = 64 * 1024
 
-/**
- * How many *characters* the ring may hold, on top of its line count.
- *
- * `logBufferLines` bounds lines, and a line is capped at 64 KiB by the splitter — so 500 lines
- * of a chatty 2 MB/s writer is ~32 MB per server, times every server, in the panel's heap. The
- * count is the user's setting; this is the ceiling that keeps that setting from being a memory
- * bomb. Generous enough that ordinary logs never reach it (500 lines is well under 1 MB).
- */
+/** How many *characters* the ring may hold, on top of its line count, so long lines cannot bloat the heap. */
 const MAX_TOTAL_CHARS = 4 * 1024 * 1024
 
 /** Fixed-capacity line buffer; oldest lines are dropped first. */
@@ -34,7 +27,6 @@ export class LogBuffer {
       this.dropOldest(1)
   }
 
-  /** Removes the oldest `count` lines and keeps `chars` in step with them. */
   private dropOldest(count: number): void {
     const dropped = this.lines.splice(0, count)
     for (const line of dropped) this.chars -= line.text.length
@@ -76,8 +68,7 @@ export class LineSplitter {
     const parts = this.pending.split('\n')
     this.pending = parts.pop() ?? ''
     for (const part of parts) this.emit(stream, part.replace(/\r$/, ''))
-    // A child that never sends a newline (a progress bar, one minified JSON blob)
-    // must not grow this string without bound: past the cap it is emitted in pieces.
+    // A child that never sends a newline must not grow this without bound.
     while (this.pending.length > MAX_PENDING_CHARS) {
       this.emit(stream, this.pending.slice(0, MAX_PENDING_CHARS))
       this.pending = this.pending.slice(MAX_PENDING_CHARS)
@@ -93,12 +84,8 @@ export class LineSplitter {
   }
 
   /**
-   * Throws away a held partial line, because the bytes that would have finished it are gone.
-   *
-   * Only the file-transport reader calls this, when it drops a backlog: it discards from a byte
-   * offset, so whatever half-line it was holding can never be completed by what follows. Keeping it
-   * would splice the fragment onto the first surviving line and emit text the child never wrote —
-   * corrupted output presented as real, which is worse than the gap it was meant to describe.
+   * Throws away a held partial line after a dropped backlog, so the fragment is not spliced onto the
+   * first surviving line.
    */
   discard(): void {
     this.pending = ''
