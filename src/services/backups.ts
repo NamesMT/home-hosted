@@ -35,30 +35,15 @@ import { isRecord } from '#src/shared/shape'
 
 const MANIFEST = 'manifest.json'
 const serverIdSchema = serverSchema.get('id')
-/**
- * The workspace registry inside an archive. Under `global/` because it is panel-wide, and
- * named as the live file is, so the two are recognisably the same document.
- */
+/** The workspace registry inside an archive, under `global/`. */
 const REGISTRY = 'workspaces.json'
 /**
- * Every file name the panel writes a secret into, in any directory.
- *
- * A secrets document must reach an archive only through `copySecrets`, which narrows the selection
- * and drops the plaintext first-run password. The **data** phase copies whole trees a person declared
- * — `{dataRoot}` is a documented template, and the docs recommend keeping archives off the box, so a
- * declared state root captured `.control-secrets.json` verbatim, password and all. That is the same
- * leak by a different door, so the raw copy refuses these names wherever they appear.
+ * Every file name the panel writes a secret into. A secrets document reaches an archive only through
+ * `copySecrets`, so the raw data copy refuses these names wherever a declared tree holds them.
  */
 const SECRET_FILE_NAMES = ['.control-secrets.json', '.secrets.json'] as const
 
-/**
- * The live name, or the scratch copy `writeFileAtomic` gives a write that has not been renamed yet.
- *
- * That helper removes its temp file only in its `catch`, so a crash between the write and the rename
- * leaves a **complete** secrets document on disk — plaintext first-run password included — under a
- * name no exact match catches. Matching the atomic-write shape is what makes the guarantee the docs
- * make actually hold.
- */
+/** The live name, or the temp name `writeFileAtomic` leaves behind if it crashed before the rename. */
 const SECRET_DOCUMENT_NAMES = new RegExp(
   // `i`, because a case-insensitive filesystem can give the hex suffix back in either case.
   `^(?:${SECRET_FILE_NAMES.map(name => name.replaceAll('.', '\\.')).join('|')})(?:\\.\\d+\\.[0-9a-f]{8}\\.tmp)?$`,
@@ -85,8 +70,7 @@ const ARCHIVE_STAMP = /-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{1,3}
 
 /**
  * When `create()` wrote an archive, read from its name (UTC, to the millisecond), or null for a name
- * it did not write. The name survives a copy, a sync tool or a restore from another disk; the mtime
- * does not, and ordering by it made retention prune the wrong archive.
+ * it did not write. The name survives a copy; the mtime does not.
  */
 function archiveStamp(name: string): number | null {
   if (!ARCHIVE_NAME.test(name))
@@ -101,24 +85,12 @@ function archiveStamp(name: string): number | null {
 /** A workspace leaf that carries state the panel re-reads after a restore. */
 const RELOADABLE = /^global:settings$|^workspace:[^:]+:(?:settings|servers)$/
 
-/**
- * A staging tree's name, carrying the pid that owns it.
- *
- * The timestamp keeps two runs in one process apart; the pid is what lets a later run tell a dead
- * one's debris from a live one's capture (see `sweepStaging`). `kind` names which tree it is, so a
- * capture and a restore left by the same pid are two directories rather than one.
- */
+/** A staging tree's name, carrying the owning pid so a later run can tell dead debris from a live capture. */
 function stagingDirName(kind: 'staging' | 'restore'): string {
   return `.${kind}-${process.pid}-${Date.now()}`
 }
 
-/**
- * The pid a staging directory belongs to, or null for any other name.
- *
- * A name with no pid in it is deliberately **not** guessed at: `.staging-1793809562025` is what
- * this release wrote before the owner was recorded, and an age is not proof its writer is gone.
- * Leaving it is the honest answer, and it is why a name that carries no owner is left alone.
- */
+/** The pid a staging directory belongs to, or null — a name with no pid is never guessed at. */
 function stagingOwner(name: string): number | null {
   const match = /^\.[a-z]+-(\d+)-\d+$/.exec(name)
   if (match === null)
@@ -127,11 +99,7 @@ function stagingOwner(name: string): number | null {
   return Number.isInteger(pid) && pid > 0 ? pid : null
 }
 
-/**
- * The English wording and catalog key of each known secret. A key missing here is still
- * selectable and restorable — it just reads as its own name, which is what keeps a
- * secret added by a later release from being silently uncapturable.
- */
+/** Wording and catalog key of each known secret; an unlisted key reads as its own name. */
 const SECRET_LABELS: Record<string, { en: string, key: string }> = {
   password: { en: 'Password', key: 'settings.backup.secretPassword' },
   apiToken: { en: 'API token', key: 'settings.backup.secretApiToken' },
@@ -140,21 +108,15 @@ const SECRET_LABELS: Record<string, { en: string, key: string }> = {
 }
 
 /**
- * The servers an archive carries for one workspace, from its staged config.
- *
- * A restore reads this rather than `getSources()` because the live config is the *old* one at this
- * point: the files have just been overwritten, and the hooks to run belong to the machine being
- * cloned. A config that will not parse yields no servers, so the caller reports a missing hook
- * rather than throwing.
+ * The servers an archive carries for one workspace, from its staged config — the live config is
+ * the old one at this point. An unparseable config yields no servers.
  */
 function readArchivedServers(staging: string, workspaceId: string, defaults: Record<string, unknown> = {}): ServerConfig[] {
   const text = readText(path.join(staging, 'workspaces', workspaceId, 'servers.config.json'))
   if (text === null)
     return []
   try {
-    // `parseServersFile`, not `JSON.parse`: a raw config carries no `bind`, `restart` or `health`,
-    // and the template vars read `bind` — parsing by hand threw for every entry, which is why the
-    // load hook silently never ran.
+    // `parseServersFile`, not `JSON.parse`: the template vars need the defaults it fills in.
     return parseServersFile(JSON.parse(text), defaults).servers
   }
   catch {
@@ -163,12 +125,8 @@ function readArchivedServers(staging: string, workspaceId: string, defaults: Rec
 }
 
 /**
- * Whether one archive path segment is a name a filesystem will accept as-is.
- *
- * A separator moves the path, and `\` is a separator on Windows while an archive crosses platforms;
- * `:` re-roots or opens a stream there. A control character is never a real filename and is how an
- * extractor is confused. Everything else — spaces, non-ASCII, `&`, `$`, `#`, `@` — is what a data
- * directory actually contains.
+ * Whether one archive path segment is a name a filesystem will accept as-is: no separator (`\` on
+ * Windows), no `:` (drive/stream), no control character.
  */
 function isPortableSegment(segment: string): boolean {
   for (const character of segment) {
@@ -199,28 +157,14 @@ export function isSafeArchiveEntry(entry: string): boolean {
     return false
   if (!ALLOWED_ROOTS.has(segments[0]!))
     return false
-  // Not a character allowlist: a backup captures whatever the declared tree holds, and
-  // `My Photos/` or `ünïcode/日本語.txt` are ordinary names in it. A `\w` rule refused the archive
-  // this panel had just written, so a restore onto a blank host — the one restore nobody can check
-  // by eye — died on "unexpected entries" with nothing wrong with the archive. What must be refused
-  // is a segment that could *move* the path: a separator (`\` is one on Windows, and an archive
-  // crosses platforms), a control character, or a drive/stream marker.
+  // Not a character allowlist: a declared tree holds arbitrary names; only a segment that could move
+  // the path is refused.
   return segments.every(isPortableSegment)
 }
 
 /**
- * The gates an archive passes before anything plans a restore from it: it is a zip at all, and
- * every entry in it is inside the layout this service writes.
- *
- * One function because there are two doors — an uploaded archive (`POST /api/backups/restore`,
- * multipart) and `backup restore --from <path>` — and the entry allowlist is the boundary that
- * stops a crafted archive writing outside the layout. A door that forgets one of these gates is
- * the defect this exists to prevent.
- *
- * The archive's **location** is not part of this. A restore reads the file it is given and writes
- * only to a fresh staging directory plus the paths the live config declares, so where the readable
- * bytes came from cannot widen what a restore may write — an arbitrary path adds a read the caller
- * already had, not a write target.
+ * The gates an archive passes before a restore is planned from it: it is a zip, and every entry is
+ * inside the layout this service writes. Shared by the upload route and `backup restore --from`.
  */
 export type ArchiveAdmission
   = | { ok: true, entries: Awaited<ReturnType<typeof listZip>> }
@@ -256,8 +200,7 @@ export async function admitArchive(archivePath: string): Promise<ArchiveAdmissio
 export function isInside(parent: string, child: string): boolean {
   if (parent === child)
     return true
-  // `path.relative` is case-insensitive on Windows, and empty for a case-only
-  // difference — which is still the same directory.
+  // `path.relative` is case-insensitive on Windows and empty for a case-only difference.
   const relative = path.relative(parent, child)
   return !path.isAbsolute(relative) && (relative.length === 0 || !relative.startsWith('..'))
 }
@@ -281,16 +224,11 @@ function resolveExisting(target: string): string {
 }
 
 /**
- * `isInside` after resolving symlinks, so a link inside a declared path cannot stand
- * for somewhere else. `cpSync` follows links already present in the tree it writes
- * into* — a link to an uploads or cache directory is routine — which would let an
- * archive write outside the path the config declared, and on capture let a file from
- * outside it into the archive. Both sides check with this.
+ * `isInside` after resolving symlinks, so a link inside a declared path cannot stand for somewhere
+ * else on either capture or restore.
  */
 export function isInsideResolved(parent: string, child: string): boolean {
-  // Both sides go through `resolveExisting`, so a symlinked ancestor of either — `/var`
-  // on macOS, a symlinked home — cancels out instead of making the comparison
-  // asymmetric and rejecting a legitimate target.
+  // Both sides resolve, so a symlinked ancestor (`/var` on macOS) cancels out.
   return isInside(resolveExisting(path.resolve(parent)), resolveExisting(path.resolve(child)))
 }
 
@@ -300,12 +238,7 @@ export interface BackupPath {
   origin: string
   included: boolean
   note: string | null
-  /**
-   * The verdict as a catalog key, so a translated UI words it itself.
-   *
-   * The panel is the only side that knows *why* a path is excluded; the UI is the only side that
-   * knows what language to say it in. `note` stays for an older UI and for `noc-console`.
-   */
+  /** The verdict as a catalog key; `note` stays for older UIs and `noc-console`. */
   noteKey?: string
   noteParams?: Record<string, string>
   ignoreGenerated: boolean
@@ -327,20 +260,14 @@ interface DeclaredPath {
 }
 
 /**
- * Every path a backup should capture: the global list, then each server's
- * `backupPaths` and the values of its `dataEnvs`. A path already covered by a
- * declared parent is reported but not captured, so an entry only has to name
- * the shallowest directory it cares about.
- *
- * `vars` only feeds the global list; a server's own placeholders come from its
- * resolved config, exactly as the supervisor expands them.
+ * Every path a backup should capture: the global list, then each server's `backupPaths` and
+ * `dataEnvs` values. A path covered by a declared parent is reported but not captured.
+ * `vars` only feeds the global list.
  */
 export function resolveBackupPaths(servers: ServerConfig[], includePaths: string[] = [], vars?: Partial<BackupVars>): BackupPath[] {
   const declared: DeclaredPath[] = []
   const globalVars: TemplateVars = {
     projectDir: vars?.projectDir ?? projectDir,
-    // A server carries the panel's real `dataRoot`; the fallback keeps this
-    // function usable on its own when nothing declared a server path.
     dataRoot: vars?.dataRoot ?? (servers[0] === undefined ? projectDir : String(serverTemplateVars(servers[0]).dataRoot ?? projectDir)),
     home: vars?.home ?? os.homedir(),
   }
@@ -348,8 +275,7 @@ export function resolveBackupPaths(servers: ServerConfig[], includePaths: string
   const add = (value: string, origin: string, templateVars: TemplateVars, ignoreGenerated: boolean): void => {
     if (value.trim().length === 0)
       return
-    // Normalized, so a trailing slash or a doubled one cannot defeat the
-    // parent/child comparison below.
+    // Normalized, so a trailing or doubled slash cannot defeat the parent/child comparison.
     const resolved = path.normalize(resolveUserPath(expandEnv(resolveTemplate(value, templateVars), process.env)))
     declared.push({
       path: resolved,
@@ -370,8 +296,7 @@ export function resolveBackupPaths(servers: ServerConfig[], includePaths: string
     for (const value of config.backupPaths) add(value, `${config.id}:backupPaths`, templateVars, ignoreGenerated)
   }
 
-  // Shallowest first, so a parent always absorbs its descendants whatever order
-  // the config declared them in; ties keep declaration order.
+  // Shallowest first, so a parent absorbs its descendants; ties keep declaration order.
   const sorted = [...declared].sort((a, b) => a.depth - b.depth || a.order - b.order)
 
   return sorted.map((entry, index) => {
@@ -397,14 +322,7 @@ export interface BackupWorkspaceSource {
   label: string
   settingsPath: string
   serversPath: string
-  /**
-   * The workspace's `jobs.config.json`.
-   *
-   * Its own leaf because a job is its own domain: without it an archive carried the workspace's
-   * `servers.config.json`, its secrets — including every job's `jobEnv` — and **no jobs at all**. A
-   * restored host then held the credential for a scheduled job it no longer had, looked complete on
-   * the Servers page, and ran none of its work.
-   */
+  /** The workspace's `jobs.config.json`. */
   jobsPath: string
   secretsPath: string
   servers: ServerConfig[]
@@ -421,23 +339,14 @@ export interface BackupSources {
   globalSecretsPath: string
   tlsDir: string
   /**
-   * The workspace registry: ids and labels in selector order.
-   *
-   * Carried so a restore onto a blank host can *create* the workspaces an archive names,
-   * with their labels. It is never written back as a file — a restore must not drop a
-   * workspace this host added since, so only the missing ones are created.
+   * The workspace registry. Never written back whole: a restore only creates the workspaces missing here.
    */
   registryPath: string
   /** Extra paths in every backup, in addition to each server's own. */
   includePaths: string[]
   workspaces: BackupWorkspaceSource[]
   /**
-   * The servers that are running right now, so a restore can say whose data it just replaced.
-   *
-   * A data path is copied over while its owner keeps running: the process holds open handles to
-   * files that no longer exist under it, and whatever it wrote since the archive was taken is
-   * gone. `origin` on a declared path is `<serverId>:<ENV>`, which is what names the owner.
-   * Optional so a test or an embedded caller can leave it out.
+   * The servers running now, so a restore can name whose data it replaced under them. Optional.
    */
   runningServers?: () => Array<{ workspaceId: string, serverId: string }>
 }
@@ -454,15 +363,8 @@ export interface BackupWorkspaceInput {
 }
 
 /**
- * What a backup captures, from a workspace list and the panel-wide paths.
- *
- * The **one** implementation, called by the running panel and by the CLI when no panel is up. A
- * second copy is how an offline backup would quietly capture something different from an online one
- * — and the archive is the thing people restore from, so a silent difference is the worst kind.
- *
- * `runningServers` stays a callback rather than a list: the panel answers it from live supervisor
- * views, and an offline caller answers it from the nanny state on disk. It is optional because a
- * caller that cannot know leaves it out; the warning it feeds is then simply absent.
+ * What a backup captures. The one implementation, shared by the panel and the offline CLI so both
+ * capture the same thing.
  */
 export function buildBackupSources(input: {
   globalSettingsPath: string
@@ -480,10 +382,7 @@ export function buildBackupSources(input: {
     registryPath: input.registryPath,
     includePaths: [...input.includePaths],
     ...(input.runningServers === undefined ? {} : { runningServers: input.runningServers }),
-    // Paths are **inputs**, not re-derived here: the panel answers with the paths its supervisor
-    // actually reads, and a helper that assumes the default locations could archive a different file
-    // than the one that is running. Passing them through is what makes this a mapper rather than a
-    // second source of truth.
+    // Paths are inputs, never re-derived: they must be the files the supervisor actually reads.
     workspaces: input.workspaces.map(workspace => ({
       id: workspace.id,
       label: workspace.label,
@@ -500,13 +399,7 @@ export interface BackupManifest {
   version: 1
   createdAt: number
   hostname: string
-  /**
-   * The release that wrote the archive, and the config schema it understood.
-   *
-   * Both are optional so an archive written before this field existed still reads.
-   * They are what lets a restore say which panel an archive came from instead of
-   * inferring it from the `meta` stamp inside the configs it happens to carry.
-   */
+  /** The release that wrote the archive and its config schema; absent in older archives. */
   writtenBy?: string
   schema?: number
   /** `origin` and `workspace` are what let a restore land under *this* machine's paths. */
@@ -521,14 +414,7 @@ export interface RestoreCommandOptions {
   password?: string
   /** Item ids to restore; omitted means every restorable item. */
   include?: string[]
-  /**
-   * Item ids to leave out, applied after `include`.
-   *
-   * The common case is one entry, not many: `--all --exclude global:secrets` backs everything up
-   * except the password and token hashes. Naming the one thing to drop beats naming everything else,
-   * and it is the safe default to recommend — an archive carrying them hands whoever holds it the
-   * old machine's credentials.
-   */
+  /** Item ids to leave out, applied after `include` (e.g. `--exclude global:secrets`). */
   exclude?: string[]
 }
 
@@ -542,19 +428,9 @@ interface DataTarget {
 }
 
 /**
- * Pairs each archived data path with the declaration that will receive it.
- *
- * A **factory**, not a plain function: pairing consumes both lists — one target is claimed by one
- * archive entry — so the two `used` sets are the state a naive call would lose. A pair of same-origin
- * declarations is the case that needs it: a `global` include path and a second `backupPaths` value
- * share one origin, so matching by origin alone would write both onto the first candidate. Pairing by
- * order instead, because the archive wrote them in the same resolve order.
- *
- * Never across a workspace boundary: an archive entry that names a workspace is only matched against
- * that workspace's declarations. The un-scoped fallbacks exist to survive a re-labelled or re-ordered
- * config, and letting them cross workspaces wrote one workspace's data over a path another one had
- * declared. A path only one workspace declares has no candidate in the other, so the entry is
- * reported rather than guessed at.
+ * Pairs each archived data path with the declaration that will receive it. Stateful: one target is
+ * claimed by one entry, so same-origin declarations pair in resolve order. Never crosses a
+ * workspace boundary.
  */
 function dataTargetMatcher(archiveTargets: DataTarget[], instanceTargets: DataTarget[]): (
   origin: string | undefined,
@@ -588,26 +464,9 @@ function dataTargetMatcher(archiveTargets: DataTarget[], instanceTargets: DataTa
 }
 
 /**
- * An archived config, lifted to the schema this release reads.
- *
- * An archive is a snapshot, so the release that wrote it is often **older** than the one restoring
- * it — the backup someone takes before an upgrade is the one they reach for afterwards. Its files
- * carry the schema they were written with and the parsers refuse an older stamp by design, so a
- * plain readability gate silently discarded every config an older archive carried while reporting
- * the restore a success.
- *
- * So run the same chain `migrate` runs, on the contents rather than on a file: an archive that needs
- * lifting is lifted, and one this release cannot lift is still refused. A newer archive is never
- * rewritten here — that direction is refused earlier, from the manifest's own schema.
- *
- * **Lifting needs an explicit older stamp.** A file carrying no `meta.schema` is not evidence of an
- * older release — it is a seed (written in the current shape) or a damaged file, and lifting an
- * unparseable one would stamp `{"not": "a servers file"}` as a valid empty `servers.config.json`,
- * restoring a workspace with every entry deleted. Only a numeric stamp this release can lift
- * qualifies; the parsers accept an unstamped file whose kind has no step to run, so they are no
- * longer the gate for it.
- *
- * `null` means "this release cannot read it", which stays distinguishable from "it was fine".
+ * An archived config, lifted to the schema this release reads (an archive is often older than the
+ * release restoring it). Lifting needs an explicit numeric `meta.schema`: an unstamped file is a seed
+ * or damage, not an older release. `null` means this release cannot read it.
  */
 function liftArchived(raw: unknown): Record<string, unknown> | null {
   if (!isRecord(raw))
@@ -621,18 +480,13 @@ function liftArchived(raw: unknown): Record<string, unknown> | null {
   if (plan.steps.length === 0)
     return raw
   const lifted = applyConfigMigrations(raw, meta.schema).config
-  // Stamped, so the file records the release that actually wrote this shape: leaving the archive's
-  // `writtenBy` beside a schema it never wrote would be a false record on disk.
+  // Stamped, so the file records the release that actually wrote this shape.
   return isRecord(lifted) ? stampConfig(lifted as { $schema?: string, meta?: unknown }) : null
 }
 
 /**
- * A restored settings file is accepted when this release can read it — through
- * the same tolerant parser the stores use, so an archive from a newer release
- * keeps only the keys this one understands instead of being refused outright.
- *
- * An older one is lifted first (`liftArchived`), and the **lifted** value is returned so the
- * caller writes a config this release can load rather than the stamp it could not.
+ * A restored settings file is accepted when this release can read it through the stores' tolerant
+ * parser. The lifted value is returned, so the caller writes a config this release can load.
  */
 function readableGlobalSettings(text: string | null): Record<string, unknown> | null {
   if (text === null)
@@ -646,13 +500,7 @@ function readableGlobalSettings(text: string | null): Record<string, unknown> | 
   }
 }
 
-/**
- * The workspaces an archive's registry names.
- *
- * Tolerant on purpose: an archive written before the registry was captured has no such
- * file, and a damaged one must not fail a restore whose leaves are perfectly readable.
- * The registry only contributes labels, so anything unreadable is simply dropped.
- */
+/** The workspaces an archive's registry names. Tolerant: the registry only contributes labels. */
 function readArchivedRegistry(file: string): ArchivedWorkspace[] {
   const text = readText(file)
   if (text === null)
@@ -666,11 +514,8 @@ function readArchivedRegistry(file: string): ArchivedWorkspace[] {
 }
 
 /**
- * Where a workspace created by a restore keeps its leaves.
- *
- * Derived from the service's own `dataRoot` (the `.hh` directory the panel passes) rather
- * than the module-level path helpers, so a restore writes under the state root of the panel
- * running it — not under whatever `HHOSTED_HOME` resolves to at import time.
+ * Where a workspace created by a restore keeps its leaves, under the service's own `dataRoot` rather
+ * than the import-time path helpers.
  */
 function workspacePathsFor(dataRoot: string, id: string): Pick<BackupWorkspaceSource, 'settingsPath' | 'serversPath' | 'jobsPath' | 'secretsPath'> {
   const dir = path.join(dataRoot, id)
@@ -721,12 +566,8 @@ function holdsAnyFile(root: string): boolean {
 }
 
 /**
- * Stable, filesystem-safe name for a data path inside the archive.
- *
- * The readable part alone collided — `/srv/app-data`, `/srv/app/data` and `/srv/app data` all read
- * `srv-app-data`, and every path after the first was silently left out — so it carries a short hash
- * of the resolved path. A restore reads the slug from the manifest, so archives written with the
- * hashless form still restore.
+ * Stable, filesystem-safe name for a data path inside the archive. The hash keeps paths whose
+ * readable parts collide apart; a restore reads the slug from the manifest.
  */
 export function slugifyPath(target: string): string {
   const hash = createHash('sha256').update(path.resolve(target)).digest('hex').slice(0, 8)
@@ -740,13 +581,8 @@ function legacySlug(target: string): string {
 }
 
 /**
- * A state file's text, decoded the way `readStateFile` decodes it.
- *
- * **Not** `fs.readFileSync(file, 'utf8')`: a hand-edited file arrives with whatever a Windows editor
- * wrote, and a leading BOM makes `JSON.parse` fail. Here that failure was not loud — it made
- * `withoutInitialPassword` return `null`, which the caller reads as "this is not a document I can
- * narrow", and the raw-copy fallback then put the plaintext first-run password into the archive. So
- * the one codec the repo already centralised for exactly this reason is the one this must use.
+ * A state file's text, decoded by `readStateFile`: a BOM must not make a secrets file unparseable,
+ * because that is what would let it fall through to a raw copy.
  */
 function readText(file: string): string | null {
   try {
@@ -757,13 +593,7 @@ function readText(file: string): string | null {
   }
 }
 
-/**
- * What every phase of a restore reads and writes.
- *
- * A record passed explicitly rather than state on `this`, so each phase's signature says which
- * parts it touches — and the two only one phase writes (`archivedServers`, `createdWorkspaces`)
- * are visible as such instead of being hidden among twenty fields.
- */
+/** What every phase of a restore reads and writes, passed explicitly so each phase shows what it touches. */
 interface RestoreContext {
   plan: AppRestorePlan
   options: RestoreCommandOptions
@@ -772,12 +602,7 @@ interface RestoreContext {
   staging: string
   manifest: BackupManifest
   selects: ReturnType<typeof selectionOf>
-  /**
-   * The writes to run, keyed by item id in the order they were **planned**.
-   *
-   * Filled by `addItem` while the phases plan, then drained by `runApply` — so the iteration order
-   * is the apply order, which is why the phases must add their items in the original sequence.
-   */
+  /** The writes to run, keyed by item id; insertion order is the apply order. */
   actions: Map<string, () => void | Promise<void>>
   /** Every archived servers file this release can read, selected or not. Written by `planWorkspaceItems`. */
   archivedServers: Map<string, ServerConfig[]>
@@ -821,38 +646,20 @@ function newRestorePlan(options: RestoreCommandOptions): AppRestorePlan {
 }
 
 /**
- * Archives of the control plane's own state plus whatever paths the configs
- * declare. Two rules keep restore safe: the archive layout is an allowlist, and
- * a data path is only written back when a *config* still declares it — a current
- * one, or a workspace's servers file the same restore is about to apply.
- *
- * A backup is always a zip; a password makes it a WinZip-AES one, so the same
- * file opens in any archive manager either way.
+ * Archives of the control plane's own state plus whatever paths the configs declare. Restore stays
+ * safe by two rules: the archive layout is an allowlist, and a data path is written back only when a
+ * config (current, or one the same restore applies) declares it. A password makes the zip WinZip-AES.
  */
 export class BackupService {
-  /**
-   * Whether an archive is encrypted is only knowable by reading its central
-   * directory, which is async while `list()` is not. The flags are cached here
-   * and refreshed in the background, so a state frame stays cheap.
-   */
+  /** Encrypted flags, cached because reading a central directory is async; refreshed in the background. */
   private readonly flags = new Map<string, { key: string, encrypted: boolean }>()
   private refreshing: Promise<void> | null = null
   /** One scheduled pass at a time: a slow archive must not stack up behind itself. */
   private running = false
   private disposed = false
-  /**
-   * When this instance last attempted an automatic pass, whatever it wrote.
-   *
-   * The archive's own mtime is the durable record across a restart, but it cannot bound a
-   * failed pass: nothing is written, so every panel tick would retry — once a second, for as
-   * long as the failure lasts. This is the in-memory backstop for that case.
-   */
+  /** When this instance last attempted an automatic pass; bounds retries of a pass that wrote nothing. */
   private lastAttemptAt: number | null = null
-  /**
-   * The newest automatic archive, remembered rather than re-listed: `tick()` and `view()` run every
-   * second, and each used to `readdir` + `stat` the whole archive directory. Seeded once per
-   * directory, moved forward by `create()`, dropped when an archive is removed.
-   */
+  /** The newest automatic archive, cached so the per-second `tick()`/`view()` do not rescan the directory. */
   private lastAutomaticSeen: { dir: string, at: number | null } | null = null
   /** Logs a pass deferred by a running restore once, not on every tick. */
   private deferredForRestore = false
@@ -865,11 +672,7 @@ export class BackupService {
       dataRoot: string
       getConfig: () => BackupsConfig
       getSources: () => BackupSources
-      /**
-       * Creates a workspace the archive brought and this host lacks, registry entry and
-       * runtime together. Without it a restore can only fill workspaces that already
-       * exist, which is what made "one archive is a whole setup" false.
-       */
+      /** Creates a workspace the archive brought and this host lacks (registry entry and runtime). */
       ensureWorkspace?: (input: { id: string, label: string }) => void
       /** Called after a restore wrote settings/server files; the panel re-reads everything. */
       onRestored?: () => void
@@ -892,11 +695,8 @@ export class BackupService {
   }
 
   /**
-   * The policy and the status: what the settings page shows, and what the state frame carries.
-   *
-   * Deliberately **not** the selection model. `entries()` reads every workspace's `.secrets.json` and
-   * `list()` stats every archive on disk, so including them here made the frame's cost scale with
-   * workspaces × archives on a path rebuilt ~13×/s. A dialog asks `selection()` instead.
+   * The policy and the status, carried in the state frame. Not the selection model: that reads every
+   * secrets file and stats every archive, which is too costly per frame.
    */
   view(): BackupsView {
     const config = this.options.getConfig()
@@ -912,11 +712,7 @@ export class BackupService {
     }
   }
 
-  /**
-   * The selection model: every entry a capture could include, and every archive already on disk.
-   *
-   * Served by `GET /api/backups` and fetched when a dialog opens, never on a per-frame path.
-   */
+  /** The selection model: every capturable entry and every archive on disk. Never on a per-frame path. */
   selection(): BackupSelection {
     return {
       dir: this.directory,
@@ -951,11 +747,8 @@ export class BackupService {
   }
 
   /**
-   * `password` encrypts the archive; it is never stored anywhere.
-   *
-   * `automatic` marks an archive the schedule wrote, which is what keeps the two retention
-   * counts apart: an automatic pass must never prune the backup a person took by hand, and a
-   * manual one must not silently eat the history the schedule is keeping.
+   * `password` encrypts the archive; it is never stored. `automatic` keeps the two retention counts
+   * apart, so a scheduled pass never prunes a manual backup.
    */
   async create(options: { password?: string, include?: string[], exclude?: string[], automatic?: boolean } = {}): Promise<{ ok: boolean, file?: BackupFile, error?: string, warnings?: string[] }> {
     const config = this.options.getConfig()
@@ -963,24 +756,17 @@ export class BackupService {
       return { ok: false, error: 'backups are disabled' }
 
     const password = options.password !== undefined && options.password.length > 0 ? options.password : null
-    // Omitted means everything; an id that names nothing is ignored, as on the restore side.
     const selects = selectionOf(options)
-    // The narrow-only `wanted` set is still needed for the secrets narrowing below, which asks which
-    // *fields* were named rather than whether an id is in scope.
+    // `wanted` answers which fields were named, for the secrets narrowing below.
     const wanted = options.include === undefined ? null : new Set(options.include)
     const capturesGlobal = (id: string): boolean => selects(id)
     // A workspace id alone means every leaf of that workspace.
     const capturesWorkspace = (id: string, suffix: string): boolean => selects(`workspace:${id}:${suffix}`)
-    /**
-     * The secrets of one scope the request asked for; `null` means "every one of them".
-     * `workspaceId` is how a bare `workspace:<id>` selection covers all of its leaves.
-     */
+    /** The secrets of one scope the request asked for; `null` means every one of them. */
     const selectedSecretFields = (entryId: string, path: string, scope: SecretScope, workspaceId?: string): string[] | null => {
       const present = presentSecretKeys(parseSecrets(readText(path) ?? ''))
       const parts = secretParts(scope, present)
-      // Per-field, and `selects` is the wrong question here: `--include global:secrets:password` names
-      // one field, so a whole-entry `selects(entryId)` would pull in every sibling. What decides a
-      // field is its own ids — the group and each of its fields — minus any exclusion above them.
+      // Per field: `--include global:secrets:password` names one field, not its siblings.
       const picked = parts.filter((part) => {
         if (selects.isExcluded(entryId) || selects.isExcluded(`${entryId}:${part.key}`))
           return false
@@ -996,9 +782,7 @@ export class BackupService {
 
     const dir = this.resolveDir()
     const sources = this.options.getSources()
-    // The pid is what makes a leftover reclaimable: a `SIGKILL` during the copy returns nothing, so
-    // the `catch` below never runs and its tree survives. Naming the owner is the only durable way
-    // for a later run to tell debris from another run's live capture.
+    // The pid lets a later run reclaim a tree a SIGKILL left behind.
     const staging = path.join(dir, stagingDirName('staging'))
     const createdAt = Date.now()
     // Milliseconds matter: two backups in the same second must not collide.
@@ -1014,55 +798,27 @@ export class BackupService {
           captured++
       }
       /**
-       * Captures one secrets file, narrowed to the picked secrets. Copying the whole file
-       * would capture the ones that were *not* picked, so a per-secret selection writes a
-       * staged document holding only those — and the restore side merges by field, which
-       * is what keeps a restore from wiping a secret the archive never carried.
+       * Captures one secrets file, narrowed to the picked secrets; the restore side merges by field.
        */
       const copySecrets = async (relative: string, source: string, entryId: string, scope: SecretScope, workspaceId?: string): Promise<void> => {
         const text = readText(source)
         if (text === null)
           return
         const fields = selectedSecretFields(entryId, source, scope, workspaceId)
-        /**
-         * `fields === null` means "every field is selected", which is the **default** — no
-         * `--include`/`--exclude`, and the automatic schedule. It is still not a licence to copy the
-         * file verbatim: `withoutFirstRunPassword` lives inside `pickSecrets`, so the raw-copy branch
-         * bypassed it and put `.control-secrets.json` in the zip byte for byte, plaintext first-run
-         * password and all — unencrypted, in a directory the docs tell people to copy off the box.
-         * The narrowing ran only on the partial path, and the sole test exercised `pickSecrets` in
-         * isolation, so the suite stayed green over it.
-         *
-         * A whole selection still copies the whole document — null slots, unknown keys and all, which
-         * is the shape the archive had before — with just that one field removed. Re-deriving the
-         * fields instead would drop every `null` slot, because `presentSecretKeys` counts only
-         * non-null values and `pickSecrets` then answers `null` for a file holding nothing set.
-         */
-        /**
-         * **Never** fall back to copying the original bytes. That fallback is the whole bug: a file
-         * `withoutInitialPassword` could not parse — a BOM, most realistically, which is what a
-         * Windows editor writes — took the raw-copy branch and carried the plaintext password into
-         * the archive. Unreadable is not "safe to copy verbatim"; it is a file that must not travel.
-         */
+        // A whole selection still strips the plaintext first-run password. Never fall back to copying the
+        // original bytes: unreadable is not safe to copy verbatim.
         const chosen = fields === null ? withoutInitialPassword(text) : pickSecrets(parseSecrets(text), fields)
         if (chosen === null)
           return
         const target = path.join(staging, relative)
         ensureStateDir(path.dirname(target))
-        // 0600, the mode the live file has: the archive is a copy *off* the box, so it must not be
-        // more readable than its source (the default umask would make it 0644).
+        // 0600, as the live file: the archive must not be more readable than its source.
         fs.writeFileSync(target, chosen.endsWith('\n') ? chosen : `${chosen}\n`, { mode: 0o600 })
         captured++
       }
 
-      /**
-       * True when the request touches a secrets entry at all: the entry itself, one of its
-       * leaves, or — for a workspace — the workspace id, which names every leaf it has.
-       */
-      // Through `selects`, like every other capture: a third copy of "is this selected" is how
-      // `--exclude` came to leave the secrets in the archive it was asked to leave them out of.
-      // Upwards as well as down: `--include global:secrets:password` names a leaf, and the file that
-      // holds it still has to be captured — the narrowing above then keeps the sibling out.
+      // True when the request touches a secrets entry, one of its leaves, or (for a workspace) the
+      // workspace id. Upwards too: a named leaf still needs its file captured.
       const touchesSecrets = (entryId: string, workspaceId?: string): boolean =>
         selects(entryId)
         || (wanted !== null && [...wanted].some(id => id.startsWith(`${entryId}:`)))
@@ -1074,20 +830,13 @@ export class BackupService {
         await copySecrets('global/secrets.json', sources.globalSecretsPath, 'global:secrets', 'global')
       if (capturesGlobal('global:tls'))
         await copy('global/tls', sources.tlsDir)
-      // Always, and unconditionally: the registry is what lets a restore onto a blank host
-      // know a workspace exists at all, and it is a few bytes of ids and labels. Tying it
-      // to a selection would make "restore this workspace" impossible on a host that has
-      // never heard of it. Not counted as a capture — a selection that names nothing real
-      // is still "nothing was selected", which the check below refuses.
+      // Always: the registry is how a restore onto a blank host learns a workspace exists. Not counted as
+      // a capture, so an empty selection is still refused below.
       await this.copyInto(staging, `global/${REGISTRY}`, sources.registryPath)
 
       /**
-       * The dump phase: give every entry with a `dump` hook the chance to produce a consistent copy.
-       *
-       * Before anything is copied, because the dump is the authoritative artifact — the raw data
-       * directory beside it is a convenience, and a dump that failed must not leave an archive that
-       * looks complete. The output lands in `dumps/<workspace>/<server>/`, which the restore side
-       * fills again at the same path, so `{dumpDir}` means the same thing in both directions.
+       * The dump phase, before anything is copied: the dump is the authoritative artifact, and a failed
+       * one must not leave an archive that looks complete. Output lands in `dumps/<workspace>/<server>/`.
        */
       const dumped: Array<{ workspaceId: string, serverId: string }> = []
       for (const workspace of sources.workspaces) {
@@ -1095,10 +844,7 @@ export class BackupService {
           const hook = server.dump
           if (hook === undefined || hook === null)
             continue
-          // The dump belongs to the entry, so the selection that names the entry includes it and an
-          // exclusion that names the entry — or its dump — leaves it out. This was the last copy of
-          // the selection rule that did not consult `exclude`, so `--exclude workspace:default` still
-          // *ran* that workspace's dump program and archived the result.
+          // The dump belongs to the entry: an exclusion of the entry or its dump skips running the hook.
           if (!selects(`workspace:${workspace.id}:dump:${server.id}`)) {
             continue
           }
@@ -1121,8 +867,7 @@ export class BackupService {
           await copy(`${root}/settings.json`, workspace.settingsPath)
         if (capturesWorkspace(workspace.id, 'servers'))
           await copy(`${root}/servers.config.json`, workspace.serversPath)
-        // The same rule as the servers file: skipped when the workspace has none, so a workspace
-        // with no jobs does not gain an empty `jobs.config.json` on restore.
+        // Skipped when absent, so a workspace with no jobs gains no empty `jobs.config.json` on restore.
         if (capturesWorkspace(workspace.id, 'jobs'))
           await copy(`${root}/jobs.config.json`, workspace.jobsPath)
         if (touchesSecrets(`workspace:${workspace.id}:secrets`, workspace.id))
@@ -1144,16 +889,13 @@ export class BackupService {
             continue
           captured++
           data.push({ slug, path: declared.path, origin: declared.origin, workspace: workspace.id })
-          // Captured, but empty: a mount that was not up, or a tree that is all links out of itself.
-          // The archive is still written — an empty directory can be legitimate — but not silently.
+          // Captured but empty (an unmounted volume?): still written, but not silently.
           if (!holdsAnyFile(path.join(staging, 'data', slug)))
             warnings.push(`"${declared.path}" was captured but holds no files`)
         }
       }
 
-      // A selection that captured nothing would only produce a manifest — and an exclusion is a
-      // selection too: `--all --exclude <everything>` wrote a 631-byte archive holding nothing but
-      // the registry, which reads as a backup and restores nothing.
+      // A selection (an exclusion is one too) that captured nothing would only produce a manifest.
       if ((wanted !== null || (options.exclude?.length ?? 0) > 0) && captured === 0) {
         await fs.promises.rm(staging, { recursive: true, force: true })
         return { ok: false, error: 'nothing was selected to back up' }
@@ -1166,8 +908,7 @@ export class BackupService {
         writtenBy: appVersion(),
         schema: CONFIG_SCHEMA,
         data,
-        // Which entries brought a dump, so a restore can tell "this archive has no dump for it" from
-        // "this archive was taken before the hook existed".
+        // Distinguishes "no dump for it" from "taken before the hook existed".
         ...(dumped.length === 0 ? {} : { dumps: dumped }),
       }
       fs.writeFileSync(path.join(staging, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`)
@@ -1204,16 +945,12 @@ export class BackupService {
   }
 
   /**
-   * Validates an archive, then (unless `confirm` is false) applies whichever of
-   * its items were selected. Data paths come from the *current* sources, or from
-   * a workspace's servers file that is itself being restored — never from the
-   * archive's manifest alone.
+   * Validates an archive, then (when `confirm`) applies the selected items. Data paths come from the
+   * current sources or a servers file the same restore applies — never from the manifest alone.
    */
   async restore(archivePath: string, options: RestoreCommandOptions): Promise<RestorePlan> {
-    // An **apply** takes the lock here, so every caller has it: the panel's route, its local control
-    // channel, and the CLI working with no panel at all. A dry run writes nothing and needs none.
-    // Holding it any higher up was three separate guards, and one of them was always going to be
-    // forgotten — which is exactly what happened to the panel's own route.
+    // The lock is taken here so every caller (route, control channel, offline CLI) holds it; a dry run
+    // writes nothing and needs none.
     const lock = options.confirm ? acquireRestoreLock(this.options.dataRoot) : null
     if (lock !== null && 'heldBy' in lock) {
       throw new DetailedError(
@@ -1256,8 +993,7 @@ export class BackupService {
       this.noteRestartRequired(ctx, global)
 
       if (!options.confirm) {
-        // A dry run reports what *would* happen, so the UI can show the plan
-        // and the selection before anything is written.
+        // A dry run reports what would happen, before anything is written.
         plan.applied = [...ctx.actions.keys()].map(id => labelOf(plan, id))
         plan.appliedIds = [...ctx.actions.keys()]
         return plan
@@ -1278,19 +1014,16 @@ export class BackupService {
       return plan
     }
     catch (error) {
-      // Extraction happens before anything is written, so a rejected password has
-      // changed nothing at all.
+      // Extraction precedes every write, so a rejected password changed nothing.
       if (isInvalidPassword(error))
         return { ...plan, encrypted: true, needsPassword: true, error: 'the password is wrong' }
-      // A restore is not transactional: say what already landed, so a failure
-      // cannot look like nothing happened.
+      // Not transactional: say what already landed.
       const done = plan.applied.length > 0 ? ` — already applied: ${plan.applied.join(', ')}` : ''
       return { ...plan, error: `${errorMessage(error)}${done}` }
     }
     finally {
       fs.rmSync(staging, { recursive: true, force: true })
-      // Same reason as `create`'s: a killed restore leaves an unpacked archive behind, and this is
-      // the next moment the directory is known not to be in use.
+      // A killed restore leaves an unpacked tree; now the directory is known not to be in use.
       this.sweepStaging()
     }
   }
@@ -1311,13 +1044,8 @@ export class BackupService {
   }
 
   /**
-   * Unpacks the archive and refuses it before anything is written.
-   *
-   * Everything here answers with a plan rather than throwing, because a refusal at this point has
-   * changed nothing — `applyRestore` passes the answer straight back. The one throw is a wrong
-   * password, which `extractZip` raises and `applyRestore`'s `catch` maps to `needsPassword`.
-   *
-   * Returns null when the archive is usable, after unpacking it into `staging`.
+   * Unpacks the archive and refuses it before anything is written. A refusal is answered as a plan;
+   * the one throw is a wrong password, which `applyRestore` maps to `needsPassword`.
    */
   private async openArchive(
     plan: AppRestorePlan,
@@ -1345,10 +1073,7 @@ export class BackupService {
       return { ...plan, error: 'the archive has no manifest' }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as BackupManifest
 
-    // An archive naming a schema this release cannot read is refused outright: the
-    // per-file readability gates below would each skip their own piece and report a
-    // half-restored setup, which reads as a partial success rather than the refusal
-    // it is. Optional, so an archive written before this stamp still restores.
+    // A newer schema is refused outright rather than reported as a half-restored setup.
     plan.archive = manifestInfo(manifest)
     if (manifest.schema !== undefined && manifest.schema > CONFIG_SCHEMA) {
       return {
@@ -1366,10 +1091,8 @@ export class BackupService {
   }
 
   /**
-   * The three global slices: settings, secrets (plus one leaf per secret), and the TLS pair.
-   *
-   * Returns the archive's own settings for the later phases, which decide data paths and whether
-   * the listener must restart.
+   * The global slices: settings, secrets (plus one leaf per secret), and the TLS pair. Returns the
+   * archive's own settings for the later phases.
    */
   private planGlobalItems(ctx: RestoreContext): ArchivedGlobal {
     const { plan, sources, staging, actions } = ctx
@@ -1384,8 +1107,7 @@ export class BackupService {
       plan.skippedItems.push({ label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', reasonKey: 'settings.restore.reasonInvalidSettings' })
     }
     if (parsedGlobal !== null && liftedGlobal !== null) {
-      // The **lifted** config is what gets written: the archive's file carries the schema it was
-      // written with, and writing it back verbatim restores a file this release then refuses.
+      // The lifted config is written: the archived file's stamp is one this release refuses.
       const globalText = `${JSON.stringify(liftedGlobal, null, 2)}\n`
       addItem({ id: GLOBAL_RESTORE_ITEMS.settings.id, label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', restorable: true, note: null }, () => {
         writeFileAtomic(sources.globalSettingsPath, globalText)
@@ -1399,9 +1121,7 @@ export class BackupService {
         secretsApply('global', GLOBAL_RESTORE_ITEMS.credentials.id, sources.globalSecretsPath, globalSecrets),
         [...GLOBAL_RESTORE_ITEMS.credentials.aliases],
       )
-      // One item per secret the archive carries, so the password can come back without
-      // the API token. Applying one merges by field: writing the whole archived file
-      // would reinstate every secret in it, which is exactly what the person unpicked.
+      // One item per secret, so the password can come back without the API token; each merges by field.
       for (const part of secretParts('global', presentSecretKeys(parseSecrets(globalSecrets)))) {
         const leafId = `${GLOBAL_RESTORE_ITEMS.credentials.id}:${part.key}`
         addItem({
@@ -1418,9 +1138,7 @@ export class BackupService {
             return
           mergeIntoFile(sources.globalSecretsPath, globalSecrets, part.fields)
         },
-        // The leaf's own alias spelling (`secrets:password`), so `--exclude secrets` reaches this
-        // leaf the same way it reaches its parent entry. Without it the parent was excluded while
-        // the leaf was still written — a token-only restore could replace the password hash.
+        // The leaf's alias spelling (`secrets:password`), so `--exclude secrets` reaches it like its parent.
         GLOBAL_RESTORE_ITEMS.credentials.aliases.map(alias => `${alias}:${part.key}`))
       }
     }
@@ -1440,11 +1158,8 @@ export class BackupService {
   }
 
   /**
-   * The two closures every planning phase writes through.
-   *
-   * **`addItem` fills `actions` in call order, and `runApply` drains that map in the same order** —
-   * so the sequence of `addItem` calls across the phases *is* the apply order. Splitting the phases
-   * did not change that order; it must not.
+   * The two closures every planning phase writes through. `addItem` fills `actions` in call order and
+   * `runApply` drains it in that order, so the sequence of `addItem` calls is the apply order.
    */
   private itemWriters(ctx: RestoreContext): {
     secretsApply: (scope: SecretScope, entryId: string, target: string, archived: string) => () => void
@@ -1453,15 +1168,8 @@ export class BackupService {
     const { plan, selects, actions } = ctx
 
     /**
-     * Writes one archived secrets file, **always** by field.
-     *
-     * Replacing the live file wholesale when nothing was excluded looked like the identity case, but
-     * an archive only carries what its own selection captured: restoring `global:secrets` from an
-     * archive taken with `--exclude global:secrets:apiToken` replaced the file with a document that
-     * had no `apiToken` in it, silently signing every script out. The live file may also hold a secret
-     * the archive predates. `mergeIntoFile` copies exactly the fields the archive carries and leaves
-     * every other key of the live file alone, which is the behaviour both cases want — and what every
-     * restore did before this rewrite.
+     * Writes one archived secrets file, always by field: an archive carries only what its selection
+     * captured, and the live file may hold secrets the archive predates.
      */
     const secretsApply = (scope: SecretScope, entryId: string, target: string, archived: string): (() => void) => {
       const parts = secretParts(scope, presentSecretKeys(parseSecrets(archived)))
@@ -1481,18 +1189,13 @@ export class BackupService {
           label: item.label,
           ...(item.labelKey === undefined ? {} : { labelKey: item.labelKey }),
           ...(item.labelParams === undefined ? {} : { labelParams: item.labelParams }),
-          // The note is already the reason when there is one; otherwise the row is simply not
-          // something this instance can write back.
+          // The note is the reason when there is one.
           reasonKey: item.noteKey ?? 'settings.restore.reasonUnrestorable',
           ...(item.noteParams === undefined ? {} : { reasonParams: item.noteParams }),
         })
         return
       }
-      // Whether the selection chooses this item is `selectedBy`, the same rule the credential guard
-      // asks at the route: an alias is a coarse id (`workspace:<id>`, `secrets`) and selection also
-      // matches on it, so the two must not answer "is this item selected" differently. They did:
-      // `include: ["secrets"]` selected the credential file here while `selectionWritesCredentials`
-      // tested only `global:secrets`, so a token-only restore rewrote the panel's own credentials.
+      // `selectedBy`, the same rule the route's credential guard asks, so aliases are honoured alike.
       const selected = selectedBy(selects, aliases.length === 0 ? item : { ...item, aliases })
       plan.items.push({ ...item, selected })
       if (selected) {
@@ -1512,20 +1215,12 @@ export class BackupService {
   }
 
   /**
-   * One item group per workspace the archive names, plus the archived servers each carries.
-   *
-   * A workspace this host does not have is *created* rather than skipped: an archive is the whole
-   * setup. Its directories are made only when one of its leaves is applied, so a dry run writes
-   * nothing.
+   * One item group per workspace the archive names. A workspace this host lacks is created, not
+   * skipped; its directories are made only when a leaf applies, so a dry run writes nothing.
    */
   private planWorkspaceItems(ctx: RestoreContext): void {
     const { plan, sources, staging, actions, archivedServers, createdWorkspaces } = ctx
-    /**
-     * The workspaces the archive names, from its registry file.
-     *
-     * Optional: an archive written before the registry was captured carries none, and then every
-     * archived workspace is still restorable under its own id — the label is all the registry adds.
-     */
+    // Optional: without a registry each workspace still restores under its own id.
     const archivedWorkspaces = new Map<string, ArchivedWorkspace>()
     for (const entry of readArchivedRegistry(path.join(staging, 'global', REGISTRY)))
       archivedWorkspaces.set(entry.id, entry)
@@ -1542,14 +1237,10 @@ export class BackupService {
         const servers = readText(path.join(dir, 'servers.config.json'))
         const jobs = readText(path.join(dir, 'jobs.config.json'))
         const secrets = readText(path.join(dir, 'secrets.json'))
-        // A label the archive's registry carried, else the id: the registry is the
-        // only place a label lives, so an archive without it still restores under a
-        // name the person can find afterwards.
+        // The registry is the only place a label lives; fall back to the id.
         const archivedLabel = archivedWorkspaces.get(id)?.label ?? id
 
-        // A workspace this host does not have is created, not skipped: an archive is the whole
-        // setup. Skipping it also let the data pass match by origin alone, writing one
-        // workspace's database into another's declared directory.
+        // Created rather than skipped, so the data pass never matches across workspaces.
         const workspace = sources.workspaces.find(candidate => candidate.id === id)
           ?? createdWorkspaces.get(id)
           ?? (workspaceIdSchema(id) instanceof type.errors
@@ -1634,14 +1325,8 @@ export class BackupService {
   }
 
   /**
-   * Data-path items and dumps.
-   *
-   * A data path is written to a path a *config* declares — this instance's, or the servers file the
-   * archive brings and the restore is about to apply. Nothing here is guessed from the archive's
-   * manifest alone.
-   *
-   * Runs **after** the workspace phase on purpose: it reads `archivedServers` and asks
-   * `actions.has(...)` about the workspace items, both of which that phase fills.
+   * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
+   * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
    */
   private planDataItems(ctx: RestoreContext, global: ArchivedGlobal): void {
     const { plan, sources, staging, manifest, selects } = ctx
@@ -1649,22 +1334,13 @@ export class BackupService {
 
     const { archiveAll, archiveTargets, instanceTargets } = this.collectDataTargets(ctx, global)
 
-    // Where one archived data path lands. See `dataTargetMatcher` for the pairing rule.
     const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
 
-    /**
-     * `workspace:serverId` for every entry running at this moment.
-     *
-     * Built once, before anything is copied: a data path whose owner is running is about to be
-     * replaced under a live process, and the plan has to name it. Read here rather than in the
-     * apply closure so a dry run reports the same list the apply would.
-     */
+    // Running entries, read at plan time so a dry run names the same paths the apply replaces.
     const runningOwners = new Set(
       (sources.runningServers?.() ?? []).map(entry => `${entry.workspaceId}:${entry.serverId}`),
     )
 
-    // A dump is a restorable item in its own right: it is the thing the engine reads, and leaving
-    // it out of the plan meant `--all` reported nothing to restore and the load hook never ran.
     this.planDumpItems(ctx)
 
     const archivedEntries = Array.isArray(manifest.data) ? manifest.data.filter(isRecord) : []
@@ -1694,23 +1370,17 @@ export class BackupService {
         continue
       }
 
-      // The entry that declares this path, so a restore can name it if it is running.
-      // Recorded at *plan* time, not inside the apply closure: a dry run has to report the
-      // same list, otherwise the person cannot see what to stop before applying.
+      // Recorded at plan time, so a dry run shows what to stop before applying.
       const ownerId = target.origin.split(':')[0] ?? ''
-      // The same rule `addItem` uses, so a route named by its alias is as covered as one named by
-      // its id when deciding whether the apply replaces a running entry's path.
+      // The same rule as `addItem`, so an alias counts as covering the path.
       const covered = selectedBy(selects, { ...base, aliases })
       if (covered && runningOwners.has(`${target.workspace}:${ownerId}`))
         plan.replacedUnderRunning.push({ workspaceId: target.workspace, serverId: ownerId, path: target.path })
 
       addItem(
         { ...base, restorable: true, ...(target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }) },
-        // `cpSync` follows symlinks already in the destination tree, so a link
-        // standing inside the declared path would carry the archive's files out of
-        // it. The destination of each entry is what is checked, because that is
-        // where the link is resolved; the links themselves are never recreated,
-        // which is the stated invariant.
+        // `cpSync` follows symlinks already in the destination, so each destination is checked where the
+        // link resolves; links themselves are never recreated.
         () => copyTree(from, target.path, (_source, destination) => isInsideResolved(target.path, destination)),
         aliases,
       )
@@ -1718,12 +1388,8 @@ export class BackupService {
   }
 
   /**
-   * A dump is a restorable item in its own right — it is the thing the engine reads.
-   *
-   * Leaving it out of the plan meant `--all` reported nothing to restore and the `load` hook never
-   * ran. Nothing is written over this host's files when this item applies: the dump is replayed by
-   * that hook after everything has landed, and the item exists so the selection can name it (and so
-   * deselecting it is expressible).
+   * A dump is a restorable item so the selection can name it. Applying it writes nothing: the `load`
+   * hook replays it after everything has landed.
    */
   private planDumpItems(ctx: RestoreContext): void {
     const { staging, manifest } = ctx
@@ -1742,19 +1408,14 @@ export class BackupService {
         workspaceId: dump.workspaceId,
         note: null,
       }, () => {
-        // Nothing is written over this host's files: the dump is replayed by the entry's `load`
-        // hook, which runs after everything landed. The item exists so the selection can name it.
+        // Nothing to write here: the entry's `load` hook replays the dump.
       })
     }
   }
 
   /**
-   * How an archived data path is reported when nothing on this host will receive it.
-   *
-   * Two reasons, and the difference is what the person acts on: "the backup's config declares it but
-   * that config is not being restored" says tick the servers item; "neither config declares it" says
-   * this path has nowhere to go. Both are reported rather than skipped silently — the archive holds
-   * those bytes and a restore that says nothing about them reads as a complete one.
+   * An archived data path nothing on this host will receive, reported with why: the backup's config
+   * declares it but is not being restored, or neither config does.
    */
   private planUnplacedDataItem(
     ctx: RestoreContext,
@@ -1782,18 +1443,9 @@ export class BackupService {
   }
 
   /**
-   * Every data path a restore could write, from both sides of the comparison.
-   *
-   * A data path is only ever written to a path a **config** declares: this instance's, or the servers
-   * file the archive brings and this restore is about to apply. `archivedIncludePaths` follows the
-   * same rule for the archive side — a `global:settings` item that is being applied brings its own
-   * `backups.includePaths`, and using this host's list instead would look for the archive's paths
-   * where *this* config declares them.
-   *
-   * `archiveAll` is the archive's declarations *whether or not* they are applied, because it answers
-   * a different question: "was this path declared by the backup's own config?" is what tells a person
-   * why an entry could not be placed. `archiveTargets` is the narrower list a restore may write to —
-   * only a servers file this restore is actually applying may name a destination.
+   * Every data path a restore could write. `archiveAll` answers "did the backup's config declare it?"
+   * for the report; `archiveTargets` holds only those from a servers file this restore applies.
+   * An applied `global:settings` brings its own `includePaths`.
    */
   private collectDataTargets(ctx: RestoreContext, global: ArchivedGlobal): {
     archiveAll: DataTarget[]
@@ -1823,7 +1475,6 @@ export class BackupService {
           continue
         const target = { workspace: id, path: declared.path, origin: declared.origin }
         archiveAll.push(target)
-        // Only a servers file this restore is applying may name a destination.
         if (actions.has(`workspace:${id}:servers`))
           archiveTargets.push(target)
       }
@@ -1832,11 +1483,7 @@ export class BackupService {
     return { archiveAll, archiveTargets, instanceTargets }
   }
 
-  /**
-   * Whether the plan must say a restart is needed — computed even for a dry run.
-   *
-   * Only the panel's own listener does; its servers are re-read from the file.
-   */
+  /** Whether the panel's own listener must restart — computed even for a dry run. */
   private noteRestartRequired(ctx: RestoreContext, global: ArchivedGlobal): void {
     const { plan, sources, actions } = ctx
     const { settingsText, parsedGlobal } = global
@@ -1849,11 +1496,8 @@ export class BackupService {
   }
 
   /**
-   * Runs every planned write in order, stopping at the first failure.
-   *
-   * A partial failure records nothing for the item that failed, then hands the error back so the
-   * caller can reload what did land and rethrow — a restore is not transactional, and the plan has
-   * to say so.
+   * Runs every planned write in order, stopping at the first failure, which is returned for the
+   * caller to reload what landed and rethrow.
    */
   private async runApply(ctx: RestoreContext): Promise<unknown> {
     const { plan, actions } = ctx
@@ -1874,18 +1518,12 @@ export class BackupService {
   }
 
   /**
-   * Registers the workspaces this restore created, once their leaves have landed.
-   *
-   * Last, and only for a workspace something was applied to: a workspace the panel knows about but
-   * whose files were never written would be a workspace that exists and is empty, which is worse
-   * than one that is plainly absent.
+   * Registers the workspaces this restore created — last, and only those something was applied to:
+   * a known but empty workspace is worse than an absent one.
    */
   private registerCreatedWorkspaces(ctx: RestoreContext): void {
     const { plan, createdWorkspaces } = ctx
 
-    // The registry entries come last, and only once their leaves landed: a workspace
-    // the panel knows about but whose files were never written would be a workspace
-    // that exists and is empty, which is worse than one that is plainly absent.
     for (const workspace of createdWorkspaces.values()) {
       if (!plan.appliedIds.some(id => id.startsWith(`workspace:${workspace.id}:`)))
         continue
@@ -1895,34 +1533,24 @@ export class BackupService {
   }
 
   /**
-   * Stages each restored dump where its entry can reach it, for that entry's own `load` hook.
-   *
-   * Staged rather than run: a load hook talks to a server that is answering, and this entry is
-   * stopped at this point. The hook runs on its next `start`, once the port accepts a connection.
-   *
-   * Staged **before** the caller reloads, because the reload reads `pendingLoad` from disk.
+   * Stages each restored dump for its entry's own `load` hook, which runs on the entry's next start
+   * (the hook needs a server that answers). Staged before the caller reloads, which reads `pendingLoad`.
    */
   private async stagePendingLoads(ctx: RestoreContext): Promise<void> {
     const { plan, staging, manifest, actions } = ctx
-    // The archive's entries, so this cannot be confused with the `archivedServers` the planning
-    // phase filled.
     const archivedDumps = manifest.dumps ?? []
 
     const pendingLoads: Array<{ workspaceId: string, serverId: string, staged: string }> = []
     for (const entry of archivedDumps) {
       if (!plan.appliedIds.some(id => id.startsWith(`workspace:${entry.workspaceId}:`)))
         continue
-      // Deselecting `workspace:<id>:dump:<server>` must not load it, exactly as for any other item.
-      // (`actions` is keyed by item id, and `workspace:<id>` is only ever an alias, never an item.)
+      // Deselecting `workspace:<id>:dump:<server>` must not load it.
       if (!actions.has(`workspace:${entry.workspaceId}:dump:${entry.serverId}`))
         continue
-      // The **archive's** config, not the live one: `sources` was read before the restore wrote
-      // anything, so it still describes the host as it was. The hooks being restored are the
-      // archive's, which is the whole point of a migration onto a blank machine.
+      // The archive's config, not the live one: `sources` still describes the host as it was.
       const archivedServers = readArchivedServers(staging, entry.workspaceId)
       const server = archivedServers.find(candidate => candidate.id === entry.serverId)
-      // The entry survives the restore (its config came from the archive) but may have no `load`
-      // hook: the dump is still restored as a file, and saying so is better than silence.
+      // The dump is still restored as a file when the entry has no `load` hook; say so.
       if (server?.load === undefined || server.load === null) {
         plan.skipped.push(`the dump for "${entry.serverId}" was restored but this entry has no load hook`)
         continue
@@ -1932,10 +1560,6 @@ export class BackupService {
         plan.skipped.push(`the dump for "${entry.serverId}" is missing from the archive`)
         continue
       }
-      // Staged, not run. A load hook talks to a server that is answering — `mongorestore`,
-      // `pg_restore`, `redis-cli` all connect — and this entry is stopped at this point. The dump
-      // is copied where the entry can reach it after a restart, and its next `start` runs the hook
-      // once the port accepts a connection.
       const staged = path.join(this.options.dataRoot, PENDING_LOAD, entry.workspaceId, entry.serverId)
       await copyTree(dumpDir, staged, () => true)
       pendingLoads.push({ workspaceId: entry.workspaceId, serverId: entry.serverId, staged })
@@ -1987,27 +1611,19 @@ export class BackupService {
   }
 
   /**
-   * One leaf per secret the file actually holds, so a restore can bring back the
-   * password without the API token, or the Telegram token without the DDNS credentials.
-   *
-   * The set comes from the file's own top-level keys rather than a list here, so a
-   * secret added later appears on its own — the failure mode of a second list is a
-   * secret that can be captured but never restored individually.
+   * One leaf per secret, so one can come back without the others. Derived from the file's own keys,
+   * so a secret added later appears without a second list.
    */
   private secretItems(scope: SecretScope, entryId: string, path: string): BackupEntry['items'] {
     const present = presentSecretKeys(parseSecrets(readText(path) ?? ''))
     const parts = secretParts(scope, present)
-    // Every slot this release knows is listed, set or not: "API token" is a feature the panel has
-    // whether or not one is minted, and hiding the row made its absence look like a missing feature
-    // rather than an unset value. An unknown key in the file is listed too, as its own name.
+    // Every known slot is listed, set or not; an unknown key in the file is listed as its own name.
     const known = KNOWN_SECRET_KEYS[scope]
     const missing = known.filter(key => !parts.some(part => part.key === key))
     return [
       ...parts.map(part => ({
         id: `${entryId}:${part.key}`,
         label: SECRET_LABELS[part.key]?.en ?? part.key,
-        // A known secret gets a translated label and a hint saying what restoring it does;
-        // an unknown one reads as its own key, which is still better than hiding it.
         ...(SECRET_LABELS[part.key] === undefined ? {} : { labelKey: SECRET_LABELS[part.key]!.key }),
         kind: 'secrets' as const,
         secret: part.key,
@@ -2021,8 +1637,7 @@ export class BackupService {
         kind: 'secrets' as const,
         secret: key,
         included: false,
-        // The same wording and the same key as a missing file: both mean "this release knows about
-        // it and there is nothing here yet". A second phrase for the same idea was the inconsistency.
+        // The same wording and key as a missing file.
         note: 'not set',
         noteKey: 'settings.backup.noteMissing',
       })),
@@ -2038,14 +1653,9 @@ export class BackupService {
     const items: BackupEntry['items'] = [
       { id: `workspace:${id}:settings`, label: 'Settings', labelKey: 'settings.backup.leafSettings', kind: 'settings', included: true, ...note(workspace.settingsPath) },
       { id: `workspace:${id}:servers`, label: 'Servers', labelKey: 'settings.backup.leafServers', kind: 'servers', included: true, ...note(workspace.serversPath) },
-      // A job is not a server, so its file is not one of the servers leaves: a person who wants the
-      // archive to keep running its scheduled work has to be able to see and tick it.
       { id: `workspace:${id}:jobs`, label: 'Jobs', labelKey: 'settings.backup.leafJobs', kind: 'jobs', included: true, ...note(workspace.jobsPath) },
-      // The whole file keeps its own leaf — that id is what older clients send — and the
-      // per-secret leaves beside it are what let one secret come back on its own.
+      // The whole-file leaf is what older clients send; the per-secret leaves follow it.
       { id: `workspace:${id}:secrets`, label: 'Secrets', labelKey: 'settings.backup.leafSecrets', kind: 'secrets', included: true, ...note(workspace.secretsPath) },
-      // One leaf per secret rather than one for the whole file, so restoring the Telegram
-      // token cannot silently reinstate the DDNS credentials alongside it.
       ...this.secretItems('workspace', `workspace:${id}:secrets`, workspace.secretsPath),
     ]
 
@@ -2067,11 +1677,7 @@ export class BackupService {
     return items
   }
 
-  /**
-   * Declared data paths with the archive-directory veto applied: capturing a
-   * directory that contains the archive directory would make the archive
-   * contain itself.
-   */
+  /** Declared data paths, vetoing any that contains the archive directory (it would contain itself). */
   private declaredData(servers: ServerConfig[], includePaths: string[]): BackupPath[] {
     const archiveDir = path.resolve(this.resolveDir())
     return resolveBackupPaths(servers, includePaths, this.backupVars(servers)).map((entry) => {
@@ -2086,8 +1692,7 @@ export class BackupService {
     const first = servers[0]
     return {
       projectDir,
-      // A server carries the panel's real `dataRoot`; the `.hh` directory the
-      // panel hands us for `backups.dir` sits directly under it.
+      // The `.hh` directory the panel passes sits directly under the real `dataRoot`.
       dataRoot: first === undefined
         ? path.dirname(path.resolve(this.options.dataRoot))
         : String(serverTemplateVars(first).dataRoot ?? projectDir),
@@ -2096,20 +1701,8 @@ export class BackupService {
   }
 
   /**
-   * Reclaims the staging trees a killed backup left behind.
-   *
-   * `create()` removes its staging on success and in a `catch`, which covers every failure it can
-   * observe — but a `SIGKILL`, a power cut or a container stop never returns to run the `catch`, and
-   * `scan()` filters on `.zip` while `prune()` walks `list()`, so nothing listed the debris and
-   * nothing removed it: the free space the next attempt needs, held on the disk that already filled.
-   *
-   * The owner's pid decides it, never an age: another run sharing this directory is *live*, not
-   * stale, and deleting its tree would destroy a capture in progress. `isProcessAlive` is the same
-   * predicate every other liveness question here asks.
-   *
-   * Both trees this service stages are swept — a capture and a restore — because the leak is the
-   * shape, not one call site. A restore's tree holds an unpacked copy of an archive, so it is the
-   * larger of the two.
+   * Reclaims staging trees (capture or restore) a killed run left behind, where no `catch` ran. The
+   * owner's pid decides, never an age: another live run's tree is a capture in progress.
    */
   private sweepStaging(): void {
     const dir = this.resolveDir()
@@ -2202,17 +1795,15 @@ export class BackupService {
       return false
     const target = path.join(staging, relative)
     ensureStateDir(path.dirname(target))
-    // Never copy the archive directory into itself, however broad a declared
-    // path is (the copy would walk it while writing into it). Both resolved: `copyTree` walks the
-    // real path of a declared root that is itself a link.
+    // Never copy the archive directory into itself. Both sides resolved: `copyTree` walks the real path
+    // of a declared root that is itself a link.
     const archiveDir = resolveExisting(path.resolve(this.resolveDir()))
     const root = resolveExisting(path.resolve(source))
     await copyTree(source, target, (from) => {
       const resolved = path.resolve(from)
       if (isInside(archiveDir, resolved))
         return false
-      // A declared tree may well contain a state directory; its secrets never travel raw, and neither
-      // does the half-written copy a crashed atomic write leaves behind.
+      // Secrets never travel raw, nor the temp copy a crashed atomic write leaves.
       if (isSecretDocument(path.basename(resolved)))
         return false
       if (!ignoreGenerated || resolved === root)
@@ -2223,12 +1814,8 @@ export class BackupService {
   }
 
   /**
-   * Drops the oldest archives past their own limit.
-   *
-   * Two budgets, because the two sources are not the same thing: `keep` is what a person
-   * agreed to store, and pruning a hand-taken archive to make room for a scheduled one would
-   * lose the copy they deliberately made. The scheduled pair keeps `schedule.keep` automatic
-   * archives; the rest keeps `keep`.
+   * Drops the oldest archives past their own limit: `schedule.keep` for automatic ones, `keep` for
+   * the rest, so a scheduled pass never prunes a hand-taken archive.
    */
   private prune(): void {
     const config = this.options.getConfig()
@@ -2274,10 +1861,7 @@ export class BackupService {
     return this.lastAutomaticSeen.at
   }
 
-  /**
-   * Runs one scheduled pass when it is due. Modelled on the DDNS pass: cheap to call on every
-   * panel tick, never blocking, and never two at once.
-   */
+  /** Runs one scheduled pass when it is due: cheap on every panel tick, never blocking, never two at once. */
   tick(now = Date.now()): void {
     if (this.disposed || this.running)
       return
@@ -2303,18 +1887,11 @@ export class BackupService {
 
     this.running = true
     this.lastAttemptAt = now
-    // The configured scope, in the same `include`/`exclude` spelling a person types: an omitted
-    // scope is the full default this pass has always taken, so an older config captures exactly
-    // what it captured before.
-    //
-    // An id that no longer names anything (a workspace deleted since it was written) contributes
-    // nothing, which is what it means in both modes. A `only` scope that has consequently lost
-    // everything still meets `create`'s "nothing was selected" refusal, so a schedule that stopped
-    // capturing says so on the page instead of writing archive after empty archive.
+    // The configured scope; omitted is the full default. A scope that lost everything meets `create`'s
+    // "nothing was selected" refusal, so it shows on the page instead of writing empty archives.
     void this.create({ automatic: true, ...scopeSelection(config.schedule.scope) })
       .then((result) => {
-        // Remembered, not just logged: the page has nowhere else to show this, and a schedule
-        // failing silently is indistinguishable from one that has not come due.
+        // Remembered for the page: a silent failure looks like a schedule not yet due.
         if (result.ok) {
           this.scheduleError = null
           for (const warning of result.warnings ?? [])
@@ -2350,12 +1927,8 @@ function labelOf(plan: RestorePlan, id: string): string {
 }
 
 /**
- * Restores only `fields` from an archived secrets document into a live one.
- *
- * The archive may predate a secret the live file holds, and the live file may hold one
- * the archive never carried: merging by field is what makes restoring the Telegram token
- * leave the DDNS credentials alone, and what clears a secret the archive does not carry
- * rather than leaving the newer value behind as if it had been restored.
+ * Restores only `fields` from an archived secrets document into a live one, leaving other keys alone
+ * and clearing a selected field the archive does not carry.
  */
 function mergeIntoFile(target: string, archived: string, fields: string[]): void {
   const current = parseSecrets(readText(target) ?? '')
@@ -2363,10 +1936,7 @@ function mergeIntoFile(target: string, archived: string, fields: string[]): void
   writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
 }
 
-/**
- * What an archive says about where it came from. Both fields are absent on an archive
- * written before they existed, so a UI shows the row only when there is something to show.
- */
+/** What an archive says about where it came from; both fields absent on older archives. */
 function manifestInfo(manifest: BackupManifest): NonNullable<RestorePlan['archive']> {
   return {
     ...(manifest.writtenBy === undefined ? {} : { writtenBy: manifest.writtenBy }),
@@ -2375,12 +1945,8 @@ function manifestInfo(manifest: BackupManifest): NonNullable<RestorePlan['archiv
 }
 
 /**
- * `servers.config.json` is only a readability gate here: the store applies the
- * workspace's own defaults on the next load, and an archive from another machine
- * need not match this one's default shapes exactly.
- *
- * An older archive is lifted to this release's schema first, so its entries are adopted rather
- * than dropped; `null` means this release cannot read it at all.
+ * `servers.config.json` as a readability gate, lifted first when older; the store applies the
+ * workspace's own defaults on the next load. `null` means unreadable.
  */
 function readableServersFile(text: string): ServerConfig[] | null {
   try {
@@ -2407,14 +1973,8 @@ function readableWorkspaceSettings(text: string): Record<string, unknown> | null
 }
 
 /**
- * `jobs.config.json` is adopted under the same gate as the servers file: lifted through the
- * `migrate` chain when older, and refused outright when this release cannot read it.
- *
- * `liftArchived` already refuses a **newer** stamp (and a chain with a gap), which is the direction
- * that matters: writing a file from a later release back as if it were this one's would restore a
- * workspace whose scheduled work this panel then refuses to load. A job that is not runnable is
- * refused for the same reason the servers leaf refuses one bad entry — a half-applied list of jobs
- * is a workspace that fires some of its schedule and says nothing about the rest.
+ * `jobs.config.json` under the same gate as the servers file. One unrunnable job refuses the file:
+ * a half-applied schedule fires some jobs and says nothing about the rest.
  */
 function readableJobsFile(text: string): Record<string, unknown> | null {
   try {
@@ -2436,15 +1996,8 @@ function readableJobsFile(text: string): Record<string, unknown> | null {
 }
 
 /**
- * Writes a restored `jobs.config.json`, keeping the file it replaces beside it as `<file>.bak`.
- *
- * The schedule a restore overwrites is a list somebody wrote and nobody remembers in full; the
- * servers and settings leaves predate this and still write in place, so this is deliberately **not**
- * extended to them here — widening an existing write path is its own change. The name is
- * `home-hosted migrate`'s, so the two commands that replace a config file leave the same trace.
- *
- * A `.bak` only when there was something to keep: a restore onto a blank host has no previous file,
- * and an empty `.bak` would claim a copy was made of nothing.
+ * Writes a restored `jobs.config.json`, keeping the replaced file as `<file>.bak` (the name
+ * `migrate` uses) when there was one.
  */
 function writeRestoredJobs(file: string, text: string): void {
   if (fs.existsSync(file))

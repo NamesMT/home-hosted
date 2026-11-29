@@ -18,11 +18,7 @@ export interface HealthContext extends SupervisorContext {
   stopEntry: (entry: Entry) => Promise<StartResult>
 }
 
-/**
- * The health state, together with the streak that produced it. `healthFailures` and `unhealthySince`
- * describe one process's run, so anything other than `unhealthy` ends the streak — a caller that set
- * one and forgot the other left a duration counting while nothing was measured.
- */
+/** Sets the health state; anything other than `unhealthy` ends the streak with it. */
 export function setHealth(entry: Entry, health: HealthState): void {
   entry.health = health
   if (health !== 'unhealthy')
@@ -40,11 +36,7 @@ export function resetHealth(entry: Entry): void {
   setHealth(entry, entry.config.health.enabled ? 'unknown' : 'disabled')
 }
 
-/**
- * The measurements one process produced, dropped when that process is gone. Every path that ends a
- * run calls this — an adopted entry has no exit event, so a path that forgot left a stopped server
- * publishing live CPU, RSS and probe numbers. `adopted` goes too: there is no pid left to say it of.
- */
+/** Drops the readings one process produced; every path that ends a run calls this (an adopted one has no exit event). */
 export function endProcessReadings(entry: Entry): void {
   entry.runToken += 1
   entry.pid = null
@@ -64,7 +56,6 @@ function probeHosts(entry: Entry): string[] {
   return configured === primary ? [primary] : [primary, configured]
 }
 
-/** One probe using the configured mode (TCP or HTTP), with timing. */
 async function probeEntryHealth(entry: Entry): Promise<{ healthy: boolean, ms: number, detail: string }> {
   const { port, health } = entry.config
   if (port === null)
@@ -79,10 +70,7 @@ async function probeEntryHealth(entry: Entry): Promise<{ healthy: boolean, ms: n
   })
 }
 
-/**
- * Announces a force restart's outcome once, the first moment the entry is serving. Every "it is up
- * again" path calls this; the pending flag makes it idempotent.
- */
+/** Announces a force restart's outcome once, the first moment the entry is serving again. */
 function settleRestart(ctx: SupervisorContext, entry: Entry, detail: string): void {
   const pending = entry.pendingRestart
   if (pending === null)
@@ -96,9 +84,7 @@ function settleRestart(ctx: SupervisorContext, entry: Entry, detail: string): vo
 
 /** Resolves on the child's `'spawn'` event, or immediately when it has already spawned. */
 function whenSpawned(child: ChildProcess): Promise<void> {
-  // `pid` is set synchronously only when the spawn succeeded outright (`stdio: 'inherit'` does that
-  // without a handle to wait for); with pipes or file descriptors Node assigns it and then emits
-  // `'spawn'`. Either way the entry must not claim a process it does not have yet.
+  // With pipes or fds Node assigns `pid` and then emits `'spawn'`; the entry must not claim a process it does not have yet.
   if (child.pid !== undefined) {
     return new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -119,19 +105,13 @@ export async function awaitReadiness(ctx: HealthContext, entry: Entry, child: Ch
   const { port, health } = entry.config
 
   if (port === null) {
-    /**
-     * An entry with no port has nothing to poll, so its readiness is "the process exists" — which is
-     * not the same moment `spawn` returned. A command that cannot start (a typo, a missing binary)
-     * fails **asynchronously** with `spawn ENOENT`, so publishing `running` on the object made the
-     * panel report a live server whose process never existed, then correct it to `crashed` a tick
-     * later. Wait for `'spawn'`, and treat `'error'`/`'exit'` first as "never got there".
-     */
+    // No port to poll, so readiness is "the process exists" — not the moment `spawn` returned: a bad
+    // command fails asynchronously with `ENOENT`. Wait for `'spawn'`.
     await whenSpawned(child)
     // Overtaken while waiting (a stop, a restart, an exit): the run this waited for is not current.
     if (entry.child !== child || entry.status !== 'starting')
       return
-    // A child that failed to spawn has no pid, and its `error` listener (in `attachChild`) records
-    // the crash and publishes it. Claiming a process here would overwrite that with a lie.
+    // A failed spawn has no pid; its `error` listener records the crash.
     if (entry.pid === null)
       return
     entry.status = 'running'
@@ -167,8 +147,7 @@ export async function awaitReadiness(ctx: HealthContext, entry: Entry, child: Ch
     const detail = `no connection on port ${port} after ${health.startTimeoutMs}ms`
     ctx.log(entry, 'system', `${detail} — supervising anyway`)
     if (health.enabled) {
-      // The whole start window failed, which is a full streak: the same verdict, history event and
-      // notification the probe gives, so the force restart and the receiver both hear of it.
+      // The whole start window failed: a full streak, with the probe's verdict, history event and notification.
       entry.healthFailures = Math.max(entry.healthFailures, health.unhealthyThreshold)
       enterUnhealthy(ctx, entry, detail, Date.now())
     }
@@ -203,9 +182,7 @@ export async function probeEntry(ctx: SupervisorContext, entry: Entry, now: numb
       const occupancyToken = entry.runToken
       entry.lastOccupancyProbeAt = now
       const accepting = await portAccepts(entry, port, health.timeoutMs)
-      // The same rule the health half follows: a probe answers for the run it started in. Without
-      // this, a probe launched before a stop resolved afterwards and wrote its verdict onto the
-      // *next* run's port state — the card then showed "free" for a port the new run was serving.
+      // A probe answers only for the run it started in, or it writes onto the next run's port state.
       if (entry.runToken === occupancyToken && entry.config.port === port)
         entry.portState = accepting ? 'in-use' : 'free'
     }
@@ -232,8 +209,7 @@ export async function probeEntry(ctx: SupervisorContext, entry: Entry, now: numb
       }
       settleRestart(ctx, entry, `${probe.detail} (${probe.ms}ms)`)
       setHealth(entry, 'healthy')
-      // The budget refills after `restart.resetAfterMs` of *uptime*, not on one healthy probe — that
-      // made it a per-life cap of one and the force-restart loop endless.
+      // The budget refills after `restart.resetAfterMs` of uptime, not on one healthy probe.
       const servedForMs = entry.startedAt === null ? 0 : Date.now() - entry.startedAt
       if (entry.healthRestarts > 0 && servedForMs >= entry.config.restart.resetAfterMs) {
         entry.healthRestarts = 0
@@ -251,11 +227,7 @@ export async function probeEntry(ctx: SupervisorContext, entry: Entry, now: numb
   }
 }
 
-/**
- * One scan of /proc covers every live server. A docker-backed entry is measured through docker
- * instead (its containers are not the wrapper's descendants), falling back to the tree sample when
- * docker has no reading.
- */
+/** Samples every live server; a docker-backed entry is measured through its containers, falling back to the tree. */
 export async function sampleResources(entries: Iterable<Entry>, sampler: ProcessSampler, docker: DockerMetrics, now: number): Promise<void> {
   const live = [...entries].filter(entry => entry.pid !== null && (entry.child !== null || entry.adopted))
   const due = live.filter(entry => now - entry.resourcesSampledAt >= RESOURCE_SAMPLE_INTERVAL_MS)
@@ -264,8 +236,7 @@ export async function sampleResources(entries: Iterable<Entry>, sampler: Process
 
   for (const entry of due) entry.resourcesSampledAt = now
 
-  // Every live stack, not only the due ones: the cache answers for the set it was refreshed with, so
-  // asking for the due subset left an entry due on another second without a container reading.
+  // Every live stack, not only the due ones: the cache answers for the set it was refreshed with.
   const composeTargets = live.flatMap(entry => entry.compose === null ? [] : [entry.compose])
   // Once per sample: the class batches every container into one `docker stats` call.
   const containerReadings = docker.readings(composeTargets, now)
@@ -290,18 +261,14 @@ export async function sampleResources(entries: Iterable<Entry>, sampler: Process
   }
 }
 
-/**
- * The memory ceiling, on whatever the sample carries (summed container RSS for a docker entry). It
- * asks "is there a live process?", not "did we spawn it", so an adopted successor is held to it too.
- */
+/** The memory ceiling, on whatever the sample carries; an adopted successor is held to it too. */
 export function enforceMemoryLimit(ctx: HealthContext, entry: Entry): boolean {
   const limit = entry.config.resources.maxRssBytes
   const rss = entry.resources?.rssBytes ?? null
   const live = entry.child !== null || (entry.adopted && entry.pid !== null)
   if (limit <= 0 || rss === null || !live || entry.status !== 'running' || rss <= limit)
     return false
-  // A compose entry's ceiling is on its containers. Until `docker stats` has answered, the reading is
-  // the wrapper's own tree, which is neither the number the limit names nor one to restart over.
+  // Until `docker stats` answers, a compose entry's reading is the wrapper's tree, not its containers.
   if (entry.compose !== null && !entry.resourcesFromContainers)
     return false
 
@@ -350,10 +317,7 @@ export function healthBudgetSpent(entry: Entry): boolean {
   return !restart.enabled || entry.healthRestarts >= restart.maxRetries
 }
 
-/**
- * Stops an entry that cannot pass its own health check once the budget is spent. `stopped`, because
- * the process really is; the reason stays on `lastError`.
- */
+/** Stops an entry whose health budget is spent; the reason stays on `lastError`. */
 export async function giveUpOnHealth(ctx: HealthContext, entry: Entry): Promise<void> {
   const budgetEnabled = entry.config.restart.enabled
   const detail = budgetEnabled
