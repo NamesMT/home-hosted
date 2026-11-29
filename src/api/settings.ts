@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
+import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { ConfigError } from '#src/config/store'
 import { displayHost } from '#src/helpers/bind'
@@ -16,7 +17,6 @@ import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
-import { requestIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { buildControlView } from '#src/services/state'
@@ -113,12 +113,8 @@ export function createSettingsRoute(deps: AppDeps) {
 
       // Switching auth off needs a session, like clearing the password or restoring `global:secrets`;
       // turning it on stays open to a token.
-      if (patch.control?.auth?.enabled === false && requestIdentity(c, deps.auth).method !== 'cookie') {
-        throw new DetailedError(`switching authentication off needs a signed-in session, not a bearer credential — sign in, or run \`${invocation()} account disable-auth\` on the machine`, {
-          statusCode: 403,
-          code: 'SESSION_REQUIRED',
-        })
-      }
+      if (patch.control?.auth?.enabled === false)
+        requireSession(c, deps, 'switching authentication off', `${invocation()} account disable-auth`)
 
       // Refuse an unknown scope id while a person is present: at pass time an unknown `only` narrows
       // the archive and an unknown `except` widens it, unwatched.
@@ -206,21 +202,11 @@ export function createSettingsRoute(deps: AppDeps) {
     }),
     // A UI is script on the panel's own origin, so installing one needs a session, checked before the upload is read.
     async (c, next) => {
-      if (requestIdentity(c, deps.auth).method === 'token') {
-        throw new DetailedError(`installing a UI needs a signed-in session, not an API token — sign in at the panel, or run \`${invocation()} ui-switch --file <zip>\` on the machine`, {
-          statusCode: 403,
-          code: 'SESSION_REQUIRED',
-        })
-      }
+      requireSession(c, deps, 'installing a UI', `${invocation()} ui-switch --file <zip>`)
       await next()
     },
     // Bound the body while it arrives: a chunked upload sends no `Content-Length`.
     createBodyCeiling(MAX_UI_UPLOAD_BYTES), async (c) => {
-      // Pre-flight only. `parseInt` is safe: Node rejects a non-decimal `Content-Length` first.
-      const declared = Number.parseInt(c.req.header('content-length') ?? '0', 10)
-      if (Number.isFinite(declared) && declared > MAX_UI_UPLOAD_BYTES)
-        throw new DetailedError(`the upload is larger than ${Math.round(MAX_UI_UPLOAD_BYTES / 1024 / 1024)}MB`, { statusCode: 413, code: 'UPLOAD_TOO_LARGE' })
-
       const body = await c.req.parseBody()
       const file = body.file
       if (!(file instanceof File))

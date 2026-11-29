@@ -28,7 +28,7 @@ export const ERROR_CODES = {
   AUTH_DISABLED_REMOTE: { status: 401, meaning: 'authentication is off and the caller is not this machine (a proxy counts)' },
   LOGIN_FAILED: { status: 401, meaning: 'a sign-in failed: wrong id or secret (401), or no account can sign in yet (409)' },
   LOGIN_THROTTLED: { status: 429, meaning: 'too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`) — this used to be `LOGIN_FAILED` with a 429' },
-  SESSION_REQUIRED: { status: 403, meaning: 'this operation needs a signed-in session, not an API token' },
+  SESSION_REQUIRED: { status: 403, meaning: 'this operation needs a signed-in session, not an API token (this machine passes while authentication is off or has no account)' },
   TOKEN_SCOPE: { status: 403, meaning: 'the API token\'s scopes do not cover this route, or its workspace limit excludes it; `detail` names what it needed and what it holds' },
   CURRENT_PASSWORD_WRONG: { status: 401, meaning: '`currentSecret` was incorrect (the code keeps its older name)' },
   PASSWORD_TOO_SHORT: { status: 400, meaning: 'a password below the 12-character bar while the panel is exposed' },

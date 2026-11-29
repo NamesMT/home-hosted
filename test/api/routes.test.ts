@@ -318,6 +318,19 @@ describe('servers route', () => {
     expect(await empty.json()).toMatchObject({ code: 'MISSING_ARCHIVE' })
   })
 
+  it('refuses an oversized declared upload at the body ceiling, before the handler reads it', async () => {
+    const created = await withServer()
+    for (const url of ['/api/backups/restore', '/api/settings/ui']) {
+      const response = await created.app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': String(1024 * 1024 * 1024) },
+        body: '--x--',
+      })
+      expect(response.status, url).toBe(413)
+      expect(await response.json(), url).toMatchObject({ code: 'UPLOAD_TOO_LARGE' })
+    }
+  })
+
   it('keeps the entry when its stop fails, so no process is left unowned', async () => {
     const created = await withServer()
     created.supervisor.stop = async () => ({ ok: false, error: 'the process survived the stop', reason: 'busy' })

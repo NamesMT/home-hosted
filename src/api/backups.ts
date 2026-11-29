@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute, resolver } from 'hono-openapi'
+import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
@@ -15,7 +16,6 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { ensureStateDir } from '#src/helpers/paths'
 import { parseOrThrow } from '#src/helpers/validate'
 import { validate } from '#src/helpers/validator'
-import { requestIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { selectionWritesCredentials } from '#src/shared/backup-scope'
 import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
@@ -126,11 +126,6 @@ export function createBackupsRoute(deps: AppDeps) {
 
       try {
         if (contentType.includes('multipart/form-data')) {
-          // Node's HTTP parser rejects a non-decimal `Content-Length` with a 400, so `parseInt` is safe here.
-          const declared = Number.parseInt(c.req.header('content-length') ?? '0', 10)
-          if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES)
-            throw new DetailedError(`the upload is larger than ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB`, { statusCode: 413, code: 'UPLOAD_TOO_LARGE' })
-
           const body = await c.req.parseBody()
           const file = body.file
           if (!(file instanceof File))
@@ -186,14 +181,8 @@ export function createBackupsRoute(deps: AppDeps) {
 
         // Restoring `global:secrets` replaces this panel's password and token hashes, so it needs a
         // session, like clearing the password.
-        if (confirm && selectionWritesCredentials({ include: request.include, exclude: request.exclude })) {
-          if (requestIdentity(c, deps.auth).method !== 'cookie') {
-            throw new DetailedError(`restoring the panel's own credentials needs a signed-in session, not an API token — sign in, or run this from the machine with \`${invocation()} backup restore\``, {
-              statusCode: 403,
-              code: 'SESSION_REQUIRED',
-            })
-          }
-        }
+        if (confirm && selectionWritesCredentials({ include: request.include, exclude: request.exclude }))
+          requireSession(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`)
 
         const plan = await deps.backups.restore(archive, {
           confirm,
