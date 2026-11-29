@@ -1941,8 +1941,8 @@ describe('secrets as separate slices', () => {
 
   it('names the current secrets in words, and leaves out the pre-accounts slots a file no longer has', async () => {
     const fixture = await withSecrets()
-    fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ accounts: [], apiTokens: [] })}\n`, { mode: 0o600 })
-    fs.writeFileSync(fixture.workspaceSecretsPath, `${JSON.stringify({ serverEnv: {}, jobEnv: {} })}\n`, { mode: 0o600 })
+    fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ accounts: [{ id: 'a' }], apiTokens: [{ id: 't' }] })}\n`, { mode: 0o600 })
+    fs.writeFileSync(fixture.workspaceSecretsPath, `${JSON.stringify({ serverEnv: { api: { KEY: 'v' } }, jobEnv: { nightly: { KEY: 'v' } } })}\n`, { mode: 0o600 })
 
     const entries = fixture.service.selection().entries
     const global = entries.find(entry => entry.id === 'global:secrets')!
