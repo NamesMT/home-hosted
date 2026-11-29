@@ -15,6 +15,22 @@ describe('logBuffer', () => {
     expect(buffer.size).toBe(3)
   })
 
+  it('keeps the newest stderr lines after the ring has evicted them, and forgets them on clear', () => {
+    const buffer = new LogBuffer(2)
+    buffer.push({ ts: 1, stream: 'stderr', text: 'cause' })
+    buffer.extend([line('a'), line('b'), line('c')])
+    expect(buffer.list().map(entry => entry.text)).toEqual(['b', 'c'])
+    expect(buffer.recentStderr.map(entry => entry.text)).toEqual(['cause'])
+
+    for (let index = 0; index < 20; index += 1)
+      buffer.push({ ts: index, stream: 'stderr', text: `e${index}` })
+    expect(buffer.recentStderr.length).toBeLessThanOrEqual(8)
+    expect(buffer.recentStderr.at(-1)?.text).toBe('e19')
+
+    buffer.clear()
+    expect(buffer.recentStderr).toEqual([])
+  })
+
   it('drops the oldest lines past its total-size ceiling, not only past its line count', () => {
     const buffer = new LogBuffer(500)
     const chunk = 'x'.repeat(60 * 1024)

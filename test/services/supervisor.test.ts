@@ -175,6 +175,25 @@ describe('supervisor', () => {
     expect(lines.some(text => text.includes('restart 2/2 in 100ms'))).toBe(true)
   })
 
+  it('puts the failed run\'s last stderr lines beside a crash, and drops them once it runs again', async () => {
+    const { supervisor } = await makeSupervisor([{
+      id: 'boom',
+      command: process.execPath,
+      args: ['-e', 'console.log("booting"); console.error("boom: missing env DATABASE_URL"); process.exit(1)'],
+      restart: { maxRetries: 0 },
+      health: { enabled: false },
+    }])
+
+    await supervisor.start('boom')
+    await waitFor(() => view(supervisor, 'boom').status === 'crashed')
+    const crashed = view(supervisor, 'boom')
+    expect(crashed.lastError).toContain('code 1')
+    expect(crashed.lastStderr).toEqual(['boom: missing env DATABASE_URL'])
+
+    await supervisor.stop('boom')
+    expect(view(supervisor, 'boom').lastStderr, 'a stopped entry carries no crash cause').toBeUndefined()
+  })
+
   /** Pins why no series carrying this budget may end in `_total`: an operator's start makes it fall. */
   it('resets the crash-sequence budget when a start someone asked for ends the sequence', async () => {
     const { supervisor } = await makeSupervisor([{

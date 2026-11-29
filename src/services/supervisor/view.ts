@@ -7,6 +7,21 @@ import { needsRestart } from '#src/services/supervisor/restart-required'
 /** Uptime/crash counters are reported over this window. */
 const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000
 const HISTORY_CACHE_MS = 5000
+/** Enough for an exception message; a minified stack line is not worth a frame's bytes. */
+const STDERR_LINE_CHARS = 500
+
+/**
+ * What the failed run last wrote to stderr: "gave up after 3 retries (code 1)" names no cause, and
+ * the lines before it usually do. Only for a run that failed, and only lines that run wrote.
+ */
+function lastStderr(entry: Entry): string[] {
+  if ((entry.status !== 'crashed' && entry.status !== 'backoff') || entry.lastError === null || entry.startedAt === null)
+    return []
+  const since = entry.startedAt
+  return entry.logs.recentStderr
+    .filter(line => line.ts >= since)
+    .map(line => line.text.slice(0, STDERR_LINE_CHARS))
+}
 
 /** Rebuilt when history changes or every few seconds: the view runs per frame and the window math is O(events). */
 function summarizeHistory(entry: Entry, history: HistoryStore): ServerView['history'] {
@@ -34,6 +49,7 @@ export function buildView(
   const config = entry.config
   const restartRequired = needsRestart(config, entry.startedFrom)
   const host = displayHost(config.bind)
+  const stderr = lastStderr(entry)
   return {
     id: config.id,
     workspaceId,
@@ -53,6 +69,7 @@ export function buildView(
     restarts: entry.restarts,
     maxRetries: config.restart.maxRetries,
     lastError: entry.lastError,
+    ...(stderr.length === 0 ? {} : { lastStderr: stderr }),
     nextRetryAt: entry.nextRetryAt,
     unhealthySince: entry.unhealthySince,
     bufferedLines: entry.logs.size,

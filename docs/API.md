@@ -233,6 +233,10 @@ view's optional `restartRequired` is `true` while a running process predates a c
 `args`, `cwd`, `env`, `envFile`, `secretEnv`, `dataEnvs`, `port`, `bind`, `persistent` or `stop`.
 Every other field takes effect live.
 
+While an entry is `crashed` or in `backoff`, the view's optional `lastStderr` carries the last few
+lines the failed run wrote to stderr (oldest first), so a client can show the cause beside
+`lastError` without reading the log.
+
 ## The local channel: `/_hh`
 
 `/_hh` is what the CLI talks to when a panel is already running on this machine (`down`, `start`,
