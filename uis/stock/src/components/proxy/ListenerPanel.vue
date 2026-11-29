@@ -26,6 +26,10 @@ const props = defineProps<{
   enginePath: string | null
   /** Every DNS account the proxy may name, so DNS-01 can say when none can answer. */
   dnsAccounts: ProxyDnsAccountView[]
+  /** This group holds edits only Save applies. */
+  pending?: boolean
+  /** The run switch differs from what the panel is doing until Save. */
+  runPending?: boolean
 }>()
 
 const form = defineModel<ListenerDraft>('form', { required: true })
@@ -66,6 +70,9 @@ function keepPort(value: number | null, key: 'httpPort' | 'httpsPort'): void {
     :description="t('proxy.listener.description')"
   >
     <template #actions>
+      <ToneBadge v-if="props.pending" tone="warn" dot>
+        {{ t('proxy.listener.pendingSave') }}
+      </ToneBadge>
       <ToneBadge v-if="fallback" tone="info">
         {{ t('proxy.listener.unprivilegedPorts') }}
       </ToneBadge>
@@ -74,7 +81,7 @@ function keepPort(value: number | null, key: 'httpPort' | 'httpsPort'): void {
     <ToggleSwitch
       v-model="form.enabled"
       :label="t('proxy.listener.run')"
-      :hint="t('proxy.listener.runHint')"
+      :hint="props.runPending ? t('proxy.listener.runPendingHint') : t('proxy.listener.runHint')"
       wide
     />
 

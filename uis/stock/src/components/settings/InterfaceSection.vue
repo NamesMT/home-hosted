@@ -100,7 +100,6 @@ async function revert(): Promise<void> {
 
 <template>
   <FieldGroup
-    :title="t('settings.interface.title')"
     :description="t('settings.interface.description')"
   >
     <div class="flex min-w-0 flex-col gap-1 sm:col-span-2">

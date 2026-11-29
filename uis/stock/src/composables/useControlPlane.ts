@@ -13,6 +13,7 @@ import { createLiveStore } from '@shared/live-store'
 // bring the name into scope.
 import { serverKey } from '@shared/server-key'
 import { streamRecovery } from '@shared/stream-access'
+import { panelSettingsPath } from '@shared/ui-format'
 import { computed, onScopeDispose, reactive, readonly, ref, toValue, watch } from 'vue'
 import { useSession } from '@/composables/useSession'
 import { useToasts } from '@/composables/useToasts'
@@ -182,6 +183,7 @@ export function useControlPlane() {
   const proxy = computed(() => appState.value?.proxy ?? null)
   const projectDir = computed(() => appState.value?.projectDir ?? null)
   const dataRoot = computed(() => appState.value?.dataRoot ?? null)
+  const settingsPath = computed(() => panelSettingsPath(appState.value ?? null))
   const version = computed(() => appState.value?.version ?? null)
   /** The panel-wide settings.json could not be applied. Absent on an older panel. */
   const settingsError = computed(() => appState.value?.settingsError ?? null)
@@ -272,6 +274,7 @@ export function useControlPlane() {
     proxy,
     projectDir,
     dataRoot,
+    settingsPath,
     version,
     settingsError,
     connection: readonly(connection),

@@ -3,12 +3,14 @@ import { computed } from 'vue'
 import { cn } from '@/lib/cn'
 
 const props = withDefaults(defineProps<{
-  title: string
+  /** Left out when the group is its section's only card: the section heading already names it. */
+  title?: string
   description?: string
   columns?: 1 | 2 | 3
   dense?: boolean
   class?: string
 }>(), {
+  title: undefined,
   description: undefined,
   columns: 2,
   dense: false,
@@ -36,7 +38,7 @@ const grid = computed(() => ({
     -->
     <header class="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0">
-        <h3 class="text-xs font-semibold text-ink">
+        <h3 v-if="props.title" class="text-xs font-semibold text-ink">
           {{ props.title }}
         </h3>
         <p v-if="props.description" class="mt-0.5 text-2xs leading-4 text-muted">

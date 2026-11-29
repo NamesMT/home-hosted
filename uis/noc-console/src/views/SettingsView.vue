@@ -8,12 +8,15 @@ import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges, replacedListConflicts } from '@shared/patch-diff'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
+import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import DdnsPanel from '@/components/DdnsPanel.vue'
 import LifecycleFields from '@/components/LifecycleFields.vue'
+import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { changesOpen, flash } from '@/composables/useUi'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import * as api from '@/lib/api'
 import { secondsOf } from '@/lib/forms'
@@ -365,6 +368,26 @@ function closeChanges(): void {
   changesOpen.value = false
 }
 
+/** Leaving with edits pending asks first, in the same review sheet the header opens. */
+const guard = useUnsavedGuard(() => changedCount.value > 0)
+
+watch(guard.leaving, (asking) => {
+  if (asking)
+    changesOpen.value = true
+})
+
+// Closed any way but "discard and leave" (Esc, a click outside, close): the person stays.
+watch(changesOpen, (open) => {
+  if (!open && guard.leaving.value)
+    guard.stay()
+})
+
+/** Another workspace's page re-fills the form on its own (`activeId`); a new page starts clean. */
+function leaveWithoutSaving(): void {
+  changesOpen.value = false
+  guard.leave()
+}
+
 async function saveSettings(): Promise<void> {
   // A destination both clients edited cannot carry both values through a replaced list; refusing
   // beats choosing silently. Same rule as the stock page, over the same three values.
@@ -542,7 +565,7 @@ async function sendTest(): Promise<void> {
       >
         <span class="mono">{{ changedCount }}</span> field{{ changedCount === 1 ? '' : 's' }} changed
       </button>
-      <button type="button" class="btn btn--sm btn--primary" :disabled="saving" @click="saveSettings">
+      <button type="button" class="btn btn--sm btn--primary" :disabled="saving || changedCount === 0" @click="saveSettings">
         {{ saving ? 'Saving…' : 'Save settings' }}
       </button>
     </header>
@@ -564,22 +587,11 @@ async function sendTest(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.defaults.enabled" type="checkbox">
-                <span class="field__label">enabled</span>
-              </label>
-              <label class="field field--check">
-                <input v-model="form.defaults.autostart" type="checkbox">
-                <span class="field__label">autostart with <code>up</code></span>
-              </label>
-              <label class="field">
-                <span class="field__label">bind</span>
-                <input v-model="form.defaults.bind" list="noc-bind-presets" placeholder="local, lan or an ipv4" spellcheck="false">
-                <datalist id="noc-bind-presets">
-                  <option value="local">127.0.0.1</option>
-                  <option value="lan">0.0.0.0</option>
-                </datalist>
-              </label>
+              <ToggleSwitch v-model="form.defaults.enabled" label="enabled" />
+              <ToggleSwitch v-model="form.defaults.autostart">
+                autostart with <code>up</code>
+              </ToggleSwitch>
+              <BindField v-model="form.defaults.bind" />
               <label class="field">
                 <span class="field__label">on port conflict</span>
                 <select v-model="form.defaults.onPortConflict">
@@ -616,10 +628,7 @@ async function sendTest(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.logs.persist" type="checkbox">
-                <span class="field__label">keep logs on disk</span>
-              </label>
+              <ToggleSwitch v-model="form.logs.persist" label="keep logs on disk" />
               <label class="field">
                 <span class="field__label">rotate at (bytes)</span>
                 <input v-model.number="form.logs.maxBytes" inputmode="numeric">
@@ -663,10 +672,9 @@ async function sendTest(): Promise<void> {
               What every destination follows unless it sets its own.
             </p>
             <div class="grid">
-              <label v-for="toggle in POLICY_TOGGLES" :key="toggle.key" class="field field--check">
-                <input v-model="form.notifications.policy[toggle.key]" type="checkbox">
-                <span class="field__label">{{ toggle.label }}</span>
-              </label>
+              <ToggleSwitch v-for="toggle in POLICY_TOGGLES" :key="toggle.key" v-model="form.notifications.policy[toggle.key]">
+                {{ toggle.label }}
+              </ToggleSwitch>
               <label class="field">
                 <!-- Seconds, stored as ms: the floor is 0 (off), and every other value a person
                      means is a whole second. A cleared box keeps the live value. -->
@@ -688,10 +696,9 @@ async function sendTest(): Promise<void> {
 
             <div v-for="entry in form.notifications.destinations" :key="entry.id" class="hook">
               <div class="grid">
-                <label class="field field--check">
-                  <input v-model="entry.enabled" type="checkbox">
-                  <span class="field__label">{{ entry.kind }} · {{ entry.id }}</span>
-                </label>
+                <ToggleSwitch v-model="entry.enabled">
+                  {{ entry.kind }} · {{ entry.id }}
+                </ToggleSwitch>
 
                 <template v-if="entry.kind === 'telegram'">
                   <label class="field">
@@ -724,16 +731,11 @@ async function sendTest(): Promise<void> {
                   </label>
                 </template>
 
-                <label class="field field--check grid__full">
-                  <input v-model="entry.useOwnSettings" type="checkbox">
-                  <span class="field__label">own settings</span>
-                  <span class="field__hint">off follows the general block above</span>
-                </label>
+                <ToggleSwitch v-model="entry.useOwnSettings" class="grid__full" label="own settings" hint="off follows the general block above" />
                 <template v-if="entry.useOwnSettings">
-                  <label v-for="toggle in POLICY_TOGGLES" :key="toggle.key" class="field field--check">
-                    <input v-model="entry[toggle.key]" type="checkbox">
-                    <span class="field__label">{{ toggle.label }}</span>
-                  </label>
+                  <ToggleSwitch v-for="toggle in POLICY_TOGGLES" :key="toggle.key" :model-value="entry[toggle.key] === true" @update:model-value="entry[toggle.key] = $event">
+                    {{ toggle.label }}
+                  </ToggleSwitch>
                   <label class="field">
                     <span class="field__label">cooldown (s)</span>
                     <input :value="msToSeconds(entry.cooldownMs)" inputmode="numeric" @input="setCooldown(entry, $event)">
@@ -847,7 +849,7 @@ async function sendTest(): Promise<void> {
     <div v-if="changesOpen" class="overlay" @click.self="closeChanges">
       <div v-focus-trap class="overlay__panel overlay__panel--sheet" role="dialog" aria-modal="true" aria-label="unsaved settings changes">
         <div class="overlay__head">
-          <span class="overlay__title">unsaved changes</span>
+          <span class="overlay__title">{{ guard.leaving.value ? 'leave without saving?' : 'unsaved changes' }}</span>
           <span class="view__spacer" />
           <span class="faint">{{ changedCount }} field{{ changedCount === 1 ? '' : 's' }} → workspace settings</span>
           <kbd class="kbd">esc</kbd>
@@ -869,7 +871,17 @@ async function sendTest(): Promise<void> {
           </p>
         </div>
         <div class="group">
-          <div class="actions">
+          <div v-if="guard.leaving.value" class="actions">
+            <span class="faint">these edits are not saved and will be lost</span>
+            <span class="view__spacer" />
+            <button type="button" class="btn btn--sm" @click="closeChanges">
+              stay on this page
+            </button>
+            <button type="button" class="btn btn--sm btn--danger" @click="leaveWithoutSaving">
+              discard and leave
+            </button>
+          </div>
+          <div v-else class="actions">
             <button type="button" class="btn btn--sm" @click="closeChanges">
               close
             </button>

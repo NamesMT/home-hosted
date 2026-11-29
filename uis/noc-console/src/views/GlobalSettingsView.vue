@@ -3,20 +3,24 @@ import type { AuthStatus, BackupScope, BackupsView, ControlView } from '@shared/
 import type { Patch } from '@shared/patch-diff'
 import type { BackupFile, BackupPathEntry, SettingsSaveResult, SettingsView } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
+import { arrayToLines } from '@shared/fields'
 import { EXPOSED_PASSWORD_MIN_LENGTH } from '@shared/password-policy'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import AccountsSection from '@/components/AccountsSection.vue'
 import BackupDialog from '@/components/BackupDialog.vue'
+import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
 import ScheduleScope from '@/components/ScheduleScope.vue'
+import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useBackupSelection } from '@/composables/useBackupSelection'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useSession } from '@/composables/useSession'
 import { changesOpen, flash } from '@/composables/useUi'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
 import { describeScope } from '@/lib/backupSelection'
 import { waitForEndpoint } from '@/lib/endpoint'
@@ -83,11 +87,6 @@ const form = reactive({
   },
 })
 
-/** A stored string list as the comma-separated box the page edits. */
-function joinList(values: readonly string[]): string {
-  return values.join(', ')
-}
-
 async function loadSettings(): Promise<void> {
   try {
     settings.value = await api.fetchSettings()
@@ -128,7 +127,7 @@ function fillHost(): boolean {
   const configured = settings.value
   if (!configured)
     return false
-  Object.assign(form.host, { ...configured.host, diskPaths: joinList(configured.host.diskPaths) })
+  Object.assign(form.host, { ...configured.host, diskPaths: arrayToLines(configured.host.diskPaths) })
   return true
 }
 
@@ -139,7 +138,7 @@ function fillBackups(): boolean {
   Object.assign(form.backups, {
     enabled: configured.backups.enabled,
     keep: configured.backups.keep,
-    includePaths: joinList(configured.backups.includePaths),
+    includePaths: arrayToLines(configured.backups.includePaths),
     // Absent means an older panel: read as "off", which is what the schema default says, rather
     // than inventing a schedule the panel cannot honour.
     scheduleEnabled: (configured.backups.schedule?.intervalMs ?? 0) > 0,
@@ -221,31 +220,10 @@ watch([controlView, settings, state], () => {
   syncFromLive()
 }, { immediate: true })
 
-const PRESET_BINDS = ['local', 'lan']
-
-const bindMode = computed<string>({
-  get: () => (PRESET_BINDS.includes(form.control.host) ? form.control.host : 'custom'),
-  set: (mode) => {
-    if (mode !== 'custom') {
-      form.control.host = mode
-      return
-    }
-    if (!PRESET_BINDS.includes(form.control.host))
-      return
-    const live = controlView.value?.bindHost ?? ''
-    const specific = live !== '' && live !== '0.0.0.0' && live !== '127.0.0.1'
-    form.control.host = specific ? live : '127.0.0.1'
-  },
-})
-
-const hostOptions = computed(() => {
-  const options = [
-    { value: 'local', label: 'local — 127.0.0.1 (this machine only)' },
-    { value: 'lan', label: 'lan — 0.0.0.0 (every interface)' },
-  ]
-  if (bindMode.value === 'custom')
-    options.push({ value: 'custom', label: 'custom — a specific address' })
-  return options
+/** Switching to "custom" starts from the live address when it is already a specific one. */
+const bindSeed = computed(() => {
+  const live = controlView.value?.bindHost ?? ''
+  return live !== '' && live !== '0.0.0.0' && live !== '127.0.0.1' ? live : '127.0.0.1'
 })
 
 const liveAddress = computed(() => controlView.value?.url ?? '—')
@@ -278,6 +256,21 @@ const pendingPatch = computed(() => {
 })
 
 const changedCount = computed(() => (pendingPatch.value === null ? 0 : countLeaves(pendingPatch.value as Patch)))
+
+/** Leaving with edits pending asks first, in the same review sheet the header opens. */
+const guard = useUnsavedGuard(() => changedCount.value > 0)
+
+watch(guard.leaving, (asking) => {
+  if (asking)
+    changesOpen.value = true
+})
+
+function leaveWithoutSaving(): void {
+  forgetSnapshots()
+  applySettings()
+  changesOpen.value = false
+  guard.leave()
+}
 
 /** What every patched field is compared against, keyed the way the patch is. */
 const currentSnapshot = computed<Patch>(() => {
@@ -327,6 +320,12 @@ function openChanges(): void {
 function closeChanges(): void {
   changesOpen.value = false
 }
+
+// Closed any way but "discard and leave" (Esc, a click outside, close): the person stays.
+watch(changesOpen, (open) => {
+  if (!open && guard.leaving.value)
+    guard.stay()
+})
 
 async function saveSettings(): Promise<void> {
   saving.value = true
@@ -593,7 +592,7 @@ async function removeCertificate(): Promise<void> {
   }
 }
 
-const globalSettingsPath = computed(() => (control.dataRoot.value.length > 0 ? `${control.dataRoot.value}/settings.json` : '—'))
+const globalSettingsPath = computed(() => control.settingsPath.value ?? '—')
 const panelUrl = computed(() => controlView.value?.url ?? '—')
 
 const uiFile = ref<File | null>(null)
@@ -669,7 +668,7 @@ async function revertUi(): Promise<void> {
       >
         <span class="mono">{{ changedCount }}</span> field{{ changedCount === 1 ? '' : 's' }} changed
       </button>
-      <button type="button" class="btn btn--sm btn--primary" :disabled="saving" @click="saveSettings">
+      <button type="button" class="btn btn--sm btn--primary" :disabled="saving || changedCount === 0" @click="saveSettings">
         {{ saving ? 'Saving…' : 'Save settings' }}
       </button>
     </header>
@@ -692,22 +691,10 @@ async function revertUi(): Promise<void> {
                 <span class="field__label">port</span>
                 <input v-model.number="form.control.port" inputmode="numeric">
               </label>
-              <label class="field">
-                <span class="field__label">bind</span>
-                <select :value="bindMode" @change="bindMode = ($event.target as HTMLSelectElement).value">
-                  <option v-for="option in hostOptions" :key="option.value" :value="option.value">
-                    {{ option.label }}
-                  </option>
-                </select>
-              </label>
-              <label v-if="bindMode === 'custom'" class="field">
-                <span class="field__label">bind address</span>
-                <input v-model="form.control.host" placeholder="192.168.1.20" inputmode="numeric">
-              </label>
-              <label class="field field--check">
-                <input v-model="form.control.openBrowser" type="checkbox">
-                <span class="field__label">open a browser on <code>up</code></span>
-              </label>
+              <BindField v-model="form.control.host" :seed="bindSeed" />
+              <ToggleSwitch v-model="form.control.openBrowser">
+                open a browser on <code>up</code>
+              </ToggleSwitch>
               <label class="field">
                 <span class="field__label">allowed public hostnames <small>one per line — only for a name an external proxy forwards here</small></span>
                 <textarea v-model="form.control.allowedHosts" rows="2" spellcheck="false" placeholder="panel.example.com" />
@@ -792,10 +779,7 @@ async function revertUi(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.auth.enabled" type="checkbox">
-                <span class="field__label">require a password</span>
-              </label>
+              <ToggleSwitch v-model="form.auth.enabled" label="require a password" />
               <label class="field">
                 <span class="field__label">behind a reverse proxy</span>
                 <select v-model="form.auth.trustProxy">
@@ -924,17 +908,14 @@ async function revertUi(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.host.enabled" type="checkbox">
-                <span class="field__label">sample this machine</span>
-              </label>
+              <ToggleSwitch v-model="form.host.enabled" label="sample this machine" />
               <label class="field">
                 <span class="field__label">interval (s)</span>
                 <input :value="msToSeconds(form.host.intervalMs)" inputmode="numeric" @input="form.host.intervalMs = secondsToMsOr(secondsOf($event), form.host.intervalMs)">
               </label>
               <label class="field grid__full">
-                <span class="field__label">disk paths (comma separated)</span>
-                <input v-model="form.host.diskPaths" placeholder="., {home}">
+                <span class="field__label">disk paths <small>one per line</small></span>
+                <textarea v-model="form.host.diskPaths" rows="2" spellcheck="false" placeholder=".&#10;{home}" />
               </label>
               <label class="field">
                 <span class="field__label">disk used %</span>
@@ -988,18 +969,12 @@ async function revertUi(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.backups.enabled" type="checkbox">
-                <span class="field__label">allow backups</span>
-              </label>
+              <ToggleSwitch v-model="form.backups.enabled" label="allow backups" />
               <label class="field">
                 <span class="field__label">keep</span>
                 <input v-model.number="form.backups.keep" inputmode="numeric">
               </label>
-              <label class="field field--check">
-                <input v-model="form.backups.scheduleEnabled" type="checkbox">
-                <span class="field__label">automatic backups</span>
-              </label>
+              <ToggleSwitch v-model="form.backups.scheduleEnabled" label="automatic backups" />
               <template v-if="form.backups.scheduleEnabled">
                 <label class="field">
                   <span class="field__label">every (hours)</span>
@@ -1023,8 +998,8 @@ async function revertUi(): Promise<void> {
                 </div>
               </template>
               <label class="field grid__full">
-                <span class="field__label">extra paths (comma separated)</span>
-                <input v-model="form.backups.includePaths" placeholder="{home}/myapp-data">
+                <span class="field__label">extra paths <small>one per line</small></span>
+                <textarea v-model="form.backups.includePaths" rows="2" spellcheck="false" placeholder="{home}/myapp-data" />
               </label>
             </div>
             <p class="note">
@@ -1164,10 +1139,7 @@ async function revertUi(): Promise<void> {
         <div class="pane__body">
           <div class="group">
             <div class="grid">
-              <label class="field field--check">
-                <input v-model="form.control.tlsEnabled" type="checkbox">
-                <span class="field__label">serve the panel over https</span>
-              </label>
+              <ToggleSwitch v-model="form.control.tlsEnabled" label="serve the panel over https" />
               <label class="field">
                 <span class="field__label">live address</span>
                 <input :value="tlsAddress" disabled>
@@ -1317,9 +1289,9 @@ async function revertUi(): Promise<void> {
     <div v-if="changesOpen" class="overlay" @click.self="closeChanges">
       <div v-focus-trap class="overlay__panel overlay__panel--sheet" role="dialog" aria-modal="true" aria-label="unsaved settings changes">
         <div class="overlay__head">
-          <span class="overlay__title">unsaved changes</span>
+          <span class="overlay__title">{{ guard.leaving.value ? 'leave without saving?' : 'unsaved changes' }}</span>
           <span class="view__spacer" />
-          <span class="faint">{{ changedCount }} field{{ changedCount === 1 ? '' : 's' }} → settings.json</span>
+          <span class="faint" :title="globalSettingsPath">{{ changedCount }} field{{ changedCount === 1 ? '' : 's' }} → settings.json</span>
           <kbd class="kbd">esc</kbd>
           <button type="button" class="btn btn--xs btn--ghost" @click="closeChanges">
             close
@@ -1339,7 +1311,17 @@ async function revertUi(): Promise<void> {
           </p>
         </div>
         <div class="group">
-          <div class="actions">
+          <div v-if="guard.leaving.value" class="actions">
+            <span class="faint">these edits are not saved and will be lost</span>
+            <span class="view__spacer" />
+            <button type="button" class="btn btn--sm" @click="closeChanges">
+              stay on this page
+            </button>
+            <button type="button" class="btn btn--sm btn--danger" @click="leaveWithoutSaving">
+              discard and leave
+            </button>
+          </div>
+          <div v-else class="actions">
             <button type="button" class="btn btn--sm" @click="closeChanges">
               close
             </button>

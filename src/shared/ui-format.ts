@@ -140,3 +140,19 @@ export function readSeconds(raw: unknown): number {
 export function shownInSeconds(minMs: number): boolean {
   return minMs >= MS_PER_SECOND
 }
+
+/**
+ * The panel-wide `settings.json`. A panel that predates `settingsPath` in its frame keeps it in
+ * `<dataRoot>/.hh/`, joined with the separator `dataRoot` itself uses.
+ */
+export function panelSettingsPath(state: { dataRoot: string, settingsPath?: string } | null): string | null {
+  if (state === null)
+    return null
+  if (state.settingsPath !== undefined)
+    return state.settingsPath
+  if (state.dataRoot.length === 0)
+    return null
+  const separator = state.dataRoot.includes('\\') && !state.dataRoot.includes('/') ? '\\' : '/'
+  const root = state.dataRoot.endsWith(separator) ? state.dataRoot.slice(0, -1) : state.dataRoot
+  return [root, '.hh', 'settings.json'].join(separator)
+}

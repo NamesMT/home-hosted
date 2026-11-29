@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import type { BackupsView, ControlView, HostView, SettingsView, UiStatus } from '@shared/contracts'
 import type { AppStateView, WorkspaceState } from '@/lib/api'
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, ref } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, defineComponent, h, ref } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
 /** Pages mounted whole with sections stubbed: the shell and each page's wiring are under test. */
 
@@ -185,6 +185,7 @@ vi.mock('@/composables/useControlPlane', () => ({
     backups: computed(() => BACKUPS),
     projectDir: computed(() => '/tmp/proj'),
     dataRoot: computed(() => '/tmp/.hh'),
+    settingsPath: computed(() => '/tmp/.hh/settings.json'),
     version: computed(() => '0.0.0-test'),
     now: computed(() => 1),
     lastError: computed(() => null),
@@ -225,19 +226,30 @@ const stubs = {
   DdnsSection: true,
 }
 
-async function mountPage(which: 'global' | 'workspace', options: { holdSettings?: boolean, at?: string, tls?: boolean } = {}) {
-  const View = which === 'global'
+/** The router of the page mounted last, so a test can navigate away from it. */
+let lastRouter: ReturnType<typeof createRouter> | null = null
+
+enableAutoUnmount(afterEach)
+
+async function mountPage(which: 'global' | 'workspace', options: { holdSettings?: boolean, at?: string, tls?: boolean, routed?: boolean } = {}) {
+  const Page = which === 'global'
     ? (await import('@/views/GlobalSettingsView.vue')).default
     : (await import('@/views/SettingsView.vue')).default
+  // `routed` renders the page through a RouterView, as the app does: the leave guard needs one.
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:p(.*)*', component: { template: '<div />' } }],
+    routes: [{ path: '/:p(.*)*', component: options.routed === true ? Page : { template: '<div />' } }],
   })
+  const View = options.routed === true ? defineComponent({ render: () => h(RouterView) }) : Page
   await router.push(options.at ?? '/')
   await router.isReady()
+  lastRouter = router
   // `tls` mounts the real TLS section; every other test stubs it.
-  const sections = options.tls === true ? { ...stubs, TlsSection: false } : stubs
-  const wrapper = mount(View, { global: { plugins: [router], stubs: sections }, attachTo: document.body })
+  const sections: Record<string, unknown> = options.tls === true ? { ...stubs, TlsSection: false } : { ...stubs }
+  // Discard reloads the DDNS block through its exposed handle, which a bare stub does not have.
+  if (options.routed === true)
+    sections.DdnsSection = defineComponent({ setup: (_, { expose }) => { expose({ reload: async () => {} }); return () => h('div') } })
+  const wrapper = mount(View, { global: { plugins: [router], stubs: sections as never }, attachTo: document.body })
   await flushPromises()
   // Every other test wants the settings payload present; the guard test drives the ordering itself.
   if (!options.holdSettings)
@@ -316,6 +328,67 @@ describe('the shared settings shell', () => {
     expect(calls.map(call => call.kind)).toEqual(['saveWorkspaceSettings'])
     expect(calls[0]!.args[0], 'the workspace id travels with the patch').toBe('default')
     expect(calls[0]!.args[1]).toEqual({ logs: { keep: 7 } })
+  })
+})
+
+function bodyButton(label: string): HTMLButtonElement {
+  const button = [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === label)
+  if (button === undefined)
+    throw new Error(`no button "${label}"`)
+  return button
+}
+
+describe('leaving with unsaved edits', () => {
+  it.each(['global', 'workspace'] as const)('asks on the %s page, and stays unless told to leave', async (which) => {
+    const wrapper = await mountPage(which, { at: '/settings', routed: true })
+    const field = which === 'global' ? 'Panel name' : 'Keep rotated files'
+    await inputFor(wrapper, field).setValue(which === 'global' ? 'Renamed' : '9')
+    await flushPromises()
+
+    const router = lastRouter!
+    const stayed = router.push('/elsewhere')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Leave this page?'))
+    bodyButton('Stay on this page').click()
+    await stayed
+    await flushPromises()
+    expect(router.currentRoute.value.path, 'Stay keeps the page and its edits').toBe('/settings')
+    expect(wrapper.text()).toContain('1 field changed')
+
+    const left = router.push('/elsewhere')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Leave this page?'))
+    bodyButton('Discard and leave').click()
+    await left
+    expect(router.currentRoute.value.path).toBe('/elsewhere')
+    expect(calls, 'leaving writes nothing').toEqual([])
+  })
+
+  it('lets a section deep link through, and a clean page leave without asking', async () => {
+    const wrapper = await mountPage('global', { at: '/settings', routed: true })
+    const router = lastRouter!
+    await inputFor(wrapper, 'Panel name').setValue('Renamed')
+    await flushPromises()
+    await router.push('/settings?section=tls')
+    expect(router.currentRoute.value.fullPath).toBe('/settings?section=tls')
+
+    await wrapper.findAll('button').find(button => button.text() === 'Discard changes')!.trigger('click')
+    await flushPromises()
+    await router.push('/elsewhere')
+    expect(router.currentRoute.value.path).toBe('/elsewhere')
+  })
+
+  it('arms the browser prompt only while something is unsaved', async () => {
+    const wrapper = await mountPage('global')
+    const fire = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(fire()).toBe(false)
+    await inputFor(wrapper, 'Panel name').setValue('Renamed')
+    await flushPromises()
+    expect(fire()).toBe(true)
+    wrapper.unmount()
+    expect(fire(), 'an unmounted page no longer holds the tab').toBe(false)
   })
 })
 

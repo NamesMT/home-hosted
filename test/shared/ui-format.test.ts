@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, formatClock, formatDuration, formatRatio, relativeFrom } from '#src/shared/ui-format'
+import { formatAgo, formatClock, formatDuration, formatRatio, panelSettingsPath, relativeFrom } from '#src/shared/ui-format'
 
 describe('shared UI formatting', () => {
   it('renders a duration as its two largest units', () => {
@@ -55,5 +55,18 @@ describe('shared UI formatting', () => {
   it('renders a clock in 24-hour form', () => {
     // Locale-dependent, so asserted on shape rather than an exact string: `HH:MM:SS`.
     expect(formatClock(Date.UTC(2026, 0, 2, 3, 4, 5))).toMatch(/^\d{1,2}:\d{2}:\d{2}$/)
+  })
+})
+
+describe('panelSettingsPath', () => {
+  it('uses the path the panel reports', () => {
+    expect(panelSettingsPath({ dataRoot: '/home/me/.home-hosted', settingsPath: '/home/me/.home-hosted/.hh/settings.json' })).toBe('/home/me/.home-hosted/.hh/settings.json')
+  })
+
+  it('builds it under .hh for an older panel, with the separator the root uses', () => {
+    expect(panelSettingsPath({ dataRoot: '/home/me/.home-hosted' })).toBe('/home/me/.home-hosted/.hh/settings.json')
+    expect(panelSettingsPath({ dataRoot: 'C:\\Users\\me\\.home-hosted' })).toBe('C:\\Users\\me\\.home-hosted\\.hh\\settings.json')
+    expect(panelSettingsPath({ dataRoot: '' })).toBeNull()
+    expect(panelSettingsPath(null)).toBeNull()
   })
 })

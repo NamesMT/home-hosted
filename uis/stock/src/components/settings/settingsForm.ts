@@ -18,7 +18,7 @@ import type { Patch } from '@shared/patch-diff'
 import type { WritableComputedRef } from 'vue'
 import { sameScope } from '@shared/backup-scope'
 import { healthSchema, restartSchema, stopSchema } from '@shared/contracts'
-import { linesToArray } from '@shared/fields'
+import { arrayToLines, linesToArray, listToArray } from '@shared/fields'
 import { countLeaves, diffFields, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '@shared/patch-diff'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { computed } from 'vue'
@@ -274,15 +274,14 @@ export function listenerBaseline(view: ControlView): Omit<ListenerForm, 'tlsEnab
   return { label: view.label, port: view.port, host: view.host, openBrowser: view.openBrowser, allowedHosts: (view.allowedHosts ?? []).join('\n') }
 }
 
-export function splitList(value: string): string[] {
-  return value.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
-}
+/** One entry per line, as every list field edits it; commas still separate. */
+export const splitList = listToArray
 
 export function hostBaseline(config: HostConfig): HostForm {
   return {
     enabled: config.enabled,
     intervalMs: config.intervalMs,
-    diskPaths: config.diskPaths.join(', '),
+    diskPaths: arrayToLines(config.diskPaths),
     diskUsedPercent: config.diskUsedPercent,
     memoryUsedPercent: config.memoryUsedPercent,
     swapUsedPercent: config.swapUsedPercent,
@@ -304,7 +303,7 @@ export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | '
   return {
     enabled: policy.enabled,
     keep: policy.keep,
-    includePaths: policy.includePaths.join(', '),
+    includePaths: arrayToLines(policy.includePaths),
     scheduleEnabled: schedule.intervalMs > 0,
     // Rounded for display only: the patch leaves `intervalMs` out unless the field was edited,
     // so a 90-minute interval set through the API is not rewritten to 2 hours by an unrelated save.

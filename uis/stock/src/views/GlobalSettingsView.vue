@@ -73,8 +73,7 @@ const uiStatus = computed(() => settingsConfig.value?.ui ?? null)
 const panelVersion = computed(() => control.version.value)
 const dataRoot = computed(() => control.dataRoot.value)
 const projectDir = computed(() => control.projectDir.value)
-/** The panel's own settings file, beside `workspaces.json`. */
-const settingsPath = computed(() => (dataRoot.value === null ? null : `${dataRoot.value}/settings.json`))
+const settingsPath = computed(() => control.settingsPath.value)
 
 /**
  * What each block held when it was last filled. Reactive, because the patch is decided against it:
@@ -363,6 +362,7 @@ function resetTls(): void {
     <SettingsSection id="paths" :title="t('views.globalSettings.sectionPaths')" :description="t('views.globalSettings.pathsDescription')">
       <PathsSection
         :data-root="dataRoot"
+        :settings-path="settingsPath"
         :project-dir="projectDir"
         :panel-url="controlView?.url ?? null"
         :workspaces="control.workspaces.value"

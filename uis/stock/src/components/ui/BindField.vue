@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { parseBind } from '@shared/contracts'
 import { computed, ref } from 'vue'
-import SelectField from '@/components/ui/SelectField.vue'
+import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import TextField from '@/components/ui/TextField.vue'
 import { t } from '@/i18n'
 
@@ -32,16 +32,34 @@ const address = computed<string>({
 
 const error = computed(() => (mode.value === 'custom' && parseBind(bind.value) === null ? t('settings.listener.ipv4Error') : undefined))
 
+// The same Local / LAN / Custom control as the panel's own listener, wherever a bind is edited.
 const options = computed(() => [
-  { value: 'local', label: t('bind.local') },
-  { value: 'lan', label: t('bind.lan') },
-  { value: 'custom', label: t('bind.custom') },
+  { value: 'local', label: t('settings.listener.bindLocal') },
+  { value: 'lan', label: t('settings.listener.bindLan') },
+  { value: 'custom', label: t('settings.listener.bindCustom') },
 ])
+
+const modeHint = computed(() => {
+  if (mode.value === 'local')
+    return t('settings.listener.bindLocalHint')
+  if (mode.value === 'lan')
+    return t('settings.listener.bindLanHint')
+  return t('bind.customHint')
+})
 </script>
 
 <template>
   <div class="flex min-w-0 flex-col gap-2">
-    <SelectField v-model="mode" :label="props.label" :options="options" :hint="mode === 'custom' ? t('bind.customHint') : props.hint" />
+    <div class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted">{{ props.label }}</span>
+      <SegmentedControl v-model="mode" :options="options" :label="props.label" class="self-start" />
+      <p class="text-2xs leading-4 text-faint">
+        {{ modeHint }}
+        <template v-if="props.hint && mode !== 'custom'">
+          {{ props.hint }}
+        </template>
+      </p>
+    </div>
     <TextField
       v-if="mode === 'custom'"
       v-model="address"

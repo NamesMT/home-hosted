@@ -6,8 +6,12 @@ import { computed, onMounted, ref, watch } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import ProxyCertificateDialog from '@/components/ProxyCertificateDialog.vue'
 import ProxyRouteDialog from '@/components/ProxyRouteDialog.vue'
+import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
+import { vFocusTrap } from '@/composables/useFocusTrap'
+import { useModalLayer } from '@/composables/useModalLayer'
 import { flash } from '@/composables/useUi'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
 import {
   applyRouteDraft,
@@ -87,6 +91,18 @@ const workspaces = computed<ProxyWorkspace[]>(() => control.workspaces.value.map
 const emailHost = computed(() => (requiresEmail(form.value, routes.value) ? firstPublicHost(routes.value) : null))
 const routesChanged = computed(() => config.value !== null && routesPatch(config.value.routes, routes.value, filledRoutes()) !== null)
 const changed = computed(() => (config.value === null ? 0 : changedKeys(config.value, form.value, routes.value, filledRoutes())))
+const pendingPatch = computed(() => (config.value === null ? null : proxyPatch(config.value, form.value, routes.value, filledRoutes())))
+/** Save applies these; the engine buttons act at once, so each pane says which it is. */
+const listenerPending = computed(() => pendingPatch.value !== null && Object.keys(pendingPatch.value).some(key => key !== 'routes'))
+const runPending = computed(() => pendingPatch.value?.enabled !== undefined)
+
+const guard = useUnsavedGuard(() => changed.value > 0)
+useModalLayer(() => guard.leaving.value, () => guard.stay())
+
+function leaveWithoutSaving(): void {
+  discard()
+  guard.leave()
+}
 
 /**
  * A route in error blocks every save, because the panel validates the whole config
@@ -333,8 +349,11 @@ function removeCertificate(certificate: ProxyCertificateView): void {
       <span class="view__count">panel-wide · one engine for every workspace</span>
       <span v-if="stateMeta" class="chip" :class="stateMeta.chip">{{ stateMeta.label }}</span>
       <span class="view__spacer" />
-      <button type="button" class="btn btn--sm btn--ghost changelink" :disabled="changed === 0" @click="discard">
+      <span v-if="changed > 0" class="faint">
         <span class="mono">{{ changed }}</span> field{{ changed === 1 ? '' : 's' }} changed
+      </span>
+      <button type="button" class="btn btn--sm btn--ghost" :disabled="changed === 0 || saving" @click="discard">
+        discard
       </button>
       <button type="button" class="btn btn--sm btn--primary" :disabled="changed === 0 || saving || blocked.length > 0" @click="save">
         save
@@ -472,16 +491,20 @@ function removeCertificate(certificate: ProxyCertificateView): void {
           <div class="pane__head">
             <span class="pane__title">listener &amp; certificates</span>
             <span class="view__spacer" />
+            <span v-if="listenerPending" class="chip chip--warn">pending save</span>
             <span v-if="fallbackPorts" class="chip chip--neutral">unprivileged ports</span>
           </div>
           <div class="pane__body">
             <div class="group">
               <div class="grid">
-                <label class="field field--check grid__full">
-                  <input v-model="form.enabled" type="checkbox">
-                  <span class="field__label">run the reverse proxy</span>
-                  <span class="field__hint">saved with save; the engine is started or stopped to match</span>
-                </label>
+                <ToggleSwitch
+                  v-model="form.enabled"
+                  class="grid__full"
+                  label="run the reverse proxy"
+                  :hint="runPending
+                    ? 'not applied yet — save starts or stops the engine to match; the engine buttons above act right away'
+                    : 'saved with save; the engine is started or stopped to match'"
+                />
 
                 <label class="field">
                   <span class="field__label">http port</span>
@@ -515,17 +538,9 @@ function removeCertificate(certificate: ProxyCertificateView): void {
                   <span class="field__hint">a local-only name gets the engine's own CA and needs none</span>
                 </label>
 
-                <label class="field field--check grid__full">
-                  <input v-model="form.staging" type="checkbox">
-                  <span class="field__label">use the acme staging endpoint</span>
-                  <span class="field__hint">untrusted certificates, no rate-limit burn</span>
-                </label>
+                <ToggleSwitch v-model="form.staging" class="grid__full" label="use the acme staging endpoint" hint="untrusted certificates, no rate-limit burn" />
 
-                <label class="field field--check grid__full">
-                  <input v-model="form.dns01" type="checkbox">
-                  <span class="field__label">answer challenges with dns-01</span>
-                  <span class="field__hint">the panel writes the challenge record through a route's dns account, so no inbound port is needed</span>
-                </label>
+                <ToggleSwitch v-model="form.dns01" class="grid__full" label="answer challenges with dns-01" hint="the panel writes the challenge record through a route's dns account, so no inbound port is needed" />
 
                 <p v-if="form.dns01" class="field__hint grid__full">
                   add the domain's dns provider to any workspace under workspace settings → dynamic dns;
@@ -581,6 +596,7 @@ function removeCertificate(certificate: ProxyCertificateView): void {
           <div class="pane__head">
             <span class="pane__title">routes</span>
             <span class="view__spacer" />
+            <span v-if="routesChanged" class="chip chip--warn">pending save</span>
             <span class="faint">{{ rows.length }} route{{ rows.length === 1 ? '' : 's' }}</span>
             <button type="button" class="btn btn--xs" @click="openAdd">
               add route
@@ -753,6 +769,29 @@ function removeCertificate(certificate: ProxyCertificateView): void {
           </div>
         </section>
       </template>
+    </div>
+
+    <div v-if="guard.leaving.value" class="overlay" @click.self="guard.stay()">
+      <div v-focus-trap class="overlay__panel" role="dialog" aria-modal="true" aria-label="leave without saving">
+        <div class="overlay__head">
+          <span class="overlay__title">leave without saving?</span>
+          <span class="view__spacer" />
+          <kbd class="kbd">esc</kbd>
+        </div>
+        <div class="group">
+          <p class="note">
+            <span class="mono">{{ changed }}</span> field{{ changed === 1 ? '' : 's' }} of the reverse proxy are not saved and will be lost.
+          </p>
+          <div class="actions">
+            <button type="button" class="btn btn--sm" @click="guard.stay()">
+              stay on this page
+            </button>
+            <button type="button" class="btn btn--sm btn--danger" @click="leaveWithoutSaving">
+              discard and leave
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <ProxyRouteDialog

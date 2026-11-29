@@ -21,7 +21,6 @@ const logBufferLines = numberModel(() => defaults.value.logBufferLines, value =>
 
 <template>
   <FieldGroup
-    :title="t('settings.defaults.title')"
     :description="t('settings.defaults.description')"
   >
     <template #actions>

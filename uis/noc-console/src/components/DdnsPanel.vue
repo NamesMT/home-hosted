@@ -6,6 +6,7 @@ import { errorMessage } from '@shared/error-message'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import * as api from '@/lib/api'
@@ -290,10 +291,7 @@ async function clearCredentials(account: DraftAccount): Promise<void> {
         git-ignored secrets file; only the policy is written to <code>servers.config.json</code>.
       </p>
       <div class="grid">
-        <label class="field field--check">
-          <input v-model="draft.enabled" type="checkbox">
-          <span class="field__label">keep dynamic DNS updated</span>
-        </label>
+        <ToggleSwitch v-model="draft.enabled" label="keep dynamic DNS updated" />
         <label class="field">
           <!-- Seconds, stored as ms: the floor is 60 s, so no sub-second value exists to lose.
                A cleared box reports `''`, which `requiredDdnsNumber` turns back into the schema's
@@ -305,14 +303,8 @@ async function clearCredentials(account: DraftAccount): Promise<void> {
           <span class="field__label">ttl (s, 1 = auto)</span>
           <input v-model.number="draft.ttl" inputmode="numeric" min="1">
         </label>
-        <label class="field field--check">
-          <input v-model="draft.ipv4.enabled" type="checkbox">
-          <span class="field__label">detect IPv4 (A records)</span>
-        </label>
-        <label class="field field--check">
-          <input v-model="draft.ipv6.enabled" type="checkbox">
-          <span class="field__label">detect IPv6 (AAAA records)</span>
-        </label>
+        <ToggleSwitch v-model="draft.ipv4.enabled" label="detect IPv4 (A records)" />
+        <ToggleSwitch v-model="draft.ipv6.enabled" label="detect IPv6 (AAAA records)" />
       </div>
       <div class="actions actions--start" style="margin-top: 0.6rem">
         <button type="button" class="btn btn--sm btn--ghost" :disabled="!dirty" @click="discard">
@@ -440,10 +432,7 @@ async function clearCredentials(account: DraftAccount): Promise<void> {
                 <option v-for="option in accountOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
             </label>
-            <div class="field field--check">
-              <input v-model="domain.enabled" type="checkbox">
-              <span class="field__label">enabled</span>
-            </div>
+            <ToggleSwitch v-model="domain.enabled" label="enabled" />
             <div class="field field--check">
               <span class="view__spacer" />
               <ConfirmButton

@@ -64,7 +64,6 @@ const bindHint = computed(() => {
 
 <template>
   <FieldGroup
-    :title="t('settings.listener.title')"
     :description="t('settings.listener.description')"
   >
     <template #actions>

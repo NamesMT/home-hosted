@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commaList, envToText, linesToArray, textToEnv } from '#src/shared/fields'
+import { arrayToLines, commaList, envToText, linesToArray, listToArray, textToEnv } from '#src/shared/fields'
 
 describe('the server form textarea round-trips', () => {
   it('splits one entry per line, trimming and dropping blanks', () => {
@@ -28,5 +28,13 @@ describe('the server form textarea round-trips', () => {
   it('never lets an env key be empty, which is what `separator <= 0` guards', () => {
     expect(textToEnv('=value')).toEqual({})
     expect(Object.keys(textToEnv('=value'))).not.toContain('')
+  })
+})
+
+describe('a one-per-line list', () => {
+  it('reads lines, and still takes commas', () => {
+    expect(listToArray(' ., {home}\n/srv/data\n\n /mnt/b ')).toEqual(['.', '{home}', '/srv/data', '/mnt/b'])
+    expect(arrayToLines(['.', '/srv/data'])).toBe('.\n/srv/data')
+    expect(listToArray(arrayToLines(['a', 'b']))).toEqual(['a', 'b'])
   })
 })

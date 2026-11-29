@@ -16,7 +16,7 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import NumberField from '@/components/ui/NumberField.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
-import TextField from '@/components/ui/TextField.vue'
+import TextAreaField from '@/components/ui/TextAreaField.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ToneBadge from '@/components/ui/ToneBadge.vue'
 import TransText from '@/components/ui/TransText.vue'
@@ -175,11 +175,13 @@ async function removeBackup(name: string): Promise<void> {
         <!-- What an automatic archive contains. It used to be the full default scope, always. -->
         <ScheduleScope v-model:scope="form.scheduleScope" :selection="selection.selection.value" />
       </template>
-      <TextField
+      <TextAreaField
         v-model="form.includePaths"
         :label="t('settings.backups.extraPaths')"
         :hint="t('settings.backups.extraPathsHint')"
         :placeholder="t('settings.backups.extraPathsPlaceholder')"
+        :rows="2"
+        mono
       />
       <div v-if="props.policy !== null" class="flex min-w-0 flex-col gap-1 sm:col-span-2">
         <span class="text-xs font-medium text-muted">{{ t('settings.backups.archiveDirectory') }}</span>

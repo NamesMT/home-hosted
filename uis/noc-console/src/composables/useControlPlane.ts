@@ -8,6 +8,7 @@ import { runThenRefetch } from '@shared/action-outcome'
 import { errorMessage } from '@shared/error-message'
 import { createLiveStore } from '@shared/live-store'
 import { streamRecovery } from '@shared/stream-access'
+import { panelSettingsPath } from '@shared/ui-format'
 import { computed, reactive, readonly, ref } from 'vue'
 import { useSession } from '@/composables/useSession'
 import { flash } from '@/composables/useUi'
@@ -132,6 +133,7 @@ export function useControlPlane() {
   const proxy = computed(() => appState.value?.proxy ?? null)
   const dataRoot = computed(() => appState.value?.dataRoot ?? '')
   const projectDir = computed(() => appState.value?.projectDir ?? '')
+  const settingsPath = computed(() => panelSettingsPath(appState.value ?? null))
   /** The panel-wide settings.json could not be applied. Absent on an older panel. */
   const settingsError = computed(() => appState.value?.settingsError ?? null)
 
@@ -198,6 +200,7 @@ export function useControlPlane() {
     proxy,
     dataRoot,
     projectDir,
+    settingsPath,
     settingsError,
     connection: readonly(connection),
     now: readonly(now),

@@ -4,6 +4,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import Modal from '@/components/ui/Modal.vue'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { t, tc } from '@/i18n'
 import { cn } from '@/lib/cn'
 import { formatChangeValue } from '@/lib/format'
@@ -171,6 +172,29 @@ function saveFromModal(): void {
   emit('save')
   showChanges.value = false
 }
+
+/**
+ * Navigating away with edits pending asks first, in the same list the footer opens; Discard and
+ * leave drops the edits, anything else keeps the person here with the form as it was.
+ */
+const guard = useUnsavedGuard(() => props.changedCount > 0)
+
+watch(guard.leaving, (asking) => {
+  if (asking)
+    showChanges.value = true
+})
+
+watch(showChanges, (open) => {
+  // Closing the list any other way (Esc, the X, Close) answers the pending question with "stay".
+  if (!open && guard.leaving.value)
+    guard.stay()
+})
+
+function leaveWithoutSaving(): void {
+  emit('discard')
+  guard.leave()
+  showChanges.value = false
+}
 </script>
 
 <template>
@@ -254,7 +278,12 @@ function saveFromModal(): void {
     </div>
   </div>
 
-  <Modal v-model:open="showChanges" :title="t('settings.shell.unsavedTitle')" :description="props.changesDescription" width="w-[min(92vw,42rem)]">
+  <Modal
+    v-model:open="showChanges"
+    :title="t('settings.shell.unsavedTitle')"
+    :description="guard.leaving.value ? t('settings.shell.leaveDescription') : props.changesDescription"
+    width="w-[min(92vw,42rem)]"
+  >
     <div class="scroll-hint-x max-h-[60dvh] overflow-auto px-4 py-3">
       <ul v-if="props.changes.length > 0" class="divide-y divide-line-soft">
         <li v-for="change in props.changes" :key="change.path" class="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 first:pt-0">
@@ -268,7 +297,15 @@ function saveFromModal(): void {
         {{ t('settings.shell.nothingToSave') }}
       </p>
     </div>
-    <footer class="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+    <footer v-if="guard.leaving.value" class="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
+      <AppButton size="sm" variant="ghost" @click="showChanges = false">
+        {{ t('settings.shell.stay') }}
+      </AppButton>
+      <AppButton size="sm" variant="danger" @click="leaveWithoutSaving">
+        {{ t('settings.shell.leave') }}
+      </AppButton>
+    </footer>
+    <footer v-else class="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
       <AppButton size="sm" variant="ghost" @click="showChanges = false">
         {{ t('common.close') }}
       </AppButton>

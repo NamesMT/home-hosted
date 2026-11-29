@@ -26,6 +26,8 @@ const props = defineProps<{
   httpPort: number
   httpsPort: number
   disabled: boolean
+  /** The table holds edits only Save applies. */
+  pending?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -67,6 +69,9 @@ const problems = computed(() => rows.value.filter(row => row.view?.status === 'e
     :description="t('proxy.routes.description')"
   >
     <template #actions>
+      <ToneBadge v-if="props.pending" tone="warn" dot>
+        {{ t('proxy.listener.pendingSave') }}
+      </ToneBadge>
       <AppButton size="xs" variant="secondary" :disabled="props.disabled" @click="emit('add')">
         <Plus class="size-3.5" />
         {{ t('proxy.routes.add') }}

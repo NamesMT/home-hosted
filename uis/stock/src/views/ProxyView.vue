@@ -11,8 +11,10 @@ import RouteTable from '@/components/proxy/RouteTable.vue'
 import Notice from '@/components/settings/Notice.vue'
 import { isBlockEdited } from '@/components/settings/settingsForm'
 import AppButton from '@/components/ui/AppButton.vue'
+import Modal from '@/components/ui/Modal.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useToasts } from '@/composables/useToasts'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { t, tc } from '@/i18n'
 import * as api from '@/lib/api'
 import {
@@ -62,15 +64,31 @@ const workspaces = computed<ProxyWorkspace[]>(() => control.workspaces.value.map
 
 const emailHost = computed(() => (requiresEmail(form.value, routes.value) ? firstPublicHost(routes.value) : null))
 const routesChanged = computed(() => config.value !== null && routesPatch(config.value.routes, routes.value, filledRoutes()) !== null)
+const pendingPatch = computed(() => (config.value === null ? null : proxyPatch(config.value, form.value, routes.value, filledRoutes())))
+/** Save applies these; the engine buttons act at once, so the page says which is which. */
+const listenerPending = computed(() => pendingPatch.value !== null && Object.keys(pendingPatch.value).some(key => key !== 'routes'))
+const routesPending = computed(() => pendingPatch.value?.routes !== undefined)
 const changedCount = computed(() => {
-  if (config.value === null)
-    return 0
-  const patch = proxyPatch(config.value, form.value, routes.value, filledRoutes())
+  const patch = pendingPatch.value
   if (patch === null)
     return 0
   const listenerKeys = Object.keys(patch).filter(key => key !== 'routes').length
   return listenerKeys + (patch.routes === undefined ? 0 : 1)
 })
+
+const guard = useUnsavedGuard(() => changedCount.value > 0)
+const leaveOpen = computed({
+  get: () => guard.leaving.value,
+  set: (open) => {
+    if (!open)
+      guard.stay()
+  },
+})
+
+function leaveWithoutSaving(): void {
+  discard()
+  guard.leave()
+}
 
 /**
  * A route in error blocks every save, because the panel validates the whole
@@ -300,6 +318,8 @@ async function applyCertificateView(next: ProxyView): Promise<void> {
           :engine-path="enginePath"
           :email-host="emailHost"
           :dns-accounts="view?.dnsAccounts ?? []"
+          :pending="listenerPending"
+          :run-pending="pendingPatch?.enabled !== undefined"
         />
 
         <RouteTable
@@ -309,6 +329,7 @@ async function applyCertificateView(next: ProxyView): Promise<void> {
           :http-port="view.config.httpPort"
           :https-port="view.config.httpsPort"
           :disabled="saving"
+          :pending="routesPending"
           @add="openAdd"
           @edit="openEdit"
           @remove="removeRoute"
@@ -361,6 +382,21 @@ async function applyCertificateView(next: ProxyView): Promise<void> {
         </div>
       </div>
     </div>
+
+    <Modal v-model:open="leaveOpen" :title="t('settings.shell.unsavedTitle')" :description="t('settings.shell.leaveDescription')">
+      <p class="text-xs text-muted">
+        <span class="font-mono tabular-nums text-ink">{{ changedCount }}</span>
+        {{ tc('proxy.view.fieldChanged', changedCount) }}
+      </p>
+      <template #footer>
+        <AppButton size="sm" variant="ghost" @click="leaveOpen = false">
+          {{ t('settings.shell.stay') }}
+        </AppButton>
+        <AppButton size="sm" variant="danger" @click="leaveWithoutSaving">
+          {{ t('settings.shell.leave') }}
+        </AppButton>
+      </template>
+    </Modal>
 
     <RouteDialog
       v-model:open="dialogOpen"

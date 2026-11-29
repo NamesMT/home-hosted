@@ -1,6 +1,6 @@
 import type { AuthStatus, BackupScope, BackupsView, ControlView, HostConfig, SettingsPatch } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
-import { linesToArray } from '@shared/fields'
+import { linesToArray, listToArray } from '@shared/fields'
 import { repairNumbers } from '@shared/form-repair'
 import { diffFields, patchSinceFilled } from '@shared/patch-diff'
 import { schedulePatch } from '@/lib/backupSelection'
@@ -36,7 +36,7 @@ export interface AuthForm {
   lockoutMs: number
 }
 
-/** Host vitals as the page edits them: `diskPaths` is a comma list and the rest are numbers. */
+/** Host vitals as the page edits them: `diskPaths` is one path per line and the rest are numbers. */
 export interface HostForm {
   enabled: boolean
   intervalMs: number
@@ -79,9 +79,8 @@ export interface GlobalSettingsForm {
 export type GlobalFormSnapshots = Partial<Record<keyof GlobalSettingsForm, unknown>>
 
 /** A comma list as the stored string array. */
-function splitList(value: string): string[] {
-  return value.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
-}
+/** One per line in the form; commas still separate, as the older boxes did. */
+const splitList = listToArray
 
 /**
  * The wire value of the three-way proxy choice, from either side.

@@ -25,3 +25,12 @@ export function textToEnv(value: string): Record<string, string> {
 export function commaList(value: string): string[] {
   return value.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
 }
+
+/** A list edited one entry per line. Commas still separate, as the older comma-separated boxes did. */
+export function listToArray(value: string): string[] {
+  return value.split(/[\n,]/).map(entry => entry.trim()).filter(entry => entry.length > 0)
+}
+
+export function arrayToLines(values: readonly string[]): string {
+  return values.join('\n')
+}

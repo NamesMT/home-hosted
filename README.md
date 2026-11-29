@@ -235,7 +235,9 @@ workspace id is lowercase letters, digits, `-` and `_`, at most 40 characters, a
 device name (`con`, `nul`, …).
 
 Each workspace has its own **Overview**, **Servers**, **Logs** and **Settings** under `/w/<workspace>`;
-**Global overview**, **Global settings** and **Reverse proxy** are panel-wide.
+**Global overview**, **Global settings** and **Reverse proxy** are panel-wide. Edits on the settings
+and proxy pages apply on **Save** (a "Pending save" badge marks them; the proxy's engine buttons act at
+once), and leaving with unsaved edits asks first. List fields take one entry per line.
 
 <details>
 <summary><b>🗂 What lives where</b></summary>

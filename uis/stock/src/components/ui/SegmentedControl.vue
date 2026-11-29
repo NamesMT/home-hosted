@@ -4,15 +4,18 @@ import { cn } from '@/lib/cn'
 const props = withDefaults(defineProps<{
   options: Array<{ value: string, label: string }>
   size?: 'sm' | 'md'
+  /** Names the group for a screen reader when no visible label is bound to it. */
+  label?: string
 }>(), {
   size: 'sm',
+  label: undefined,
 })
 
 const model = defineModel<string>({ default: '' })
 </script>
 
 <template>
-  <div class="inline-flex items-center gap-0.5 rounded-control border border-line bg-panel-2 p-0.5">
+  <div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-control border border-line bg-panel-2 p-0.5" :role="props.label ? 'group' : undefined" :aria-label="props.label">
     <button
       v-for="option in props.options"
       :key="option.value"

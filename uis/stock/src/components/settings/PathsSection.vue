@@ -7,6 +7,8 @@ import { t } from '@/i18n'
 
 const props = defineProps<{
   dataRoot: string | null
+  /** The panel-wide `settings.json`, as the panel spells it. */
+  settingsPath: string | null
   projectDir: string | null
   panelUrl: string | null
   /** Every workspace, so its own files can be shown from one place. */
@@ -22,12 +24,10 @@ interface PathRow {
   copyLabel: string
 }
 
-const globalSettings = computed(() => (props.dataRoot === null ? null : `${props.dataRoot}/settings.json`))
-
 const rows = computed<PathRow[]>(() => [
   // The state directory first: everything else on this page lives inside it.
   { key: 'data', label: t('settings.paths.dataRoot'), hint: t('settings.paths.dataRootHint'), copyLabel: t('settings.paths.dataRoot'), value: props.dataRoot ?? '—' },
-  { key: 'settings', label: t('settings.paths.globalSettings'), hint: t('settings.paths.globalSettingsHint'), copyLabel: t('settings.paths.globalSettings'), value: globalSettings.value ?? '—' },
+  { key: 'settings', label: t('settings.paths.globalSettings'), hint: t('settings.paths.globalSettingsHint'), copyLabel: t('settings.paths.globalSettings'), value: props.settingsPath ?? '—' },
   { key: 'project', label: t('settings.paths.projectDir'), hint: t('settings.paths.projectDirHint'), copyLabel: t('settings.paths.projectDir'), value: props.projectDir ?? '—' },
   { key: 'panel', label: t('settings.paths.panelAddress'), hint: t('settings.paths.panelAddressHint'), copyLabel: t('settings.paths.panelAddress'), value: props.panelUrl ?? '—' },
 ])

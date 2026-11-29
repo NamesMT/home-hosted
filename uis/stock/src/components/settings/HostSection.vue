@@ -9,6 +9,7 @@ import { numberModel, secondsModel } from '@/components/settings/settingsForm'
 import AppButton from '@/components/ui/AppButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import NumberField from '@/components/ui/NumberField.vue'
+import TextAreaField from '@/components/ui/TextAreaField.vue'
 import TextField from '@/components/ui/TextField.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ToneBadge from '@/components/ui/ToneBadge.vue'
@@ -132,7 +133,7 @@ async function removeBridge(): Promise<void> {
       wide
     />
     <NumberField v-model="intervalSeconds" :label="t('settings.host.interval')" :min="5" :hint="t('settings.host.intervalHint')" />
-    <TextField v-model="host.diskPaths" :label="t('settings.host.diskPaths')" :hint="t('settings.host.diskPathsHint')" />
+    <TextAreaField v-model="host.diskPaths" :label="t('settings.host.diskPaths')" :hint="t('settings.host.diskPathsHint')" :rows="2" mono />
     <NumberField v-model="diskUsedPercent" :label="t('settings.host.diskUsed')" :min="0" :max="100" :hint="t('settings.host.zeroDisables')" />
     <NumberField v-model="memoryUsedPercent" :label="t('settings.host.memoryUsed')" :min="0" :max="100" :hint="t('settings.host.zeroDisables')" />
     <NumberField v-model="swapUsedPercent" :label="t('settings.host.swapUsed')" :min="0" :max="100" :hint="t('settings.host.zeroDisables')" />

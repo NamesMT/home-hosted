@@ -310,7 +310,6 @@ defineExpose({ reload: load })
 
     <template v-if="draft !== null">
       <FieldGroup
-        :title="t('settings.ddns.title')"
         :description="t('settings.ddns.description')"
       >
         <template #actions>
