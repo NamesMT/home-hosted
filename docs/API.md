@@ -112,6 +112,7 @@ in the same envelope, never the UI's `index.html`.
 | `UNKNOWN_ACCOUNT` | 404 | no account has that id |
 | `CANNOT_REVOKE_SELF` | 400 | that is the account making the request |
 | `LAST_ACCOUNT` | 400 | the last account that can sign in; revoking it would lock the panel |
+| `LAST_ADMIN` | 400 | the last enabled account with `admin`; taking it away would leave no one able to manage accounts from the panel |
 | `CURRENT_PASSWORD_REQUIRED` | 400 | changing an existing password needs `currentPassword` |
 | `CURRENT_PASSWORD_WRONG` | 401 | `currentPassword` was incorrect |
 | `PASSWORD_TOO_SHORT` | 400 | a password below the 12-character bar while the panel is exposed |
@@ -223,7 +224,7 @@ and `/healthz` operation with its body and responses.
 | `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
 | `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
 | `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
-| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `DELETE` refuses the account making the request (`CANNOT_REVOKE_SELF`) and the last one that can sign in (`LAST_ACCOUNT`). Each route's requirement is published in the spec as `x-required-scope` | |
+| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
 | `POST /api/auth/accounts/me/secret` | change **your own** secret, proving the current one (`CURRENT_PASSWORD_REQUIRED` / `CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
 | `GET`/`POST /api/jobs`, `PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands on cron schedules | ✅ |
 | `POST /api/jobs/:id/run`, `POST /api/jobs/:id/stop` | run one now and wait for its exit code (a non-zero exit is `200` with `exitCode`), or end a run in flight. A run already going is `409 JOB_RUNNING` | ✅ |

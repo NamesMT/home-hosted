@@ -428,6 +428,19 @@ function openDdns(accountId: string, sealed: SealedDdnsRecord, key: Buffer): Ddn
   }
 }
 
+/**
+ * An account write the store refused. `ACCOUNT_EXISTS` is a conflict; `INVALID_ACCOUNT` is input a
+ * person fixes by typing something else. Any other throw is the store itself failing.
+ */
+export type AccountErrorCode = 'ACCOUNT_EXISTS' | 'INVALID_ACCOUNT'
+
+export class AccountError extends Error {
+  constructor(message: string, readonly code: AccountErrorCode) {
+    super(message)
+    this.name = 'AccountError'
+  }
+}
+
 /** Secrets outside the config, in a 0600 file. DDNS credentials are replayed to a third party, so they are sealed with AES-256-GCM under `HHOSTED_DDNS_SECRET`. */
 export class SecretsStore {
   private cache: SecretsFile | null = null
@@ -666,12 +679,12 @@ export class SecretsStore {
     const id = input.id.trim()
     const problem = accountIdProblem(id)
     if (problem !== null)
-      throw new Error(problem)
+      throw new AccountError(problem, 'INVALID_ACCOUNT')
     if (input.scopes.length === 0)
-      throw new Error('an account needs at least one scope')
+      throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
     const existing = this.accounts
     if (existing.some(entry => entry.id === id))
-      throw new Error(`an account with the id "${id}" already exists`)
+      throw new AccountError(`an account with the id "${id}" already exists`, 'ACCOUNT_EXISTS')
 
     const secret = input.secret ?? generateAccountSecret()
     const record: AccountRecord = {
@@ -763,7 +776,7 @@ export class SecretsStore {
       next.label = patch.label.trim() || current.id
     if (patch.scopes !== undefined) {
       if (patch.scopes.length === 0)
-        throw new Error('an account needs at least one scope')
+        throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
       next.scopes = [...new Set(patch.scopes)]
     }
     if (patch.workspaces !== undefined) {

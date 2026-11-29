@@ -1,0 +1,100 @@
+import type { Fixture } from './fixture'
+import { afterEach, describe, expect, it } from 'vitest'
+import { makeFixture } from './fixture'
+
+/** Account writes answer the refusal a person can act on, and never lock the panel out. */
+
+const fixtures: Fixture[] = []
+
+afterEach(async () => {
+  for (const created of fixtures.splice(0).reverse()) await created.cleanup()
+})
+
+async function login(created: Fixture, id: string, secret: string): Promise<string> {
+  const response = await created.app.request('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, secret }),
+  })
+  expect(response.status).toBe(200)
+  return response.headers.get('set-cookie')!.split(';')[0]!
+}
+
+async function signedIn(): Promise<{ created: Fixture, cookie: string }> {
+  const created = await makeFixture({ password: 'correct horse' })
+  fixtures.push(created)
+  return { created, cookie: await login(created, 'default', 'correct horse') }
+}
+
+async function send(created: Fixture, cookie: string, method: string, url: string, body?: unknown): Promise<Response> {
+  return created.app.request(url, {
+    method,
+    headers: { 'content-type': 'application/json', cookie },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+describe('creating an account', () => {
+  it('answers 409 only for a duplicate id', async () => {
+    const { created, cookie } = await signedIn()
+    const response = await send(created, cookie, 'POST', '/api/auth/accounts', { id: 'default', scopes: ['read'] })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: 'ACCOUNT_EXISTS' })
+  })
+
+  it('answers 400 INVALID_INPUT for an id the store refuses', async () => {
+    const { created, cookie } = await signedIn()
+    const response = await send(created, cookie, 'POST', '/api/auth/accounts', { id: 'Not A Slug!', scopes: ['read'] })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
+  it('refuses an empty scope list at the schema', async () => {
+    const { created, cookie } = await signedIn()
+    const response = await send(created, cookie, 'POST', '/api/auth/accounts', { id: 'nobody', scopes: [] })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'INVALID_INPUT' })
+  })
+})
+
+describe('changing an account', () => {
+  it('refuses an empty scope list with a 400, not a 500', async () => {
+    const { created, cookie } = await signedIn()
+    created.globalSecrets.createAccount({ id: 'other', label: 'other', scopes: ['read'], secret: 'other-secret' })
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/other', { scopes: [] })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
+  it('refuses disabling the account making the request', async () => {
+    const { created, cookie } = await signedIn()
+    created.globalSecrets.createAccount({ id: 'other', label: 'other', scopes: ['admin'], secret: 'other-secret' })
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/default', { enabled: false })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'CANNOT_REVOKE_SELF' })
+    expect(created.globalSecrets.account('default')?.enabled).toBe(true)
+  })
+
+  it('refuses taking `admin` from the last admin', async () => {
+    const { created, cookie } = await signedIn()
+    created.globalSecrets.createAccount({ id: 'viewer', label: 'viewer', scopes: ['read'], secret: 'viewer-secret' })
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/default', { scopes: ['read', 'config'] })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ code: 'LAST_ADMIN' })
+    expect(created.globalSecrets.account('default')?.scopes).toContain('admin')
+  })
+
+  it('lets you drop your own `admin` while another admin keeps it', async () => {
+    const { created, cookie } = await signedIn()
+    created.globalSecrets.createAccount({ id: 'boss', label: 'boss', scopes: ['admin'], secret: 'boss-secret' })
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/default', { scopes: ['read'] })
+    expect(response.status).toBe(200)
+  })
+
+  it('lets an admin change another account when an admin remains', async () => {
+    const { created, cookie } = await signedIn()
+    created.globalSecrets.createAccount({ id: 'other', label: 'other', scopes: ['admin'], secret: 'other-secret' })
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/other', { scopes: ['read'], enabled: false })
+    expect(response.status).toBe(200)
+  })
+})

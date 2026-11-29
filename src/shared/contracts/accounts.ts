@@ -55,7 +55,7 @@ export const accountIdBodySchema = lazy(() => type({ account: accountViewSchema 
 export const accountCreateSchema = lazy(() => type({
   'id': '1 <= string <= 64',
   'label?': '1 <= string <= 120',
-  'scopes': apiTokenScopeSchema.array(),
+  'scopes': apiTokenScopeSchema.array().atLeastLength(1),
   'workspaces?': 'string[]',
   'secret?': passwordValueSchema,
 }).onUndeclaredKey('reject'))
@@ -64,7 +64,7 @@ export type AccountCreateRequest = typeof accountCreateSchema.infer
 /** Ids are immutable. */
 export const accountPatchSchema = lazy(() => type({
   'label?': '1 <= string <= 120',
-  'scopes?': apiTokenScopeSchema.array(),
+  'scopes?': apiTokenScopeSchema.array().atLeastLength(1),
   'workspaces?': type('string[]').or(type('null')),
   'enabled?': 'boolean',
 }).onUndeclaredKey('reject'))

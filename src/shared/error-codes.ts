@@ -60,6 +60,7 @@ export const ERROR_CODES = {
   UNKNOWN_ACCOUNT: { status: 404, meaning: 'no account has that id' },
   CANNOT_REVOKE_SELF: { status: 400, meaning: 'that is the account making the request — sign in as another one to revoke it, or the caller signs itself out mid-action' },
   LAST_ACCOUNT: { status: 400, meaning: 'that is the last account that can sign in; revoking it would leave the panel with no way in' },
+  LAST_ADMIN: { status: 400, meaning: 'that is the last enabled account with `admin`; taking it away would leave no one able to manage accounts from the panel' },
 
   // ── Server lifecycle ─────────────────────────────────────────────────────────────────────────────
   UNKNOWN_SERVER: { status: 404, meaning: 'no server has that id in the workspace' },

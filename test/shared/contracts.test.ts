@@ -5,6 +5,8 @@ import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES, scopeCatalogue } from '#src/config/secrets'
 import {
+  accountCreateSchema,
+  accountPatchSchema,
   accountSecretSchema,
   apiTokenScopeSchema,
   appStateSchema,
@@ -535,6 +537,15 @@ describe('genericity', () => {
       expect(text, `${relative} must not know about a particular server`).not.toMatch(/\b(omniroute|gitea|jellyfin|nextcloud|plex|sonarr|radarr)\b/i)
       expect(text, `${relative} must not define a dataDir/staticDir global`).not.toMatch(/\b(dataDir|staticDir)\b/)
     }
+  })
+})
+
+describe('account payloads', () => {
+  it('refuses an account with no scope, on create and on patch', () => {
+    expect(accountCreateSchema({ id: 'a', scopes: [] }) instanceof type.errors).toBe(true)
+    expect(accountCreateSchema({ id: 'a', scopes: ['read'] }) instanceof type.errors).toBe(false)
+    expect(accountPatchSchema({ scopes: [] }) instanceof type.errors).toBe(true)
+    expect(accountPatchSchema({}) instanceof type.errors).toBe(false)
   })
 })
 
