@@ -143,10 +143,9 @@ describe('processTreeOwners', () => {
     const owners = await processTreeOwners([parent.pid])
     expect(owners.has(parent.pid)).toBe(true)
     expect(owners.has(grandchild)).toBe(true)
-    /** Failed once on Windows, unexplained: the test process appears only if a row claims the child as parent. */
     expect(
       owners.has(process.pid),
-      `the tree walk reported this test's own process (pid ${process.pid}) as a descendant of pid ${parent.pid} — see GOTCHAS for what has already been ruled out`,
+      `the tree walk reported this test's own process (pid ${process.pid}) as a descendant of pid ${parent.pid}`,
     ).toBe(false)
   })
 

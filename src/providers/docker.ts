@@ -14,7 +14,7 @@ const execFileAsync = promisify(execFile)
  *
  * Detection is deliberately narrow: `command` must be `docker` (with `compose`) or `docker-compose`,
  * because a wrong guess attributes a stranger's containers to an entry. Attribution is by compose's
- * own labels, never "every container on this machine". See `.agentDocs/GOTCHAS.md` ("Metrics").
+ * own labels, never "every container on this machine".
  */
 
 const DOCKER_CACHE_MS = 10_000

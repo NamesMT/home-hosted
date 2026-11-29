@@ -105,11 +105,10 @@ export const stopSchema = lazy(() => type({
 
 export type StopConfig = typeof stopSchema.infer
 
-/** One deploy step; `cwd` resolves against the entry's own working directory. */
+/** One deploy step. `cwd` resolves against the entry's own working directory; absent means that directory. */
 const deployStepSchema = lazy(() => type({
   'command': 'string >= 1',
   'args': type('string[]').default(() => []),
-  /** Relative to `{projectDir}` unless absolute; absent means the entry's own `cwd`. */
   'cwd?': 'string',
   'timeoutMs': 'number >= 1000 = 300000',
 }).onUndeclaredKey('reject'))

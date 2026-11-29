@@ -5,7 +5,7 @@ What a person must **do** when upgrading, one `## <version>` section per release
 changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
 release with nothing to act on has no section.
 
-## 0.16.0
+## 0.20.0
 
 **Run `home-hosted migrate`.** Jobs move from `servers.config.json` to `jobs.config.json` ([JOBS.md](../docs/JOBS.md)); a servers file that still declares a job is refused.
 

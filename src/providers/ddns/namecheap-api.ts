@@ -148,10 +148,7 @@ interface CallFailure {
 
 const isFailure = (reply: unknown): reply is CallFailure => typeof reply === 'object' && reply !== null && 'message' in reply
 
-/**
- * A failed call as a result, carrying Namecheap's number in the sentence. No `permanent`: this
- * provider is DNS-01 only, and `acme-challenge.ts` never reads one.
- */
+/** A failed call as a challenge result, with Namecheap's error number in the sentence. */
 function refuse(failure: CallFailure): DdnsChallengeResult {
   return { ok: false, message: failure.message }
 }

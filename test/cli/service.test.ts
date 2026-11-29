@@ -150,11 +150,12 @@ describe('installing', () => {
     expect(managerCommands('win32', 'user', 'install', 'C:\\x.xml', 'home-hosted')[0]).toEqual(['schtasks', ['/Create', '/TN', 'home-hosted', '/XML', 'C:\\x.xml']])
   })
 
+  // The `runIf(linux)` cases below drive the real CLI: only systemd's unit path follows
+  // `XDG_CONFIG_HOME` into scratch; elsewhere the file would land in the real account.
   it.runIf(process.platform === 'linux')('refuses when it is already installed, before the manager is asked', () => {
     const home = scratch()
     const config = scratch()
     const env = { XDG_CONFIG_HOME: config, NO_COLOR: '1' }
-    // `XDG_CONFIG_HOME` keeps this home's unit file in scratch.
     const status = runCli(['service', 'status'], { home, env })
     expect(status.status).toBe(1)
     const file = /not installed \(no (.+)\) —/.exec(status.stdout)?.[1]
@@ -169,7 +170,6 @@ describe('installing', () => {
     expect(fs.readFileSync(file!, 'utf8')).toBe('# edited by hand\n')
   })
 
-  /** Linux only: Windows registers a Task through `schtasks`, and macOS keeps accounts in Open Directory. */
   it.runIf(process.platform === 'linux')('leaves a unit it did not write alone, and says so', () => {
     const home = scratch()
     const config = scratch()
