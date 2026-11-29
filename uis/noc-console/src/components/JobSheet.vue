@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { JobRow } from '@shared/api-client'
 import type { JobFieldKey } from '@/lib/jobForm'
+import { formatDateTimeIso, relativeFrom } from '@shared/ui-format'
 import { computed, nextTick, ref, watch } from 'vue'
 import JobFormField from '@/components/JobFormField.vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
-import { blankJobForm, JOB_FIELDS, JOB_FORM_LAYOUT, jobFormComplete, jobFormFrom, jobIdProblem, jobSecretNames } from '@/lib/jobForm'
+import { blankJobForm, JOB_FIELDS, JOB_FORM_LAYOUT, jobFormComplete, jobFormFrom, jobIdProblem, jobSecretNames, SCHEDULE_PRESETS, schedulePreview } from '@/lib/jobForm'
 
 /**
  * The console's job sheet: create one, or edit one.
@@ -26,6 +27,8 @@ const props = defineProps<{
   busy?: boolean
   /** A refusal from the panel, shown inside the sheet where the offending field is. */
   error?: string | null
+  /** The page's ticking clock: the schedule preview reads it, never `Date.now()` in render. */
+  now: number
 }>()
 
 const emit = defineEmits<{ close: [], submit: [{ id: string, form: ReturnType<typeof blankJobForm>, mode: 'create' | 'edit' }] }>()
@@ -47,7 +50,10 @@ const declaredNames = computed(() => jobSecretNames(form.value.secretEnv))
  */
 const savedNames = computed<string[]>(() => props.job?.secretEnv ?? [])
 
-const canSubmit = computed(() => jobFormComplete(form.value, mode.value, id.value))
+/** The expression as typed: why it does not parse, or what it means and its next three runs. */
+const preview = computed(() => schedulePreview(form.value.schedule, props.now))
+
+const canSubmit = computed(() => jobFormComplete(form.value, mode.value, id.value) && preview.value.problem === null)
 
 useModalLayer(() => props.open, () => emit('close'))
 
@@ -84,6 +90,10 @@ function submit(): void {
       localError.value = problem
       return
     }
+  }
+  if (preview.value.problem !== null) {
+    localError.value = `schedule: ${preview.value.problem}`
+    return
   }
   if (canSubmit.value !== true) {
     localError.value = 'a command and a schedule are both required'
@@ -154,7 +164,42 @@ function submit(): void {
               </div>
             </div>
             <div v-else class="grid">
-              <JobFormField v-for="key in section.fields" :key="key" :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
+              <template v-for="key in section.fields" :key="key">
+                <JobFormField :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
+                <div
+                  v-if="(section.slots ?? []).some(slot => slot.after === key && slot.name === 'schedule-preview')"
+                  class="schedule-preview grid__full"
+                  aria-live="polite"
+                >
+                  <div class="actions">
+                    <span class="faint">presets</span>
+                    <button
+                      v-for="preset in SCHEDULE_PRESETS"
+                      :key="preset.label"
+                      type="button"
+                      class="btn btn--sm"
+                      :aria-pressed="form.schedule.trim() === preset.expression"
+                      @click="update('schedule', preset.expression)"
+                    >
+                      {{ preset.label }}
+                    </button>
+                  </div>
+                  <p v-if="preview.problem !== null" class="note note--error schedule-preview__problem">
+                    {{ preview.problem }}
+                  </p>
+                  <template v-else>
+                    <p v-if="preview.summary" class="schedule-preview__summary">
+                      {{ preview.summary }}
+                    </p>
+                    <p class="faint schedule-preview__next">
+                      next:
+                      <span v-for="(at, position) in preview.next" :key="at">
+                        {{ position > 0 ? ' · ' : '' }}<span class="mono">{{ formatDateTimeIso(at) }}</span> ({{ relativeFrom(at, now) }})
+                      </span>
+                    </p>
+                  </template>
+                </div>
+              </template>
             </div>
           </template>
 

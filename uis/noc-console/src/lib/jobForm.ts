@@ -1,4 +1,7 @@
 import type { JobRow } from '@shared/api-client'
+import type { JobOutcome } from '@shared/contracts'
+import type { CronSummary } from '@shared/cron'
+import { cronClock, cronSummary, nextCronRuns, parseCron } from '@shared/cron'
 
 /**
  * The console's job form, as data.
@@ -14,17 +17,19 @@ import type { JobRow } from '@shared/api-client'
 
 /** Every field either mode draws, under the name the form object carries. */
 export type JobFieldKey
-  = | 'label' | 'command' | 'args' | 'schedule' | 'cwd' | 'timeoutSeconds' | 'enabled' | 'secretEnv'
+  = | 'label' | 'description' | 'command' | 'args' | 'schedule' | 'cwd' | 'timeoutSeconds' | 'enabled' | 'catchUp' | 'secretEnv'
 
 /** What the form holds. Numeric fields are text, so a cleared box stays distinguishable from 0. */
 export interface JobForm {
   label: string
+  description: string
   command: string
   args: string
   schedule: string
   cwd: string
   timeoutSeconds: string
   enabled: boolean
+  catchUp: boolean
   secretEnv: string
 }
 
@@ -57,6 +62,7 @@ export interface JobFormSection {
  */
 export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
   label: { label: 'label', control: 'text', placeholder: 'falls back to the id' },
+  description: { label: 'description', control: 'text', placeholder: 'what it does, for whoever reads this next', full: true },
   command: { label: 'command', control: 'text', placeholder: './scripts/backup.sh', required: true, full: true },
   args: {
     label: 'args — one per line',
@@ -76,6 +82,7 @@ export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
   cwd: { label: 'cwd', control: 'text', placeholder: '.', hint: 'relative to the project the panel was started from' },
   timeoutSeconds: { label: 'timeout (s)', control: 'text', numeric: true, hint: 'how long one run may take before the panel stops it' },
   enabled: { label: 'enabled', control: 'check', hint: 'off keeps the job but stops it running on its schedule' },
+  catchUp: { label: 'catch up after downtime', control: 'check', hint: 'when the panel starts, run the one occurrence it missed while it was down' },
   secretEnv: {
     label: 'secret env names',
     control: 'textarea',
@@ -95,7 +102,12 @@ export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
  * server form. The anchor is data here for exactly that reason.
  */
 export const JOB_FORM_LAYOUT: JobFormSection[] = [
-  { container: 'grid', fields: ['label', 'command', 'args', 'schedule', 'cwd', 'timeoutSeconds', 'enabled'] },
+  {
+    container: 'grid',
+    fields: ['label', 'description', 'command', 'args', 'schedule', 'cwd', 'timeoutSeconds', 'enabled', 'catchUp'],
+    // The schedule's preview (parse error, summary, next runs, presets) belongs under the expression.
+    slots: [{ after: 'schedule', name: 'schedule-preview' }],
+  },
   {
     container: 'group',
     title: 'secret environment',
@@ -104,19 +116,23 @@ export const JOB_FORM_LAYOUT: JobFormSection[] = [
   },
 ]
 
-/** The schema's own default for `timeoutMs`, in the seconds the box shows. */
+/** The schema's own default for `timeoutSeconds`. */
 export const JOB_DEFAULT_TIMEOUT_SECONDS = 3600
+/** The schema's ceiling: one run may take a day at most. */
+export const JOB_MAX_TIMEOUT_SECONDS = 86_400
 
 /** A blank form, for creating one. */
 export function blankJobForm(): JobForm {
   return {
     label: '',
+    description: '',
     command: '',
     args: '',
     schedule: '',
     cwd: '',
     timeoutSeconds: String(JOB_DEFAULT_TIMEOUT_SECONDS),
     enabled: true,
+    catchUp: true,
     secretEnv: '',
   }
 }
@@ -130,12 +146,14 @@ export function blankJobForm(): JobForm {
 export function jobFormFrom(job: JobRow): JobForm {
   return {
     label: job.label ?? '',
+    description: job.description ?? '',
     command: job.command,
     args: job.args.join('\n'),
     schedule: job.schedule,
     cwd: job.cwd ?? '',
-    timeoutSeconds: String(Math.round((job.timeoutMs ?? JOB_DEFAULT_TIMEOUT_SECONDS * 1000) / 1000)),
+    timeoutSeconds: String(job.timeoutSeconds ?? JOB_DEFAULT_TIMEOUT_SECONDS),
     enabled: job.enabled,
+    catchUp: job.catchUp ?? true,
     secretEnv: (job.secretEnv ?? []).join('\n'),
   }
 }
@@ -159,24 +177,28 @@ export function jobSecretNames(text: string): string[] {
  */
 export function jobFormPayload(form: JobForm): {
   label: string | null
+  description: string | null
   command: string
   args: string[]
   schedule: string
   cwd: string
-  timeoutMs: number
+  timeoutSeconds: number
   enabled: boolean
+  catchUp: boolean
   secretEnv: string[]
 } {
   const timeout = Number(form.timeoutSeconds.trim())
   return {
     // `null` clears it, so a display falls back to the id — the same rule the servers file uses.
     label: form.label.trim().length === 0 ? null : form.label.trim(),
+    description: form.description.trim().length === 0 ? null : form.description.trim(),
     command: form.command.trim(),
     args: jobLines(form.args),
     schedule: form.schedule.trim(),
     cwd: form.cwd.trim().length === 0 ? '.' : form.cwd.trim(),
-    timeoutMs: Number.isFinite(timeout) && timeout >= 1 ? Math.round(timeout) * 1000 : JOB_DEFAULT_TIMEOUT_SECONDS * 1000,
+    timeoutSeconds: Number.isInteger(timeout) && timeout >= 1 && timeout <= JOB_MAX_TIMEOUT_SECONDS ? timeout : JOB_DEFAULT_TIMEOUT_SECONDS,
     enabled: form.enabled,
+    catchUp: form.catchUp,
     secretEnv: jobSecretNames(form.secretEnv),
   }
 }
@@ -188,9 +210,9 @@ export function jobFormPayload(form: JobForm): {
  * `jobs.config.json` — a key with no value, where the file's own convention is to leave it out and let
  * a display fall back to the id. A patch keeps `null`, because there it means *clear it*.
  */
-export function jobCreateBody(id: string, form: JobForm): Omit<ReturnType<typeof jobFormPayload>, 'label'> & { id: string, label?: string } {
-  const { label, ...rest } = jobFormPayload(form)
-  return label === null ? { id, ...rest } : { id, ...rest, label }
+export function jobCreateBody(id: string, form: JobForm): Omit<ReturnType<typeof jobFormPayload>, 'label' | 'description'> & { id: string, label?: string, description?: string } {
+  const { label, description, ...rest } = jobFormPayload(form)
+  return { id, ...rest, ...(label === null ? {} : { label }), ...(description === null ? {} : { description }) }
 }
 
 /** Whether the sheet can submit: the two the schema requires. */
@@ -207,4 +229,76 @@ export function jobIdProblem(id: string): string | null {
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(trimmed))
     return 'the id must start with a lowercase letter or digit, and hold only lowercase letters, digits, dash and underscore'
   return null
+}
+
+/** The schedules a person reaches for most, as one-click starting points. */
+export const SCHEDULE_PRESETS: ReadonlyArray<{ label: string, expression: string }> = [
+  { label: 'hourly', expression: '0 * * * *' },
+  { label: 'daily', expression: '0 3 * * *' },
+  { label: 'weekly', expression: '0 3 * * 1' },
+  { label: 'monthly', expression: '0 3 1 * *' },
+]
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+/** A schedule descriptor in words; `null` for one only the expression can say. */
+export function describeSchedule(summary: CronSummary): string | null {
+  switch (summary.kind) {
+    case 'everyMinutes':
+      return summary.minutes === 1 ? 'every minute' : `every ${summary.minutes} minutes`
+    case 'hourly':
+      return `hourly at :${String(summary.minute).padStart(2, '0')}`
+    case 'daily':
+      return `daily at ${cronClock(summary.hour, summary.minute)}`
+    case 'weekly':
+      return `weekly on ${[...new Set(summary.days.map(day => WEEKDAYS[day]))].join(', ')} at ${cronClock(summary.hour, summary.minute)}`
+    case 'monthly':
+      return `monthly on day ${summary.day} at ${cronClock(summary.hour, summary.minute)}`
+    default:
+      return null
+  }
+}
+
+export type SchedulePreview
+  = | { problem: string }
+    | { problem: null, summary: string | null, next: number[] }
+
+/** What the cron field says as it is typed: why it does not parse, or what it means and when it next runs. */
+export function schedulePreview(expression: string, now: number, count = 3): SchedulePreview {
+  const trimmed = expression.trim()
+  if (trimmed.length === 0)
+    return { problem: 'a schedule is required — five fields: minute hour day month weekday' }
+  const parsed = parseCron(trimmed)
+  if (!parsed.ok)
+    return { problem: parsed.problem }
+  const next = nextCronRuns(parsed.spec, new Date(now), count)
+  if (next.length === 0)
+    return { problem: 'this expression never comes due — check it is not an impossible date like 31 April' }
+  return { problem: null, summary: describeSchedule(cronSummary(parsed.spec)), next }
+}
+
+/** The schedule column's words for a stored expression; `null` when only the expression can say it. */
+export function scheduleWords(expression: string): string | null {
+  const parsed = parseCron(expression)
+  return parsed.ok ? describeSchedule(cronSummary(parsed.spec)) : null
+}
+
+/** How a run ended, in a chip's words and tone. Anything but `ok`, a stop and a panel exit is a failure. */
+export function outcomeChip(outcome: JobOutcome): { text: string, tone: 'ok' | 'danger' | 'warn' | 'neutral' } {
+  switch (outcome) {
+    case 'ok':
+      return { text: 'ok', tone: 'ok' }
+    case 'failed':
+      return { text: 'failed', tone: 'danger' }
+    case 'timeout':
+      return { text: 'timed out', tone: 'danger' }
+    case 'spawn-error':
+      return { text: 'did not start', tone: 'danger' }
+    case 'interrupted':
+      return { text: 'interrupted', tone: 'warn' }
+    case 'cancelled':
+      return { text: 'stopped', tone: 'neutral' }
+    default:
+      return { text: 'running', tone: 'neutral' }
+  }
 }

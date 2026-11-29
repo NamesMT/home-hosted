@@ -12,6 +12,7 @@ async function mountSheet() {
   const wrapper = mount(JobSheet, {
     props: {
       open: true,
+      now: new Date(2026, 2, 10, 9, 30).getTime(),
       job: {
         id: 'nightly-backup',
         label: 'Nightly backup',
@@ -55,6 +56,21 @@ describe('the job sheet', () => {
     expect((id.element as HTMLInputElement).value).toBe('nightly-backup')
     expect(id.attributes('disabled'), 'the id cannot be changed').toBeDefined()
     expect(wrapper.text()).toContain('cannot be changed')
+    wrapper.unmount()
+  })
+
+  it('previews the schedule under its field, and refuses one that does not parse inside the sheet', async () => {
+    const wrapper = await mountSheet()
+    expect(wrapper.find('.schedule-preview').text()).toContain('daily at 03:00')
+
+    const schedule = wrapper.findAll('label').find(node => node.text().startsWith('schedule'))!.find('input')
+    await schedule.setValue('0 99 * * *')
+    expect(wrapper.find('.schedule-preview__problem').text()).toMatch(/hour/)
+    expect(wrapper.find('button[type="submit"]').attributes('disabled'), 'a broken schedule cannot be saved').toBeDefined()
+
+    const daily = wrapper.findAll('.schedule-preview button').find(node => node.text() === 'weekly')!
+    await daily.trigger('click')
+    expect((schedule.element as HTMLInputElement).value).toBe('0 3 * * 1')
     wrapper.unmount()
   })
 

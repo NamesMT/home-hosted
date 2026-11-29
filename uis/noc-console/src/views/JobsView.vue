@@ -1,81 +1,76 @@
 <script setup lang="ts">
 import type { JobRow } from '@shared/api-client'
 import type { JobForm } from '@/lib/jobForm'
-import { computed, onMounted, ref } from 'vue'
+import { formatDuration, relativeFrom } from '@shared/ui-format'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import JobLogSheet from '@/components/JobLogSheet.vue'
 import JobSecretEnvBlock from '@/components/JobSecretEnvBlock.vue'
 import JobSheet from '@/components/JobSheet.vue'
+import { useControlPlane } from '@/composables/useControlPlane'
 import { flash } from '@/composables/useUi'
 import * as api from '@/lib/api'
-import { jobCreateBody, jobFormPayload } from '@/lib/jobForm'
+import { jobCreateBody, jobFormPayload, outcomeChip, scheduleWords } from '@/lib/jobForm'
 
 /**
- * The workspace's jobs: short-lived commands on cron schedules.
+ * The workspace's jobs: short-lived commands on cron schedules, live.
  *
- * This is the console's half of the split that took jobs out of Servers. A row shows what a job *is* —
- * its expression, when it next runs, whether a run is in flight, and how the last one ended — because
- * a job has no port, no uptime and no probe to report instead. Its exit code is the outcome.
+ * The rows come from the workspace's state frame, which the panel republishes whenever a run starts
+ * or ends, so a run's state, the next occurrence and the last outcome update without a poll. A panel
+ * too old to carry the `jobs` slice is read once over `GET /api/jobs` and after each change.
  *
- * One sheet declares a job and edits it (`JobSheet`, its fields from `@/lib/jobForm`). The per-job
- * secret **values** are drawn by that sheet too, through the `secret-values` slot the layout anchors
- * directly under the names that declare them — the same place the stock UI puts them, and the
- * reason `FormSection.slots` exists at all.
+ * Every call names this page's workspace: a job id is unique only inside its workspace, and a call
+ * that left it out reached the selected workspace's job of the same id instead.
  */
 const route = useRoute()
+const control = useControlPlane()
 const workspaceId = computed(() => String(route.params.workspaceId ?? ''))
+const now = computed(() => control.now.value)
 
-const jobs = ref<JobRow[]>([])
-const loading = ref(true)
+const frame = computed(() => control.workspaces.value.find(entry => entry.id === workspaceId.value) ?? null)
+/** Only for a panel whose frame carries no `jobs` slice. */
+const fetched = ref<JobRow[] | null>(null)
+const jobs = computed<JobRow[]>(() => frame.value?.jobs ?? fetched.value ?? [])
+const fileError = computed(() => frame.value?.jobsError ?? null)
+const loading = computed(() => frame.value?.jobs === undefined && fetched.value === null)
+
 const error = ref<string | null>(null)
 const busy = ref<string | null>(null)
-const outcome = ref<string | null>(null)
 
-/** The sheet: open, and the id of the job it edits (`null` creates one). */
 const sheetOpen = ref(false)
 const editingId = ref<string | null>(null)
 const saving = ref(false)
-/**
- * The job being edited, read from the **list** rather than held as its own object.
- *
- * A `ref<JobRow>` copied at open time went stale the moment anything re-read the list — a secret
- * value written from the sheet's own block left the name marked "not set" with its confirmation
- * beside it, because the copy still said what the job looked like before the write. Deriving it
- * means every refresh updates the sheet with it.
- */
+/** Read from the live list, so a secret written from the sheet's own block shows as set at once. */
 const editing = computed<JobRow | null>(() => jobs.value.find(job => job.id === editingId.value) ?? null)
-/** The panel's refusal, shown *in* the sheet rather than behind it. */
 const sheetError = ref<string | null>(null)
-/** The job whose log sheet is open, by id; `null` while it is shut. */
-const logFor = ref<string | null>(null)
+const runsFor = ref<string | null>(null)
+const runsJob = computed<JobRow | null>(() => jobs.value.find(job => job.id === runsFor.value) ?? null)
 
-async function refresh(): Promise<void> {
-  loading.value = true
+async function refreshFallback(): Promise<void> {
+  if (frame.value?.jobs !== undefined)
+    return
   try {
-    jobs.value = (await api.listJobs(workspaceId.value)).jobs
-    error.value = null
+    fetched.value = (await api.listJobs(workspaceId.value)).jobs
   }
   catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
-  finally {
-    loading.value = false
-  }
 }
 
-onMounted(refresh)
+onMounted(refreshFallback)
+watch(workspaceId, () => {
+  fetched.value = null
+  void refreshFallback()
+})
 
-async function run(id: string): Promise<void> {
+/** One action at a time per row; a refusal lands on the page, a frame brings the result. */
+async function act(id: string, action: () => Promise<unknown>): Promise<void> {
   busy.value = id
-  outcome.value = null
+  error.value = null
   try {
-    const result = await api.runJob(id)
-    // The exit code is the answer, so it is shown rather than toasted.
-    outcome.value = result.cancelled === true
-      ? `${id}: stopped`
-      : `${id}: exit ${result.exitCode ?? '?'}`
-    await refresh()
+    await action()
+    await refreshFallback()
   }
   catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
@@ -85,47 +80,15 @@ async function run(id: string): Promise<void> {
   }
 }
 
-async function stop(id: string): Promise<void> {
-  busy.value = id
-  try {
-    await api.stopJob(id)
-    await refresh()
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
+function run(job: JobRow): Promise<void> {
+  return act(job.id, async () => {
+    const started = await api.runJob(job.id, workspaceId.value)
+    flash(`${job.id}: run ${started.runId} started`)
+  })
 }
-
-async function toggle(job: JobRow): Promise<void> {
-  busy.value = job.id
-  try {
-    await api.updateJob(job.id, { enabled: !job.enabled })
-    await refresh()
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
-
-async function remove(job: JobRow): Promise<void> {
-  busy.value = job.id
-  try {
-    await api.deleteJob(job.id)
-    await refresh()
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
+const stop = (job: JobRow): Promise<void> => act(job.id, () => api.stopJob(job.id, workspaceId.value))
+const toggle = (job: JobRow): Promise<void> => act(job.id, () => api.updateJob(job.id, { enabled: !job.enabled }, workspaceId.value))
+const remove = (job: JobRow): Promise<void> => act(job.id, () => api.deleteJob(job.id, workspaceId.value))
 
 function startCreate(): void {
   editingId.value = null
@@ -140,31 +103,24 @@ function startEdit(job: JobRow): void {
 }
 
 /**
- * Create or patch, from the one sheet.
- *
- * Create posts the whole entry; edit sends the same fields as a patch and **never** the id — the route
- * keys on it, and a changed one would orphan the job's log, history and secret values. A refusal is
- * shown inside the sheet, where the offending field is, rather than on the page behind it.
+ * Create or patch, from the one sheet. An edit never sends the id: the route keys on it, and a changed
+ * one would orphan the job's runs, log and secret values. A refusal is shown inside the sheet.
  */
 async function submit({ id, form, mode }: { id: string, form: JobForm, mode: 'create' | 'edit' }): Promise<void> {
   saving.value = true
   sheetError.value = null
-  const payload = jobFormPayload(form)
   try {
     if (mode === 'create') {
-      await api.createJob(jobCreateBody(id, form))
+      await api.createJob(jobCreateBody(id, form), workspaceId.value)
       flash(`added ${id}`)
-      sheetOpen.value = false
-      // Stay on the entry just created, so its row is visibly there and its secret values are one
-      // click away — the panel cannot store a value before the job exists.
       editingId.value = id
     }
     else if (editingId.value !== null) {
-      await api.updateJob(editingId.value, payload)
+      await api.updateJob(editingId.value, jobFormPayload(form), workspaceId.value)
       flash(`${editingId.value} saved`)
-      sheetOpen.value = false
     }
-    await refresh()
+    sheetOpen.value = false
+    await refreshFallback()
   }
   catch (caught) {
     sheetError.value = caught instanceof Error ? caught.message : String(caught)
@@ -174,18 +130,20 @@ async function submit({ id, form, mode }: { id: string, form: JobForm, mode: 'cr
   }
 }
 
-/** `Intl.RelativeTimeFormat`, never a hand-assembled "in 4h". */
-function when(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined)
+function state(job: JobRow): { text: string, tone: string } {
+  if (job.problem !== undefined)
+    return { text: 'broken', tone: 'danger' }
+  if (job.running)
+    return { text: 'running', tone: 'accent' }
+  return job.enabled ? { text: 'scheduled', tone: 'ok' } : { text: 'disabled', tone: 'idle' }
+}
+
+function next(job: JobRow): string {
+  if (job.running && job.current !== undefined)
+    return `running for ${formatDuration(now.value - job.current.startedAt)}`
+  if (!job.enabled || job.problem !== undefined)
     return '—'
-  const delta = ms - Date.now()
-  const minutes = Math.round(delta / 60_000)
-  if (Math.abs(minutes) < 60)
-    return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(minutes, 'minute')
-  const hours = Math.round(minutes / 60)
-  if (Math.abs(hours) < 48)
-    return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(hours, 'hour')
-  return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(Math.round(hours / 24), 'day')
+  return job.nextRunAt === null || job.nextRunAt === undefined ? 'never' : relativeFrom(job.nextRunAt, now.value)
 }
 </script>
 
@@ -202,8 +160,8 @@ function when(ms: number | null | undefined): string {
       </button>
     </div>
 
-    <p v-if="outcome" class="note">
-      {{ outcome }}
+    <p v-if="fileError" class="note note--error">
+      jobs.config.json cannot be read, so none of its jobs run: {{ fileError }}
     </p>
     <p v-if="error" class="note note--error">
       {{ error }}
@@ -214,20 +172,7 @@ function when(ms: number | null | undefined): string {
     <p v-else-if="jobs.length === 0" class="faint">
       no jobs in this workspace — declare one from jobs.config.json, or with `new job` above
     </p>
-    <!--
-      The table scrolls **inside its own box**, not with the page.
-
-      Left as a bare child of `.view`, the table's 592 px width became the width `.view` scrolled:
-      at 320 px the pinned identity column (235 px) plus the pinned action column (82 px) left a
-      **3 px** window between them, so SCHEDULE / NEXT / LAST could only ever be read 3 px at a
-      time however far you dragged — and dragging to the end carried the sticky `.view__head` with
-      it, putting the page title and the `new job` button at x=-264, entirely off screen. At 390 px
-      the window is 73 px of a 80 px schedule cell and still drags the header to -194.
-
-      `.tblwrap` is the same scroller every other table in this UI already uses, and its
-      `background-attachment: local` edge shadows are what say the middle columns can be reached;
-      the header no longer moves because `.view` no longer overflows.
-    -->
+    <!-- `.tblwrap` scrolls the table inside its own box, so the sticky header never moves with it. -->
     <div v-else class="tblwrap">
       <table class="tbl tbl--jobs">
         <thead>
@@ -237,7 +182,7 @@ function when(ms: number | null | undefined): string {
             </th>
             <th>schedule</th>
             <th>next</th>
-            <th>last</th>
+            <th>last run</th>
             <th class="tbl__actions">
               <span class="sr-only">actions</span>
             </th>
@@ -248,52 +193,55 @@ function when(ms: number | null | undefined): string {
             <td class="tbl__keep">
               <span class="mono">{{ job.id }}</span>
               <span v-if="job.label" class="faint label">{{ job.label }}</span>
-              <span v-if="!job.enabled" class="chip">disabled</span>
+              <span class="chip label" :class="`chip--${state(job).tone}`">{{ state(job).text }}</span>
+              <p v-if="job.problem" class="note note--error" style="font-size: 11px">
+                {{ job.problem }}
+              </p>
               <p class="faint mono" style="font-size: 11px">
                 {{ [job.command, ...job.args].join(' ') }}
               </p>
             </td>
-            <td class="mono">
-              {{ job.schedule }}
+            <td>
+              <span class="mono">{{ job.schedule }}</span>
+              <p v-if="scheduleWords(job.schedule)" class="faint" style="font-size: 11px">
+                {{ scheduleWords(job.schedule) }}
+              </p>
             </td>
-            <td>{{ job.running ? 'running' : when(job.nextRunAt) }}</td>
-            <td class="faint">
-              {{ job.lastRunAt === undefined ? 'never ran' : when(job.lastRunAt) }}
-              <span v-if="job.lastExitCode !== undefined && job.lastExitCode !== null">
-                · exit {{ job.lastExitCode }}
-              </span>
+            <td>{{ next(job) }}</td>
+            <td>
+              <template v-if="job.last">
+                <span class="chip" :class="`chip--${outcomeChip(job.last.outcome).tone}`">{{ outcomeChip(job.last.outcome).text }}</span>
+                <span class="faint label">
+                  {{ formatDuration(job.last.durationMs) }}
+                  <template v-if="job.last.exitCode !== null && job.last.exitCode !== 0"> · exit {{ job.last.exitCode }}</template>
+                </span>
+              </template>
+              <span v-else class="faint">never ran</span>
             </td>
             <td class="tbl__actions">
               <span class="actions">
-                <button type="button" class="btn btn--sm btn--primary" :disabled="busy === job.id || job.running" @click="run(job.id)">
-                  {{ job.running ? 'running' : 'run now' }}
-                </button>
-                <button v-if="job.running" type="button" class="btn btn--sm" :disabled="busy === job.id" @click="stop(job.id)">
+                <button v-if="job.running" type="button" class="btn btn--sm" :disabled="busy === job.id" @click="stop(job)">
                   stop
+                </button>
+                <button v-else type="button" class="btn btn--sm btn--primary" :disabled="busy === job.id || job.problem !== undefined" @click="run(job)">
+                  run now
+                </button>
+                <button type="button" class="btn btn--sm" @click="runsFor = job.id">
+                  runs
                 </button>
                 <button type="button" class="btn btn--sm" :disabled="busy === job.id" @click="startEdit(job)">
                   edit
                 </button>
-                <!-- A failed run's own output is the one thing needed to debug it, so it is one click
-                   from the row rather than buried behind a page of its own. -->
-                <button type="button" class="btn btn--sm" @click="logFor = job.id">
-                  log
-                </button>
-                <!--
-                Disabling confirms; enabling does not. Turning a job off stops the schedule that
-                exists to run it, which is the kind of thing a stray click should not do. Enabling
-                only restores what the config already declared, so it happens on the click.
-              -->
                 <ConfirmButton
                   v-if="job.enabled"
                   label="disable"
                   confirm-label="confirm disable"
-                  :disabled="busy === job.id"
+                  :disabled="busy === job.id || job.problem !== undefined"
                   :title="`Disable ${job.id}?`"
-                  hint="It stops running on its schedule until you enable it again. A run in flight still finishes."
+                  hint="It stops running on its schedule until you enable it again; enabling waits for the next occurrence. A run in flight still finishes."
                   @confirm="toggle(job)"
                 />
-                <button v-else type="button" class="btn btn--sm" :disabled="busy === job.id" @click="toggle(job)">
+                <button v-else type="button" class="btn btn--sm" :disabled="busy === job.id || job.problem !== undefined" @click="toggle(job)">
                   enable
                 </button>
                 <ConfirmButton
@@ -302,7 +250,7 @@ function when(ms: number | null | undefined): string {
                   tone="danger"
                   :disabled="busy === job.id"
                   :title="`Remove ${job.id}?`"
-                  hint="The declaration goes, along with its schedule. Output already written to the job's log stays."
+                  hint="A run in flight is stopped first. The declaration goes, and so do its run history, its log and its stored secret values — none of them can be recovered."
                   @confirm="remove(job)"
                 />
               </span>
@@ -317,24 +265,28 @@ function when(ms: number | null | undefined): string {
       :job="editing"
       :busy="saving"
       :error="sheetError"
+      :now="now"
       @close="sheetOpen = false"
       @submit="submit"
     >
       <template #secret-values="{ declared, savedDeclared, jobId }">
         <JobSecretEnvBlock
+          :workspace-id="workspaceId"
           :job-id="jobId"
           :declared="declared"
           :saved-declared="savedDeclared"
           :set-names="editing?.secretEnvSet ?? []"
-          @changed="refresh()"
+          @changed="refreshFallback()"
         />
       </template>
     </JobSheet>
 
     <JobLogSheet
-      :open="logFor !== null"
-      :job-id="logFor ?? ''"
-      @close="logFor = null"
+      :open="runsJob !== null"
+      :workspace-id="workspaceId"
+      :job="runsJob"
+      :now="now"
+      @close="runsFor = null"
     />
   </div>
 </template>

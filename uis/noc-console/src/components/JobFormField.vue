@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { JobFieldSpec } from '@/lib/jobForm'
 import { computed } from 'vue'
+import ToggleSwitch from '@/components/ToggleSwitch.vue'
 
 /**
  * One field of the job form, drawn from its catalogue entry.
  *
  * The console's server form splits this in two (`ServerFormField` + `ServerFormBlocks`); a job has
  * eight fields in two blocks, so one component carries both and the sheet keeps the grouping. The
- * value is `string | boolean` because the entry chooses a text box or a checkbox, and the narrowing
+ * value is `string | boolean` because the entry chooses a text box or a switch, and the narrowing
  * happens here once rather than in a `v-if` chain at the call site.
  *
  * `v-model` on a writable computed, so the element keeps its own IME composition handling — a
@@ -33,13 +34,16 @@ const asChecked = computed<boolean>({
 </script>
 
 <template>
-  <label class="field" :class="{ 'field--check': props.spec.control === 'check', 'grid__full': props.spec.full }">
-    <input
-      v-if="props.spec.control === 'check'"
-      v-model="asChecked"
-      type="checkbox"
-      :disabled="props.disabled"
-    >
+  <!-- A single on/off setting is a switch, per the UI rules; its hint sits under it. -->
+  <ToggleSwitch
+    v-if="props.spec.control === 'check'"
+    v-model="asChecked"
+    :class="{ grid__full: props.spec.full }"
+    :label="props.spec.label"
+    :hint="props.spec.hint"
+    :disabled="props.disabled"
+  />
+  <label v-else class="field" :class="{ grid__full: props.spec.full }">
     <span class="field__label">{{ props.spec.label }}</span>
 
     <textarea
@@ -51,7 +55,7 @@ const asChecked = computed<boolean>({
       :disabled="props.disabled"
     />
     <input
-      v-else-if="props.spec.control === 'text'"
+      v-else
       v-model="asText"
       :placeholder="props.spec.placeholder"
       :required="props.spec.required"

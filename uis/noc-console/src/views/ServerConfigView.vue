@@ -325,7 +325,7 @@ async function remove(): Promise<void> {
                 `label.field`, and this one announced only "combobox, tcp port". Measured in
                 Chromium on this route: 4 visible selects, all named by a wrapping label except
                 this one, whose computed name was the empty string. `aria-label` keeps the
-                header row's one-line layout; `JobLogSheet`'s stream filter is named the same way.
+                header row's one-line layout.
               -->
               <select v-if="form.health.enabled" v-model="form.health.mode" aria-label="check">
                 <option value="port">

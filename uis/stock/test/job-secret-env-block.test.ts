@@ -5,7 +5,7 @@ import JobSecretEnvBlock from '../src/components/job/JobSecretEnvBlock.vue'
 
 function mountBlock(setNames: string[], declared = ['BACKUP_TOKEN'], savedDeclared = declared, jobId = 'nightly-backup') {
   return mount(JobSecretEnvBlock, {
-    props: { jobId, declared, savedDeclared, setNames },
+    props: { jobId, workspaceId: 'staging', declared, savedDeclared, setNames },
   })
 }
 
@@ -66,6 +66,8 @@ describe('the job secret environment block', () => {
 
       expect(calls).toHaveLength(1)
       expect(calls[0]!.url).toContain('/api/jobs/nightly-backup/secrets')
+      // The job's own workspace, not whichever the shell resolves: a job id is unique only inside one.
+      expect(new URL(calls[0]!.url, 'http://x').searchParams.get('workspace')).toBe('staging')
       expect(JSON.parse(calls[0]!.body!)).toEqual({ set: { BACKUP_TOKEN: 'hunter2' } })
       expect((wrapper.find('input').element as HTMLInputElement).value).toBe('')
       wrapper.unmount()
