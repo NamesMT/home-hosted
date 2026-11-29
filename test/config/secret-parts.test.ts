@@ -60,6 +60,13 @@ describe('presentSecretKeys', () => {
       .toEqual(['password', 'telegram'])
   })
 
+  it('drops a collection that is empty, so a plan does not list it', () => {
+    expect(presentSecretKeys({ accounts: [], apiTokens: [], serverEnv: {}, jobEnv: {}, telegram: { botToken: 'x' } }))
+      .toEqual(['telegram'])
+    expect(presentSecretKeys({ accounts: [{ id: 'a' }], serverEnv: { web: { A: '1' } } }))
+      .toEqual(['accounts', 'serverEnv'])
+  })
+
   it('is empty for an empty document', () => {
     expect(presentSecretKeys({})).toEqual([])
   })

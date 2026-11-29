@@ -45,9 +45,18 @@ export function secretParts(scope: SecretScope, present: string[]): SecretPart[]
   return [...parts, ...rest.map(key => ({ key, fields: [key], scope }))]
 }
 
+/** Collections a fresh secrets file carries empty; empty, they hold nothing to back up or restore. */
+const COLLECTION_KEYS = new Set(['accounts', 'apiTokens', 'serverEnv', 'jobEnv'])
+
 export function presentSecretKeys(source: Record<string, unknown>): string[] {
   return Object.entries(source)
-    .filter(([, value]) => value !== null && value !== undefined)
+    .filter(([key, value]) => {
+      if (value === null || value === undefined)
+        return false
+      if (!COLLECTION_KEYS.has(key))
+        return true
+      return Array.isArray(value) ? value.length > 0 : !isRecord(value) || Object.keys(value).length > 0
+    })
     .map(([key]) => key)
 }
 
