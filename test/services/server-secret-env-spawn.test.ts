@@ -6,17 +6,6 @@ import { makeSupervisor, runCleanups, waitFor } from '../support/supervisor-harn
 
 afterEach(runCleanups)
 
-/**
- * A declared secret reaches the child, in the documented precedence, and never reaches a log.
- *
- * Precedence is **config `env` < `envFile` < secret env**: the secret is the most specific statement
- * a person can make about one variable, and it is the one stored where a backup carries it — a secret
- * that lost to a stale `envFile` line would be a secret that silently does not work.
- *
- * The log assertion is the other half. An entry's log is served over the API, streamed to every UI
- * and quoted into chat notifications, so a value in it is a value published; the spawn line names the
- * args *before* `${VAR}` expansion for the same reason (`AGENTS.md`).
- */
 describe('a secret environment at spawn', () => {
   it('overrides env and envFile, and a value that was not declared is not passed', async () => {
     const harness = await makeSupervisor([])
@@ -46,8 +35,6 @@ describe('a secret environment at spawn', () => {
     expect(seen.fromEnv, 'a config value still arrives when it is not overridden').toBe('config')
     expect(seen.fromSecret, 'a declared secret reaches the child').toBe('secret')
     expect(seen.shared, 'the secret wins over config `env`').toBe('secret-wins')
-    // The store holds it, but the entry did not declare the name — so it must not be passed either.
-    // Declaration is the consent: a leftover value for another entry must not leak in.
     expect(seen.undeclared, 'an undeclared value is not passed').toBeNull()
   })
 
@@ -75,7 +62,6 @@ describe('a secret environment at spawn', () => {
     const seen = JSON.parse(fs.readFileSync(out, 'utf8')) as Record<string, string>
 
     expect(seen.shared, 'the secret is the most specific statement').toBe('secret')
-    // An undeclared envFile value still arrives: `secretEnv` overrides names, it does not filter.
     expect(seen.fileOnly).toBe('file')
   })
 
@@ -100,7 +86,6 @@ describe('a secret environment at spawn', () => {
 
     const text = harness.supervisor.logLines('web').map(line => line.text).join('\n')
     expect(text, 'the log is served over the API and quoted into chat').not.toContain('sk-do-not-log-this-value')
-    // The names are fine to show — the start line already prints the command and args.
     expect(text).toContain('start:')
   })
 })

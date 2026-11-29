@@ -107,7 +107,6 @@ describe('ui service', () => {
   it('refuses a traversal attempt and anything that is not a zip', async () => {
     const fixture = await makeFixture()
 
-    // Either the reader refuses the name outright, or our allowlist does.
     const escape = await fixture.zip({ '../escape.html': 'x' })
     const escaped = await fixture.ui.install(escape)
     expect(escaped.ok).toBe(false)
@@ -134,9 +133,6 @@ describe('ui service', () => {
   })
 
   it('serializes overlapping installs instead of letting them destroy each other', async () => {
-    // The boot hook, a Settings upload and a second panel can all install at once. Before
-    // the lock, two interleaved swaps could leave `.ui` missing entirely, and the panel
-    // would serve the stock UI while the user's copy sat in an unreferenced backup.
     const fixture = await makeFixture()
     const one = await fixture.zip({ 'index.html': '<title>one</title>' })
     const two = await fixture.zip({ 'index.html': '<title>two</title>' })
@@ -149,14 +145,12 @@ describe('ui service', () => {
 
     expect(results.every(result => result.ok)).toBe(true)
     expect(fixture.ui.custom).toBe(true)
-    // Whichever won, a complete UI is there and no backup was left behind.
     expect(fs.readFileSync(path.join(fixture.ui.directory, 'index.html'), 'utf8')).toMatch(/one|two/)
     expect(fs.readdirSync(fixture.root).filter(name => name.startsWith('.ui.previous-'))).toEqual([])
     expect(fs.readdirSync(fixture.root).filter(name => name.startsWith('.ui-staging-'))).toEqual([])
   })
 
   it('restores the installed UI when an install was interrupted mid-swap', async () => {
-    // The shape a kill between the two renames leaves: no `.ui`, the only copy in a backup.
     const fixture = await makeFixture()
     const zip = await fixture.zip({ 'index.html': '<title>stranded</title>' })
     expect((await fixture.ui.install(zip, 'stranded')).ok).toBe(true)
@@ -169,7 +163,6 @@ describe('ui service', () => {
     expect(recovery.restored).not.toBeNull()
     expect(fixture.ui.custom).toBe(true)
     expect(fs.readFileSync(path.join(fixture.ui.directory, 'index.html'), 'utf8')).toContain('stranded')
-    // The backup has been consumed, not copied.
     expect(fs.existsSync(backup)).toBe(false)
   })
 
@@ -184,7 +177,6 @@ describe('ui service', () => {
     fs.mkdirSync(stale, { recursive: true })
     fs.writeFileSync(path.join(stale, 'index.html'), 'older')
 
-    // The live UI is whole, so nothing is restored and both leftovers go.
     const recovery = fixture.ui.recover()
     expect(recovery.restored).toBeNull()
     expect(fs.existsSync(junk)).toBe(false)
@@ -215,9 +207,6 @@ describe('ui service', () => {
   })
 
   it('records the release it was fetched from, not the tag the archive claims', async () => {
-    // Regression: a UI zip is built before its release is cut, so the tag inside it is
-    // the *previous* release. Trusting it made a panel re-install the same UI on every
-    // boot, forever, because the recorded tag could never reach the running version.
     const fixture = await makeFixture()
     const zip = await fixture.zip({
       'index.html': '<title>noc</title>',
@@ -227,14 +216,11 @@ describe('ui service', () => {
     expect((await fixture.ui.install(zip, 'noc-console', 'v0.6.1')).ok).toBe(true)
     expect(fixture.ui.readMeta()?.tag).toBe('v0.6.1')
 
-    // With no caller-supplied tag, the declared one is still what is recorded.
     expect((await fixture.ui.install(zip, 'noc-console')).ok).toBe(true)
     expect(fixture.ui.readMeta()?.tag).toBe('v0.6.0')
   })
 
   it('reads a hand-written ui.json that carries none of the panel fields', async () => {
-    // The author-facing example has no `uploadedAt`/`files`; requiring them made the whole
-    // parse fail, losing `repo` and with it any chance of an update.
     const fixture = await makeFixture()
     fs.mkdirSync(fixture.ui.directory, { recursive: true })
     fs.writeFileSync(path.join(fixture.ui.directory, 'index.html'), '<title>hand</title>')
@@ -251,15 +237,6 @@ describe('ui service', () => {
     expect(meta?.uploadedAt).toBeUndefined()
   })
 
-  /**
-   * And it is read the way a Windows editor saves it.
-   *
-   * `ui.json` is the one file this package asks a *UI author* to write, and `docs/UI_CREATION.md`
-   * shows the example. PowerShell's `Set-Content -Encoding UTF8` (5.1) and Notepad's "UTF-8 with
-   * BOM" both prepend `EF BB BF`, which `JSON.parse` refuses as `Unexpected token '\uFEFF'` — so
-   * `readMeta` answered `null`: Global settings showed the UI as **unnamed**, and `ui-update`
-   * printed "the stock UI is in use" and stopped, for a UI that was installed and had a repo.
-   */
   it('reads a ui.json an editor saved with a byte-order mark', async () => {
     const fixture = await makeFixture()
     fs.mkdirSync(fixture.ui.directory, { recursive: true })

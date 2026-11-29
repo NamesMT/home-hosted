@@ -11,13 +11,7 @@ import { armRealNannySpawn, cleanups, freePort, isAlive, makeSupervisor, portAcc
 
 afterEach(runCleanups)
 
-/**
- * A persistent entry is run by a nanny process the panel spawns and then reattaches
- * to. These tests stand in for that nanny with a plain long-lived process: the panel's
- * whole job is to find it again through the state file and leave it alone.
- */
 describe('persistent entries', () => {
-  /** A long-lived process, cleaned up whatever the test does. */
   function spawnStub(): number {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
     child.unref()
@@ -27,13 +21,11 @@ describe('persistent entries', () => {
         process.kill(pid, 'SIGKILL')
       }
       catch {
-        // Already gone.
       }
     })
     return pid
   }
 
-  /** A process that outlives the test's own supervisor, plus the state describing it. */
   async function fakeNanny(nannyDir: string, id: string, patch: Partial<NannyState> = {}): Promise<number> {
     const pid = spawnStub()
     writeNannyState(nannyStatePath(nannyDir, id), {
@@ -59,12 +51,6 @@ describe('persistent entries', () => {
     }
   }
 
-  /**
-   * `--no-autostart` skips the reattach pass, and a hand edit can add a persistent entry
-   * after boot, so the panel can hold an entry with no child and no pid while its nanny
-   * and real server are still running. A stop must adopt it first — otherwise the early
-   * return answers `stopped` and the server keeps serving behind that answer.
-   */
   it('stops a live persistent entry the panel never attached to', async () => {
     const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
     const pid = await fakeNanny(nannyDir, 'keep')
@@ -77,7 +63,6 @@ describe('persistent entries', () => {
 
     expect(isAlive(pid)).toBe(false)
     expect(view(supervisor, 'keep').status).toBe('stopped')
-    // The state file is consumed, so a later boot cannot reattach to a stopped entry.
     expect(readNannyState(nannyStatePath(nannyDir, 'keep'))).toBeNull()
   })
 
@@ -90,14 +75,10 @@ describe('persistent entries', () => {
     expect(view(supervisor, 'keep').status).toBe('running')
     expect(view(supervisor, 'keep').pid).toBe(pid)
     expect(supervisor.logLines('keep').some(line => line.text.includes('reattached'))).toBe(true)
-    // Reattaching is not starting: an entry the panel was told to leave alone is
-    // adopted because it is running, not because it was launched.
     expect(supervisor.logLines('keep').some(line => line.text.startsWith('start'))).toBe(false)
   })
 
   it('fills the live buffer from the log file when it reattaches', async () => {
-    // A reattached entry writes nothing new on its own, so without this the Logs page's
-    // live view stays blank until the server happens to print something.
     const { supervisor, nannyDir, logDir } = await makeSupervisor([persistentConfig()])
     await fakeNanny(nannyDir, 'keep')
     fs.mkdirSync(logDir, { recursive: true })
@@ -109,12 +90,10 @@ describe('persistent entries', () => {
 
     const texts = supervisor.logLines('keep').map(line => line.text)
     expect(texts.slice(0, 3)).toEqual(['old one', 'old two', 'old three'])
-    // History first, the panel's own attach line last: the buffer stays in order.
     expect(texts[3]).toContain('reattached')
   })
 
   it('stops a persistent entry through stop-all when asked, leaving it otherwise', async () => {
-    // The flag is the whole difference: one call leaves the nanny alone, the next ends it.
     const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
     const pid = await fakeNanny(nannyDir, 'keep')
     await supervisor.startAll({ autostartOnly: true })
@@ -141,9 +120,6 @@ describe('persistent entries', () => {
   })
 
   it('stops the child of a persistent entry even when the stop cannot be forwarded', async () => {
-    // SIGKILL cannot be trapped, and `killGroup: false` signals the nanny's pid alone:
-    // without reaching into the state file for the child, the panel would report
-    // "stopped" while the server kept running and holding its port.
     const { supervisor, nannyDir } = await makeSupervisor([
       persistentConfig({ stop: { signal: 'SIGKILL', killGroup: false, graceMs: 1000, killPortHolders: false } }),
     ])
@@ -161,8 +137,6 @@ describe('persistent entries', () => {
   })
 
   it('stops a persistent entry that was disabled while the panel was down', async () => {
-    // Nobody will ever attach to it now, and an unadopted nanny is invisible to
-    // `supervisedPids()` — a process this panel could later kill as a stranger.
     const { supervisor, nannyDir } = await makeSupervisor([persistentConfig({ enabled: false })])
     const pid = await fakeNanny(nannyDir, 'keep')
 
@@ -192,12 +166,8 @@ describe('persistent entries', () => {
   })
 
   it('starts tailing the log when it adopts a persistent entry\'s successor', async () => {
-    // The fallback path: the state file is gone, so `follow` takes the successor over.
-    // Its nanny is still writing the entry's log file, and the panel has to read it —
-    // adopting a persistent entry must not cost its live output.
     const port = await freePort()
-    // The successor runs the entry's *own* args: on Windows there is no per-process
-    // environment to read, so the argv is the only thing that can prove it is ours.
+    // The successor runs the entry's own args: on Windows the argv is the only proof it is ours.
     const code = `require("node:http").createServer((q,s)=>s.end("ok")).listen(${port},"127.0.0.1"); setInterval(() => {}, 1000)`
     const { supervisor, logDir } = await makeSupervisor([
       persistentConfig({ args: ['-e', code], port, onPortConflict: 'follow' }),
@@ -213,7 +183,6 @@ describe('persistent entries', () => {
         process.kill(successorPid, 'SIGKILL')
       }
       catch {
-        // Already gone.
       }
     })
     while (!(await portAccepts(port)))
@@ -222,7 +191,6 @@ describe('persistent entries', () => {
     expect((await supervisor.start('keep')).ok).toBe(true)
     expect(view(supervisor, 'keep').adopted).toBe(true)
 
-    // What a nanny would append next; the relay is the only thing that can surface it.
     const logFile = path.join(logDir, 'keep.log')
     fs.mkdirSync(logDir, { recursive: true })
     fs.appendFileSync(logFile, `${JSON.stringify({ ts: Date.now(), stream: 'stdout', text: 'adopted-live' })}\n`)
@@ -232,7 +200,6 @@ describe('persistent entries', () => {
 
   it('reports how a persistent entry ended while the panel was away', async () => {
     const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
-    // A heartbeat nobody refreshed: the nanny is gone, whatever the pid says.
     writeNannyState(nannyStatePath(nannyDir, 'keep'), {
       serverId: 'keep',
       nannyPid: 999_999,
@@ -247,14 +214,9 @@ describe('persistent entries', () => {
 
     expect(view(supervisor, 'keep').status).toBe('crashed')
     expect(supervisor.logLines('keep').some(line => line.text.includes('while the panel was away with code 3'))).toBe(true)
-    // Read once: the state file is consumed, not replayed on the next boot.
     expect(readNannyState(nannyStatePath(nannyDir, 'keep'))).toBeNull()
   })
 
-  /**
-   * A nanny's unclean ending is a crash report at boot only. Reached from a person's Start or Stop it
-   * raised a crash notification ("exited while the panel was away") for something they had just asked.
-   */
   it('consumes a dead nanny\'s ending quietly when a person stops the entry', async () => {
     const harness = await makeSupervisor([persistentConfig()])
     const sent: string[] = []
@@ -296,9 +258,6 @@ describe('persistent entries', () => {
   })
 
   it('surfaces a persistent entry\'s crash output, not only its exit code', async () => {
-    // A nanny writes the child's last lines and exits in the same breath, so the panel
-    // can learn of the exit between two relay polls. Those lines are the whole reason a
-    // person opens the panel; they must not depend on winning that race.
     armRealNannySpawn()
     const detail = 'boom: the entry refuses to start'
     const { supervisor } = await makeSupervisor([
@@ -314,34 +273,16 @@ describe('persistent entries', () => {
 
     const texts = supervisor.logLines('keep').map(line => line.text)
     expect(texts.some(text => text.includes(detail))).toBe(true)
-    // The panel's own start line reaches the same file the relay reads: an echo it
-    // reads back is not a second start.
     expect(texts.filter(text => text.startsWith('start (persistent)'))).toHaveLength(1)
   })
 })
 
-/**
- * A compose entry is measured through docker, not by walking its wrapper's process tree.
- *
- * The containers are not descendants of `docker compose up` — they live in another namespace — so
- * the tree sample reported `cpuPercent: 0` for a stack burning a core, and an RSS a memory ceiling
- * could never trip. These drive a **real** `docker` on `PATH`: one `#!/bin/sh` shim that dispatches
- * on its first argument, answering `compose up` by staying alive (a real wrapper process to sample)
- * and `ps`/`stats` with the exact shapes docker prints. A shim, so skipped on Windows; the live
- * suite in `test/providers/docker.test.ts` drives a real daemon for what a shim cannot answer.
- */
+/** Drives a #!/bin/sh `docker` shim on PATH, so skipped on Windows; test/providers/docker.test.ts uses a real daemon. */
 describe('a docker-backed entry', () => {
   const posixShim = it.runIf(process.platform !== 'win32')
 
-  /**
-   * A project directory plus a `docker` first on `PATH`.
-   *
-   * `rss` is each container's used memory in docker's own units. The shim runs `up` as a real
-   * process that stays up, so the entry has a wrapper to sample beside the containers.
-   */
   async function withDockerShim(rss: string, body: (dir: string) => Promise<void>): Promise<void> {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-docker-'))
-    // The project name is given on the argv, so the directory needs no legal basename.
     const project = path.join(dir, 'blog')
     await fs.promises.mkdir(project, { recursive: true })
     await fs.promises.writeFile(path.join(project, 'compose.yaml'), 'services: {}\n')
@@ -375,7 +316,6 @@ exit 0
     await body(project)
   }
 
-  /** A compose entry whose cwd holds the compose file, so detection finds it. */
   function composeConfig(project: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       id: 'blog',
@@ -394,7 +334,6 @@ exit 0
       await supervisor.start('blog')
       await waitForStatus(supervisor, 'blog', 'running')
 
-      // 91.5% + 1.0% CPU and 64MiB + 1MiB RSS come from docker; the wrapper is a sleeping shell.
       const sampled = await waitFor(() => {
         const live = view(supervisor, 'blog')
         return live.resources?.rssBytes === 65 * 1024 * 1024 ? live : undefined
@@ -402,22 +341,12 @@ exit 0
       expect(sampled.resources!.cpuPercent, 'the busy container’s CPU, summed with the idle one').toBeCloseTo(92.5, 1)
       expect(sampled.resources!.processes).toBe(3)
 
-      // The control: the wrapper's own tree is a shell, nowhere near the containers' sum. This is
-      // the figure the entry reported before the change.
       const { ProcessSampler } = await import('#src/providers/proc')
       const tree = await new ProcessSampler().sample(view(supervisor, 'blog').pid!)
       expect(tree!.rssBytes, 'the wrapper is a different reading, which is why the tree sample was wrong').toBeLessThan(20 * 1024 * 1024)
     })
   }, 90000)
 
-  /**
-   * The point of the feature: a memory ceiling that fires on the containers.
-   *
-   * The wrapper is a shell sleeping for two minutes, so its tree is a few megabytes at most. The
-   * ceiling is set above that and well below the containers' 65 MB — the measurement that separates
-   * "fires on the stack" from "fires on the wrapper". Before this change this entry never restarted,
-   * which is the silent guard the decision was about.
-   */
   posixShim('fires resources.maxRssBytes on the summed container RSS', async () => {
     await withDockerShim('64MiB', async (project) => {
       const harness = await makeSupervisor([composeConfig(project, {
@@ -435,23 +364,15 @@ exit 0
       await harness.supervisor.start('blog')
       await waitForStatus(harness.supervisor, 'blog', 'running')
 
-      // The restart the ceiling triggers resets the entry, so the notification and its log line are
-      // the stable evidence that it fired. Asserted on the message text as well, because "rss"
-      // alone would not show *which* number was over the limit.
+      // The ceiling's restart resets the entry, so the notification text is the stable evidence that it fired.
       await waitFor(() => sent.includes('rss'), 40000)
       const logged = harness.supervisor.logLines('blog').map(line => line.text).join('\n')
       expect(logged, 'the message must name what was measured').toContain('containers use 65MB, over the 8MB limit')
     })
   }, 120000)
 
-  /**
-   * Until `docker stats` has answered, a compose entry's reading is its wrapper's own tree — and the
-   * ceiling must not act on that: it names the containers. On a slow CI runner the wrapper alone
-   * crossed an 8 MB limit first and was restarted as "containers use 9MB".
-   */
   posixShim('does not hold a compose entry to its ceiling on the wrapper tree', async () => {
     await withDockerShim('64MiB', async (project) => {
-      // No containers are listed, so no container reading can ever arrive.
       await fs.promises.writeFile(path.join(path.dirname(project), 'ps.out'), '')
       const harness = await makeSupervisor([composeConfig(project, { resources: { maxRssBytes: 1 } })])
       const sent: string[] = []
@@ -468,13 +389,6 @@ exit 0
     })
   }, 120000)
 
-  /**
-   * The other half of the rule: an entry that is not docker keeps the process-tree sample.
-   *
-   * A shell that happens to run docker is exactly the shape this cannot detect, and the honest
-   * answer there is the tree it spawned — never the containers of a project it cannot be shown to
-   * own.
-   */
   posixShim('leaves a non-docker entry on the process-tree sample', async () => {
     await withDockerShim('64MiB', async () => {
       const { supervisor } = await makeSupervisor([{
@@ -491,7 +405,6 @@ exit 0
         const live = view(supervisor, 'wrapped')
         return live.resources === null ? undefined : live
       }, 25000)
-      // One node process, and the shim's 65 MiB / 91.5% never reach it.
       expect(sampled.resources!.processes, 'a non-docker entry is still measured by its own tree').toBe(1)
       expect(sampled.resources!.rssBytes).toBeLessThan(64 * 1024 * 1024)
       expect(sampled.resources!.cpuPercent ?? 0, 'the container shim’s 91.5% must not leak in').toBeLessThan(50)
@@ -499,29 +412,11 @@ exit 0
   }, 90000)
 })
 
-/**
- * A compose entry's server is its **containers**, and they outlive the wrapper this panel spawned.
- *
- * A reboot, a `docker compose up -d` from a shell, or a panel crash leaves them running with no
- * child of ours to signal — and this entry's stop path answered `{ ok: true }` for exactly that
- * state. Measured on the built panel: `POST /api/servers/web/stop` returned `{"ok":true}` while the
- * stack kept answering HTTP 200, `stop-all` did the same, and `down` exited 0 with it still up.
- *
- * These drive a **stateful** `docker` shim: `ps` reports `running`, `stop <name>` removes that name
- * from the file `ps` reads, so the assertion is about what a later listing says, not about a call
- * having been made. A shim, so skipped on Windows; the live suite in `test/providers/docker.test.ts`
- * drives a real daemon.
- */
+/** A stateful docker shim: `stop` removes the name from what `ps` lists, so a later listing is the evidence. */
 describe('stopping a docker-backed entry that this panel did not spawn', () => {
   const posixShim = it.runIf(process.platform !== 'win32')
 
-  /**
-   * A project directory, a `docker` shim, and the running set it owns.
-   *
-   * `survivors` are the container names `docker stop` will refuse to remove, which is how the
-   * "the stop did not take" half is staged: a shim that exits 0 without touching the file would
-   * otherwise pass for a stop that worked.
-   */
+  /** `survivors` are names `docker stop` will not remove, so a shim exiting 0 cannot pass for a stop. */
   async function withStack(body: (dir: string, running: () => string[], survivors: string[]) => Promise<void>, options: { survivors?: string[], gate?: boolean } = {}): Promise<void> {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-stack-'))
     const project = path.join(dir, 'blog')
@@ -532,9 +427,7 @@ describe('stopping a docker-backed entry that this panel did not spawn', () => {
     await fs.promises.writeFile(path.join(dir, 'running'), `${names.join('\n')}\n`)
     await fs.promises.writeFile(path.join(dir, 'survivors'), `${(options.survivors ?? []).join('\n')}\n`)
 
-    // `ps` prints the rows the real CLI prints for a compose project; `stop` rewrites the set unless
-    // the name is in `survivors`. `stats` never answers, so the sampler keeps the tree reading —
-    // these cases are about the stop, not about metrics.
+    // `stats` never answers, so the sampler keeps the tree reading.
     await fs.promises.writeFile(path.join(dir, 'docker'), `#!/bin/sh
 case "$1" in
   ps)
@@ -571,7 +464,6 @@ exit 0
     await body(project, () => fs.readFileSync(path.join(dir, 'running'), 'utf8').split('\n').filter(Boolean), options.survivors ?? [])
   }
 
-  /** A compose entry with the port the stack publishes, never started by this panel. */
   function stackConfig(project: string): Record<string, unknown> {
     return {
       id: 'blog',
@@ -586,7 +478,6 @@ exit 0
   posixShim('stops the containers when nothing of ours is running', async () => {
     await withStack(async (project, running) => {
       const { supervisor } = await makeSupervisor([stackConfig(project)])
-      // The state a reboot leaves: the stack is up, the panel has no child and no pid.
       expect(running(), 'the fixture must start with the stack up').toEqual(['blog-web-1', 'blog-db-1'])
 
       const result = await supervisor.stop('blog')
@@ -599,13 +490,6 @@ exit 0
     })
   }, 60000)
 
-  /**
-   * The same refusal on the path that *did* spawn the wrapper.
-   *
-   * `docker compose up` normally takes its stack down on SIGTERM, so this is the case where it did
-   * not: the wrapper is killed, the containers are still listed, and the old code dropped our
-   * readings and answered "stopped" because the process it held was gone.
-   */
   posixShim('refuses to claim "stopped" when the wrapper died but a container is still up', async () => {
     await withStack(async (project, running) => {
       const { supervisor } = await makeSupervisor([stackConfig(project)])
@@ -624,8 +508,6 @@ exit 0
   }, 60000)
 
   posixShim('refuses to claim "stopped" when a container is still up', async () => {
-    // `docker stop` exits 0 for the container it cannot end. Trusting that answer is the empty
-    // success this test exists to refuse: the page would say Stopped over a serving stack.
     await withStack(async (project, running) => {
       const { supervisor } = await makeSupervisor([stackConfig(project)])
       const result = await supervisor.stop('blog')
@@ -639,29 +521,13 @@ exit 0
     }, { survivors: ['blog-db-1'] })
   }, 60000)
 
-  /**
-   * The inverse interleaving: a start that lands while a stop is ending its stack.
-   *
-   * `stopEntry` clears `stopping` and `child` *before* awaiting `stopComposeStack`, so in that window
-   * `start()` sees a stopped-looking entry and spawns for real. The stop's tail then ran on and
-   * cleared the readings — which bumps the *new* run's `runToken`, drops its pid and publishes
-   * `stopped` over a child that is still alive. Nothing is watching that child, so no exit event ever
-   * arrives: exactly the orphan `runToken` exists to prevent, reached from the other direction.
-   *
-   * The window is held open by the shim's `stop`, which blocks until this test creates `release` —
-   * so the start is *guaranteed* to land inside it rather than racing a sleep.
-   */
+  /** The shim's `stop` blocks until the test creates `release`, so the start lands inside the window. */
   posixShim('a start accepted while the stop is ending its stack is not clobbered by that stop', async () => {
     await withStack(async (project, running) => {
       const dir = path.dirname(project)
       const { supervisor } = await makeSupervisor([{
         ...stackConfig(project),
-        /**
-         * Still `docker ... compose ...`, because `composeTarget` decides on the command *name* — an
-         * entry whose command is `node` is not a compose entry at all, and would take the branch that
-         * returns before the tail under test. The shim's `compose` case sleeps, so this is a wrapper
-         * that stays up like a real `compose up`.
-         */
+        /** Still `docker ... compose ...`: composeTarget decides on the command name, and `node` skips the tail under test. */
         args: ['compose', '-p', 'blog', 'up'],
       }])
       await supervisor.start('blog')
@@ -670,14 +536,8 @@ exit 0
       expect(firstPid, 'the fixture needs a wrapper of ours to stop').not.toBeNull()
 
       const stopping = supervisor.stop('blog')
-      // Parked inside `stopComposeStack`, with `stopping` and `child` already cleared: the window.
       await waitFor(() => fs.existsSync(path.join(dir, 'stopping')))
 
-      /**
-       * The whole point: during the teardown the entry still reads as stopping, so `start()` refuses
-       * rather than spawning a child this stop's tail would then forget. Before the reorder this
-       * answered `ok: true` and spawned — the assertion that caught it.
-       */
       const during = await supervisor.start('blog')
       expect(during.ok, 'a start during the teardown is refused, not spawned').toBe(false)
       expect(during.error, 'and it says why').toContain('stopping')
@@ -690,25 +550,13 @@ exit 0
       expect(after.pid, 'and nothing is left running that the panel has forgotten').toBeNull()
       expect(running(), 'the stack was stopped, which is what the stop was doing').toEqual([])
 
-      // And the entry is startable again now that the stop is over.
       const later = await supervisor.start('blog')
       expect(later.ok, 'a start after the stop is accepted').toBe(true)
       expect(view(supervisor, 'blog').pid, 'and it has a pid of its own').not.toBe(firstPid)
     }, { gate: true })
   }, 60000)
 
-  /**
-   * The same clobbering, reached from the other side: two stops on one entry.
-   *
-   * `stopping` is a boolean owned by no stop, so two overlapping calls each cleared it at their own
-   * tail. The first finisher dropped the flag while the second was still parked in
-   * `stopComposeStack`, so `start()` saw a stopped-looking entry and spawned for real — and the
-   * second tail then cleared the readings, dropped that pid and published `stopped` over a live
-   * child. `stopEntry` now joins the in-flight stop, so there is only ever one tail.
-   *
-   * The window is held open by the `stop` shim, exactly as above, so the second stop is guaranteed
-   * to arrive while the first is still tearing the stack down.
-   */
+  /** The `stop` shim holds the window open, so the second stop arrives during the first one's teardown. */
   posixShim('a second stop joins the one in flight instead of racing its tail', async () => {
     await withStack(async (project, running) => {
       const dir = path.dirname(project)
@@ -724,17 +572,11 @@ exit 0
       const stopping = supervisor.stop('blog')
       await waitFor(() => fs.existsSync(path.join(dir, 'stopping')))
 
-      /**
-       * Arrives inside the first stop's teardown. A joined stop is already waiting on that tail, so
-       * it has no teardown of its own to start — which is what the `stops` count asserts after the
-       * gate opens. A racing stop would enter `stopComposeStack` and block on the same gate.
-       */
       const second = supervisor.stop('blog')
 
       await fs.promises.writeFile(path.join(dir, 'release'), '')
       const [first, joined] = await Promise.all([stopping, second])
 
-      // Both callers get the same verdict from the one stop that ran.
       expect(first).toEqual(joined)
       expect(joined.ok, 'the stack was stopped, so the joined stop reports the stop that happened').toBe(true)
       expect(fs.readFileSync(path.join(dir, 'stops'), 'utf8').trim().split('\n').length, 'exactly one teardown ran in all').toBe(1)
@@ -744,7 +586,6 @@ exit 0
       expect(after.pid, 'and nothing is left running that the panel has forgotten').toBeNull()
       expect(running(), 'the stack was stopped once').toEqual([])
 
-      // The real defect: the entry must be startable, and the start must not be forgotten.
       const later = await supervisor.start('blog')
       expect(later.ok, 'a start after the joined stop is accepted').toBe(true)
       const started = view(supervisor, 'blog')
@@ -756,13 +597,7 @@ exit 0
   }, 60000)
 })
 
-/**
- * A stop, a disable, a removal or a dispose that lands while a start is still in flight — in its
- * bootstrap or its port preflight, both of which await — must win. The start used to read a
- * `stopping` flag the stop had already cleared, so the server spawned behind a "stopped" answer.
- */
 describe('a stop during an in-flight start', () => {
-  /** A worker that leaves its pid in `workerFile`, behind a bootstrap that leaves its pid in `bootFile`. */
   async function bootstrapped(bootMs = 3000): Promise<{ config: Record<string, unknown>, workerFile: string, bootFile: string }> {
     const dir = await scratchDir('hh-cancel-')
     const workerFile = path.join(dir, 'worker.pid')
@@ -773,7 +608,6 @@ describe('a stop during an in-flight start', () => {
           process.kill(Number(fs.readFileSync(file, 'utf8')), 'SIGKILL')
         }
         catch {
-          // Never written, or already gone.
         }
       }
     })
@@ -909,7 +743,6 @@ describe('a persistent entry whose nanny died while the panel was away', () => {
       autostart: false,
       health: { enabled: false },
     }])
-    // A nanny pid that is certainly gone: a process that already exited.
     const dead = spawn(process.execPath, ['-e', ''])
     await new Promise(resolve => dead.once('exit', resolve))
     writeNannyState(nannyStatePath(nannyDir, 'keep'), {
@@ -929,10 +762,7 @@ describe('a persistent entry whose nanny died while the panel was away', () => {
   }, 20000)
 })
 
-/**
- * The panel signalled the nanny's whole group, which holds the child, and the nanny forwarded the
- * same signal again — so a server counting its SIGTERMs (a second one often means "now, hard") saw two.
- */
+/** POSIX only: it counts the SIGTERMs a trapping child receives. */
 describe.skipIf(process.platform === 'win32')('a persistent entry’s stop signal', () => {
   it('reaches the child exactly once', async () => {
     armRealNannySpawn()
@@ -961,12 +791,7 @@ describe.skipIf(process.platform === 'win32')('a persistent entry’s stop signa
   }, 20000)
 })
 
-/**
- * `persistent` takes effect at the next start. A save that turned it off under a running nanny made
- * the stop treat the nanny as a plain child: it signalled the whole group (the nanny forwarded the
- * signal again) and skipped the nanny's own teardown, leaving its state file — which the next
- * persistent start then read as "crashed while the panel was away".
- */
+/** POSIX only: it counts the SIGTERMs a trapping child receives. */
 describe.skipIf(process.platform === 'win32')('turning persistent off while it runs', () => {
   it('stops the running nanny as a nanny, and leaves nothing to misreport later', async () => {
     armRealNannySpawn()

@@ -5,14 +5,6 @@ import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * Running a job: the exit code is the whole answer.
- *
- * A job is a short-lived command, so what a person needs to know is whether it worked — not a status,
- * a port or a health probe. These tests use real child processes: a run that only works because
- * something is stubbed is not a run.
- */
-
 const dirs: string[] = []
 const originalHome = process.env.HHOSTED_HOME
 
@@ -25,13 +17,7 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/**
- * A workspace with `jobs.config.json` already holding these jobs.
- *
- * `vi.resetModules()` before the import is load-bearing: `dataRoot` in `src/helpers/paths.ts` is a
- * module-level constant, so the path graph is resolved once at import — before a test can set
- * `HHOSTED_HOME`. Every case re-imports so it reads **its own** home.
- */
+/** vi.resetModules() is load-bearing: paths.ts resolves dataRoot at import, so each case re-imports its own home. */
 async function workspace(jobs: Array<Record<string, unknown>>): Promise<{ service: JobsService, dir: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-jobsrun-'))
   dirs.push(dir)
@@ -88,10 +74,6 @@ describe('running a job', () => {
     service.dispose()
   })
 
-  /**
-   * A stop ends the run and marks it **cancelled**, so its non-zero status is not read as a failure.
-   * The distinction matters: a person who stopped a job did not learn that the job is broken.
-   */
   it('marks a stopped run cancelled rather than failed', async () => {
     const { service } = await workspace([{ id: 'slow', command: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] }])
     const running = service.run('slow')
@@ -115,24 +97,16 @@ describe('running a job', () => {
     const { service } = await workspace([{ id: 'nightly', schedule: '0 3 * * *' }])
     const [listed] = service.list()
     expect(listed?.nextRunAt).toBeTypeOf('number')
-    // A job whose schedule is in the future answers a future instant, not `null`.
     expect((listed?.nextRunAt ?? 0) > Date.now()).toBe(true)
     service.dispose()
   })
 
-  /**
-   * A run's own output goes to its **own** log file.
-   *
-   * It went to the panel log at DEBUG, which nobody enables — so a failed backup's own output, the one
-   * thing needed to debug it, was readable nowhere. The view advertised a `logPath` nothing served.
-   */
   it('writes a run\'s output to the job\'s own log, and reads it back', async () => {
     const { service } = await workspace([{ id: 'noisy', command: process.execPath, args: ['-e', 'console.log("hello from the run")'] }])
     await service.run('noisy')
 
     const lines = await service.readLog('noisy', 100)
     expect(lines.map(line => line.text)).toContain('hello from the run')
-    // The summary line is in it too, so a log read on its own says how the run ended.
     expect(lines.some(line => /finished in \d+s/.test(line.text))).toBe(true)
     service.dispose()
   })
@@ -150,28 +124,13 @@ describe('running a job', () => {
     service.dispose()
   })
 
-  /**
-   * The log is served the moment the run resolves, not on a later timer.
-   *
-   * `LogFiles` batches writes on a 250 ms timer, so a caller that runs a job and then reads its log —
-   * the API's wait-for-exit, the CLI, a page that ran and refreshed — was answered with a log that did
-   * not contain the run it had just watched finish.
-   */
   it('has the run\'s lines on disk when `run` resolves, with no wait', async () => {
     const { service } = await workspace([{ id: 'prompt', command: process.execPath, args: ['-e', 'console.log("immediate")'] }])
     await service.run('prompt')
-    // No delay, no poll: the answer must already be there.
     expect((await service.readLog('prompt', 100)).map(line => line.text)).toContain('immediate')
     service.dispose()
   })
 
-  /**
-   * A removed job's log goes with it, so a re-declared id starts clean.
-   *
-   * A job id is unique only among the jobs in one file: re-declaring one under an id it used to have is
-   * an ordinary edit, and inheriting a dead run's output under it is the bug the supervisor already
-   * fixed for servers.
-   */
   it('drops the log when the job does, so a re-declared id starts clean', async () => {
     const { service } = await workspace([{ id: 'gone', command: process.execPath, args: ['-e', 'console.log("old run")'] }])
     await service.run('gone')

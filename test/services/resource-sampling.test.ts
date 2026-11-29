@@ -5,7 +5,6 @@ import type { ProcessResources } from '#src/shared/contracts'
 import { describe, expect, it } from 'vitest'
 import { sampleResources } from '#src/services/supervisor/health'
 
-/** The narrowest live `Entry` `sampleResources` reads. */
 function liveEntry(id: string, pid: number, compose: ComposeTarget | null = null): Entry {
   return {
     config: { id },
@@ -28,7 +27,6 @@ const reading = (pid: number): ProcessResources => ({ cpuPercent: 5, rssBytes: p
 
 describe('resource sampling across a run', () => {
   it('does not write a sample onto an entry whose run ended while the scan was out', async () => {
-    // A compose entry: the container sum does not depend on the pid, so only the run check stops it.
     const target: ComposeTarget = { key: 'project:web', project: 'web', configFiles: [] }
     const entry = liveEntry('web', 100, target)
     let release!: () => void
@@ -39,7 +37,6 @@ describe('resource sampling across a run', () => {
       return new Map([[100, reading(100)]])
     }), { readings: () => containers } as unknown as DockerMetrics, 10_000)
 
-    // A stop lands mid-scan: `endProcessReadings` bumps the token and clears the pid.
     entry.runToken += 1
     entry.pid = null
     release()
@@ -63,7 +60,6 @@ describe('container readings for stacks due on different seconds', () => {
     } as unknown as DockerMetrics
     const first = liveEntry('a', 1, a)
     const second = liveEntry('b', 2, b)
-    // `b` was sampled a moment ago, so only `a` is due.
     second.resourcesSampledAt = 9_000
     await sampleResources([first, second], sampler(async () => new Map()), docker, 10_000)
 

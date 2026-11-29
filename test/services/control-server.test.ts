@@ -11,24 +11,16 @@ import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { hasOpenssl } from '../support/capabilities'
 import { testPort } from '../support/ports'
 
-/**
- * The panel's own listener. Moving it is the one operation that can make the panel
- * unreachable, so the interesting cases are the refusal and the rollback, not the
- * happy path.
- */
-
 const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** A port no parallel test can be handed too (see `test/support/ports.ts`). */
 async function freePort(): Promise<number> {
   return testPort()
 }
 
-/** Listens on `port`, retrying with a fresh one when a parallel test took it first. */
 async function listenRetrying(make: (port: number) => net.Server, port: number): Promise<{ server: net.Server, port: number }> {
   let attempt = port
   for (let tries = 0; tries < 5; tries++) {
@@ -50,7 +42,6 @@ interface Probe {
   body: string
 }
 
-/** Talks to the listener the way a client would; a refused connection is a probe result, not a throw. */
 function get(url: string): Promise<Probe | null> {
   return new Promise((resolve) => {
     const secure = url.startsWith('https:')
@@ -114,7 +105,6 @@ describe('control server', () => {
     await server.start()
     expect([trustProxy, tlsReads]).toEqual([1, 1])
 
-    // A settings change must apply without a restart of the panel process.
     await server.restart()
     expect([trustProxy, tlsReads]).toEqual([2, 2])
   })
@@ -133,15 +123,9 @@ describe('control server', () => {
 
     expect(server.livePort).toBe(second)
     expect(await get(`http://127.0.0.1:${second}/`)).toMatchObject({ body: 'moved' })
-    // The old listener is gone rather than lingering.
     expect(await get(`http://127.0.0.1:${first}/`)).toBeNull()
   })
 
-  /**
-   * A live move from Global settings → Listener left `run.json` naming the old port, so `status`,
-   * `stop` and `down` dialled an address nothing listened on. The panel rewrites the record from
-   * this hook, so it has to fire for the move with the endpoint the panel is now on.
-   */
   it('reports every successful listen with the endpoint it bound', async () => {
     const first = await freePort()
     const second = await freePort()
@@ -190,7 +174,6 @@ describe('control server', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toContain('already in use')
 
-    // A refused move must leave the panel exactly where it was.
     expect(server.livePort).toBe(mine)
     expect(await get(`http://127.0.0.1:${mine}/`)).toMatchObject({ body: 'still here' })
   })
@@ -204,8 +187,7 @@ describe('control server', () => {
     }, { host: 'local', port }))
     await server.start()
 
-    // Changing only the host skips the port preflight, so this reaches the listen
-    // itself — and TEST-NET-3 is not an address this machine can bind.
+    // A host-only change skips the port preflight, and TEST-NET-3 is not bindable, so the listen itself fails.
     const result = await server.rebind({ host: '203.0.113.9' as Bind, port })
 
     expect(result.ok).toBe(false)
@@ -252,7 +234,6 @@ describe('control server', () => {
     }, { host: 'local', port }))
     await server.start()
 
-    // Steal the port while nobody is listening on it, then ask for a restart.
     await server.close()
     const squatter = await listenRetrying(() => net.createServer(), port)
     cleanups.push(async () => {
@@ -269,8 +250,7 @@ describe('control server over TLS', () => {
   let cert = ''
   let key = ''
 
-  // Module-load detection: `it.runIf` is evaluated at collection time, before any hook, and an
-  // early return inside the test would be reported as a pass rather than a skip.
+  // Detected at module load: it.runIf is evaluated at collection, and an early return reports a pass, not a skip.
 
   beforeAll(async () => {
     if (!hasOpenssl)

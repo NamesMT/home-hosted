@@ -23,8 +23,7 @@ function write(file: string, text: string, stream: LogLine['stream'] = 'stdout')
 
 describe('log relay', () => {
   it('hands back the lines a file gained after the last poll', async () => {
-    // A nanny writes its final lines and exits between two polls; the panel only
-    // learns of the exit afterwards, so those lines exist nowhere but the file.
+    // A nanny can write its last lines and exit between two polls; those lines exist only in the file.
     const file = await tempFile()
     const seen: LogLine[] = []
     const relay = new LogRelay({ onLines: (_id, lines) => seen.push(...lines), intervalMs: 60_000 })
@@ -53,13 +52,10 @@ describe('log relay', () => {
       await new Promise(resolve => setTimeout(resolve, 10))
 
     expect(seen.map(line => line.text)).toEqual(['hello'])
-    // Already read, so an unfollow has nothing left over.
     expect(relay.unfollow('keep')).toEqual([])
   })
 
   it('hands back all of a final burst larger than one poll reads', async () => {
-    // A crash that prints a long trace right before the nanny exits: one budgeted read (256 KB)
-    // stopped part-way, and the end of the trace — the part that says why — was dropped.
     const file = await tempFile()
     const relay = new LogRelay({ onLines: () => {}, intervalMs: 60_000 })
     cleanups.push(() => relay.dispose())

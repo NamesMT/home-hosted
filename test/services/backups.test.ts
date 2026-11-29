@@ -19,11 +19,9 @@ import { admitArchive, BackupService, isInside, isInsideResolved, isSafeArchiveE
 import { JobsService } from '#src/services/jobs'
 import { backupsSchema, serverSchema } from '#src/shared/contracts'
 
-// An absolute path in the platform's own syntax: these fixtures used POSIX `/srv/…`,
-// which a Windows run normalizes to `\srv\…` and then fails to match.
+// An absolute root in the platform's own syntax; a POSIX `/srv/…` becomes `\srv\…` on Windows.
 const fixtureRoot = path.parse(process.cwd()).root
 
-/** Builds a zip by hand, for the cases the service must refuse. */
 async function makeZip(file: string, entries: Record<string, string>): Promise<void> {
   const writer = new ZipWriter(new Uint8ArrayWriter())
   for (const [name, content] of Object.entries(entries))
@@ -37,7 +35,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => fs.promises.rm(dir, { recursive: true, force: true })))
 })
 
-/** A parsed server entry, for the pure path-resolution tests and the fixtures. */
 function serverConfig(overrides: Record<string, unknown>) {
   const parsed = serverSchema({ id: 'app', command: 'node', ...overrides })
   if (parsed instanceof type.errors)
@@ -62,19 +59,11 @@ interface Fixture {
   sources: BackupSources
 }
 
-/**
- * A staging directory named the way `create()` names one, for a stated owner.
- *
- * `stamp` is a fixed number rather than `Date.now()`, so a fixture cannot land on the millisecond a
- * `create()` in the same test is using and be mistaken for it. The pid is the part that matters: it
- * is what makes a leftover sweepable, so a test that spelled the name itself would pin the wrong
- * thing.
- */
+/** A fixed stamp cannot collide with a create() in the same test; the pid is what makes a leftover sweepable. */
 function stagingName(pid: number, stamp = 1): string {
   return `.staging-${pid}-${stamp}`
 }
 
-/** A pid the OS has already reaped, so `isProcessAlive` answers false for it on every platform. */
 function reapedPid(): Promise<number> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' })
@@ -83,7 +72,6 @@ function reapedPid(): Promise<number> {
   })
 }
 
-/** An archive built by hand, in the layout the service writes. */
 async function makeArchive(file: string, options: {
   registry?: unknown
   workspaces: Record<string, { servers?: Record<string, unknown>[] }>
@@ -110,39 +98,20 @@ async function makeArchive(file: string, options: {
   await makeZip(file, { ...entries, ...options.files })
 }
 
-/**
- * A realistic two-level instance: the global `.hh` files, one `default`
- * workspace beside them, and a declared data directory. The backup directory
- * (`backups.dir`, relative to `dataRoot`) lives under `.hh` and is created on
- * demand by the service, never by the fixture.
- */
 async function makeFixture(
   options: {
     keep?: number
-    /** The scheduled half; `intervalMs: 0` (the schema default) keeps it off. */
     schedule?: { intervalMs: number, keep: number, scope?: BackupScope }
     enabled?: boolean
-    /** Paths the workspace's server declares as `dataEnvs`; defaults to the data directory. */
     dataPaths?: string[]
-    /** Extra global `backups.includePaths`. */
     includePaths?: string[]
-    /** Declare the fixture's own state root, which contains the archive directory. */
     coverStateRoot?: boolean
     ignoreGenerated?: boolean
-    /**
-     * The workspace's `jobs.config.json`, written as `{ meta, jobs }`.
-     *
-     * Omitted, the fixture has **no** jobs file — which is the state the capture has to leave alone:
-     * a workspace with no jobs must not gain an empty one on restore.
-     */
     jobs?: Array<Record<string, unknown>>
-    /** Raw contents of the two secrets files, when a test needs real secrets in them. */
     globalSecrets?: string
     workspaceSecrets?: string
     onRestored?: () => void
-    /** Extra fields on the fixture's one server, e.g. `dump`/`load` hooks. */
     serverFields?: Record<string, unknown>
-    /** Records a dump the service staged for an entry to load on its next start. */
     onLoadPending?: (workspaceId: string, serverId: string, dumpDir: string) => void
   } = {},
 ): Promise<Fixture> {
@@ -250,9 +219,6 @@ describe('slugifyPath', () => {
 })
 
 describe('resolveBackupPaths', () => {
-  // `resolveBackupPaths` normalizes what it is handed, so the fixtures build their
-  // absolute paths with `path` and compare against the same normalized form. Literal
-  // `/srv/…` strings read fine on POSIX but become `\srv\…` on Windows.
   const appDir = path.join(fixtureRoot, 'app')
   const cacheDir = path.join(fixtureRoot, 'app-cache')
   const sharedDir = path.join(fixtureRoot, 'shared')
@@ -327,9 +293,6 @@ describe('backup service', () => {
       'workspace:default',
     ])
     expect(entries.slice(0, 3).map(entry => entry.kind)).toEqual(['settings', 'secrets', 'tls'])
-    // `global:secrets` always lists the slots this release knows, set or not, so a person can see
-    // that an API token is a thing the panel has and is simply not set here. The other two carry no
-    // leaves: a settings file and a TLS pair are one item each.
     expect(entries[0]!.items).toEqual([])
     expect(entries[2]!.items).toEqual([])
     expect(entries[1]!.items.map(item => item.id)).toEqual([
@@ -343,16 +306,12 @@ describe('backup service', () => {
     expect(workspace.items.map(item => item.id)).toEqual([
       'workspace:default:settings',
       'workspace:default:servers',
-      // A job is its own domain, so its file is its own leaf: a person has to be able to see and
-      // tick it, or a scheduled workspace is archived without the schedule.
       'workspace:default:jobs',
       'workspace:default:secrets',
-      // The known slots, listed whether or not they hold a value.
       'workspace:default:secrets:telegram',
       'workspace:default:secrets:ddns',
       `workspace:default:data:${fixture.dataDir}`,
     ])
-    // The unset slots are not included; everything else here is.
     expect(workspace.items.filter(item => item.kind !== 'data' && item.secret === undefined).every(item => item.included)).toBe(true)
     expect(workspace.items.filter(item => item.secret !== undefined).every(item => item.included === false)).toBe(true)
   })
@@ -388,11 +347,7 @@ describe('backup service', () => {
     expect(names).toContain(`data/${slugifyPath(fixture.dataDir)}/db.sqlite`)
   })
 
-  /**
-   * A declared path that is itself a link (`data -> /mnt/disk/data`) *is* the data. It was copied as
-   * the link, which the archive walk then dropped as pointing outside the tree, so the archive held
-   * nothing for it while the run counted it as captured.
-   */
+  /** Creating symlinks needs elevated rights on Windows. */
   it.skipIf(process.platform === 'win32')('captures, and restores into, a declared path that is itself a symlink', async () => {
     const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-backup-link-'))
     dirs.push(root)
@@ -412,7 +367,6 @@ describe('backup service', () => {
     expect(names).toContain(`data/${slugifyPath(link)}/db.sqlite`)
     expect(names).toContain(`data/${slugifyPath(link)}/nested/note.txt`)
 
-    // The restore writes through the declared link into its target, not refusing it as a non-directory.
     fs.rmSync(path.join(disk, 'db.sqlite'))
     const plan = await fixture.service.restore(archive, { confirm: true })
     expect(plan.error).toBeUndefined()
@@ -420,10 +374,6 @@ describe('backup service', () => {
     expect(fs.readFileSync(path.join(disk, 'db.sqlite'), 'utf8')).toBe('LINKED\n')
   })
 
-  /**
-   * `/srv/app-data`, `/srv/app/data` and `/srv/app data` shared one slug, so every path after the
-   * first was silently left out of the archive.
-   */
   it('captures and restores paths whose readable slugs collide', async () => {
     const fixture = await makeFixture()
     const base = path.join(fixture.root, 'srv')
@@ -472,31 +422,13 @@ describe('backup service', () => {
     expect(result.warnings).toEqual([`"${empty}" was captured but holds no files`])
   })
 
-  /**
-   * The *global* `backups.includePaths` route into the same rule.
-   *
-   * A sibling test covers a server's `backupPaths` declaring an ancestor of the archive; this is the
-   * other entry point into `resolveBackupPaths`, and a bug in one does not show up in the other.
-   * The rule that actually protects this is in `declaredData` — it marks such a path `included:
-   * false` with the note `contains the backup directory`, so the copy never starts. The guard inside
-   * `copyInto` is a second line that this route does not reach.
-   *
-   * Reachability is ordinary rather than contrived: the state root is exactly the directory a person
-   * would name to back everything up, and `.backups` lives inside it.
-   */
   it('never copies the archive directory into itself', async () => {
-    // One fixture, declaring *its own* state root: `.backups` sits inside `<root>/.hh`, so this is
-    // the real reachable case — a person naming the state root to back everything up. (An earlier
-    // version of this test built two fixtures and passed the first one's root to the second, which
-    // pointed the include path at an unrelated temp directory and never reached the guard.)
     const fixture = await makeFixture({ coverStateRoot: true })
     const archiveDir = fixture.service.directory
     expect(path.basename(archiveDir)).toBe('.backups')
     expect(isInside(fixture.dataRoot, archiveDir), 'the archive lives under the state root').toBe(true)
     expect(fixture.config.includePaths, 'the state root is the declared path').toEqual([fixture.dataRoot])
 
-    // The path is listed but not included, which is what stops the copy — assert that first, so a
-    // failure says "the rule changed" rather than "the archive looks odd".
     const asData = fixture.service.selection().entries.flatMap(entry => entry.items).find(item => item.path === fixture.dataRoot)
     expect(asData, 'the state root is offered as a data leaf').toMatchObject({ included: false, note: 'contains the backup directory' })
 
@@ -504,9 +436,7 @@ describe('backup service', () => {
     expect(result.ok, result.error).toBe(true)
 
     const names = (await listZip(path.join(archiveDir, result.file!.name))).map(entry => entry.name)
-    // Nothing from inside the backups directory, which is where the archive itself lives.
     expect(names.filter(name => name.includes('.backups'))).toEqual([])
-    // And it is still a complete archive rather than one truncated by the walk.
     expect(names).toContain('manifest.json')
     expect(names).toContain('global/settings.json')
   })
@@ -630,7 +560,6 @@ describe('backup service', () => {
     for (const offset of [0, 1, 2]) {
       const result = await fixture.service.create()
       names.push(result.file!.name)
-      // Distinct mtimes keep the sort deterministic.
       const file = path.join(fixture.service.directory, result.file!.name)
       const when = Date.now() + offset * 1000
       fs.utimesSync(file, when / 1000, when / 1000)
@@ -653,7 +582,6 @@ describe('backup service', () => {
     expect(dryRun.dryRun).toBe(true)
     expect(dryRun.items.find(item => item.id === 'workspace:default:servers')).toMatchObject({ restorable: true, selected: true })
     expect(dryRun.applied).toContain('Default: Servers')
-    // Only the panel's own listener needs a restart; the servers are reloaded live.
     expect(dryRun.restartRequired).toBe(false)
     expect(fs.readFileSync(fixture.serversPath, 'utf8')).toContain('changed')
     expect(fs.readFileSync(path.join(fixture.dataDir, 'db.sqlite'), 'utf8')).toBe('CHANGED\n')
@@ -668,18 +596,6 @@ describe('backup service', () => {
       expect(fs.statSync(fixture.globalSecretsPath).mode & 0o777).toBe(0o600)
   })
 
-  /**
-   * Fidelity, not merely "something was written".
-   *
-   * Handover item 7: a real data directory with a symlink, a `0600` secret, a nested dir and a large
-   * file, created and restored onto a blank home, then diffed. Rounds 7 and 14 fixed the *refusal*
-   * paths and never measured what the bytes and modes look like afterwards.
-   *
-   * Measured on the built CLI before these fixes: the restored `0600` key came back `0644` (a
-   * secret readable by every user on the new host), an `0755` script came back non-executable, and a
-   * link pointing outside the declared path pulled its target **into** the archive — a 3.8 MB
-   * archive from a directory `du` reported as empty.
-   */
   it('restores content and permission bits faithfully, and not what a link pointed at', async () => {
     const fixture = await makeFixture()
     const outside = path.join(fixture.root, 'outside')
@@ -701,16 +617,13 @@ describe('backup service', () => {
     const created = await fixture.service.create()
     expect(created.ok, created.error).toBe(true)
 
-    // Wipe the tree, as a restore onto a blank host would find it.
     fs.rmSync(fixture.dataDir, { recursive: true, force: true })
     const plan = await fixture.service.restore(path.join(fixture.service.directory, created.file!.name), { confirm: true })
     expect(plan.error).toBeUndefined()
 
     expect(fs.readFileSync(path.join(fixture.dataDir, 'nested', 'deep', 'note.txt'), 'utf8')).toBe('hello\n')
     expect(fs.readFileSync(path.join(fixture.dataDir, 'large.bin')).length).toBe(1024 * 1024)
-    // Nothing from outside the declared path was captured, so nothing of it was written back.
     expect(fs.existsSync(path.join(fixture.dataDir, 'escape'))).toBe(false)
-    // The link is not recreated either: a restore never makes the filesystem point elsewhere.
     expect(fs.lstatSync(path.join(fixture.dataDir, 'escape'), { throwIfNoEntry: false })).toBeUndefined()
 
     if (process.platform !== 'win32') {
@@ -719,15 +632,6 @@ describe('backup service', () => {
     }
   })
 
-  /**
-   * The gate that reads an archive back must admit the archive this panel writes from an ordinary
-   * data tree.
-   *
-   * `isSafeArchiveEntry` used a `\w` character allowlist, so a backup of `My Photos/` — or any
-   * directory with a space in its name, which on a home server is most of them — was refused by the
-   * panel's own restore with "unexpected entries". The one restore that matters, onto a blank host,
-   * died on an archive that was perfectly fine.
-   */
   it('re-admits its own archive after capturing a tree with spaces and non-ASCII names', async () => {
     const fixture = await makeFixture()
     fs.mkdirSync(path.join(fixture.dataDir, 'My Photos'), { recursive: true })
@@ -758,7 +662,6 @@ describe('backup service', () => {
     const archive = path.join(fixture.service.directory, created.file!.name)
     expect(archive.endsWith('.zip')).toBe(true)
     expect((await listZip(archive)).some(entry => entry.encrypted)).toBe(true)
-    // `list()` learns the flag from the archive itself, not from its name.
     await fixture.service.warm()
     expect(fixture.service.list()[0]?.encrypted).toBe(true)
     expect(isZipArchive(archive)).toBe(true)
@@ -802,30 +705,8 @@ describe('backup service', () => {
     expect(fs.readFileSync(path.join(fixture.dataDir, 'empty.txt'), 'utf8')).toBe('')
   })
 
-  /**
-   * Two archived data paths that share one `origin` must land on two different targets.
-   *
-   * `origin` records which declaration a path came from, and a `global` include path plus a
-   * `backupPaths` value can share one — so matching on origin alone would write *both* archived entries
-   * to the first candidate and leave the second path unrestored. The planner pairs same-origin
-   * declarations by order instead, consuming each target once.
-   *
-   * That pairing is the documented reason the `used` sets exist, and nothing pinned it: both entries
-   * here carry `origin: 'app:DATA_DIR'`, and only one target may take each.
-   */
-  /**
-   * A burst of `list()` calls must queue **one** refresh, not one per call.
-   *
-   * `list()` is synchronous and runs on every state frame, while reading an archive's encryption flag
-   * is async — so it schedules a background refresh. Without the single-flight, a frame that calls
-   * `list()` (and the page calls it more than once) would queue a read per call, per file.
-   *
-   * Counted through the real `listZip`, since the coalescing is private state: the assertion is the
-   * number of reads a burst produces, which is the thing the comment actually promises.
-   */
   it('coalesces a burst of list() calls into one refresh', async () => {
     const fixture = await makeFixture()
-    // Two real archives, so a refresh has something to read.
     const backupDir = path.join(fixture.dataRoot, '.backups')
     fs.mkdirSync(backupDir, { recursive: true })
     for (const name of ['probe-one.zip', 'probe-two.zip'])
@@ -836,14 +717,12 @@ describe('backup service', () => {
       for (let i = 0; i < 25; i += 1)
         fixture.service.list()
 
-      // Let the scheduled refresh settle before counting.
       await vi.waitFor(() => {
         expect(spy.mock.calls.length).toBeGreaterThan(0)
       })
       await new Promise(resolve => setTimeout(resolve, 50))
 
       expect(fixture.service.list().length).toBe(2)
-      // One refresh read both archives once. A per-call refresh would be 25+ reads.
       expect(spy.mock.calls.length, 'reads for 25 list() calls').toBeLessThanOrEqual(4)
     }
     finally {
@@ -862,9 +741,7 @@ describe('backup service', () => {
         version: 1,
         createdAt: Date.now(),
         hostname: 'somewhere-else',
-        // Two entries carrying the SAME origin 'global' — the collision the comment describes.
-        // `backupPaths` gets `${serverId}:backupPaths`, so it cannot collide; a global include
-        // path and a second global include path can, and they are what the `used` set exists for.
+        // Two global include paths share the origin 'global'; backupPaths origins are per server and cannot collide.
         data: [
           { slug: 'first-app', path: '/home/someone/first-app', origin: 'global', workspace: 'default' },
           { slug: 'second-app', path: '/home/someone/second-app', origin: 'global', workspace: 'default' },
@@ -873,7 +750,6 @@ describe('backup service', () => {
       'global/settings.json': JSON.stringify({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, backups: { includePaths: [] } }),
       'workspaces/default/servers.config.json': JSON.stringify({
         meta: { writtenBy: 'test', schema: CONFIG_SCHEMA },
-        // Two global include paths, plus the server's own env — the same origin twice.
         servers: [{ id: 'app', command: 'node', dataEnvs: {}, backupPaths: [] }],
       }),
       'data/first-app/first.txt': 'FIRST\n',
@@ -883,14 +759,12 @@ describe('backup service', () => {
     const plan = await fixture.service.restore(archive, { confirm: false })
     expect(plan.error).toBeUndefined()
 
-    // Each archived path gets its own target, in the archive's resolve order.
     expect(plan.items.find(item => item.id === `workspace:default:data:${firstDir}`)).toMatchObject({ restorable: true })
     expect(plan.items.find(item => item.id === `workspace:default:data:${secondDir}`)).toMatchObject({ restorable: true })
 
     const applied = await fixture.service.restore(archive, { confirm: true })
     expect(applied.applied).toContain(firstDir)
     expect(applied.applied).toContain(secondDir)
-    // The proof the collision is resolved: each file is at its own target, not both at the first.
     expect(fs.readFileSync(path.join(firstDir, 'first.txt'), 'utf8')).toBe('FIRST\n')
     expect(fs.readFileSync(path.join(secondDir, 'second.txt'), 'utf8')).toBe('SECOND\n')
     expect(fs.existsSync(path.join(firstDir, 'second.txt'))).toBe(false)
@@ -924,25 +798,13 @@ describe('backup service', () => {
     expect(plan.items.every(item => !item.selected)).toBe(true)
   })
 
-  /**
-   * A restore rewrites the fields the archive carries, and nothing else.
-   *
-   * The global secrets writer replaced the live file wholesale whenever nothing was excluded — which
-   * reads as the identity case but is not: an archive only holds what its own selection captured. One
-   * taken with `--exclude global:secrets:apiToken` has no `apiToken` in it, so restoring it wrote a
-   * document without one and signed every script out, and a live secret the archive simply predates
-   * was dropped the same way. Every restore merged by field before this rewrite; this pins it back.
-   */
   it('keeps a live secret the archive never carried', async () => {
     const fixture = await makeFixture({
-      // The home as it stands when the archive is taken: a password and a token.
       globalSecrets: `${JSON.stringify({ password: { algo: 'scrypt', hash: 'ARCHHASH' }, apiToken: { algo: 'sha256', hash: 'LIVETOKEN' } }, null, 2)}\n`,
     })
-    // The selection leaves the token out, so the archive carries only the password.
     const created = await fixture.service.create({ exclude: ['global:secrets:apiToken'] })
     expect(created.ok, created.error).toBe(true)
 
-    // Time passes; the password changes on this machine. The token is still the one that must survive.
     fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ password: { algo: 'scrypt', hash: 'CHANGEDHASH' }, apiToken: { algo: 'sha256', hash: 'LIVETOKEN' } }, null, 2)}\n`)
 
     const plan = await fixture.service.restore(path.join(fixture.service.directory, created.file!.name), { confirm: true, include: ['global:secrets'] })
@@ -988,8 +850,6 @@ describe('backup service', () => {
     const targetDir = path.join(fixture.root, 'restored-app')
     const otherDir = path.join(fixture.root, 'other-secrets')
 
-    // An archive from another machine: its config declares the data directory, and
-    // the manifest remembers which declaration (`origin`) it came from.
     const archive = path.join(fixture.root, 'shared.zip')
     await makeZip(archive, {
       'manifest.json': JSON.stringify({
@@ -1013,7 +873,6 @@ describe('backup service', () => {
       'data/home-someone-app/db.sqlite': 'RESTORED\n',
     })
 
-    // The workspace exists but declares nothing at all.
     const blank = new BackupService({
       dataRoot: fixture.dataRoot,
       getConfig: () => fixture.config,
@@ -1059,7 +918,6 @@ describe('backup service', () => {
       'data/old-app/db.sqlite': 'RESTORED\n',
     })
 
-    // Dry run: the target is this instance's `projectDir`, never the archived absolute path.
     const plan = await fixture.service.restore(archive, { confirm: false })
     expect(plan.items.find(item => item.id === `workspace:default:data:${declared}`)).toMatchObject({
       label: declared,
@@ -1143,27 +1001,17 @@ describe('backup service', () => {
     await fixture.service.restore(archive, { confirm: true })
     expect(reloaded).toBe(1)
 
-    // Selecting everything but the config leaves the running setup alone.
     await fixture.service.restore(archive, { confirm: true, include: ['global:secrets'] })
     expect(reloaded).toBe(1)
   })
 
-  /**
-   * The declared path is where a restore may write, and a symlink standing inside it
-   * does not extend that: `cpSync` follows links already present in the destination,
-   * so without a realpath check an archive could plant a file anywhere such a link
-   * pointed — an uploads or cache directory is a routine thing to link — and report
-   * success.
-   */
   it('refuses to write through a symlink that leaves the declared data path', async () => {
     const fixture = await makeFixture()
 
-    // A link inside the declared path, pointing outside it.
     const outside = path.join(fixture.root, 'outside')
     fs.mkdirSync(outside, { recursive: true })
     fs.symlinkSync(outside, path.join(fixture.dataDir, 'escape'))
 
-    // An archive that carries a file under the linked subpath.
     const archive = path.join(fixture.root, 'escape.zip')
     await makeZip(archive, {
       'manifest.json': JSON.stringify({
@@ -1176,13 +1024,9 @@ describe('backup service', () => {
     })
 
     const plan = await fixture.service.restore(archive, { confirm: true })
-    // A success carries no `error` key at all, so this also proves the restore
-    // proceeded rather than bailing out earlier for an unrelated reason.
     expect(plan.error).toBeUndefined()
     expect(plan.applied).toContain(fixture.dataDir)
-    // Nothing the archive carried reached the directory the link points at.
     expect(fs.existsSync(path.join(outside, 'planted.txt'))).toBe(false)
-    // …and the link is not replaced by a real directory either.
     expect(fs.lstatSync(path.join(fixture.dataDir, 'escape')).isSymbolicLink()).toBe(true)
   })
 
@@ -1196,15 +1040,7 @@ describe('backup service', () => {
     expect((await fixture.service.restore(outside, { confirm: true })).error).toContain('unexpected entries')
     expect(fs.existsSync(path.join(fixture.root, '..', 'evil.txt'))).toBe(false)
 
-    /**
-     * A `..` segment is refused even earlier, by zip.js itself — and **that library check is the only
-     * thing doing it**: `src/providers/archive.ts` applies no entry-name filter of its own, so this
-     * assertion is what notices if a dependency bump removes the guard.
-     *
-     * `toBeDefined()` was too weak to be that: any unrelated failure satisfied it. The message is named
-     * instead — verified against a built panel, which answers `the archive could not be read: Unsafe
-     * filename` with `RESTORE_FAILED` for a crafted archive whose entries climb out of the root.
-     */
+    /** archive.ts has no entry-name filter, so zip.js is the only `..` guard; this notices a bump that drops it. */
     const traversal = path.join(fixture.root, 'traversal.zip')
     await makeZip(traversal, { 'global/../../evil.txt': 'evil\n' })
     expect(
@@ -1226,12 +1062,6 @@ describe('backup service', () => {
     expect((await fixture.service.restore(noManifest, { confirm: false })).error).toContain('no manifest')
   })
 
-  /**
-   * The backup someone takes **before** an upgrade is the one they reach for afterwards, so an
-   * archive written by an older release has to restore into a newer one. Its files carry the
-   * schema they were written with, and the parsers refuse an older stamp by design — so a plain
-   * readability gate dropped every config the archive carried and restored only its secrets.
-   */
   describe('an archive from an older release', () => {
     /** A schema-1 archive in the shape 0.7.21 wrote: the Telegram singleton, not a destination list. */
     async function makeOldArchive(file: string): Promise<void> {
@@ -1267,7 +1097,6 @@ describe('backup service', () => {
         'workspace:default:settings',
         'workspace:default:servers',
       ]))
-      // The whole point: the servers item is in the archive and restorable, not skipped as invalid.
       expect(plan.items.find(item => item.id === 'workspace:default:servers')).toMatchObject({ restorable: true, selected: true })
     })
 
@@ -1279,13 +1108,10 @@ describe('backup service', () => {
       const applied = await fixture.service.restore(archive, { confirm: true })
       expect(applied.skipped).toEqual([])
 
-      // The stamp is this release's, not the archive's: the file records the shape actually written.
       const servers = JSON.parse(fs.readFileSync(fixture.serversPath, 'utf8')) as { meta: { schema: number }, servers: Array<{ id: string }> }
       expect(servers.meta.schema).toBe(CONFIG_SCHEMA)
       expect(servers.servers.map(server => server.id)).toEqual(['web'])
 
-      // Schema 1 → 2 folded the Telegram singleton into a destination list, which is what the
-      // restored settings file has to carry now.
       const workspace = JSON.parse(fs.readFileSync(fixture.workspaceSettingsPath, 'utf8')) as { notifications: { destinations?: Array<{ kind: string, chatId?: string }> } }
       expect(workspace.notifications.destinations).toEqual([
         expect.objectContaining({ kind: 'telegram', id: 'telegram', chatId: '123456789' }),
@@ -1301,7 +1127,6 @@ describe('backup service', () => {
       const fixture = await makeFixture()
       const archive = path.join(fixture.root, 'future.zip')
       await makeZip(archive, {
-        // A schema this release does not know: not liftable, so the gate must still say so.
         'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), hostname: 'new-box', data: [] }),
         'global/settings.json': JSON.stringify({ meta: { writtenBy: '9.9.9', schema: 99 }, control: { port: 4000 } }),
       })
@@ -1311,11 +1136,6 @@ describe('backup service', () => {
       expect(plan.skipped.join(' ')).toContain('not valid')
     })
 
-    /**
-     * An unstamped file is not evidence of an older release — it is a seed or a damaged file. Treating
-     * it as liftable let `{"not": "a servers file"}` through as a valid empty config, which would
-     * restore a workspace with every entry deleted. This is the direction the tightening protects.
-     */
     it('never lifts a file with no schema stamp, so junk is still refused', async () => {
       const fixture = await makeFixture()
       const archive = path.join(fixture.root, 'junk-servers.zip')
@@ -1350,15 +1170,6 @@ describe('backup service', () => {
   })
 })
 
-/**
- * Restoring a multi-workspace archive onto a host that has only `default`.
- *
- * This is the "one archive is a whole setup" promise from a *blank* host: an archive names
- * workspaces the target has never heard of, and the target has to create them. Before this,
- * such an archive's leaves were reported as "unknown workspace" — and the data pass then
- * matched the unknown workspace's directory by origin against `default`'s declaration,
- * writing it over `default`'s database.
- */
 let hookScratch: string | null = null
 function fixtureRootForHooks(): string {
   hookScratch ??= fs.mkdtempSync(path.join(os.tmpdir(), 'hh-hook-out-'))
@@ -1367,14 +1178,6 @@ function fixtureRootForHooks(): string {
 }
 
 describe('restoring a secrets file', () => {
-  /**
-   * The restore honours an item's alias as a way to select it; the credential guard did not.
-   *
-   * Measured over HTTP before the fix: `include: ["secrets"]` selected `global:secrets` here and
-   * `selectionWritesCredentials` answered false, so a token-only restore replaced the panel's own
-   * password and token hashes and locked its owner out. Pinned at the service so the selection rule
-   * itself is asserted, not just the route's reading of it: both spellings must select the file.
-   */
   it('selects the credentials by the alias exactly as by the id', async () => {
     const fixture = await makeFixture({ globalSecrets: '{ "password": "HASH", "apiToken": "TOKEN" }\n' })
     const created = await fixture.service.create()
@@ -1387,12 +1190,10 @@ describe('restoring a secrets file', () => {
       expect(plan.error, include.join()).toBeUndefined()
       expect(plan.items.find(item => item.id === 'global:secrets')?.selected, include.join()).toBe(true)
       const live = JSON.parse(fs.readFileSync(fixture.globalSecretsPath, 'utf8')) as Record<string, unknown>
-      // The same field the id spelling would have written: both really apply the file.
       expect(live.password, include.join()).toBe('HASH')
     }
   })
 
-  /** The alias is not a way around the exclusion, which is already the rule and must stay true. */
   it('does not let the alias undo an exclusion of the id', async () => {
     const fixture = await makeFixture({ globalSecrets: '{ "password": "HASH", "apiToken": "TOKEN" }\n' })
     const created = await fixture.service.create()
@@ -1407,7 +1208,6 @@ describe('restoring a secrets file', () => {
     expect(live.password, 'the excluded file was never written').toBe('LIVE')
   })
 
-  /** `global:secrets` and each `global:secrets:<part>` were all applied, merging the one file 1 + N times. */
   it('writes it once when the whole entry is selected, and per part otherwise', async () => {
     const fixture = await makeFixture({ globalSecrets: '{ "password": "HASH", "apiToken": "TOKEN" }\n' })
     const created = await fixture.service.create()
@@ -1438,10 +1238,6 @@ describe('restoring a secrets file', () => {
 })
 
 describe('excluding a selection', () => {
-  /**
-   * `--all --exclude global:secrets` is the recommended default: everything but the machine's
-   * credentials. The archive must genuinely not contain them, not merely list them as skipped.
-   */
   it('leaves an excluded secret out of the archive entirely', async () => {
     const fixture = await makeFixture({ globalSecrets: '{ "password": "HASH", "apiToken": "TOKEN" }\n' })
     const created = await fixture.service.create({ exclude: ['global:secrets'] })
@@ -1453,7 +1249,6 @@ describe('excluding a selection', () => {
   })
 
   it('excludes the leaves beneath an excluded id', async () => {
-    // `global:secrets:password` is under `global:secrets`, and a workspace id covers its servers.
     const fixture = await makeFixture({ globalSecrets: '{ "password": "HASH", "apiToken": "TOKEN" }\n' })
     const created = await fixture.service.create({ exclude: ['global:secrets:password'] })
     expect(created.ok, created.error).toBe(true)
@@ -1466,17 +1261,6 @@ describe('excluding a selection', () => {
     expect(archived.apiToken).toBe('TOKEN')
   })
 
-  /**
-   * The first-run password must not reach an archive on the **default** selection either.
-   *
-   * `withoutFirstRunPassword` was applied inside `pickSecrets`, and `copySecrets` only called that
-   * when the selection was *partial*. Selecting everything — no `include`/`exclude`, and the
-   * automatic schedule — returned `null` from `selectedSecretFields` ("copy the whole file"), took
-   * the raw-copy branch, and put `.control-secrets.json` in the zip byte for byte. So every default
-   * and scheduled archive carried a working panel password beside the hash that exists to avoid one,
-   * in a file that is unencrypted unless a password was given. The restore path *strips* it, so the
-   * code disagreed with itself about the value.
-   */
   it('leaves the plaintext first-run password out of a whole-selection archive', async () => {
     const fixture = await makeFixture({
       globalSecrets: `${JSON.stringify({
@@ -1484,7 +1268,6 @@ describe('excluding a selection', () => {
         apiToken: 'TOKEN',
       }, null, 2)}\n`,
     })
-    // The default selection: nothing included, nothing excluded — the shape the schedule uses.
     const created = await fixture.service.create({})
     expect(created.ok, created.error).toBe(true)
 
@@ -1493,19 +1276,10 @@ describe('excluding a selection', () => {
     await extractZip(path.join(fixture.dataRoot, '.backups', created.file!.name), out, { names: ['global/secrets.json'] })
     const archived = JSON.parse(fs.readFileSync(path.join(out, 'global/secrets.json'), 'utf8')) as { password: Record<string, unknown>, apiToken?: string }
     expect(archived.password.initial, 'the plaintext password must not travel off the box').toBeUndefined()
-    // Everything a restore actually needs is still there.
     expect(archived.password.hash).toBe('HASH')
     expect(archived.apiToken).toBe('TOKEN')
   })
 
-  /**
-   * The same file, saved by a Windows editor: a leading BOM used to take the raw-copy fallback.
-   *
-   * `copySecrets` read with `fs.readFileSync(…, 'utf8')` instead of the repo's `readStateFile`, so a
-   * BOM made `JSON.parse` fail; the sanitiser answered `null`, the caller read that as "cannot narrow,
-   * copy it whole", and the plaintext password travelled after all. A BOM is not content — every other
-   * reader in this codebase strips it for exactly this reason — so the archive must be clean too.
-   */
   it('leaves the plaintext password out even when the secrets file carries a BOM', async () => {
     const doc = JSON.stringify({ password: { algo: 'scrypt', salt: 'SALT', hash: 'HASH', initial: 'pxv2-tvb5-3r8j' } }, null, 2)
     const fixture = await makeFixture({ globalSecrets: `\uFEFF${doc}\n` })
@@ -1521,22 +1295,10 @@ describe('excluding a selection', () => {
     expect(archived.password.hash, 'the hash is what a restore needs, and it stays').toBe('HASH')
   })
 
-  /**
-   * The other door: a declared data path that happens to contain the state directory.
-   *
-   * `{dataRoot}` is a documented template for `includePaths`, and the docs recommend keeping archives
-   * off the box — which is precisely the layout where the archive directory is not inside the
-   * declared path, so nothing else filtered the secrets file out. The data phase copied whole trees
-   * with no secrets rule at all, so `.control-secrets.json` landed in the zip verbatim beside a
-   * correct `global/secrets.json`.
-   *
-   * A secrets document may reach an archive only through `copySecrets`, which narrows and sanitises it.
-   */
   it('never copies a live secrets document in through a declared data path', async () => {
     const fixture = await makeFixture({
       globalSecrets: `${JSON.stringify({ password: { algo: 'scrypt', hash: 'HASH', initial: 'pxv2-tvb5-3r8j' } }, null, 2)}\n`,
     })
-    // The state root itself, declared as data — the shape the docs describe.
     const withRoot = await makeFixture({
       globalSecrets: `${JSON.stringify({ password: { algo: 'scrypt', hash: 'HASH', initial: 'pxv2-tvb5-3r8j' } }, null, 2)}\n`,
       includePaths: [fixture.dataRoot],
@@ -1553,23 +1315,13 @@ describe('excluding a selection', () => {
     ).toEqual([])
   })
 
-  /**
-   * And not the half-written copy a crashed atomic write leaves behind.
-   *
-   * `writeFileAtomic` removes its `<file>.<pid>.<hex>.tmp` scratch copy only in its `catch`, so a
-   * SIGKILL between the write and the rename leaves a **complete** secrets document on disk. Its name
-   * is not one of the two live ones, so an exact-name filter walked straight past it — and it is that
-   * copy, not the renamed file, which still holds the plaintext first-run password.
-   */
   it('never copies the scratch file a crashed atomic write leaves in a declared data path', async () => {
-    // A declared tree that is *not* the state root, so nothing else filters it out: whatever the tree
-    // holds is copied, which is what makes this a test of the filter rather than of the archive-dir guard.
+    // Not the state root, so only the secrets filter can keep the scratch file out.
     const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-crash-tree-'))
     dirs.push(tree)
     const document = `${JSON.stringify({ password: { algo: 'scrypt', hash: 'HASH', initial: 'pxv2-tvb5-3r8j' } }, null, 2)}\n`
     fs.mkdirSync(path.join(tree, 'state'), { recursive: true })
     fs.writeFileSync(path.join(tree, 'state', '.control-secrets.json.4242.deadbeef.tmp'), document)
-    // An ordinary file beside it, so an empty capture cannot pass this by accident.
     fs.writeFileSync(path.join(tree, 'state', 'notes.txt'), 'kept\n')
 
     const fixture = await makeFixture({ includePaths: [tree] })
@@ -1584,18 +1336,6 @@ describe('excluding a selection', () => {
     ).toEqual([])
   })
 
-  /**
-   * The plan must describe the archive that will actually be written.
-   *
-   * Listing `workspace:default:servers` while the apply leaves it out is a plan for a different
-   * backup — the person reads it, says yes, and gets something else.
-   */
-  /**
-   * Excluding everything must refuse, not write a manifest-only archive.
-   *
-   * `--all --exclude <every id>` produced a 631-byte zip holding just the registry: it reads as a
-   * backup, restores nothing, and occupies a retention slot.
-   */
   it('refuses when the exclusion leaves nothing to capture', async () => {
     const fixture = await makeFixture()
     const result = await fixture.service.create({
@@ -1616,27 +1356,11 @@ describe('excluding a selection', () => {
     expect(names, 'its siblings are still captured').toContain('workspaces/default/settings.json')
   })
 
-  /**
-   * A backup killed mid-copy leaves a full staging tree, and nothing ever reclaimed it.
-   *
-   * `create()` removes its staging in a `catch` and on success, which covers every failure it can
-   * observe — but a `SIGKILL`, a power cut or a container stop never returns, so the `catch` never
-   * runs. Measured on a real home with a 60 MB data path: two interrupted `backup create` runs left
-   * two `.staging-*` trees, **121 MB** in a `.backups` directory whose only archive was 184 B.
-   * `scan()` filters on `.zip`, so nothing listed them; `prune()` walks `list()`, so nothing removed
-   * them. This is the failure a person whose disk already filled up cannot afford: the next attempt
-   * needs free space, and the debris of the last one is holding it.
-   *
-   * The sweep runs where a successful backup already prunes, because that is the next moment this
-   * service knows it has the directory to itself — and it is the same shape `UiService.recover()`
-   * uses for a half-finished UI swap.
-   */
   it('sweeps the staging a killed backup left behind, on the next successful run', async () => {
     const fixture = await makeFixture()
     const backupsDir = path.join(fixture.dataRoot, '.backups')
     fs.mkdirSync(backupsDir, { recursive: true })
 
-    // A pid that has certainly exited, so the sweep reads its owner as dead rather than guessing.
     const deadPid = await reapedPid()
     const orphan = path.join(backupsDir, stagingName(deadPid))
     fs.mkdirSync(path.join(orphan, 'global'), { recursive: true })
@@ -1646,23 +1370,14 @@ describe('excluding a selection', () => {
     expect(created.ok, created.error).toBe(true)
 
     expect(fs.existsSync(orphan), 'the dead staging tree must not outlive a successful backup').toBe(false)
-    // The archive it just wrote is still there — this sweeps debris, never a backup.
     expect(fixture.service.list().map(file => file.name)).toEqual([created.file!.name])
   })
 
-  /**
-   * The other half of the same rule: a staging tree whose owner is **still running** is not debris.
-   *
-   * Two panels, or the CLI beside the panel, can share one `backups.dir`, so deleting every name but
-   * its own would destroy a capture in progress. The owner's pid decides it — the same predicate
-   * `isProcessAlive` answers everywhere else — rather than an age, which is a guess about who is busy.
-   */
   it('leaves a staging tree whose owner is still running', async () => {
     const fixture = await makeFixture()
     const backupsDir = path.join(fixture.dataRoot, '.backups')
     fs.mkdirSync(backupsDir, { recursive: true })
 
-    // Our own pid is the one process this test is certain is alive.
     const live = path.join(backupsDir, stagingName(process.pid))
     fs.mkdirSync(live, { recursive: true })
 
@@ -1672,10 +1387,6 @@ describe('excluding a selection', () => {
     expect(fs.existsSync(live), 'a staging tree owned by a live process is somebody\'s capture').toBe(true)
   })
 
-  /**
-   * The restore's tree leaks the same way, and it is the larger of the two: it holds an unpacked
-   * copy of the whole archive. `applyRestore` removes it in a `finally`, which a kill never reaches.
-   */
   it('sweeps a restore tree a killed restore left behind', async () => {
     const fixture = await makeFixture()
     const backupsDir = path.join(fixture.dataRoot, '.backups')
@@ -1692,14 +1403,6 @@ describe('excluding a selection', () => {
     expect(fs.existsSync(orphan), 'a killed restore\'s unpacked archive must be reclaimed too').toBe(false)
   })
 
-  /**
-   * A name that carries no owner is left alone, and that is the deliberate answer rather than a gap.
-   *
-   * `.staging-1793809562025` is what 0.11.0 wrote before the pid was recorded. An age is not proof
-   * its writer is gone — a slow backup on a big data path can hold one for a long time — so guessing
-   * would be the very thing this service refuses everywhere else. New trees carry their owner, so
-   * the debris is bounded by one release rather than growing forever.
-   */
   it('never guesses that an ownerless staging name is dead', async () => {
     const fixture = await makeFixture()
     const backupsDir = path.join(fixture.dataRoot, '.backups')
@@ -1719,7 +1422,6 @@ describe('excluding a selection', () => {
     const created = await fixture.service.create({})
     expect(created.ok, created.error).toBe(true)
 
-    // Replace the secret on this host, then restore with the secret excluded: it must survive.
     fs.writeFileSync(fixture.globalSecretsPath, '{ "password": "LOCAL", "apiToken": null }\n', { mode: 0o600 })
     const archive = path.join(fixture.dataRoot, '.backups', created.file!.name)
     const plan = await fixture.service.restore(archive, { confirm: true, exclude: ['global:secrets'] })
@@ -1730,10 +1432,6 @@ describe('excluding a selection', () => {
 })
 
 describe('a leaf selection keeps its parent in view', () => {
-  /**
-   * `--include workspace:default:servers` captures that one file, so the plan has to show the entry
-   * it lives in. Asking only downwards printed "nothing matched" for a backup that would be taken.
-   */
   it('captures the named leaf and not its siblings', async () => {
     const fixture = await makeFixture()
     const created = await fixture.service.create({ include: ['workspace:default:servers'] })
@@ -1746,13 +1444,6 @@ describe('a leaf selection keeps its parent in view', () => {
 })
 
 describe('a dump follows the selection', () => {
-  /**
-   * An excluded entry's dump must not run.
-   *
-   * `--exclude workspace:default` still executed that workspace's `dump` program and archived the
-   * result — the last copy of the selection rule that ignored `exclude`, and the one with a side
-   * effect outside the archive.
-   */
   it('does not run the dump of an excluded entry', async () => {
     const marker = path.join(fixtureRootForHooks(), 'dump-ran.txt')
     const fixture = await makeFixture({
@@ -1764,7 +1455,6 @@ describe('a dump follows the selection', () => {
       },
     })
 
-    // Global leaves are still captured, so this succeeds — the point is the hook itself.
     const created = await fixture.service.create({ exclude: ['workspace:default'] })
     expect(created.ok, created.error).toBe(true)
     expect(fs.existsSync(marker), 'an excluded dump must not execute').toBe(false)
@@ -1788,10 +1478,6 @@ describe('a dump follows the selection', () => {
 })
 
 describe('excluding one field of a secret', () => {
-  /**
-   * The whole-entry item writes the file outright, so it has to merge when a field inside it was
-   * excluded — otherwise `--exclude global:secrets:password` replaced the very field it excluded.
-   */
   it('keeps the excluded field and restores the rest', async () => {
     const fixture = await makeFixture({ globalSecrets: '{ "password": { "algo": "scrypt", "hash": "ARCHIVE" }, "apiToken": { "algo": "sha256", "hash": "ARCHIVETOK" } }\n' })
     const created = await fixture.service.create({})
@@ -1809,11 +1495,6 @@ describe('excluding one field of a secret', () => {
 })
 
 describe('backup hooks', () => {
-  /**
-   * A `dump` hook is what makes a database archive consistent, so a failure must refuse the backup
-   * rather than leave an archive that looks complete: the data directory beside a failed dump is the
-   * live one, captured while the engine was writing.
-   */
   it('refuses the backup when a dump hook fails, and leaves no archive', async () => {
     const fixture = await makeFixture({
       serverFields: { dump: { command: process.execPath, args: ['-e', 'process.exit(4)'] } },
@@ -1848,11 +1529,6 @@ describe('backup hooks', () => {
     expect(fs.readFileSync(path.join(out, 'dumps/default/app/db.archive'), 'utf8')).toBe('FROM-DUMP')
   })
 
-  /**
-   * The load is **staged**, not run. `mongorestore` and `pg_restore` connect to a server, and the
-   * entry is stopped during a restore — running the hook there fails with "connection refused",
-   * which is what the demo caught. The next `start` runs it once the port answers.
-   */
   it('stages the load on restore instead of running it against a stopped server', async () => {
     const seen = path.join(fixtureRootForHooks(), 'load-output.txt')
     const fixture = await makeFixture({
@@ -1875,25 +1551,15 @@ describe('backup hooks', () => {
     const plan = await fixture.service.restore(archive, { confirm: true })
     expect(plan.error, plan.error).toBeUndefined()
 
-    // The dump is a plan item, so `--all` reports it and the selection can name it.
     expect(plan.items.map(item => item.id)).toContain('workspace:default:dump:app')
     expect(plan.hooks?.map(hook => `${hook.action}:${hook.serverId}`)).toContain('load:app')
-    // Not run: the entry is stopped, so the hook has nothing to talk to yet.
     expect(fs.existsSync(seen), 'the load must not run against a stopped server').toBe(false)
-    // The dump is parked where the entry can reach it after a restart.
     expect(plan.hooks?.find(hook => hook.action === 'load')?.output).toContain('staged')
     expect(fs.existsSync(path.join(fixture.dataRoot, 'pending-load', 'default', 'app', 'db.archive'))).toBe(true)
   })
 })
 
 describe('staging a load for the entry to run', () => {
-  /**
-   * The staging call must fire even when the entry does not exist yet.
-   *
-   * On a blank host the restore creates the workspace, so there is no runtime — and a supervisor with
-   * no entry returns silently. That is how the demo restored an empty database and never loaded it,
-   * while every test stayed green.
-   */
   it('reports a staged load for an entry the restore itself created', async () => {
     const staged: Array<{ workspaceId: string, serverId: string, dumpDir: string }> = []
     const fixture = await makeFixture({
@@ -1915,14 +1581,9 @@ describe('staging a load for the entry to run', () => {
 
     expect(staged).toHaveLength(1)
     expect(staged[0]).toMatchObject({ workspaceId: 'default', serverId: 'app' })
-    // The dump is copied to the path the hook will be handed, not left only in the archive.
     expect(fs.existsSync(path.join(staged[0]!.dumpDir, 'db.archive'))).toBe(true)
   })
 
-  /**
-   * Deselecting the dump must not load it. Every other item obeys the selection, and a dump is an
-   * item — restoring only the settings must not replay a database over the host.
-   */
   it('does not stage a dump the selection excluded', async () => {
     const staged: unknown[] = []
     const fixture = await makeFixture({
@@ -1965,7 +1626,6 @@ describe('restoring workspaces the host does not have', () => {
     const plan = await service.restore(archive, { confirm: true })
     expect(plan.error).toBeUndefined()
     expect(plan.items.find(item => item.id === 'workspace:staging:servers')).toMatchObject({ restorable: true })
-    // Created after its leaves landed, under the label the archive carried.
     expect(ensured).toEqual([{ id: 'staging', label: 'Staging' }])
     expect(plan.createdWorkspaces).toEqual(['staging'])
     expect(fs.existsSync(path.join(fixture.dataRoot, 'staging', 'servers.config.json'))).toBe(true)
@@ -1974,7 +1634,6 @@ describe('restoring workspaces the host does not have', () => {
   it('names the workspace by its id when the archive carries no registry', async () => {
     const fixture = await makeFixture()
     const archive = path.join(fixture.root, 'older.zip')
-    // An archive written before the registry was captured: still restorable.
     await makeArchive(archive, { workspaces: { staging: { servers: [{ id: 'app', command: 'node' }] } } })
 
     const ensured: Array<{ id: string, label: string }> = []
@@ -1990,14 +1649,6 @@ describe('restoring workspaces the host does not have', () => {
     expect(ensured).toEqual([{ id: 'staging', label: 'staging' }])
   })
 
-  /**
-   * A restore copies a data path over while its owner may be running.
-   *
-   * The process keeps open handles to files that were just replaced and never learns about it;
-   * anything it wrote since the archive was taken is gone. The restore still proceeds — the
-   * blank-host case depends on it, and a stopped panel cannot ask anyone — but it must not be
-   * silent: the plan names every entry whose data moved under it.
-   */
   it('names the running server whose data the restore replaced', async () => {
     const fixture = await makeFixture({ dataPaths: [] })
     const liveDir = path.join(fixture.root, 'data-live')
@@ -2008,7 +1659,6 @@ describe('restoring workspaces the host does not have', () => {
     const sources: BackupSources = {
       ...fixture.sources,
       workspaces: [{ ...fixture.sources.workspaces[0]!, servers }],
-      // The entry is up: this is the case that used to be reported as an ordinary success.
       runningServers: () => [{ workspaceId: 'default', serverId: 'app' }],
     }
     const service = new BackupService({ dataRoot: fixture.dataRoot, getConfig: () => fixture.config, getSources: () => sources })
@@ -2020,7 +1670,6 @@ describe('restoring workspaces the host does not have', () => {
       files: { 'data/live/db.sqlite': 'ARCHIVED\n' },
     })
 
-    // A dry run already says so, so a person can stop the entry before applying.
     const dryRun = await service.restore(archive, { confirm: false })
     expect(dryRun.replacedUnderRunning).toEqual([{ workspaceId: 'default', serverId: 'app', path: liveDir }])
 
@@ -2061,15 +1710,6 @@ describe('restoring workspaces the host does not have', () => {
     expect(fs.existsSync(path.join(fixture.dataRoot, 'staging'))).toBe(false)
   })
 
-  /**
-   * The data-loss half, in its sharpest form: the archive brings data for a workspace
-   * whose *config* the person did not select.
-   *
-   * `staging`'s declaration is then not a destination, and the only declarations left
-   * are `default`'s. Matching by origin alone found one anyway and wrote staging's
-   * database over default's directory. A workspace the restore is not placing must be
-   * reported, never guessed at.
-   */
   it('never writes another workspace\'s data when its config is not selected', async () => {
     const fixture = await makeFixture({ dataPaths: [] })
     const defaultDir = path.join(fixture.root, 'data-default')
@@ -2105,22 +1745,15 @@ describe('restoring workspaces the host does not have', () => {
       },
     })
 
-    // Only `default`'s config is applied; staging's declaration never becomes a destination.
     const plan = await service.restore(archive, { confirm: true, include: ['workspace:default:servers', `workspace:default:data:${defaultDir}`] })
     expect(plan.error).toBeUndefined()
 
     expect(fs.readFileSync(path.join(defaultDir, 'db.sqlite'), 'utf8')).toBe('DEFAULT-ARCHIVED\n')
-    // Staging's live data is untouched, and its entry is reported rather than misrouted.
     expect(fs.readFileSync(path.join(stagingDir, 'db.sqlite'), 'utf8')).toBe('STAGING-LIVE\n')
     const stagingItem = plan.items.find(item => item.label === stagingDir || item.label.endsWith('stagingDir'))
     expect(stagingItem?.restorable).not.toBe(true)
   })
 
-  /**
-   * The data-loss half. `staging` declares a data directory; `default` declares its own.
-   * A restore must write each under *its own* workspace's declaration, never let the
-   * un-scoped origin fallback carry one over the other.
-   */
   it('never writes one workspace\'s data into another one\'s declared path', async () => {
     const fixture = await makeFixture({ dataPaths: [] })
     const defaultDir = path.join(fixture.root, 'data-default')
@@ -2130,7 +1763,6 @@ describe('restoring workspaces the host does not have', () => {
     fs.writeFileSync(path.join(defaultDir, 'db.sqlite'), 'DEFAULT-LIVE\n')
     fs.writeFileSync(path.join(stagingDir, 'db.sqlite'), 'STAGING-LIVE\n')
 
-    // The live host: `default` only, declaring its own directory.
     const sources: BackupSources = {
       ...fixture.sources,
       workspaces: [{
@@ -2160,7 +1792,6 @@ describe('restoring workspaces the host does not have', () => {
     const plan = await service.restore(archive, { confirm: true })
     expect(plan.error).toBeUndefined()
 
-    // Each workspace's data landed under its own declaration, as distinct items.
     expect(fs.readFileSync(path.join(defaultDir, 'db.sqlite'), 'utf8')).toBe('DEFAULT-ARCHIVED\n')
     expect(fs.readFileSync(path.join(stagingDir, 'db.sqlite'), 'utf8')).toBe('STAGING-ARCHIVED\n')
     const dataItems = plan.items.filter(item => item.kind === 'data')
@@ -2168,22 +1799,6 @@ describe('restoring workspaces the host does not have', () => {
   })
 })
 
-/**
- * The archive-entry allowlist is the boundary that stops a crafted backup writing outside the
- * layout, and it had no test of its own — only two shapes exercised end-to-end through `restore`.
- *
- * The shapes below are the ones worth pinning: `..` is made of allowed characters, so a regex
- * cannot catch it; backslash is a separator on Windows only, so it must be refused as a character
- * that is simply not allowed; and an archive written on one platform may be restored on another.
- */
-/**
- * The gates an archive passes before a restore plans anything, reachable from *two* doors.
- *
- * `--from <path>` reads a file the caller names instead of a name inside the backups directory, and
- * the whole safety argument for that is "the same gates run". They are one function
- * (`admitArchive`) precisely so a second door cannot forget one: the upload route's checks and the
- * CLI's path used to be two copies of the same four refusals.
- */
 describe('archive admission', () => {
   it('admits a zip laid out the way the service writes one', async () => {
     const fixture = await makeFixture()
@@ -2206,15 +1821,12 @@ describe('archive admission', () => {
 
     const admitted = await admitArchive(junk)
     expect(admitted).toEqual({ ok: false, error: 'the archive is not a home-hosted backup (a zip file was expected)' })
-    // The restore route's answer is that same string — not a second wording for the same refusal.
     expect((await fixture.service.restore(junk, { confirm: false })).error)
       .toBe('the archive is not a home-hosted backup (a zip file was expected)')
   })
 
   it('refuses an archive that tries to write outside the layout, naming the entries', async () => {
     const fixture = await makeFixture()
-    // A root the layout does not have. (`..` in a path is refused one layer earlier by zip.js
-    // itself, which is the case below; this one is the allowlist holding on its own.)
     const escaping = path.join(fixture.root, 'escaping.zip')
     await makeZip(escaping, {
       'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), data: [] }),
@@ -2225,15 +1837,11 @@ describe('archive admission', () => {
     expect(admitted.ok).toBe(false)
     if (!admitted.ok) {
       expect(admitted.error).toContain('unexpected entries')
-      // Named, so the person can see what the archive actually carries.
       expect(admitted.error).toMatch(/evil\.txt/)
     }
-    // `..` is refused a layer earlier, by the zip reader itself — either answer is a refusal, and
-    // both doors get whichever one runs.
     const traversal = path.join(fixture.root, 'traversal.zip')
     await makeZip(traversal, { 'global/../../evil.txt': 'evil\n' })
     expect((await admitArchive(traversal)).ok).toBe(false)
-    // The tree the entry names is untouched: nothing was extracted to decide any of this.
     expect(fs.existsSync(path.join(fixture.root, '..', 'evil.txt'))).toBe(false)
   })
 
@@ -2252,14 +1860,6 @@ describe('archive entry allowlist', () => {
       expect(isSafeArchiveEntry(entry), entry).toBe(true)
   })
 
-  /**
-   * The names a declared data tree really holds.
-   *
-   * This test used to assert only the shapes the *service's own* files use — `\w`-safe names — while
-   * a backup captures whatever is in the user's directory. So `data/<slug>/My Photos/` was written by
-   * this panel and then refused by this panel's own restore gate, and the failure landed on the one
-   * restore nobody can check by eye: a blank host.
-   */
   it('accepts the names a real data tree holds, not only the service\'s own', () => {
     for (const entry of [
       'data/slug/My Photos/IMG 0001.jpg',
@@ -2283,17 +1883,12 @@ describe('archive entry allowlist', () => {
       'global/.',
       'global//evil',
       'notaroot/evil',
-      // A raw backslash is a separator on Windows, so it must be refused as the path mover it is —
-      // an archive written on one platform is read on another. The root must be a real one, or these
-      // are refused by the root allowlist instead and the character rule goes untested — which is
-      // exactly what a first draft of this list did.
+      // The root must be a real one, or the root allowlist refuses these and the character rule goes untested.
       'global\\evil',
       'global/sub\\..\\..\\evil',
       'data/a\\b',
-      // A drive or NTFS stream marker: `C:` inside a segment re-roots the path on Windows.
       'data/slug/C:/evil',
       'data/slug/a:b',
-      // A control character in a name is never a real filename and breaks the extractors.
       'data/slug/a\u0001b',
       'data/slug/a\u007Fb',
     ]
@@ -2303,17 +1898,12 @@ describe('archive entry allowlist', () => {
   it('decides containment the way the platform does', () => {
     expect(isInside('/a/b', '/a/b')).toBe(true)
     expect(isInside('/a/b', '/a/b/c')).toBe(true)
-    // The prefix trap: `/a/bc` is a sibling, not a child.
     expect(isInside('/a/b', '/a/bc')).toBe(false)
     expect(isInside('/a/b', '/a/b/../c')).toBe(false)
     expect(isInside('/a/b', '/a')).toBe(false)
   })
 })
 
-/**
- * The secrets split: each secret is its own selectable slice, and restoring one must
- * leave the secrets beside it untouched. The aggregate ids stay for older clients.
- */
 describe('secrets as separate slices', () => {
   const globalSecrets = JSON.stringify({ password: { algo: 'scrypt', hash: 'PW' }, apiToken: { algo: 'sha256', hash: 'TOK' } })
   const workspaceSecrets = JSON.stringify({
@@ -2348,7 +1938,6 @@ describe('secrets as separate slices', () => {
     const global = fixture.service.selection().entries.find(entry => entry.id === 'global:secrets')!
     const unknown = global.items.find(item => item.secret === 'webhookSecret')
     expect(unknown?.id).toBe('global:secrets:webhookSecret')
-    // No catalog key exists for it, so it reads as its own name rather than as a raw key.
     expect(unknown?.label).toBe('webhookSecret')
     expect(unknown?.labelKey).toBeUndefined()
   })
@@ -2365,7 +1954,6 @@ describe('secrets as separate slices', () => {
 
     const archived = JSON.parse(fs.readFileSync(path.join(staging, 'global', 'secrets.json'), 'utf8')) as Record<string, unknown>
     expect(archived.password).toEqual({ algo: 'scrypt', hash: 'PW' })
-    // The API token was not picked, so it is not in the archive at all.
     expect(archived).not.toHaveProperty('apiToken')
   })
 
@@ -2380,7 +1968,6 @@ describe('secrets as separate slices', () => {
 
     const archived = JSON.parse(fs.readFileSync(path.join(staging, 'workspaces', 'default', 'secrets.json'), 'utf8')) as Record<string, unknown>
     expect(archived.ddns).toBeDefined()
-    // Without the KDF parameters the sealed entries cannot be opened, so they travel together.
     expect(archived.ddnsKdf).toBeDefined()
     expect(archived).not.toHaveProperty('telegram')
   })
@@ -2390,14 +1977,12 @@ describe('secrets as separate slices', () => {
     const created = await fixture.service.create({ include: ['global:secrets:password'] })
     const archivePath = path.join(fixture.service.directory, created.file!.name)
 
-    // The live file moved on: a token exists that the archive never carried.
     fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ apiToken: { algo: 'sha256', hash: 'LIVE' } })}\n`, { mode: 0o600 })
 
     const applied = await fixture.service.restore(archivePath, { confirm: true, include: ['global:secrets:password'] })
     expect(applied.dryRun).toBe(false)
     const after = JSON.parse(fs.readFileSync(fixture.globalSecretsPath, 'utf8')) as Record<string, unknown>
     expect(after.password).toEqual({ algo: 'scrypt', hash: 'PW' })
-    // Restoring the password must not have wiped the token the panel is still using.
     expect(after.apiToken).toEqual({ algo: 'sha256', hash: 'LIVE' })
     if (process.platform !== 'win32')
       expect(fs.statSync(fixture.globalSecretsPath).mode & 0o777).toBe(0o600)
@@ -2415,7 +2000,6 @@ describe('secrets as separate slices', () => {
     expect(applied.appliedIds).toContain('workspace:default:secrets:telegram')
     const after = JSON.parse(fs.readFileSync(fixture.workspaceSecretsPath, 'utf8')) as Record<string, unknown>
     expect(after.telegram).toEqual({ botToken: 'TELEGRAM' })
-    // The credentials the archive did not carry are still there, sealed and openable.
     expect(after.ddns).toBeDefined()
     expect(after.ddnsKdf).toBeDefined()
   })
@@ -2442,8 +2026,6 @@ describe('secrets as separate slices', () => {
     expect(plan.archive?.writtenBy).toBe(appVersion())
     expect(plan.archive?.schema).toBe(CONFIG_SCHEMA)
 
-    // An archive from a release this one cannot read is refused outright, rather than
-    // restoring the parts it happens to understand and reporting a partial success.
     const future = path.join(fixture.service.directory, 'future.zip')
     const staging = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-up-'))
     dirs.push(staging)
@@ -2463,34 +2045,23 @@ describe('secrets as separate slices', () => {
   })
 })
 
-/**
- * The schedule, and the two retention budgets it must not confuse.
- *
- * `keep` is what a person agreed to store by hand; `schedule.keep` is what the panel keeps on
- * its own. Pruning them against one number would lose a hand-taken archive to make room for a
- * scheduled one — the copy someone deliberately made is the one that matters least to replace.
- */
 describe('the backup schedule', () => {
   it('writes nothing until it is due, and one archive when it is', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
     const now = Date.now()
 
     fixture.service.tick(now)
-    // The pass runs in the background; give it a turn to finish before asserting.
     await vi.waitFor(() => expect(fixture.service.list()).toHaveLength(1), { timeout: 15_000 })
     expect(fixture.service.list()[0]!.name.startsWith('auto-'), 'a scheduled archive is marked as one').toBe(true)
 
-    // Not due: the newest automatic archive is younger than the interval.
     fixture.service.tick(now + 30_000)
     await new Promise(resolve => setTimeout(resolve, 300))
     expect(fixture.service.list()).toHaveLength(1)
 
-    // Due: past the interval, so a second pass runs.
     fixture.service.tick(now + 61_000)
     await vi.waitFor(() => expect(fixture.service.list()).toHaveLength(2), { timeout: 15_000 })
   })
 
-  /** `tick()` and `view()` run every second; each used to `readdir` + `stat` the archive directory. */
   it('checks the schedule without listing the archive directory on every tick', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
     const now = Date.now()
@@ -2511,7 +2082,6 @@ describe('the backup schedule', () => {
     }
   })
 
-  /** A copy, a sync tool or another disk rewrites the mtime; the name is what `create()` stamped. */
   it('orders archives by the time in their name, not their mtime', async () => {
     const fixture = await makeFixture()
     const dir = fixture.service.directory
@@ -2545,15 +2115,13 @@ describe('the backup schedule', () => {
     const dir = fixture.service.directory
     fs.mkdirSync(dir, { recursive: true })
 
-    // Four automatic and two manual archives, oldest first by name, written directly so the
-    // test does not depend on how long a real archive takes.
+    // Written directly, so the test does not depend on how long a real archive takes.
     const stamp = (index: number): string => `2026-01-0${index + 1}-00-00-00-0`
     for (let index = 0; index < 4; index += 1)
       fs.writeFileSync(path.join(dir, `auto-${stamp(index)}.zip`), 'auto')
     for (let index = 0; index < 2; index += 1)
       fs.writeFileSync(path.join(dir, `backup-${stamp(index)}.zip`), 'manual')
 
-    // A real pass runs the prune; `create` is what calls it.
     const created = await fixture.service.create({ automatic: true })
     expect(created.ok).toBe(true)
 
@@ -2561,26 +2129,15 @@ describe('the backup schedule', () => {
     const automatic = remaining.filter(name => name.startsWith('auto-'))
     const manual = remaining.filter(name => name.startsWith('backup-'))
 
-    // 5 automatic were written (4 fixtures + the pass), so `schedule.keep: 2` leaves 2 — and
-    // `keep: 1` independently leaves 1 manual. The point is that each budget bounds only its own
-    // kind: a single shared `keep` would have left 1 archive in total.
     expect(automatic, 'schedule.keep bounds the scheduled archives').toHaveLength(2)
     expect(manual, 'keep bounds the manual archives').toHaveLength(1)
     expect(remaining, 'the two budgets are counted apart').toHaveLength(3)
   })
 
-  /**
-   * A pass that writes nothing must still start the clock.
-   *
-   * The newest archive is the durable record across a restart, but a *failed* pass leaves no
-   * archive — so without an attempt timestamp every panel tick (once a second) would retry the
-   * same failing archive for as long as the failure lasts.
-   */
   it('does not retry a failed pass on every tick', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
     const now = Date.now()
 
-    // Make the pass fail by pointing the archive directory at a path a file already occupies.
     const blocker = path.join(fixture.root, 'not-a-dir')
     fs.writeFileSync(blocker, 'x')
     const failing = new BackupService({
@@ -2590,7 +2147,6 @@ describe('the backup schedule', () => {
     })
     const attempts: string[] = []
     const original = failing.create.bind(failing)
-    // Count the attempts rather than the archives: a failed pass writes none.
     failing.create = async (options = {}) => {
       attempts.push(options.automatic === true ? 'auto' : 'manual')
       return original(options)
@@ -2600,24 +2156,16 @@ describe('the backup schedule', () => {
     await new Promise(resolve => setTimeout(resolve, 300))
     expect(attempts, 'the first tick tries').toHaveLength(1)
 
-    // Many ticks inside the interval: no further attempt.
     for (let step = 1; step <= 5; step += 1)
       failing.tick(now + step * 1000)
     await new Promise(resolve => setTimeout(resolve, 300))
     expect(attempts, 'a failed pass is not retried every second').toHaveLength(1)
 
-    // Past the interval, it tries again — the schedule is not disabled by one failure.
     failing.tick(now + 61_000)
     await new Promise(resolve => setTimeout(resolve, 300))
     expect(attempts).toHaveLength(2)
   })
 
-  /**
-   * A failing schedule has to be visible on the page, not only in the console.
-   *
-   * "Enabled, zero archives" looked identical to "failing every interval for a week": the failure
-   * wrote a `logger.warn` and nothing else, and `lastAutomaticAt` never advances on a failed pass.
-   */
   it('reports why the last scheduled pass failed, and clears it when one works', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
     const blocker = path.join(fixture.root, 'not-a-dir')
@@ -2638,7 +2186,6 @@ describe('the backup schedule', () => {
     expect(failed!.message.length).toBeGreaterThan(0)
     expect(failed!.at).toBeGreaterThan(0)
 
-    // A pass that works clears it, so a stale error does not outlive the problem.
     const working = new BackupService({
       dataRoot: fixture.dataRoot,
       getConfig: () => fixture.config,
@@ -2657,18 +2204,11 @@ describe('the backup schedule', () => {
     await fixture.service.create({ automatic: true })
     const after = fixture.service.view()
     expect(after.lastAutomaticAt).not.toBeNull()
-    // The manual one that a person takes is not what "last automatic" reports.
     await fixture.service.create()
     expect(fixture.service.view().lastAutomaticAt).toBe(after.lastAutomaticAt)
   })
 
-  /**
-   * The names in the one archive the pass wrote.
-   *
-   * Waiting for `list()` is not enough: the destination file appears while `createZip` is still
-   * writing it, and reading it there throws `NotReadableError` under load. Waiting for a readable
-   * zip is waiting for the pass to finish.
-   */
+  /** The file appears while createZip is still writing it, so wait for a readable zip, not for list(). */
   async function scheduledNames(fixture: Awaited<ReturnType<typeof makeFixture>>): Promise<string[]> {
     let names: string[] = []
     await vi.waitFor(async () => {
@@ -2680,12 +2220,6 @@ describe('the backup schedule', () => {
     return names
   }
 
-  /**
-   * What an automatic archive contains, now that it can be chosen.
-   *
-   * The gap this closes: `runScheduledPass` called `create({ automatic: true })` with no selection
-   * at all, so a schedule always took the full default scope and there was no way to say otherwise.
-   */
   it('captures only what the configured `only` scope names', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7, scope: { mode: 'only', ids: ['workspace:default:servers'] } } })
     fixture.service.tick(Date.now())
@@ -2706,16 +2240,8 @@ describe('the backup schedule', () => {
     expect(names, 'the excluded entry is not').not.toContain('global/secrets.json')
   })
 
-  /**
-   * The compatibility rule, and the one that must never be broken by a migration:
-   *
-   * a schedule written before the field existed carries no `scope`, and it has to keep meaning the
-   * full default — not "nothing", and not "only the ids it happened to know at the time". A
-   * narrowing migration would silently start dropping workspaces out of someone's backups.
-   */
   it('keeps the full default scope for a schedule that carries none', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
-    // The parsed config is the one the service reads, so this is the whole path a saved file takes.
     expect(fixture.config.schedule.scope, 'the schema adds no scope').toBeUndefined()
 
     fixture.service.tick(Date.now())
@@ -2727,7 +2253,6 @@ describe('the backup schedule', () => {
     expect(names, 'and the declared data path').toContain(`data/${slugifyPath(fixture.dataDir)}/db.sqlite`)
   })
 
-  /** A schedule reading a hand-edited scope that now names nothing refuses loudly rather than writing an empty archive. */
   it('reports a scope that no longer selects anything instead of writing an empty archive', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7, scope: { mode: 'only', ids: ['workspace:ghost'] } } })
     fixture.service.tick(Date.now())
@@ -2795,7 +2320,6 @@ describe('backup and restore defects', () => {
     const created = await fixture.service.create()
     const archive = path.join(fixture.service.directory, created.file!.name)
 
-    // A file where the archive's data directory goes: the data copy fails after the configs landed.
     fs.rmSync(fixture.dataDir, { recursive: true, force: true })
     fs.writeFileSync(fixture.dataDir, 'in the way')
 
@@ -2834,11 +2358,7 @@ describe('backup and restore defects', () => {
     const seen: number[] = []
     const cpSync = fs.cpSync
     vi.spyOn(fs, 'cpSync').mockImplementation(((source: string, ...rest: unknown[]) => {
-      // `isInsideResolved`, not `isInside`: `os.tmpdir()` is `/var/folders/…` on macOS, which is a
-      // symlink to `/private/var`, so `cpSync` is handed a resolved source while `dataDir` keeps the
-      // unresolved prefix. The plain comparison then matches nothing, `seen` stays empty and this
-      // assertion fails on macOS while the behaviour under test is fine — the codebase's own rule is
-      // that a path comparison resolves symlinked ancestors first.
+      // isInsideResolved: os.tmpdir() is a symlink on macOS, so cpSync is handed the resolved source path.
       if (isInsideResolved(fixture.dataDir, source))
         seen.push(turns)
       return (cpSync as (...args: unknown[]) => unknown)(source, ...rest)
@@ -2873,17 +2393,7 @@ describe('backup and restore defects', () => {
   })
 })
 
-/**
- * A backup that silently omits every job.
- *
- * The engine had no notion of a job: an archive carried the workspace's servers, settings and
- * secrets — the last of which holds every job's `jobEnv` — and no `jobs.config.json`. A host restored
- * from it held the **credential** for a scheduled job it no longer had, looked complete on the
- * Servers page, and ran none of its work. These cases pin both directions: what the archive carries,
- * and what a restore writes.
- */
 describe('jobs travel in an archive, like a workspace\'s servers do', () => {
-  /** A job the release can run: a real command and a valid 5-field expression. */
   const nightly = {
     id: 'nightly',
     command: process.execPath,
@@ -2900,13 +2410,6 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
     expect(names, 'the archive carries the schedule').toContain('workspaces/default/jobs.config.json')
   })
 
-  /**
-   * A workspace with no jobs must not gain one.
-   *
-   * The fixture's default has no `jobs.config.json` at all, which is the normal state of a
-   * workspace with nothing scheduled. Capturing an absent file as an empty one would restore a
-   * document nobody wrote — and `capturesWorkspace` already answers this for the servers leaf.
-   */
   it('leaves a workspace with no jobs without a jobs file in the archive', async () => {
     const fixture = await makeFixture()
     const created = await fixture.service.create()
@@ -2916,17 +2419,12 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
     expect(names).not.toContain('workspaces/default/jobs.config.json')
   })
 
-  /**
-   * The round trip the defect is about: take an archive on one home, restore it into a second one,
-   * and the job is there — not merely its secret.
-   */
   it('round-trips a job into a home that never had one, and the restored job runs', async () => {
     const fixture = await makeFixture({ jobs: [nightly] })
     const created = await fixture.service.create()
     expect(created.ok, created.error).toBe(true)
     const archive = path.join(fixture.service.directory, created.file!.name)
 
-    // A second, blank home: its own data root, nothing in it.
     const other = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-backup-target-'))
     dirs.push(other)
     const otherRoot = path.join(other, '.hh')
@@ -2944,19 +2442,12 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
     const restored = JSON.parse(fs.readFileSync(restoredPath, 'utf8')) as { jobs: Array<{ id: string }> }
     expect(restored.jobs.map(job => job.id)).toEqual(['nightly'])
 
-    // And it is a job the release can actually run: its exit code is the outcome.
     const service2 = new JobsService({ workspaceId: 'default', file: restoredPath, logDir: path.join(otherRoot, 'default', '.logs', 'jobs') })
     const record = await service2.run('nightly')
     expect(record?.exitCode, 'the restored job runs').toBe(0)
     service2.dispose()
   })
 
-  /**
-   * A restore onto a host that already has a jobs file keeps the previous one beside it.
-   *
-   * The same promise `home-hosted migrate` makes for every file it rewrites: the old bytes are
-   * recoverable. A restore replaces the schedule wholesale, so there is nothing else to go back to.
-   */
   it('keeps the previous jobs file as a .bak', async () => {
     const fixture = await makeFixture({ jobs: [nightly] })
     const created = await fixture.service.create()
@@ -2973,9 +2464,6 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
     expect(after.jobs.map(job => job.id), 'and the archive\'s is what is live').toEqual(['nightly'])
   })
 
-  /**
-   * A restore must not create an empty jobs file for a workspace the archive carried none for.
-   */
   it('does not create a jobs file for an archive that carries none', async () => {
     const fixture = await makeFixture()
     const created = await fixture.service.create()
@@ -2995,12 +2483,6 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
     expect(fs.existsSync(path.join(otherRoot, 'default', 'jobs.config.json')), 'nothing scheduled, nothing written').toBe(false)
   })
 
-  /**
-   * A jobs file from a **newer** release is refused, exactly as a servers file is.
-   *
-   * Writing it back blind would leave a workspace whose file this release then refuses to load —
-   * the restored host would report a broken config instead of the missing one it replaced.
-   */
   it('refuses a jobs file from a newer schema instead of writing it', async () => {
     const fixture = await makeFixture()
     const archive = path.join(fixture.root, 'future-jobs.zip')
@@ -3016,12 +2498,6 @@ describe('jobs travel in an archive, like a workspace\'s servers do', () => {
   })
 })
 
-/**
- * The `workspace:<id>:jobs` scope id, in the two directions a person uses it.
- *
- * A leaf nobody can name is a leaf nobody can select or exclude: without this id a workspace's
- * scheduled work was captured or dropped only as a side effect of the whole workspace.
- */
 describe('the workspace jobs scope id', () => {
   const nightly = {
     id: 'nightly',
@@ -3057,8 +2533,7 @@ describe('the workspace jobs scope id', () => {
 
     const before = JSON.stringify({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, jobs: [{ ...nightly, id: 'local-only' }] })
     fs.writeFileSync(fixture.jobsPath, before)
-    // Something only the archive can restore, so "everything else came back" is observable rather
-    // than a comparison of two files the restore happens to write identically.
+    // Something only the archive can restore, so "everything else came back" is observable.
     fs.writeFileSync(fixture.workspaceSettingsPath, `${JSON.stringify({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, logs: { keep: 99 } }, null, 2)}\n`)
 
     const plan = await fixture.service.restore(archive, { confirm: true, exclude: ['workspace:default:jobs'] })

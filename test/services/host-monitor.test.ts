@@ -5,13 +5,6 @@ import { HostMonitor } from '#src/services/host-monitor'
 import { hostSchema } from '#src/shared/contracts'
 import { hostReadings } from '#src/shared/host-readings'
 
-/**
- * `HostMonitor` is the half of host vitals that decides whether anyone is *told*:
- * `sampleHost` reads the machine, this turns a threshold breach into one
- * notification per transition rather than one per sample — and one recovery when it
- * clears. Every assertion here is about that transition, not about the numbers.
- */
-
 function config(overrides: Record<string, unknown> = {}) {
   const parsed = hostSchema(overrides)
   if (parsed instanceof type.errors)
@@ -19,7 +12,6 @@ function config(overrides: Record<string, unknown> = {}) {
   return parsed
 }
 
-/** A notifier that records what it was handed. */
 function recorder(): { events: NotificationEvent[], notify: (event: NotificationEvent) => void } {
   const events: NotificationEvent[] = []
   return { events, notify: (event: NotificationEvent) => { events.push(event) } }
@@ -46,7 +38,6 @@ const ALERTING = {
 describe('hostMonitor', () => {
   it('notifies once when a threshold is crossed, not once per sample', async () => {
     const sink = recorder()
-    // Re-sample on every tick, so a naive implementation would notify each time.
     const monitor = new HostMonitor(() => config({ ...ALERTING, intervalMs: 5000 }), t => t, sink)
 
     await monitor.tick(10_000)
@@ -54,7 +45,6 @@ describe('hostMonitor', () => {
     expect(sink.events[0]).toMatchObject({ serverId: 'host', reason: 'host' })
     expect(sink.events[0]!.detail.length).toBeGreaterThan(0)
 
-    // Still breaching: a second sample is not news.
     await monitor.tick(20_000)
     await monitor.tick(30_000)
     expect(sink.events).toHaveLength(1)
@@ -69,14 +59,12 @@ describe('hostMonitor', () => {
     expect(sink.events).toHaveLength(1)
     expect(monitor.view.alerts.length).toBeGreaterThan(0)
 
-    // Back to normal: one recovery, and the view says so.
     thresholds = { ...QUIET, intervalMs: 5000 }
     await monitor.tick(20_000)
     expect(sink.events).toHaveLength(2)
     expect(sink.events[1]).toMatchObject({ reason: 'host-recovered' })
     expect(monitor.view.alerts).toEqual([])
 
-    // Staying healthy is not news either.
     await monitor.tick(30_000)
     await monitor.tick(40_000)
     expect(sink.events).toHaveLength(2)
@@ -98,23 +86,14 @@ describe('hostMonitor', () => {
     await monitor.tick(100_000)
     expect(sink.events).toHaveLength(1)
 
-    // Object identity, not `sampledAt`. A sample assigns a *fresh* view object, so a tick that
-    // skips leaves the reference untouched — and one that samples replaces it.
-    //
-    // `sampledAt` looks like it would work and does not, in either direction: it is a wall
-    // clock (`sampleHost` stamps `Date.now()`), while these ticks move only *simulated* time.
-    // Two samples a tick apart take about a millisecond of real time, so they can land on the
-    // same millisecond — which made this test fail intermittently on CI, and would equally
-    // have let a genuine re-sample inside the interval pass unnoticed.
+    // Object identity, not sampledAt: sampledAt is wall-clock while these ticks move simulated time.
     const firstSample = monitor.view
     expect(firstSample.sampledAt).not.toBeNull()
 
-    // Inside the interval nothing is re-sampled.
     await monitor.tick(110_000)
     await monitor.tick(120_000)
     expect(monitor.view, 'a tick inside the interval re-sampled').toBe(firstSample)
 
-    // Past it, a new sample lands.
     await monitor.tick(200_000)
     expect(monitor.view, 'a tick past the interval did not re-sample').not.toBe(firstSample)
   })
@@ -134,7 +113,6 @@ describe('hostMonitor', () => {
     enabled = false
     await monitor.tick(20_000)
     expect(monitor.view.enabled).toBe(false)
-    // Disabled means no further sampling and no further notifications.
     const after = sink.events.length
     await monitor.tick(30_000)
     expect(sink.events).toHaveLength(after)
@@ -175,14 +153,12 @@ describe('hostMonitor across alert kinds and switches', () => {
     await monitor.tick(10_000)
     expect(sink.events).toHaveLength(1)
 
-    // The disk is still full, and now memory crosses too: that is news.
     thresholds = { ...thresholds, memoryUsedPercent: 0.0001 }
     await monitor.tick(20_000)
     expect(sink.events).toHaveLength(2)
     expect(sink.events[1]).toMatchObject({ reason: 'host' })
     expect(sink.events[1]!.detail).toContain('memory')
 
-    // Memory clears while the disk stands: not a recovery, and not news either.
     thresholds = { ...thresholds, memoryUsedPercent: 100 }
     await monitor.tick(30_000)
     expect(sink.events).toHaveLength(2)
@@ -199,7 +175,6 @@ describe('hostMonitor across alert kinds and switches', () => {
     await monitor.tick(20_000)
     expect(sink.events).toHaveLength(2)
     expect(sink.events[1]).toMatchObject({ reason: 'host-recovered' })
-    // The frame keeps the stamped last sample, and reads as no reading.
     expect(monitor.view.enabled).toBe(false)
     expect(hostReadings(monitor.view).sampled).toBe(false)
   })
@@ -210,7 +185,6 @@ describe('hostMonitor across alert kinds and switches', () => {
     const sampledAt = monitor.view.sampledAt!
     expect(sampledAt).not.toBeNull()
 
-    // A sampler that stopped returning: the clock moves on, no new sample lands.
     const now = vi.spyOn(Date, 'now').mockReturnValue(sampledAt + 60_000)
     try {
       expect(monitor.view.sampledAt, 'a stale sample is not the machine').toBeNull()

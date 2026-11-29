@@ -22,11 +22,7 @@ function route(input: Record<string, unknown>) {
 
 const unixAdmin = { kind: 'unix', path: '/tmp/hh/admin.sock' } as const
 
-/**
- * The catch-all page is always the last route on each server, and the fallback
- * certificate's policy is always the last policy. Both are asserted on their own
- * below, so the routing cases here strip them.
- */
+/** The catch-all route and the fallback policy are always last; the routing cases strip them. */
 function routesOf(rendered: Record<string, unknown>, server: 'http' | 'https'): any[] {
   return ((rendered.apps as any).http.servers[server].routes as any[]).slice(0, -1)
 }
@@ -34,14 +30,12 @@ function policiesOf(rendered: Record<string, unknown>): any[] {
   return ((rendered.apps as any).tls.automation.policies as any[]).slice(0, -1)
 }
 
-/** The renderer with the ACME account left out, for the cases that are not about it. */
 type RouteInput = Omit<ProxyUpstreamRoute, 'certificateReady'> & { certificateReady?: boolean }
 
 function render(input: Omit<ProxyConfigInput, 'acme' | 'routes'> & { acme?: ProxyConfigInput['acme'], routes: RouteInput[] }) {
   return renderCaddyConfig({
     acme: { email: '', staging: false, subjects: [] },
     ...input,
-    // Most cases are about routing, not about a certificate that is still coming.
     routes: input.routes.map(route => ({ certificateReady: route.certificateReady ?? true, ...route })),
   })
 }
@@ -56,7 +50,6 @@ describe('a TLS upstream', () => {
   }), 'http')[0].handle[0].transport
 
   it('is verified by default, and skipped only when the route says so', () => {
-    // Every https upstream used to be dialled with `insecure_skip_verify`, so an impostor passed too.
     expect(transportOf()).toEqual({ protocol: 'http', tls: {} })
     expect(transportOf(true)).toEqual({ protocol: 'http', tls: { insecure_skip_verify: true } })
   })
@@ -81,13 +74,10 @@ describe('caddy engine', () => {
     expect(proxyEngine('caddy')).toBe(caddyEngine)
     expect(proxyEngine('nginx')).toBeNull()
     expect(caddyEngine.info.acme).toBe(true)
-    // The acmeproxy module is compiled in, so the engine can ask the panel to answer.
     expect(caddyEngine.info.dns01).toBe(true)
   })
 
   it('asks the build service for its current release, with the one module it needs', () => {
-    // No `version`: that is how "whatever Caddy currently serves" is spelled, so a
-    // security fix lands by pressing Update instead of waiting for a panel release.
     const current = caddyEngine.download({ platform: 'linux', arch: 'x64', version: '' })
     expect(current).toEqual({
       url: 'https://caddyserver.com/api/download?os=linux&arch=amd64&p=github.com%2Fcaddy-dns%2Facmeproxy',
@@ -95,7 +85,6 @@ describe('caddy engine', () => {
     })
     expect(current?.url).not.toContain('version=')
 
-    // A named release is still only a request, and the module travels with it.
     const asked = caddyEngine.download({ platform: 'darwin', arch: 'arm64', version: '2.9.1' })
     expect(asked?.url).toContain('os=darwin&arch=arm64&version=2.9.1')
     expect(asked?.version).toBe('2.9.1')
@@ -111,7 +100,6 @@ describe('caddy engine', () => {
   it('names the binary per platform and runs it without an adapter flag', () => {
     expect(caddyEngine.binaryName('win32')).toBe('hh-caddy.exe')
     expect(caddyEngine.binaryName('linux')).toBe('hh-caddy')
-    // `--adapter json` is not a thing: the `.json` extension selects the adapter.
     expect(caddyEngine.runArgs({ configPath: '/tmp/c.json', engineDir: '/tmp', admin: unixAdmin })).toEqual(['run', '--config', '/tmp/c.json'])
   })
 
@@ -152,17 +140,12 @@ describe('renderCaddyConfig', () => {
     expect(http.servers.https.routes[0].match[0]).toEqual({ host: ['git.example.com'] })
     expect(http.servers.https.routes[0].handle[0]).toEqual({ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:3000' }] })
 
-    // The cleartext side keeps the ACME challenge listener and does our redirect.
     expect(http.servers.http.listen).toEqual([':4480'])
     expect(http.servers.http.automatic_https).toEqual({ disable_redirects: true, skip: [] })
     expect(http.servers.http.routes[0].handle[0].status_code).toBe(308)
     expect(http.servers.http.routes[0].handle[0].headers.Location).toEqual(['https://{http.request.host}:4443{http.request.uri}'])
   })
 
-  /**
-   * Caddy stops at the first terminal match, so a bare-host route listed before `/api` on the same
-   * host swallowed every `/api` request.
-   */
   it('orders each host\'s routes most specific prefix first, bare host last', () => {
     const rendered = render({
       config: config({}),
@@ -204,9 +187,7 @@ describe('renderCaddyConfig', () => {
     })
     const http = (rendered.apps as any).http
     expect(http.servers.https).toBeUndefined()
-    // The catch-all is the second route; the reverse proxy is the first.
     expect(http.servers.http.routes).toHaveLength(2)
-    // A host we do not manage must not have a certificate attempted for it.
     expect(http.servers.http.automatic_https.skip).toEqual(['plain.example.com'])
     expect(http.servers.http.routes[0].handle[0].handler).toBe('reverse_proxy')
   })
@@ -222,11 +203,6 @@ describe('renderCaddyConfig', () => {
     const http = (rendered.apps as any).http
     expect(http.servers.https.routes[0].match[0].path).toEqual(['/gitea', '/gitea/*'])
 
-    // A trailing slash is the same prefix, and must render the same matchers.
-    // `ProxyService.pathKey` already treats the two as one route and refuses a pair of them as a clash,
-    // so emitting different matchers made a route that did not clash behave differently: Caddy matches
-    // `path` exactly, so `/gitea/` produced `['/gitea/', '/gitea/*']` and never matched the bare
-    // `/gitea` the panel reported as covered.
     for (const path of ['/gitea/', 'gitea/', '/gitea//']) {
       const variant = render({
         config: config({ email: 'me@example.com' }),
@@ -264,9 +240,6 @@ describe('renderCaddyConfig', () => {
     const automation = (rendered.apps as any).tls.automation
     expect(policiesOf(rendered)).toHaveLength(1)
     expect(automation.policies[0].subjects).toEqual(['git.example.com'])
-    // The address reaches the issuer, and supplying it does not cost ZeroSSL.
-    // The contact goes on the ACME issuer; the engine's own CA is the last resort, so
-    // a certificate that has not arrived yet is a warning instead of a dead handshake.
     expect(automation.policies[0].issuers).toEqual([
       { module: 'acme', email: 'me@example.com' },
       { module: 'internal' },
@@ -294,7 +267,6 @@ describe('renderCaddyConfig', () => {
     expect(policies).toHaveLength(1)
     expect(policies[0].subjects).toEqual(['git.example.com'])
     const issuers = policies[0].issuers
-    // The panel answers the challenge; the engine holds no DNS credentials of its own.
     expect(issuers[0].challenges.dns.provider).toEqual({
       name: 'acmeproxy',
       endpoint: 'http://127.0.0.1:3999/_acme',
@@ -302,7 +274,6 @@ describe('renderCaddyConfig', () => {
       password: 'secret',
     })
     expect(issuers[0].challenges.dns.resolvers).toEqual(['1.1.1.1'])
-    // The engine's own CA stays the last resort.
     expect(issuers[1]).toEqual({ module: 'internal' })
   })
 
@@ -329,8 +300,6 @@ describe('renderCaddyConfig', () => {
       ],
     })
 
-    // One policy per account: an engine policy carries one challenge provider, so two
-    // zones at two registrars cannot share one.
     const policies = policiesOf(rendered)
     expect(policies).toHaveLength(2)
     expect(policies.map((policy: any) => policy.subjects)).toEqual([['git.example.com'], ['vault.example.net']])
@@ -360,7 +329,6 @@ describe('renderCaddyConfig', () => {
 
     const policies = policiesOf(rendered)
     expect(policies).toHaveLength(2)
-    // The DNS-01 policy first, then everything else, still able to use HTTP-01.
     expect(policies[0].subjects).toEqual(['git.example.com'])
     expect(policies[0].issuers[0].challenges).toBeDefined()
     expect(policies[1].subjects).toEqual(['plain.example.com'])
@@ -393,14 +361,11 @@ describe('renderCaddyConfig', () => {
 
     const httpRoutes = routesOf(rendered, 'http')
     expect(httpRoutes).toHaveLength(1)
-    // The challenge path is never ours to answer, on the notice or on a redirect.
     expect(httpRoutes[0].match[0].not).toEqual([{ path: ['/.well-known/acme-challenge/*'] }])
     expect(httpRoutes[0].handle[0].status_code).toBe(503)
     expect(httpRoutes[0].handle[0].headers['content-type']).toEqual(['text/html; charset=utf-8'])
-    // The page names the hostname and the ports a router has to forward.
     expect(httpRoutes[0].handle[0].body).toContain('git.example.com')
     expect(httpRoutes[0].handle[0].body).toContain('80 → 4480')
-    // And no redirect into a handshake that cannot finish.
     expect(httpRoutes[0].handle[0].headers.Location).toBeUndefined()
   })
 
@@ -412,23 +377,19 @@ describe('renderCaddyConfig', () => {
       manual: [],
       acme: { email: 'me@example.com', staging: false, subjects: ['git.example.com', 'other.example.com'] },
       routes: [
-        // Not ready, with a prefix: the notice must still answer the whole host.
         { host: 'git.example.com', path: '/app', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto', certificateReady: false },
-        // Ready, with a prefix: the redirect keeps its prefix.
         { host: 'other.example.com', path: '/api', dial: '127.0.0.1:3001', upstreamTls: false, tls: 'auto', certificateReady: true },
       ],
     })
 
     const httpRoutes = routesOf(rendered, 'http')
     expect(httpRoutes).toHaveLength(2)
-    // The ready one redirects only inside its prefix…
     expect(httpRoutes[0].match[0]).toEqual({
       host: ['other.example.com'],
       path: ['/api', '/api/*'],
       not: [{ path: ['/.well-known/acme-challenge/*'] }],
     })
     expect(httpRoutes[0].handle[0].status_code).toBe(308)
-    // …while the notice answers the host, whatever the path.
     expect(httpRoutes[1].match[0]).toEqual({
       host: ['git.example.com'],
       not: [{ path: ['/.well-known/acme-challenge/*'] }],
@@ -475,10 +436,6 @@ describe('renderCaddyConfig', () => {
       manual: [],
       routes: [{ host: 'gitea.lan', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto' }],
     })
-    // No ACME policy for a local-only name — but it has to be named by *some* policy, or
-    // Caddy's default automation takes it and asks the public CA, which answers
-    // `rejectedIdentifier` for a `.lan` name; the handshake then fails with
-    // `tlsv1 alert internal error` while the page claimed the local CA signed it.
     expect(policiesOf(rendered)).toEqual([])
     expect((rendered.apps as any).tls.automation.policies).toEqual([
       { subjects: ['hh-fallback.invalid', 'gitea.lan'], issuers: [{ module: 'internal' }] },
@@ -499,8 +456,6 @@ describe('renderCaddyConfig', () => {
       ],
     })
     const policies = (rendered.apps as any).tls.automation.policies
-    // The public name gets ACME; both local names reach the internal policy, which is
-    // last; the `tls: "off"` one is never challenged at all.
     expect(policies[0].subjects).toEqual(['git.example.com'])
     expect(policies[0].issuers[0].module).toBe('acme')
     expect(policies[1]).toEqual({ subjects: ['hh-fallback.invalid', 'nas.lan'], issuers: [{ module: 'internal' }] })
@@ -520,15 +475,12 @@ describe('renderCaddyConfig', () => {
     for (const server of ['http', 'https'] as const) {
       const routes = (rendered.apps as any).http.servers[server].routes
       const last = routes[routes.length - 1]
-      // No host matcher: it catches whatever the routes above it did not.
       expect(last.match).toBeUndefined()
       expect(last.handle[0].status_code).toBe(404)
       expect(last.handle[0].body).toContain('This route is not configured for any target yet')
       expect(last.handle[0].body).toContain('home-hosted')
     }
 
-    // Caddy's own redirect for a host it does not manage points at port 443, not ours;
-    // the catch-all above is what stops it being reached.
     const https = (rendered.apps as any).http.servers.https
     expect(https.tls_connection_policies).toEqual([{ default_sni: 'hh-fallback.invalid' }])
   })
@@ -560,7 +512,6 @@ describe('renderCaddyConfig', () => {
     expect((rendered.apps as any).tls.certificates).toEqual({
       load_files: [{ certificate: '/state/tls/proxy.crt.pem', key: '/state/tls/proxy.key.pem' }],
     })
-    // No public name is served, so the only automation is the fallback certificate.
     expect(policiesOf(rendered)).toEqual([])
     expect((rendered.apps as any).tls.automation.policies).toEqual([
       { subjects: ['hh-fallback.invalid'], issuers: [{ module: 'internal' }] },
@@ -581,7 +532,6 @@ describe('renderCaddyConfig', () => {
       enforce_origin: true,
       origins: ['http://127.0.0.1:46000'],
     })
-    // No routes means no listeners at all: nothing to serve, nothing to bind.
     expect((rendered.apps as any).http.servers).toEqual({})
   })
 })
@@ -597,16 +547,7 @@ describe('proxy route schema', () => {
   })
 })
 
-/**
- * The pages the engine serves are per-host and contain values this panel did not author.
- *
- * The 404 used to echo `{http.request.host}` — substituted by the engine at request time, so it
- * cannot be escaped from here. Not echoing it removes the encoding question entirely. The notice
- * page echoes a routed hostname, which comes from a config file a person may hand-edit, so it is
- * escaped. Neither page may be cached or reused across hosts.
- */
 describe('the generated pages', () => {
-  /** The catch-all 404, and the 503 notice for a name whose certificate is not ready yet. */
   function pages(host: string) {
     const rendered = render({
       config: { httpPort: 80, httpsPort: 443, routes: [] } as unknown as ProxyConfigInput['config'],
@@ -633,7 +574,6 @@ describe('the generated pages', () => {
   })
 
   it('escapes a routed hostname before putting it in the page', () => {
-    // A config file is editable by hand, so the hostname is not trusted markup.
     const { bodies } = pages('bad.example"><script>alert(1)</script>')
     const notice = bodies.find(body => body.includes('No certificate yet'))
     expect(notice, 'the notice page must be generated').toBeDefined()
@@ -661,10 +601,6 @@ describe('the generated pages', () => {
   })
 })
 
-/**
- * Which ports a rendered document actually listens on — the one derivation the applied record and
- * the port preflight both read, so they cannot disagree about what the engine is bound to.
- */
 describe('boundPorts', () => {
   const config = { httpPort: 18080, httpsPort: 18443, routes: [] } as unknown as ProxyConfigInput['config']
 
@@ -678,7 +614,6 @@ describe('boundPorts', () => {
   })
 
   it('reports only the cleartext port for a tls: off table', () => {
-    // No HTTPS listener is rendered, so claiming that port would admit a stranger standing on it.
     expect(boundPorts(rendered([{ host: 'a.example.com', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'off' }]))).toEqual([18080])
   })
 

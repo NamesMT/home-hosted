@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stockCopy } from '../helpers/stock-copy'
 
-/**
- * What the removal confirmation promises must match what removal does: a removed server takes its
- * log files and its crash history with it (pinned by "a removed server" in `supervisor.test.ts`).
- * The UI said "its persisted logs stay on disk" long after that stopped being true.
- */
 describe('the removal confirmation', () => {
   it('names both losses and never promises the logs survive', () => {
     const copies: Array<[string, string]> = [

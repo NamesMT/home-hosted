@@ -1,18 +1,7 @@
 import type { Entry } from '#src/services/supervisor/entry'
 import { describe, expect, it, vi } from 'vitest'
 
-/**
- * A probe answers for the run it started in.
- *
- * `probeEntry` already discarded a stale *health* verdict, but the occupancy half — which runs even
- * while an entry is stopped, so the card can say "free" — wrote `entry.portState` after an unguarded
- * await. A probe launched against a dying run therefore resolved later and stamped its answer onto
- * the *next* run: the card showed "free" for a port the new run was serving, and the supervisor uses
- * that same field to decide a conflict is over.
- *
- * `portAccepts` is replaced with a gate the test opens by hand, so the interleaving is deterministic
- * rather than a race that happens to pass on a fast machine.
- */
+/** portAccepts is a gate the test opens by hand, so the interleaving is deterministic rather than a race. */
 const gate = vi.hoisted(() => {
   let open: () => void = () => {}
   let release: Promise<void> = Promise.resolve()
@@ -39,7 +28,6 @@ vi.mock('#src/services/supervisor/port-preflight', async (importOriginal) => {
 
 const { probeEntry } = await import('#src/services/supervisor/health')
 
-/** The narrowest `Entry` the occupancy branch reads. */
 function makeEntry(port: number): Entry {
   return {
     config: { id: 'web', port, health: { enabled: false, intervalMs: 1000, timeoutMs: 100 } },
@@ -61,7 +49,6 @@ describe('the occupancy probe across a run', () => {
     gate.hold()
     const probe = probeEntry(ctx, entry, 20_000)
 
-    // A stop (which bumps `runToken`) lands while the probe is still out, and a new run starts.
     entry.runToken += 1
     entry.status = 'running'
     gate.open()
@@ -84,7 +71,6 @@ describe('the occupancy probe across a run', () => {
   it('still records the answer for the run it belongs to', async () => {
     const entry = makeEntry(45502)
     gate.result = true
-    // A resolved release, so `pass()` returns immediately.
     gate.open()
     await probeEntry(ctx, entry, 20_000)
     expect(entry.portState).toBe('in-use')

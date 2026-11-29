@@ -20,14 +20,13 @@ import { isPublicHost, upstreamTarget } from '#src/shared/proxy-form'
 import { validateProxyConfig } from '#src/shared/proxy-validate'
 import { hasOpenssl } from '../support/capabilities'
 
-/** A download as `fetch` returns it: a synthetic `Response` has no `url`, a real one says where it ended. */
+/** A synthetic Response has no `url`; a real one says where the download ended. */
 function fromBuildService(body: string, url = 'https://caddyserver.com/api/download?os=linux'): Response {
   const response = new Response(body)
   Object.defineProperty(response, 'url', { value: url })
   return response
 }
 
-/** The dial address and TLS flag the engine renders, from the one shared upstream parser. */
 function parseUpstream(value: string): { dial: string, tls: boolean } | null {
   const target = upstreamTarget(value)
   return target === null ? null : { dial: target.dial, tls: target.tls }
@@ -35,17 +34,9 @@ function parseUpstream(value: string): { dial: string, tls: boolean } | null {
 
 const dirs: string[] = []
 
-/**
- * Detected at module load, not in a hook: `it.runIf` is evaluated when the suite is collected,
- * before `beforeAll` runs. Returning early inside the test instead makes vitest report a *pass*
- * on a machine without hasOpenssl, which claims coverage the run did not have.
- */
+/** Detected at module load: it.runIf is evaluated at collection, before beforeAll runs. */
 
-/**
- * A real pair. Expiry is tested by moving the clock, not by backdating the
- * certificate: `-not_before`/`-not_after` only exist from OpenSSL 3.2, and the CI
- * runner carries an older one.
- */
+/** Expiry is tested by moving the clock: -not_before/-not_after need OpenSSL 3.2, newer than CI's. */
 function makePair(host: string): { certificate: string, privateKey: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-proxy-pair-'))
   try {
@@ -76,12 +67,10 @@ function makePair(host: string): { certificate: string, privateKey: string } {
   }
 }
 
-/** A pair the store cannot read at all: the other way a stored pair stops being usable. */
 function brokenPair(): { certificate: string, privateKey: string } {
   return { certificate: 'not a certificate', privateKey: 'not a key' }
 }
 
-/** Writes a pair where the store looks for it, without going through the API. */
 function writePair(tlsDir: string, id: string, pair: { certificate: string, privateKey: string }): void {
   fs.mkdirSync(tlsDir, { recursive: true })
   fs.writeFileSync(path.join(tlsDir, `${id}.crt.pem`), pair.certificate)
@@ -99,12 +88,7 @@ async function tempDir(): Promise<string> {
   return dir
 }
 
-/**
- * Skips the real listener preflight for a test that is about what happens *after* it.
- * The preflight binds/asks about real ports, so a test that does not care about them
- * must not depend on 80/443 — or on any port — being free on the machine running it.
- * `vi.restoreAllMocks()` in `afterEach` puts the original back.
- */
+/** Skips the real listener preflight, so the test does not depend on any port being free. */
 function stubPortPreflight(): void {
   vi.spyOn(ProxyService.prototype as unknown as { assertPortsFree: () => Promise<void> }, 'assertPortsFree')
     .mockResolvedValue(undefined)
@@ -122,10 +106,7 @@ interface Harness {
   settings: GlobalSettingsStore
   dir: string
   options: ProxyServiceOptions
-  /**
-   * Makes the nanny spawn fail, the way a moved `process.execPath` or an exhausted fd
-   * table does. Returns the restored property, so the failure lasts exactly one call.
-   */
+  /** Returns the restore function, so the failure lasts exactly one call. */
   breakNannySpawn: () => () => void
 }
 
@@ -153,8 +134,6 @@ async function harness(overrides: Partial<ProxyServiceOptions> = {}): Promise<Ha
     onStateChange: () => undefined,
     ...overrides,
   }
-  // The defaults stay fast at every point where `start()` would otherwise wait on a
-  // real engine; the port preflight stays real, and the tests that want it relaxed say so.
   options.waitReady = overrides.waitReady ?? (async () => false)
   options.chooseAdmin = overrides.chooseAdmin ?? (async () => ({ kind: 'unix', path: path.join(dir, 'state', 'admin.sock') }))
 
@@ -164,8 +143,7 @@ async function harness(overrides: Partial<ProxyServiceOptions> = {}): Promise<Ha
     dir,
     options,
     breakNannySpawn: () => {
-      // The spawn itself still has to fail for real: `spawn` resolves the error
-      // asynchronously, which is what emits 'error' rather than 'exit'.
+      // The spawn must fail for real: spawn reports the error asynchronously, as 'error' rather than 'exit'.
       const saved = process.execPath
       Object.defineProperty(process, 'execPath', {
         value: path.join(dir, 'gone-node'),
@@ -177,16 +155,7 @@ async function harness(overrides: Partial<ProxyServiceOptions> = {}): Promise<Ha
   }
 }
 
-/**
- * A stand-in engine: a real executable that answers `version` and `list-modules`,
- * and records every run beside itself. The panel spawns it for real, so nothing
- * here has to mock `node:child_process`.
- */
-/**
- * A stand-in engine: a shell script, so it is spawnable on Linux and macOS but not on
- * Windows. Tests that merely need `installed()` to be true use it anywhere; the ones
- * that actually run it are marked `spawnsStubEngine` below.
- */
+/** A shell script, so spawnable on Linux and macOS only; tests that run it use `spawnsStubEngine`. */
 function writeStubEngine(enginePath: string, modules: string[]): void {
   const log = path.join(path.dirname(enginePath), 'runs.log')
   fs.mkdirSync(path.dirname(enginePath), { recursive: true })
@@ -240,11 +209,7 @@ describe('dNS-01 policy grouping', () => {
   })
 })
 
-/**
- * Two live processes that ignore SIGTERM, standing in for a nanny and its child. Each
- * writes its pid only after the handler is installed, so a stop cannot race the spawn
- * and reach a process that still dies on the default action.
- */
+/** Each writes its pid only after installing the handler, so a stop cannot hit one that dies on SIGTERM. */
 async function twoStubbornProcesses(dir: string): Promise<{ pids: number[], stop: () => void }> {
   const launch = (name: string): number => {
     const pidFile = path.join(dir, name)
@@ -269,27 +234,19 @@ async function twoStubbornProcesses(dir: string): Promise<{ pids: number[], stop
           process.kill(pid, 'SIGKILL')
         }
         catch {
-          // Already dead.
         }
       }
     },
   }
 }
 
-/**
- * An engine that never answers. `exec` replaces the shell, so the kill reaches the
- * process that is actually sleeping.
- */
+/** `exec` replaces the shell, so the kill reaches the process that is actually sleeping. */
 function writeHangingEngine(enginePath: string): void {
   fs.mkdirSync(path.dirname(enginePath), { recursive: true })
   fs.writeFileSync(enginePath, '#!/bin/sh\nexec sleep 30\n')
   fs.chmodSync(enginePath, 0o755)
 }
 
-/**
- * An engine that ignores SIGTERM and never answers, so only SIGKILL ends it. Writes
- * its own pid where the test can read it.
- */
 function writeStubbornEngine(enginePath: string): string {
   const pidFile = path.join(path.dirname(enginePath), 'stubborn.pid')
   fs.mkdirSync(path.dirname(enginePath), { recursive: true })
@@ -304,7 +261,6 @@ function writeStubbornEngine(enginePath: string): string {
   return pidFile
 }
 
-/** Waits for a pid file written by a just-spawned stub engine. */
 async function waitForPid(pidFile: string): Promise<number | null> {
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {
@@ -314,18 +270,15 @@ async function waitForPid(pidFile: string): Promise<number | null> {
         return pid
     }
     catch {
-      // Not written yet.
     }
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   return null
 }
 
-/** For the tests that spawn that script rather than just placing it. */
 const spawnsStubEngine = it.runIf(process.platform !== 'win32')
 
 describe('which account answers a challenge', () => {
-  /** The panel's one usable account, named by no route. */
   const single = {
     listDnsAccounts: () => [{ workspace: 'default', account: 'cf', provider: 'cloudflare', label: '', writesTxt: true, hasCredentials: true, zones: ['example.com'] }],
     resolveDnsAccount: () => ({ provider: 'cloudflare', credentials: { apiToken: 'tok' } }),
@@ -335,8 +288,6 @@ describe('which account answers a challenge', () => {
     ({ id: 'r', host, target: 'external' as const, url: 'http://10.0.0.5:3000', dnsAccount })
 
   it('uses the panel’s only usable account when no route names one', async () => {
-    // Without this the challenge block was never generated and a public name sat on
-    // "waiting for the CA" forever, because Caddy fell back to HTTP-01.
     const { service, settings } = await harness(single)
     settings.updateProxy({ dns01: { enabled: true }, routes: [route('git.example.com')] })
 
@@ -344,8 +295,6 @@ describe('which account answers a challenge', () => {
   })
 
   it('leaves a name outside the account’s zones on the port challenges', async () => {
-    // "Automatic" handed every public name to the only account, so a name in another registrar's
-    // zone was challenged through the wrong one and never issued, where HTTP-01 would have worked.
     const { service, settings } = await harness(single)
     settings.updateProxy({ dns01: { enabled: true }, routes: [route('git.example.com'), { ...route('shop.other.org'), id: 'shop' }] })
 
@@ -378,8 +327,6 @@ describe('which account answers a challenge', () => {
   })
 
   it('never answers for a local-only name', async () => {
-    // A loopback or `.lan` name is signed by the engine's own CA. Answering would
-    // write a bogus TXT record, and listing it made Caddy attempt ACME for an IP.
     const { service, settings } = await harness(single)
     settings.updateProxy({ dns01: { enabled: true }, routes: [route('gitea.lan'), route('127.0.0.1')] })
 
@@ -401,17 +348,7 @@ describe('which account answers a challenge', () => {
   })
 })
 
-/**
- * A stand-in engine: a live process the panel could stop (if it ever tried), and an
- * admin endpoint that records every configuration handed to it.
- */
-/**
- * A stand-in for the engine's admin endpoint.
- *
- * `reject` makes `/load` answer the way a real engine does for a configuration it will not
- * accept, which is the only way to reach the refusal handling — the default stub always
- * accepts, so nothing exercised that path's `lastError`.
- */
+/** `reject` makes /load refuse the config as a real engine does, the only way to reach the refusal path. */
 async function stubEngine(options: ProxyServiceOptions, reject?: { status: number, message: string }): Promise<{ loads: any[], headers: http.IncomingHttpHeaders[], pid: number, stop: () => Promise<void> }> {
   const engine = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
   const loads: any[] = []
@@ -473,14 +410,6 @@ describe('validateProxyConfig', () => {
     expect(errors).toContain('"ONE.example.com" is routed twice')
   })
 
-  /**
-   * A hostname longer than DNS allows is refused, because it cannot resolve.
-   *
-   * The schema checks the *shape* of a host and has no length bound, and nothing else did: a
-   * 5004-character name was accepted `200` by `PATCH /api/proxy` against a built panel, stored intact,
-   * and handed to `renderCaddyConfig`. The limit is DNS's own — 253 octets for a name, 63 for a label —
-   * so a longer route is not a policy choice, it is a route that can never work.
-   */
   it('rejects a hostname longer than DNS allows', () => {
     const long = validateProxyConfig(config({ routes: [{ id: 'a', host: `${'a'.repeat(300)}.com` }] }))
     expect(long.some(error => error.includes('cannot exceed 253')), 'a 304-character name was accepted').toBe(true)
@@ -488,37 +417,21 @@ describe('validateProxyConfig', () => {
     const label = validateProxyConfig(config({ routes: [{ id: 'b', host: `${'b'.repeat(70)}.example.com` }] }))
     expect(label.some(error => error.includes('label longer than 63')), 'a 70-character label was accepted').toBe(true)
 
-    // Anti-vacuity: a normal name must still pass, and a 63-character label is legal.
     const fine = validateProxyConfig(config({ routes: [{ id: 'c', host: `${'c'.repeat(63)}.example.com` }] }))
     expect(fine.filter(error => error.includes('253') || error.includes('label'))).toEqual([])
   })
 
-  /**
-   * A path prefix is a plain path, not a URL fragment.
-   *
-   * Nothing checked it — `proxyRouteSchema` types `path` as a free `string` — so `app?x=1` was accepted
-   * and rendered as `http://host/app?x=1`, where the `?` starts a *query*: the route then quietly matches
-   * `/app` rather than the prefix someone typed. A space or newline produced a URL nobody can follow, and
-   * `*` is a Caddy matcher wildcard that turns a literal segment into a class.
-   */
   it('refuses a path prefix that is not a plain path', () => {
     for (const path of ['a b', 'a\nb', 'app?x=1', 'app#f', '*']) {
       const errors = validateProxyConfig(config({ routes: [{ id: 'r', host: 'app.lan', path, target: 'external', url: 'http://10.0.0.5:8080' }] }))
       expect(errors.some(error => error.includes('prefix is a plain path')), JSON.stringify(path)).toBe(true)
     }
-    // Anti-vacuity: the forms a person actually types still pass.
     for (const path of ['', 'app', '/app', 'ok/path']) {
       const errors = validateProxyConfig(config({ routes: [{ id: 'r', host: 'app.lan', path, target: 'external', url: 'http://10.0.0.5:8080' }] }))
       expect(errors.filter(error => error.includes('prefix is a plain path')), JSON.stringify(path)).toEqual([])
     }
   })
 
-  /**
-   * An empty upstream and an unusable one are different problems, and both used to read the same.
-   *
-   * `http://<304 characters>:8080` is present, parseable to a human, and refused — answering "needs an
-   * upstream" for it sends someone to retype a URL they already typed.
-   */
   it('separates a missing upstream from one it cannot use', () => {
     const missing = validateProxyConfig(config({ routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: '' }] }))
     expect(missing.some(error => error.includes('needs an upstream'))).toBe(true)
@@ -528,8 +441,6 @@ describe('validateProxyConfig', () => {
   })
 
   it('reads a path without its slash, or in another case, as the same route', () => {
-    // Caddy's host and path matchers are case-insensitive and the renderer adds the leading slash,
-    // so each pair rendered matchers that shadow each other while the clash check let them through.
     for (const [left, right] of [['app', '/app'], ['/App', '/app'], ['/app/', 'APP']]) {
       const overlapping = config({
         routes: [
@@ -545,12 +456,10 @@ describe('validateProxyConfig', () => {
     const forUrl = (url: string) => validateProxyConfig(config({ routes: [{ id: 'a', host: 'app.lan', target: 'external', url }] }))
     for (const url of ['https://host.lan/sub/path', 'http://10.0.0.5:8080/x', 'http://10.0.0.5?q=1', 'http://user:pw@10.0.0.5', 'http://10.0.0.5:'])
       expect(forUrl(url).some(error => error.includes('has an upstream this panel cannot use')), url).toBe(true)
-    // A bare trailing slash is no path at all.
     expect(forUrl('http://10.0.0.5:8080/')).toEqual([])
   })
 
   it('reads `/app` and `/app/` as the same path', () => {
-    // The two render overlapping matchers, so one silently shadows the other.
     const overlapping = config({
       routes: [
         { id: 'a', host: 'app.example.com', path: '/app' },
@@ -560,13 +469,6 @@ describe('validateProxyConfig', () => {
     expect(validateProxyConfig(overlapping)).toContain('"app.example.com" is routed twice')
   })
 
-  /**
-   * A foreign scheme is a mistake, not a hostname.
-   *
-   * `ftp://x.com` used to fall through the "no http(s) prefix, so add one" branch and become
-   * `http://ftp://x.com`, which parses: hostname `ftp`, dial target `ftp:80`. The route then reported
-   * `status: 'ok'` and the engine was handed a nonsense upstream, with nothing said.
-   */
   it('refuses an upstream whose scheme is neither http nor https', () => {
     // A `.lan` host, so the public-name rules (an ACME address) stay out of the way.
     const forUrl = (url: string) => validateProxyConfig(config({ routes: [{ id: 'a', host: 'app.lan', target: 'external', url }] }))
@@ -574,7 +476,6 @@ describe('validateProxyConfig', () => {
     for (const url of ['ftp://x.com', 'file:///etc/passwd', 'gopher://h.com'])
       expect(forUrl(url).some(error => error.includes('has an upstream this panel cannot use')), url).toBe(true)
 
-    // The forms a person actually types still work.
     for (const url of ['http://10.0.0.5:8080', 'https://example.com', '10.0.0.5:8080', 'example.com'])
       expect(forUrl(url), url).toEqual([])
   })
@@ -592,10 +493,8 @@ describe('validateProxyConfig', () => {
     const public_ = config({ routes: [{ id: 'a', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] })
     expect(validateProxyConfig(public_)).toEqual(['automatic HTTPS needs an ACME account e-mail for git.example.com'])
 
-    // Staging is a deliberate public-CA rehearsal, so it still needs an address.
     expect(validateProxyConfig({ ...public_, staging: true })).toEqual([])
 
-    // A host that opted out of TLS needs no certificate at all.
     const plain = config({ routes: [{ id: 'a', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000', tls: 'off' }] })
     expect(validateProxyConfig(plain)).toEqual([])
   })
@@ -613,14 +512,12 @@ describe('validateProxyConfig', () => {
     expect(validateProxyConfig(withAccount('nope'), account(null)))
       .toEqual(['route "a" names unknown DNS account "nope"'])
 
-    // A router-style Dynamic DNS password cannot write a TXT record at all.
     expect(validateProxyConfig(withAccount('nc'), account({ provider: 'namecheap', writesTxt: false, hasCredentials: true })))
       .toEqual(['route "a": the "namecheap" account cannot write TXT records, so it cannot answer a DNS-01 challenge'])
 
     expect(validateProxyConfig(withAccount('cf'), account({ provider: 'cloudflare', writesTxt: true, hasCredentials: false })))
       .toEqual(['route "a": the "cloudflare" account has no credentials stored yet'])
 
-    // A bare id belongs to the route's own workspace, not the panel default.
     const scoped = config({
       email: 'me@example.com',
       dns01: { enabled: true },
@@ -633,7 +530,6 @@ describe('validateProxyConfig', () => {
     })
     expect(asked).toEqual(['lab/cf'])
 
-    // Naming an account while the feature is off is a config that would do nothing.
     const off = config({
       email: 'me@example.com',
       routes: [{ id: 'a', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000', dnsAccount: 'cf' }],
@@ -653,8 +549,6 @@ describe('host and upstream parsing', () => {
     expect(isPublicHost('box.internal')).toBe(false)
     expect(isPublicHost('localhost')).toBe(false)
     expect(isPublicHost('192.168.1.10')).toBe(false)
-    // More than four octets is still dotted digits, not a registrable name — ACME was
-    // attempted for it and could never succeed.
     expect(isPublicHost('1.2.3.4.5')).toBe(false)
   })
 
@@ -669,13 +563,9 @@ describe('host and upstream parsing', () => {
   })
 
   it('keeps the scheme’s default port, which URL normalizes away', () => {
-    // `new URL('http://10.0.0.5:80').port` is `''`, so the default port read as "no
-    // port" and a usable upstream was refused — and one such route made render()
-    // throw PROXY_ROUTE_INVALID for the whole table, blocking every apply and start.
     expect(parseUpstream('http://10.0.0.5:80')).toEqual({ dial: '10.0.0.5:80', tls: false })
     expect(parseUpstream('10.0.0.5:80')).toEqual({ dial: '10.0.0.5:80', tls: false })
     expect(parseUpstream('https://srv.lan:443')).toEqual({ dial: 'srv.lan:443', tls: true })
-    // A non-default port on the other scheme is not normalized, and stays as typed.
     expect(parseUpstream('https://srv.lan:80')).toEqual({ dial: 'srv.lan:80', tls: true })
     expect(parseUpstream('http://srv.lan:443')).toEqual({ dial: 'srv.lan:443', tls: false })
   })
@@ -711,9 +601,6 @@ describe('proxyService', () => {
   })
 
   it('reads a record an older release stamped with a checksum as "not installed"', async () => {
-    // ≤0.7.x wrote a `sha256` alongside the other keys. The schema rejects an
-    // undeclared key, so the record is refused wholesale rather than quietly
-    // stripped: the binary is still on disk, but the panel no longer knows what it is.
     const { service, options } = await harness()
     fs.mkdirSync(options.binDir, { recursive: true })
     fs.writeFileSync(service.enginePath, 'not really a binary')
@@ -728,14 +615,10 @@ describe('proxyService', () => {
     }))
 
     expect(service.engineStatus()).toMatchObject({ installed: true, source: 'custom', version: null })
-    // The record's own `bytes` is not used either — the stat size is, which is also why
-    // the rejected record cannot be mistaken for a read one.
     expect(service.engineStatus().bytes).toBe(fs.statSync(service.enginePath).size)
   })
 
   it('reads a current-shape record as installed', async () => {
-    // The counterpart to the rejection above: what `install()` actually writes still
-    // reads back, so dropping the legacy path did not make every record unreadable.
     const { service, options } = await harness()
     fs.mkdirSync(options.binDir, { recursive: true })
     fs.writeFileSync(service.enginePath, 'not really a binary')
@@ -750,14 +633,11 @@ describe('proxyService', () => {
 
     const status = service.engineStatus()
     expect(status).toMatchObject({ installed: true, version: '2.11.4', source: 'downloaded', bytes: 12 })
-    // The record is read, not rewritten: no migration touches the file on a read.
     const onDisk = JSON.parse(fs.readFileSync(path.join(options.binDir, 'engine.json'), 'utf8')) as Record<string, unknown>
     expect(Object.keys(onDisk)).toEqual(['engine', 'version', 'source', 'url', 'bytes', 'installedAt'])
   })
 
   it('installs over an engine that is only recorded as failed', async () => {
-    // The trap: a state file left by a nanny that is gone made the panel read "error",
-    // the install guard refused on that display state, and there was no way to update.
     const { service, options, settings } = await harness()
     settings.updateProxy({ enabled: true })
     fs.mkdirSync(options.stateDir, { recursive: true })
@@ -864,7 +744,6 @@ describe('proxyService', () => {
     record(digest('what the panel downloaded'))
     await expect(service.start()).rejects.toMatchObject({ code: 'ENGINE_INTEGRITY', statusCode: 409 })
 
-    // The binary that was recorded is let through, as far as the engine itself.
     record(digest(fs.readFileSync(service.enginePath, 'utf8')))
     const restore = breakNannySpawn()
     try {
@@ -876,8 +755,6 @@ describe('proxyService', () => {
   })
 
   it('still refuses while a child outlived its nanny', async () => {
-    // `live()` is false there — the heartbeat is gone — but the binary is in use, so
-    // replacing it on disk is exactly what must not happen.
     const { service, options, settings } = await harness()
     settings.updateProxy({ enabled: true })
     fs.mkdirSync(options.stateDir, { recursive: true })
@@ -896,8 +773,7 @@ describe('proxyService', () => {
   it('refuses to install over an engine that is up', async () => {
     const { service, options, settings } = await harness()
     settings.updateProxy({ enabled: true })
-    // An engine cannot be up without being installed, and `status()` says so before it
-    // looks at the nanny at all — so this stands in for the binary rather than writing one.
+    // status() checks installation before the nanny, so this stubs the binary's stat rather than writing one.
     const realStatSync = fs.statSync
     vi.spyOn(fs, 'statSync').mockImplementation(((target: fs.PathLike, options?: unknown) => {
       if (target === service.enginePath)
@@ -932,7 +808,6 @@ describe('proxyService', () => {
 
     const modules = await service.installedModules()
     expect([...(modules ?? [])]).toEqual(['dns.providers.acmeproxy', 'http.handlers.reverse_proxy'])
-    // A second read is answered from the process, not by running the binary again.
     const again = await service.installedModules()
     expect(again).toBe(modules)
     expect(fs.readFileSync(path.join(options.binDir, 'runs.log'), 'utf8').trim().split('\n')).toHaveLength(1)
@@ -950,17 +825,12 @@ describe('proxyService', () => {
     const { service } = await harness({ engineCommandTimeoutMs: 60 })
     writeHangingEngine(service.enginePath)
 
-    // A replaced or wrapped binary that never exits must not hang `start()` or the
-    // request that triggered the probe.
     await expect(service.probeEngineVersion()).resolves.toBeNull()
     await expect(service.installedModules()).resolves.toBeNull()
   })
 
   spawnsStubEngine('kills an engine that ignores SIGTERM, instead of leaving it running', async () => {
-    // `exec sleep 30` dies on the polite SIGTERM, so the old test never saw this: the
-    // escalation was scheduled and then cancelled in the same tick by the `finish()`
-    // that resolved the probe, leaving the pathological engine alive and another one
-    // spawned on every later probe.
+    // An engine that ignores SIGTERM: one that dies on it never reaches the SIGKILL escalation.
     const { service } = await harness({ engineCommandTimeoutMs: 150 })
     const pidFile = writeStubbornEngine(service.enginePath)
 
@@ -980,7 +850,6 @@ describe('proxyService', () => {
         process.kill(pid!, 'SIGKILL')
       }
       catch {
-        // Already dead, which is the point.
       }
     }
   })
@@ -988,8 +857,7 @@ describe('proxyService', () => {
   it('does not ask for the module when DNS-01 is off', async () => {
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, ['http.handlers.reverse_proxy'])
-    // A port something else holds, so the start fails at the preflight instead of
-    // waiting out the readiness timeout.
+    // A port something else holds, so the start fails at the preflight instead of waiting out readiness.
     const held = net.createServer()
     await new Promise<void>(resolve => held.listen(0, '127.0.0.1', resolve))
     const port = (held.address() as net.AddressInfo).port
@@ -997,8 +865,6 @@ describe('proxyService', () => {
     try {
       settings.updateProxy({ enabled: true, httpPort: port, httpsPort: 1 })
 
-      // It gets past the module guard and fails on the port instead — the point is
-      // that a stock build is never refused for a feature nobody switched on.
       await expect(service.start()).rejects.toMatchObject({ code: 'PROXY_PORT_IN_USE' })
       const runs = fs.existsSync(path.join(options.binDir, 'runs.log'))
         ? fs.readFileSync(path.join(options.binDir, 'runs.log'), 'utf8')
@@ -1072,10 +938,7 @@ describe('proxyService', () => {
   })
 
   it('routes an upstream on the scheme’s default port, and does not block the table', async () => {
-    // One route on :80 used to read as invalid, and render() throws PROXY_ROUTE_INVALID
-    // for the whole table on a single bad route — every apply and start was blocked.
-    // No listener is bound here: the bug is about the renderer, and a real preflight
-    // against :80/:443 would make this test depend on the host those ports are on.
+    // No listener is bound: a real preflight against :80/:443 would depend on the host.
     const { service, settings } = await harness()
     settings.updateProxy({
       enabled: true,
@@ -1092,14 +955,10 @@ describe('proxyService', () => {
       ['ok', '10.0.0.5:80'],
       ['ok', '10.0.0.6:443'],
     ])
-    // The same guard `apply()` and `start()` go through, with nothing to listen on:
-    // a table with an unusable route used to make this throw for all of it.
     expect(() => (service as unknown as { render: () => unknown }).render()).not.toThrow()
   })
 
   it('leaves an unroutable route out and keeps serving the rest', async () => {
-    // One route resolving to `error` (a deleted server, a manual route with no pair) made render()
-    // and start() throw for the whole table: sync gave up, and after a restart nothing started.
     const { service, settings, breakNannySpawn } = await harness()
     settings.updateProxy({
       enabled: true,
@@ -1125,7 +984,6 @@ describe('proxyService', () => {
     expect(text).not.toContain('pinned.example.com')
     expect(service.routeViews().map(view => view.status)).toEqual(['ok', 'error', 'error'])
 
-    // A start is not refused for it either: it gets as far as the engine itself.
     ;(service as unknown as { admin: unknown }).admin = null
     vi.spyOn(service as unknown as { assertDns01Module: () => Promise<void> }, 'assertDns01Module').mockResolvedValue()
     const restore = breakNannySpawn()
@@ -1141,7 +999,6 @@ describe('proxyService', () => {
     const { service, settings } = await harness()
     settings.updateProxy({ routes: [{ id: 'ghost', host: 'ghost.example.com', target: 'server', workspace: 'home', server: 'gone' }] })
     const current = service.config
-    // Unchanged: an unrelated edit must not be blocked by a route that broke later.
     expect(service.routeProblems({ ...current, email: 'a@example.com' })).toEqual([])
     const added = { ...current, routes: [...current.routes, { ...current.routes[0]!, id: 'ghost2', host: 'ghost2.example.com' }] }
     expect(service.routeProblems(added)).toEqual([expect.stringContaining('does not exist')])
@@ -1164,7 +1021,6 @@ describe('proxyService', () => {
   })
 
   it('dials the panel on the address it is bound to', async () => {
-    // Bound to one IPv4 address, the panel does not answer on 127.0.0.1: the route was a 502.
     const bound = { host: '192.168.1.5' as const, port: 3999, bindHost: '192.168.1.5', url: 'http://192.168.1.5:3999', protocol: 'http' as const }
     const { service, settings } = await harness({ control: () => bound })
     settings.updateProxy({ dns01: { enabled: true }, routes: [{ id: 'panel', host: 'panel.lan', target: 'panel' }] })
@@ -1172,7 +1028,6 @@ describe('proxyService', () => {
     const dns01 = (service as unknown as { dns01Input: (routes: unknown[]) => { endpoint: string } }).dns01Input([])
     expect(dns01.endpoint).toBe('http://192.168.1.5:3999/_acme')
 
-    // A wildcard bind still answers on loopback.
     bound.bindHost = '0.0.0.0'
     expect(service.routeViews()[0]?.upstream).toBe('127.0.0.1:3999')
   })
@@ -1200,12 +1055,9 @@ describe('proxyService', () => {
     const { settings } = await harness()
     settings.updateProxy({ dns01: { enabled: true, resolvers: ['1.1.1.1'] } })
 
-    // A client that only toggles the switch must not lose the resolvers it never
-    // mentioned — the same rule every other nested group follows.
     settings.updateProxy({ dns01: { enabled: false } })
     expect(settings.proxy.dns01).toEqual({ enabled: false, resolvers: ['1.1.1.1'] })
 
-    // An explicit null clears one key back to its schema default.
     settings.updateProxy({ dns01: { resolvers: null } })
     expect(settings.proxy.dns01).toEqual({ enabled: false, resolvers: [] })
   })
@@ -1220,7 +1072,6 @@ describe('proxyService', () => {
         { id: 'media', host: 'media.example.com', target: 'external', url: 'http://10.0.0.5:3001' },
       ],
     })
-    // What the engine stores for a name, under one directory per issuer.
     const root = path.join(options.engineDir, 'data', 'certificates')
     for (const issuer of ['acme-v02.api.letsencrypt.org-directory', 'local']) {
       fs.mkdirSync(path.join(root, issuer, 'git.example.com'), { recursive: true })
@@ -1230,15 +1081,12 @@ describe('proxyService', () => {
 
     await service.retryCertificate('git')
 
-    // The next handshake re-obtains; the other name is untouched.
     expect(fs.existsSync(path.join(root, 'acme-v02.api.letsencrypt.org-directory', 'git.example.com'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'local', 'git.example.com'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'local', 'media.example.com'))).toBe(true)
   })
 
   it('takes every route on the name out for a retry, and forgets it in the case Caddy stores it', async () => {
-    // Only the one route id left the staged config, so a sibling path route on the same hostname
-    // kept the engine holding the certificate; and a mixed-case host missed its lower-case directory.
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, [])
     stubPortPreflight()
@@ -1288,24 +1136,19 @@ describe('proxyService', () => {
       const root = path.join(options.engineDir, 'data', 'certificates', 'local')
       fs.mkdirSync(path.join(root, 'git.example.com'), { recursive: true })
 
-      // Boot first: that is what adopts the running engine's admin record, and a
-      // panel that has not done that reads the engine as merely starting.
+      // Boot first: that adopts the running engine's admin record, or the engine reads as merely starting.
       await service.initialize()
       const before = loads.length
 
       await service.retryCertificate('git')
 
-      // Two reloads, and the first one leaves the name out — which is what makes the
-      // engine let go of the certificate it was holding.
       const sent = loads.slice(before)
       expect(sent).toHaveLength(2)
       const hosts = (config: any): string[] => JSON.stringify(config.apps.http.servers.https.routes)
         .match(/git\.example\.com/g) ?? []
       expect(hosts(sent[0])).toHaveLength(0)
       expect(hosts(sent[1]!).length).toBeGreaterThan(0)
-      // The other route is in both, and the engine process was never stopped.
       expect(JSON.stringify(sent[0])).toContain('media.example.com')
-      // The engine was never stopped: the name left the configuration, not the process.
       expect(isProcessAlive(engine.pid)).toBe(true)
       expect(fs.existsSync(path.join(root, 'git.example.com'))).toBe(false)
     }
@@ -1327,8 +1170,6 @@ describe('proxyService', () => {
         fs.writeFileSync(path.join(dir, `${host}.crt`), 'x')
         return dir
       }
-      // A removed route, a route that is only switched off, the engine's fallback
-      // name, and a route still in use.
       const gone = make('acme-v02.api.letsencrypt.org-directory', 'gone.example.com')
       const disabled = make('acme-v02.api.letsencrypt.org-directory', 'off.example.com')
       const fallback = make('local', 'hh-fallback.invalid')
@@ -1348,8 +1189,6 @@ describe('proxyService', () => {
 
       expect(fs.existsSync(gone)).toBe(false)
       expect(fs.existsSync(live)).toBe(true)
-      // A disabled route is still configured: a temporary switch-off must not cost a
-      // new issuance when it is switched back on.
       expect(fs.existsSync(disabled)).toBe(true)
       expect(fs.existsSync(fallback)).toBe(true)
     }
@@ -1369,21 +1208,11 @@ describe('proxyService', () => {
       ],
     })
 
-    // A local name is signed by the engine's own CA, and a plain route has no
-    // certificate at all: retrying either would restart the engine for nothing.
     await expect(service.retryCertificate('lan')).rejects.toMatchObject({ code: 'PROXY_CERT_NOT_MANAGED' })
     await expect(service.retryCertificate('off')).rejects.toMatchObject({ code: 'PROXY_CERT_NOT_MANAGED' })
     await expect(service.retryCertificate('ghost')).rejects.toMatchObject({ code: 'PROXY_ROUTE_UNKNOWN' })
   })
 
-  /**
-   * `status()` reports `lastError` as the proxy's state, so a configuration the engine refused
-   * has to record it — otherwise the panel keeps describing a broken proxy as healthy.
-   *
-   * The retry path loaded its configuration through its own copy of the rejection handling
-   * that never assigned `lastError`; the other two paths did. That is why the three are one
-   * helper now, and why this drives `retryCertificate` rather than `apply`.
-   */
   it('records the refusal when the engine rejects a configuration', async () => {
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, ['dns.providers.acmeproxy'])
@@ -1391,8 +1220,7 @@ describe('proxyService', () => {
       enabled: true,
       httpPort: 18080,
       httpsPort: 18443,
-      // Two routes: the retry removes one to make the engine re-issue, and a single route would
-      // refuse that outright (see "retrying a certificate on the only route").
+      // Two routes: the retry removes one, and a single route refuses the retry outright.
       routes: [
         { id: 'git', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' },
         { id: 'other', host: 'other.example.com', target: 'external', url: 'http://10.0.0.6:3000' },
@@ -1408,8 +1236,6 @@ describe('proxyService', () => {
       const status = service.status()
       expect(status.lastError, 'a refused configuration was not recorded').toBeTruthy()
       expect(status.lastError).toContain('not a valid configuration')
-      // The engine itself is alive, so `running` is right — what matters is the recorded error,
-      // which the panel shows beside a running engine rather than instead of it.
       expect(status.state).toBe('running')
     }
     finally {
@@ -1439,10 +1265,7 @@ describe('proxyService', () => {
   })
 
   it('kills every survivor of a stop, not just the first pid', async () => {
-    // A nanny and a child that both ignore SIGTERM: killing only `pids.find(...)`
-    // left the second one alive holding :80/:443, while the state file was removed
-    // right after — a later boot had no record to stop it by.
-    // A short grace: the escalation is what this test is about, not the 10s wait.
+    // A short grace: the escalation is under test, not the 10 s wait.
     const { service, options, dir } = await harness({ stopGraceMs: 300 })
     const stub = await twoStubbornProcesses(dir)
     fs.mkdirSync(options.stateDir, { recursive: true })
@@ -1458,8 +1281,7 @@ describe('proxyService', () => {
     try {
       await service.stop()
 
-      // The stop waited out its grace and then escalated, so both are dead — polled,
-      // because a signalled process takes a moment to actually leave.
+      // Polled, because a signalled process takes a moment to actually leave.
       const deadline = Date.now() + 5000
       while (Date.now() < deadline && stub.pids.some(isProcessAlive))
         await new Promise(resolve => setTimeout(resolve, 50))
@@ -1472,11 +1294,6 @@ describe('proxyService', () => {
   })
 
   it('does not signal a pid a stale record names, which is somebody else by now', async () => {
-    // `PROXY_ID` is the constant `proxy`, so any leftover `proxy.json` names pids this panel has
-    // no handle on — and pids are recycled. `stop()` used to signal whatever those pids pointed at,
-    // escalating to SIGKILL, so a stale record could kill an unrelated process. It asks the same
-    // identity question the supervisor and `down` ask instead: a heartbeat newer than
-    // `HEARTBEAT_STALE_MS`, the `HHOSTED_SERVER_ID` marker, or a nanny-shaped argv.
     const { service, options } = await harness({ stopGraceMs: 100 })
     const stranger = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     const strangerPid = stranger.pid!
@@ -1487,15 +1304,12 @@ describe('proxyService', () => {
       childPid: strangerPid,
       startedAt: Date.now() - 3_600_000,
       logFile: '',
-      // Stale on purpose: the nanny this record describes is long gone.
       heartbeatAt: Date.now() - 3_600_000,
     })
 
     try {
       await service.stop()
       expect(isProcessAlive(strangerPid), 'a stale record must not name a process that is not the engine').toBe(true)
-      // Nothing the record named was ours, so it is stale garbage and goes: keeping it would make
-      // `engineRunning()` report the engine busy on a recycled pid, and block the next install.
       expect(fs.existsSync(nannyStatePath(options.stateDir, 'proxy'))).toBe(false)
     }
     finally {
@@ -1503,23 +1317,16 @@ describe('proxyService', () => {
         process.kill(strangerPid, 'SIGKILL')
       }
       catch {
-        // Already gone.
       }
     }
   })
 
   it('survives a nanny that cannot be spawned, and reads as a failure', async () => {
-    // A spawn that never happens emits 'error' and no 'exit'. Without a handler that
-    // event is an uncaught exception, and Node 24 ends the whole panel — which is what
-    // an exhausted fd table (EMFILE/ENFILE), EACCES or a moved node binary produces.
     const { service, settings, options, breakNannySpawn } = await harness()
     writeStubEngine(service.enginePath, ['http.handlers.reverse_proxy'])
-    // The nanny spawn is what this is about; the listener ports are not, and a real
-    // preflight would make it depend on :80/:443 being free on the host.
     stubPortPreflight()
     settings.updateProxy({ enabled: true, httpPort: 4480, httpsPort: 4443 })
-    // The real readiness poll, so this also proves it comes back the moment the nanny
-    // is gone rather than waiting out the whole 20s deadline.
+    // The real readiness poll, to prove it returns once the nanny is gone rather than after 20 s.
     delete options.waitReady
 
     const restore = breakNannySpawn()
@@ -1531,22 +1338,14 @@ describe('proxyService', () => {
       restore()
     }
 
-    // The start rejected with the spawn's own reason instead of the generic timeout:
-    // `waitReady()` only comes back that fast because the nanny is already gone.
     expect((failure as { code?: string }).code).toBe('ENGINE_NOT_READY')
     expect((failure as Error).message).toContain('could not be started')
-    // The nanny was never there, so no stale admin record is left to be reused.
     expect(fs.existsSync(options.adminPath)).toBe(false)
   })
 
   it('rejects a truncated admin answer instead of waiting for one that never ends', async () => {
-    // The engine sends headers and half a body, then destroys the socket. With only
-    // 'data' and 'end' on the response, the promise never settled at all — so apply(),
-    // waitReady() and the panel tick's sync() awaited forever, and every later tick
-    // started another stuck sync.
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, ['http.handlers.reverse_proxy'])
-    // Only the admin request is under test; the listener preflight is not.
     stubPortPreflight()
     settings.updateProxy({ enabled: true, httpPort: 4480, httpsPort: 4443 })
     const admin = http.createServer((_request, response) => {
@@ -1570,7 +1369,6 @@ describe('proxyService', () => {
 
   it.runIf(hasOpenssl)('calls a public name on the engine’s own CA a fallback, and says when it tries again', async () => {
     const { service, options, settings } = await harness()
-    // What the engine leaves behind when the CA will not issue for a public name.
     const pair = makePair('git.example.com')
     const dir = path.join(options.engineDir, 'data', 'certificates', 'local', 'git.example.com')
     fs.mkdirSync(dir, { recursive: true })
@@ -1578,27 +1376,20 @@ describe('proxyService', () => {
     settings.updateProxy({
       routes: [
         { id: 'git', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' },
-        // A local-only name is signed by that same CA on purpose, and is not a fallback.
         { id: 'lan', host: 'gitea.lan', target: 'external', url: 'http://10.0.0.5:3001' },
       ],
     })
 
     const views = service.routeViews()
     expect(views[0]?.certificate).toMatchObject({ state: 'fallback' })
-    // certmagic renews once a third of the lifetime is left, so two thirds of the
-    // three days this pair is valid for is the wait.
+    // certmagic renews with a third of the lifetime left: two thirds of this pair's three days.
     expect(views[0]?.certificate?.retryInMinutes).toBe(2880)
-    // The local name has no leaf yet in this fixture, and `local` is a claim that one is
-    // there — `certificateReady` reads it, and it decides between the 308 and the notice
-    // page. A name the engine has not signed yet is pending, not served.
     expect(views[1]?.certificate).toMatchObject({ state: 'pending' })
     expect(views[1]?.certificate?.retryInMinutes).toBeUndefined()
   })
 
   it.runIf(hasOpenssl)('calls a local name local once its own CA has issued for it', async () => {
-    // Two harnesses because the certificate snapshot is cached for 15 s by design (the
-    // panel's tick must not re-read the store per frame), so one service cannot watch its
-    // own leaf appear inside a test.
+    // Two harnesses: the certificate snapshot is cached for 15 s, so one service cannot see its leaf appear.
     const before = await harness()
     before.settings.updateProxy({ routes: [{ id: 'lan', host: 'gitea.lan', target: 'external', url: 'http://10.0.0.5:3001' }] })
     expect(before.service.routeViews()[0]?.certificate).toMatchObject({ state: 'pending' })
@@ -1611,8 +1402,6 @@ describe('proxyService', () => {
     fs.writeFileSync(path.join(dir, 'gitea.lan.crt'), pair.certificate)
 
     expect(service.routeViews()[0]?.certificate).toMatchObject({ state: 'local' })
-    // Which is what makes the cleartext port redirect into HTTPS instead of serving the
-    // "not ready" page: readiness is what the renderer gates the redirect on.
     expect(service.view().routes[0]?.certificate?.state).toBe('local')
   })
 
@@ -1648,22 +1437,17 @@ describe('proxyService', () => {
     fs.mkdirSync(options.logDir, { recursive: true })
     fs.writeFileSync(path.join(options.logDir, 'proxy.log'), [
       line({ logger: 'tls.obtain', msg: 'could not get certificate from issuer', identifier: 'git.example.com', error: 'HTTP 400 urn:ietf:params:acme:error:rejectedIdentifier' }),
-      // The fallback's own success must not read as the CA having recovered.
       line({ logger: 'tls.obtain', msg: 'certificate obtained successfully', identifier: 'git.example.com', issuer: 'local' }),
     ].join(''))
 
     expect(service.routeViews()[0]?.certificate?.message).toContain('rejectedIdentifier')
 
-    // A real CA issuance does clear it.
     fs.appendFileSync(path.join(options.logDir, 'proxy.log'), line({ logger: 'tls.obtain', msg: 'certificate obtained successfully', identifier: 'git.example.com', issuer: 'acme-v02.api.letsencrypt.org-directory' }))
     expect(service.routeViews()[0]?.certificate?.message).not.toContain('rejectedIdentifier')
   })
 
   it.runIf(hasOpenssl)('refuses to serve a pair that expired in place, and says so', async () => {
     const { service, settings, options } = await harness()
-    // The upload path rejects an already-expired pair; this is the one it cannot see —
-    // a pair that was valid when stored and expired since, which is a matter of the
-    // clock rather than of the file.
     writePair(options.tlsDir, 'old', makePair('old.example.com'))
     settings.updateProxy({
       certificates: [{ id: 'old', label: 'Old' }],
@@ -1692,14 +1476,11 @@ describe('proxyService', () => {
     const { service, settings, options } = await harness()
     writePair(options.tlsDir, 'good', makePair('good.example.com'))
     writePair(options.tlsDir, 'old', brokenPair())
-    // Same hostname on both, so only usability tells them apart.
     settings.updateProxy({ certificates: [{ id: 'good', label: 'Good' }, { id: 'old', label: 'Old' }] })
     settings.updateProxy({
       routes: [{ id: 'h', host: 'good.example.com', target: 'external', url: 'http://10.0.0.5:1', tls: 'manual' }],
     })
 
-    // Only the usable pair is a candidate, so the route is fine and the expired copy is
-    // reported as unused rather than as a second healthy certificate.
     expect(service.routeViews()[0]?.status).toBe('ok')
     expect(service.routeViews()[0]?.certificate?.state).toBe('uploaded')
     expect(service.certificateViews().map(entry => [entry.id, entry.used])).toEqual([['good', true], ['old', false]])
@@ -1710,7 +1491,6 @@ describe('proxyService', () => {
     writePair(options.tlsDir, 'wild', makePair('*.example.com'))
     writePair(options.tlsDir, 'exact', makePair('special.example.com'))
     settings.updateProxy({ certificates: [{ id: 'wild', label: 'Wild' }, { id: 'exact', label: 'Exact' }] })
-    // Nothing routes through them yet.
     expect(service.certificateViews().map(entry => entry.used)).toEqual([false, false])
 
     settings.updateProxy({
@@ -1719,7 +1499,6 @@ describe('proxyService', () => {
         { id: 's', host: 'special.example.com', target: 'external', url: 'http://10.0.0.5:1', tls: 'manual' },
       ],
     })
-    // The wildcard serves the plain subdomain, the exact pair the specific name.
     expect(service.certificateViews().map(entry => [entry.id, entry.used])).toEqual([['wild', true], ['exact', true]])
   })
 
@@ -1749,7 +1528,6 @@ describe('proxyService', () => {
     })
     expect(service.routeViews()[0]?.status).toBe('ok')
 
-    // Same id, same name, no longer readable — the kind of change only the file says.
     writePair(options.tlsDir, 'p', brokenPair())
     expect(service.certificateViews()[0]?.error).not.toBeNull()
     expect(service.routeViews()[0]?.status).toBe('error')
@@ -1757,29 +1535,14 @@ describe('proxyService', () => {
 
   it('refuses a pair that is not a certificate, and stores none', async () => {
     const { service, settings } = await harness()
-    // The same validator the panel's own TLS uses, so a bad pair never reaches disk.
     expect(service.saveCertificate('m', 'Mine', '', '').ok).toBe(false)
     expect(settings.proxy.certificates).toEqual([])
     expect(service.view().certificates).toEqual([])
   })
 })
 
-/**
- * The certificate-failure log is read once per route per state frame, so it is memoised.
- *
- * `obtainFailures()` reads the engine's log (bounded at 2 MB by rotation), splits every line
- * and keeps the last 400 — ~1.3 ms. `routeViews()` calls it **per route**, and `routeViews()`
- * runs in `view()` for every state frame and in `sync()` every tick, so ten routes meant ~13 ms
- * of blocking synchronous I/O per second for a file that changes only when the engine tries to
- * obtain a certificate.
- *
- * The test above already proves the cache is not stale after an append. These pin the other two
- * ways it could be wrong: an unchanged log must not be re-read, and a **rotated** log must be.
- */
 describe('an uploaded pair replaced in place', () => {
   it.runIf(hasOpenssl)('reaches the engine, and a forced apply asks it to revalidate', async () => {
-    // The engine loads a pair by path, so a replaced pair rendered byte-identical configuration:
-    // apply() skipped it, and Caddy skips an identical `/load` too unless told to revalidate.
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, [])
     stubPortPreflight()
@@ -1832,13 +1595,11 @@ describe('the failure-log cache', () => {
 
     const readSpy = vi.spyOn(fs, 'readFileSync')
     try {
-      // Ten passes over two routes, with nothing written: the log is read once in total.
       for (let i = 0; i < 10; i++)
         service.routeViews()
       const logReads = readSpy.mock.calls.filter(([target]) => String(target) === logFile).length
       expect(logReads, `read the log ${logReads} times for an unchanged file`).toBe(1)
 
-      // A change is seen immediately.
       fs.appendFileSync(logFile, failureLine('b.example.com', 'second failure'))
       const after = service.routeViews()
       expect(after.find(view => view.route.id === 'b')?.certificate?.message).toContain('second failure')
@@ -1849,8 +1610,7 @@ describe('the failure-log cache', () => {
   })
 
   it('notices a rotation that replaces the file', async () => {
-    // `up`/the nanny rotates to `.1` and starts a fresh log. A cache keyed on mtime alone can
-    // serve the old content when the replacement lands in the same millisecond.
+    // A cache keyed on mtime alone can serve old content when the replacement lands in the same millisecond.
     const { service, options, settings } = await harness()
     settings.updateProxy({ routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] })
     fs.mkdirSync(options.logDir, { recursive: true })
@@ -1858,7 +1618,6 @@ describe('the failure-log cache', () => {
     fs.writeFileSync(logFile, failureLine('a.example.com', 'before rotation'))
     expect(service.routeViews()[0]?.certificate?.message).toContain('before rotation')
 
-    // Rotate: the current file becomes `.1` and a fresh one carries the new reason.
     fs.renameSync(logFile, `${logFile}.1`)
     fs.writeFileSync(logFile, failureLine('a.example.com', 'after rotation'))
 
@@ -1866,28 +1625,16 @@ describe('the failure-log cache', () => {
   })
 })
 
-/**
- * The port preflight must recognise the panel's own engine.
- *
- * On a host that binds :80 the way `docs/REVERSE_PROXY.md` instructs — `setcap cap_net_bind_service`
- * on the engine binary — the engine becomes **non-dumpable**: `/proc/<pid>/fd` belongs to root, so
- * `lsof`/`fuser` return an empty list for the very port it is serving on. The old preflight required
- * a non-empty holder list before it would consider a port its own, so that empty list fell through
- * to a 409 and every re-apply failed — permanently, because `sync()` advanced its signature before
- * awaiting `apply()` and therefore never retried.
- */
+/** Under setcap the engine is non-dumpable, so lsof/fuser list no holder for the port it serves on. */
 describe('the port preflight and its own engine', () => {
-  /** A live nanny state for this service, as a running engine leaves behind. */
   function liveState(options: ProxyServiceOptions): void {
     writeNannyState(nannyStatePath(options.stateDir, 'proxy'), {
       serverId: 'proxy',
       nannyPid: process.pid,
       childPid: process.pid,
-      // This process stands in for the engine, so its own age is the only truthful stamp: a record
-      // older than the pid it names describes a recycled pid, which is not a live nanny.
+      // This process stands in for the engine, so its own age is the only truthful start stamp.
       startedAt: Date.now(),
       logFile: path.join(options.logDir ?? '', 'proxy.log'),
-      // Fresh, which is the only evidence available once pid attribution is impossible.
       heartbeatAt: Date.now(),
     })
   }
@@ -1903,7 +1650,6 @@ describe('the port preflight and its own engine', () => {
     }
   }
 
-  /** Calls the preflight directly: `start()` also spawns, which is a different test. */
   function preflight(service: ProxyService, httpPort = 80, httpsPort = 443): Promise<void> {
     return (service as unknown as { assertPortsFree: (h: number, s: number) => Promise<void> }).assertPortsFree.apply(service, [httpPort, httpsPort])
   }
@@ -1919,12 +1665,9 @@ describe('the port preflight and its own engine', () => {
         httpsPort: listener.port,
         routes: [{ id: 'r', host: 'r.example.com', target: 'external', url: 'http://127.0.0.1:4000' }],
       })
-      // The applied record is what the engine is actually bound to — the preflight's witness.
       fs.mkdirSync(options.stateDir, { recursive: true })
       fs.writeFileSync(path.join(options.stateDir, 'applied.json'), JSON.stringify({ httpPort: listener.port, httpsPort: listener.port, at: Date.now() }))
 
-      // The listener is a stranger to this process's `lsof`, so the holder list is empty —
-      // exactly the shape that used to throw.
       await expect(preflight(service, listener.port, listener.port)).resolves.toBeUndefined()
     }
     finally {
@@ -1932,15 +1675,6 @@ describe('the port preflight and its own engine', () => {
     }
   })
 
-  /**
-   * A stopped supervised server must not freeze the whole proxy config.
-   *
-   * `engineRoutes()` drops every route whose upstream is `no-upstream`, and a stopped entry
-   * resolves exactly that way. Deriving "which ports do we bind" from it made the set empty, so
-   * every re-apply threw PROXY_PORT_IN_USE against the panel's own healthy engine — the original
-   * bug again, triggered by stopping one server. The applied record is what the engine is actually
-   * listening on, and it does not consult upstream health.
-   */
   it('passes while the only route points at a stopped server', async () => {
     const { service, options, settings } = await harness({
       resolveServer: () => ({ url: null, message: 'blog is not running' }),
@@ -1954,7 +1688,6 @@ describe('the port preflight and its own engine', () => {
         httpsPort: listener.port,
         routes: [{ id: 'blog', host: 'blog.example.com', target: 'server', workspace: 'default', server: 'blog' }],
       })
-      // The engine applied these ports while the server was up; the server is down now.
       fs.mkdirSync(options.stateDir, { recursive: true })
       fs.writeFileSync(path.join(options.stateDir, 'applied.json'), JSON.stringify({ httpPort: listener.port, httpsPort: listener.port, at: Date.now() }))
 
@@ -1965,11 +1698,6 @@ describe('the port preflight and its own engine', () => {
     }
   })
 
-  /**
-   * `applied.json` records *configuration*, not bound sockets. A `tls: 'off'`-only config binds no
-   * HTTPS listener, so a stranger standing on that port must not be admitted just because the
-   * record names it — the old `alreadyOurs` check did exactly that.
-   */
   it('refuses a stranger on a configured but unbound port', async () => {
     const { service, options, settings } = await harness()
     const stranger = await busyPort()
@@ -1978,11 +1706,9 @@ describe('the port preflight and its own engine', () => {
       settings.updateProxy({
         enabled: true,
         httpPort: 18080,
-        // Configured, but nothing binds it: every route is `tls: 'off'`.
         httpsPort: stranger.port,
         routes: [{ id: 'r', host: 'r.example.com', target: 'external', url: 'http://127.0.0.1:4000', tls: 'off' }],
       })
-      // The record says the HTTPS port was NOT bound: nothing listens there.
       fs.mkdirSync(options.stateDir, { recursive: true })
       fs.writeFileSync(path.join(options.stateDir, 'applied.json'), JSON.stringify({ httpPort: 18080, httpsPort: null, at: Date.now() }))
 
@@ -1998,7 +1724,6 @@ describe('the port preflight and its own engine', () => {
     const listener = await busyPort()
     try {
       liveState(options)
-      // No `applied.json`: this port is not one the engine bound.
       await expect(preflight(service, listener.port, listener.port)).rejects.toMatchObject({ code: 'PROXY_PORT_IN_USE' })
     }
     finally {
@@ -2018,10 +1743,6 @@ describe('the port preflight and its own engine', () => {
   })
 })
 
-/**
- * `sync()` is the tick that notices a certificate arrived and re-applies. It had no test at all,
- * which is how a permanent failure shipped: the signature was advanced *before* the apply.
- */
 describe('re-applying when a certificate arrives', () => {
   /** `sync()` returns early unless the proxy is on and the engine is installed. */
   function syncable(service: ProxyService, routes: Array<Record<string, unknown>> = [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }]): void {
@@ -2030,7 +1751,6 @@ describe('re-applying when a certificate arrives', () => {
     vi.spyOn(service, 'installed').mockReturnValue(true)
   }
 
-  /** The certificate state each route reads, keyed by route id. */
   function certificates(service: ProxyService, states: Record<string, string>): void {
     vi.spyOn(service as unknown as { certificateFor: (route: { id: string }) => unknown }, 'certificateFor')
       .mockImplementation(route => ({ state: states[route.id] ?? 'pending', message: null }))
@@ -2040,11 +1760,9 @@ describe('re-applying when a certificate arrives', () => {
     const { service } = await harness()
     const apply = vi.spyOn(service, 'apply').mockResolvedValue()
     syncable(service)
-    // First call seeds the signature, second sees a change.
     const states: Record<string, string> = { a: 'pending' }
     certificates(service, states)
 
-    // Nothing has applied in this process yet, so the first tick applies.
     await service.sync()
     expect(apply).toHaveBeenCalledTimes(1)
     await service.sync()
@@ -2056,7 +1774,6 @@ describe('re-applying when a certificate arrives', () => {
   })
 
   it('retries an apply that failed when the engine was reattached', async () => {
-    // A null signature read as "already applied", so a reattach whose apply failed was never retried.
     const { service } = await harness()
     syncable(service)
     certificates(service, { a: 'issued' })
@@ -2081,15 +1798,11 @@ describe('re-applying when a certificate arrives', () => {
 
     await service.sync()
     expect(apply).toHaveBeenCalledTimes(1)
-    // The failure is visible, not only in the log. `status()` is stubbed above, so read the
-    // recorded error the way the real status getter would.
+    // status() is stubbed above, so read the recorded error as the real status getter would.
     expect(record).toHaveBeenCalledWith(expect.stringContaining('port 80 is already in use'))
 
-    // …and it is retried, but not on the very next tick: the tick is one second and retrying
-    // every one of them posts to the engine 86k times a day. Backed off instead.
     await service.sync()
     expect(apply, 'a backed-off retry must not fire immediately').toHaveBeenCalledTimes(1)
-    // Once the backoff elapses it does try again.
     vi.setSystemTime(Date.now() + 10 * 60_000)
     await service.sync()
     expect(apply, 'a failed apply must be retried once the backoff elapses').toHaveBeenCalledTimes(2)
@@ -2113,21 +1826,17 @@ describe('re-applying when a certificate arrives', () => {
   })
 
   it('re-applies when a server route\'s entry comes up or goes down, and only then', async () => {
-    // The boot apply runs before any entry has started, so a `server` route is left out; a
-    // signature of certificate state alone never noticed the entry coming up.
     let url: string | null = null
     const { service } = await harness({ resolveServer: () => ({ url, message: url === null ? 'stopped' : null }) })
     const apply = vi.spyOn(service, 'apply').mockResolvedValue()
     syncable(service, [{ id: 'web', host: 'web.example.com', target: 'server', workspace: 'default', server: 'web' }])
     certificates(service, { web: 'issued' })
 
-    // The first tick applies, as nothing has applied in this process yet.
     await service.sync()
     url = '127.0.0.1:8080'
     await service.sync()
     expect(apply, 'the entry came up, so the route must be applied').toHaveBeenCalledTimes(2)
 
-    // A steady state is not a change: the tick is one second and must not re-apply each time.
     await service.sync()
     await service.sync()
     expect(apply).toHaveBeenCalledTimes(2)
@@ -2138,8 +1847,6 @@ describe('re-applying when a certificate arrives', () => {
   })
 
   it('compares the first tick against what the boot apply was built from', async () => {
-    // The entry may already be up by the first tick; seeding the signature there instead of at
-    // the apply would bank the change and leave the route dark.
     let url: string | null = null
     const { service, settings } = await harness({ resolveServer: () => ({ url, message: url === null ? 'stopped' : null }) })
     settings.updateProxy({ enabled: true, routes: [{ id: 'web', host: 'web.example.com', target: 'server', workspace: 'default', server: 'web' }] })
@@ -2162,11 +1869,6 @@ describe('re-applying when a certificate arrives', () => {
   })
 })
 
-/**
- * `start` and `initialize` refused a config the exposure rule blocks, but `apply`/`sync` re-applied
- * a running engine without asking — so a restored settings file, or a password that went away,
- * put a panel route on the engine with nothing behind it.
- */
 describe('applying while the exposure rule refuses the panel routes', () => {
   it('leaves the panel-serving routes out, says why, and serves them again once allowed', async () => {
     let blocked: string | null = 'no password is set'
@@ -2195,7 +1897,6 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     expect(first).not.toContain('sneaky.example.com')
     expect((service as unknown as { lastError: string | null }).lastError).toBe('no password is set')
 
-    // The verdict is part of what `sync` watches: lifting it re-applies with the panel routes back.
     await service.sync()
     blocked = null
     await service.sync()
@@ -2203,15 +1904,7 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     expect(JSON.stringify(posted[1])).toContain('panel.example.com')
   })
 
-  /**
-   * A panel route named by a **hostname** is withheld exactly like a literal-loopback one.
-   *
-   * `sneaky.example.com` with an A record of `127.0.0.1` is the measured bypass: `dialsPanel` used to
-   * recognise literal loopback spellings only, so the route was published, and the engine then dialled
-   * the panel from `127.0.0.1` with no forwarding headers — which `isLoopbackRequest` reads as "this
-   * machine". Asserted on the rendered configuration, because that is the artefact the engine loads:
-   * a predicate that agrees with a test and not with the renderer protects nothing.
-   */
+  /** Asserted on the rendered configuration, because that is what the engine loads. */
   it('withholds a route whose upstream is a name resolving to the panel', async () => {
     setUpstreamResolver(async host => (host === '127.0.0.1.nip.io' ? ['127.0.0.1'] : null))
     try {
@@ -2242,11 +1935,6 @@ describe('applying while the exposure rule refuses the panel routes', () => {
   })
 })
 
-/**
- * Letting the engine forget one certificate means loading a configuration with that route removed.
- * With a single route that configuration has zero servers, and a `load` the engine accepts takes
- * the site dark — so it must refuse before posting anything.
- */
 describe('retrying a certificate on the only route', () => {
   it('refuses instead of loading a configuration with no listeners', async () => {
     const { service } = await harness()
@@ -2270,8 +1958,6 @@ describe('retrying a certificate on the only route', () => {
       enabled: true,
       routes: [
         { id: 'retry', host: 'a.example.com', tls: 'auto', target: 'external', url: 'http://127.0.0.1:4000', enabled: true },
-        // Configured, but disabled: the staged render emits no server for it either, so removing
-        // the first leaves nothing being served. Counting routes would have posted that.
         { id: 'off', host: 'b.example.com', tls: 'auto', target: 'external', url: 'http://127.0.0.1:4001', enabled: false },
       ],
     }))
@@ -2308,19 +1994,11 @@ describe('retrying a certificate when the re-apply fails', () => {
   })
 })
 
-/**
- * A revert moves the engine to another revision, so the applied record has to move with it.
- *
- * Leaving the old ports recorded is not cosmetic: `assertPortsFree` reads that record as its
- * witness, so the panel then refuses its own working engine and admits a stranger standing on a
- * port the reverted document no longer binds.
- */
 describe('reverting follows the engine', () => {
   async function withPrevious(overrides: Partial<ProxyServiceOptions> = {}) {
     const made = await harness(overrides)
     const { service, options } = made
     vi.spyOn(service, 'installed').mockReturnValue(true)
-    // The stored revision carries the admin port of an earlier run, as on Windows.
     const previous = { admin: { listen: '127.0.0.1:45001', enforce_origin: true, origins: ['http://127.0.0.1:45001'] }, apps: { http: { servers: { http: { listen: [':18080'] } } } } }
     fs.mkdirSync(path.dirname(options.previousConfigPath), { recursive: true })
     fs.writeFileSync(options.previousConfigPath, JSON.stringify(previous))
@@ -2361,14 +2039,12 @@ describe('reverting follows the engine', () => {
       routes: [{ id: 'plain', host: 'a.example.com', tls: 'off', target: 'external', url: 'http://127.0.0.1:3000', enabled: true }],
     }))
     fs.mkdirSync(options.stateDir, { recursive: true })
-    // The revision being reverted TO is `tls: 'off'`-only, so it binds no HTTPS listener.
     const previous = {
       apps: { http: { servers: { http: { listen: [':18080'] } } } },
     }
     fs.mkdirSync(path.dirname(options.previousConfigPath), { recursive: true })
     fs.writeFileSync(options.previousConfigPath, JSON.stringify(previous))
     fs.writeFileSync(options.configPath, JSON.stringify(previous))
-    // The record still describes the revision we are leaving.
     fs.writeFileSync(path.join(options.stateDir, 'applied.json'), JSON.stringify({ httpPort: 18080, httpsPort: 18443, at: Date.now() }))
     vi.spyOn(service as unknown as { postConfiguration: () => Promise<void> }, 'postConfiguration').mockResolvedValue(undefined)
     stubPortPreflight()
@@ -2382,13 +2058,7 @@ describe('reverting follows the engine', () => {
   })
 })
 
-/**
- * `applied.json` may now record `null` for a port the rendered document did not bind — that is what
- * makes the preflight's witness honest. Both write sites and the URL the page advertises have to
- * agree with it, or the record says one thing and the panel another.
- */
 describe('the applied record and the ports it claims', () => {
-  /** A `tls: 'off'`-only table: the render binds the HTTP port and no HTTPS listener. */
   function plainOnly() {
     return config({
       enabled: true,
@@ -2398,15 +2068,11 @@ describe('the applied record and the ports it claims', () => {
     })
   }
 
-  /**
-   * Drives the real `start()`, not the helper — the defect was the **call site**, and a test that
-   * calls `recordApplied()` itself passes whether or not `start()` still calls it.
-   */
+  /** Drives the real start(): a test calling recordApplied() itself passes whether or not start() calls it. */
   spawnsStubEngine('records through start() the ports the document binds, not the configured pair', async () => {
     const { service, settings, options } = await harness()
     writeStubEngine(service.enginePath, ['http.handlers.reverse_proxy'])
     stubPortPreflight()
-    // The preflight is not what this is about, and a real one would depend on these ports.
     settings.updateProxy({
       enabled: true,
       httpPort: 18080,
@@ -2452,7 +2118,6 @@ describe('the applied record and the ports it claims', () => {
     vi.spyOn(service, 'config', 'get').mockReturnValue(plainOnly())
     fs.rmSync(path.join(options.stateDir, 'applied.json'), { force: true })
 
-    // No record means the engine has not said; the configured pair is the honest guess.
     expect(service.status().urls).toContain('http://127.0.0.1:18080')
     expect(service.status().urls).toContain('https://127.0.0.1:18443')
   })

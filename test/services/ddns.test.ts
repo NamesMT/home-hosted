@@ -64,8 +64,6 @@ async function harness(config: DdnsConfig, options: { credentials?: Record<strin
   return { service, notify, calls, statePath }
 }
 
-/** ArkType's parsed output, with the error branch thrown away for the test. */
-
 function baseConfig(overrides: Record<string, unknown> = {}): DdnsConfig {
   return parseDdnsConfig({
     enabled: true,
@@ -125,7 +123,6 @@ describe('ddnsService', () => {
     expect(status.records[0]?.message).toContain('DNS validation error')
     expect(notify).toHaveBeenCalledTimes(1)
     expect(notify.mock.calls[0]?.[0]).toMatchObject({ serverId: 'ddns', reason: 'ddns-error' })
-    // Whether Telegram carries it is the notification policy's call, not this one.
   })
 
   it('stays quiet on a pass that changed nothing', async () => {
@@ -172,12 +169,10 @@ describe('ddnsService', () => {
     await vi.waitFor(() => expect(providerCalls(calls).length).toBe(3))
 
     const afterFirst = calls.length
-    // Still inside the interval, so nothing new is even detected.
     service.tick(2000)
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(calls.length).toBe(afterFirst)
 
-    // `refresh` clears the window, which is what an API save does.
     service.refresh()
     service.tick(2000)
     await vi.waitFor(() => expect(calls.length).toBeGreaterThan(afterFirst))
@@ -188,8 +183,6 @@ describe('ddnsService', () => {
   })
 
   it('skips an account whose provider only answers challenges', async () => {
-    // `namecheap-api` exists for DNS-01 and has no address update, so a hostname
-    // pointed at it must say so rather than fail obscurely.
     const { service, calls } = await harness(baseConfig({
       accounts: [{ id: 'nc', provider: 'namecheap-api' }],
       domains: [{ host: 'home.example.com', account: 'nc', types: ['A'] }],
@@ -217,7 +210,6 @@ describe('ddnsService', () => {
     await service.run()
     let before = providerCalls(calls).length
 
-    // Same host and type, another account: what `cf` confirmed says nothing about `cf2`.
     config.domains[0]!.account = 'cf2'
     expect((await service.run()).records[0]?.state).toBe('ok')
     expect(providerCalls(calls).length).toBeGreaterThan(before)
@@ -281,10 +273,6 @@ describe('a permanent provider refusal', () => {
   })
 })
 
-/**
- * The cache short-circuit compared only the address, so an edited `proxied` or `ttl` never reached
- * the provider until the public IP changed.
- */
 describe('ddnsService record options', () => {
   it('re-sends a record whose proxied or ttl changed while the address did not', async () => {
     const config = baseConfig()
@@ -307,10 +295,6 @@ describe('ddnsService record options', () => {
   })
 })
 
-/**
- * One 60 s signal covered the whole pass, so with many domains the later records timed out before
- * they were sent. Each request now has its own deadline.
- */
 describe('ddnsService deadlines', () => {
   it('times out a wedged request on its own and still serves the records after it', async () => {
     const dir = await tempDir()

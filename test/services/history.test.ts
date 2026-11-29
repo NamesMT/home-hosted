@@ -54,22 +54,12 @@ describe('history store', () => {
     expect(summary.lastCrashAt).toBe(now - 100 * HOUR)
   })
 
-  /**
-   * `events` must be the events of the window the summary is *about*.
-   *
-   * The counts and the uptime ratio are computed over `windowMs`, but `events` returned the last
-   * eight of all time — so a server that last ran three days ago showed its stale events under a
-   * panel whose empty state reads "No events in the last 24 hours". Two symptoms from one mismatch:
-   * stale events rendered with no indication of age, and a caption that was true only by accident.
-   */
   it('returns only the events inside the window it summarizes', async () => {
     const { history } = await makeHistory()
     const now = Date.now()
 
-    // Well outside the window.
     history.record('web', { type: 'start', detail: 'run' }, now - 100 * HOUR)
     history.record('web', { type: 'crash', detail: 'old', runtimeMs: 1000 }, now - 99 * HOUR)
-    // Inside it.
     history.record('web', { type: 'start', detail: 'run' }, now - 2 * HOUR)
     history.record('web', { type: 'crash', detail: 'recent', runtimeMs: 1000 }, now - 1 * HOUR)
 
@@ -79,7 +69,6 @@ describe('history store', () => {
     for (const event of summary.events)
       expect(event.ts, 'every event belongs to the window').toBeGreaterThanOrEqual(now - 24 * HOUR)
 
-    // And an all-time lookback still sees them, so nothing was discarded from the store itself.
     expect(history.all().length).toBe(4)
     expect(history.summarize('web', 365 * 24 * HOUR, now).events.length).toBe(4)
   })
@@ -88,13 +77,11 @@ describe('history store', () => {
     const { history } = await makeHistory()
     const now = Date.now()
 
-    // 6h up, then 18h of downtime, then running for 2h.
     history.record('web', { type: 'start', detail: 'run' }, now - 20 * HOUR)
     history.record('web', { type: 'exit', detail: 'code 0', runtimeMs: 6 * HOUR }, now - 14 * HOUR)
     history.record('web', { type: 'start', detail: 'run' }, now - 2 * HOUR)
 
     const summary = history.summarize('web', 24 * HOUR, now, now - 2 * HOUR)
-    // First seen 20h ago, so the ratio is over those 20h, not the whole day.
     expect(summary.uptimeRatio).toBeCloseTo(8 / 20, 2)
   })
 
@@ -114,8 +101,6 @@ describe('history store', () => {
     const { history } = await makeHistory()
     const now = Date.now()
 
-    // A 24h run that ended 12h ago: half of it lies outside a 24h window, so half counts. This
-    // reported 1 before — the clamp kept the whole run and never looked at when it happened.
     history.record('web', { type: 'exit', detail: 'code 0', runtimeMs: 24 * HOUR }, now - 12 * HOUR)
     expect(history.summarize('web', 24 * HOUR, now).uptimeRatio).toBeCloseTo(0.5, 2)
   })
@@ -123,7 +108,6 @@ describe('history store', () => {
   it('does not exceed 100 percent when a run is longer than the window', async () => {
     const { history } = await makeHistory()
     const now = Date.now()
-    // 40h of uptime inside a 24h window, and still running — the whole window was up.
     history.record('web', { type: 'exit', detail: 'code 0', runtimeMs: 40 * HOUR }, now - HOUR)
     history.record('web', { type: 'start', detail: 'run' }, now - HOUR)
     expect(history.summarize('web', 24 * HOUR, now, now - HOUR).uptimeRatio).toBe(1)
@@ -145,7 +129,6 @@ describe('history store', () => {
     first.dispose()
     const before = fs.readFileSync(file, 'utf8')
 
-    // A runtime torn down before anything asked for its history.
     new HistoryStore(file).dispose()
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
   })
@@ -160,13 +143,6 @@ describe('history store', () => {
   })
 })
 
-/**
- * Forgetting a removed server, so an id cannot inherit its predecessor's history.
- *
- * An id is only unique while it exists. Nothing pruned on removal, so re-adding an id (a rename-back, a
- * restore, a config edit) showed the old entry's crash time and events on the new one's card — measured:
- * a line recorded under `web`, then read back under `web` after a reload, came through intact.
- */
 describe('forget', () => {
   it('drops only that server, and stops showing its crash as the last one', async () => {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-forget-'))
@@ -181,10 +157,8 @@ describe('forget', () => {
 
       expect(store.summarize('gone', 86_400_000).lastCrashAt, 'no crash to report').toBeNull()
       expect(store.summarize('gone', 86_400_000).events).toEqual([])
-      // The other server is untouched.
       expect(store.summarize('kept', 86_400_000).lastCrashAt).not.toBeNull()
 
-      // Persisted, so a restart does not bring it back.
       store.dispose()
       expect(new HistoryStore(file).summarize('gone', 86_400_000).lastCrashAt).toBeNull()
       store.dispose()
@@ -195,51 +169,31 @@ describe('forget', () => {
   })
 })
 
-/**
- * The newest `job-run` per server survives the cap.
- *
- * It is the scheduler's boot catch-up input, so evicting it re-opens a double-start: a busy workspace
- * pushes the window past a quiet job's only `job-run` event, and the next boot concludes the
- * occurrence was missed. The cap is workspace-wide, so a chatty neighbour was enough to do it.
- */
 describe('pinning the newest job-run', () => {
   it('keeps one per server even when the window rolls far past it', async () => {
     const { history } = await makeHistory()
     history.record('quiet', { type: 'job-run', detail: 'run started', outcome: 'running' }, 1)
-    // Enough noise from another server to roll the 5000-event window **past** the pin. Twenty events
-    // would not: the first version of this test used 20 and passed with the pin removed, which made it
-    // evidence for nothing.
+    // Enough noise to roll the 5000-event window past the pin; fewer events pass with the pin removed.
     for (let index = 0; index < 5200; index += 1)
       history.record('chatty', { type: 'start', detail: `start ${index}` }, 1000 + index)
 
     const kept = history.all().filter(event => event.serverId === 'quiet' && event.type === 'job-run')
     expect(kept, 'the catch-up input must not be evicted').toHaveLength(1)
     expect(kept[0]!.outcome).toBe('running')
-    // And the ordinary events still roll: the pin did not turn the cap off.
     expect(history.all().length).toBeLessThanOrEqual(5000)
   })
 })
 
-/**
- * The pin is bounded, so the documented ceiling stays true.
- *
- * Pinning one `job-run` per server is what protects the scheduler's boot catch-up from the cap. But an
- * unbounded pin would make "at most 5000 events" false for a workspace with many ids — a comment that
- * lies is worse than no comment, so the pin keeps only the most recently active `MAX_PINS` servers.
- */
 describe('bounded pinning', () => {
   it('keeps the total within the ceiling even with more ids than pins', async () => {
     const { history } = await makeHistory()
-    // More distinct servers with a job-run than MAX_PINS (200), plus noise to roll the window.
     for (let id = 0; id < 260; id += 1)
       history.record(`s${id}`, { type: 'job-run', detail: 'run started', outcome: 'running' }, 1 + id)
     for (let index = 0; index < 5200; index += 1)
       history.record('chatty', { type: 'start', detail: `start ${index}` }, 10_000 + index)
 
     const kept = history.all()
-    // 5000 window + at most 200 pins.
     expect(kept.length).toBeLessThanOrEqual(5_200)
-    // The most recent pins survived; the oldest did not make the ceiling a lie.
     expect(kept.some(event => event.serverId === 's259' && event.type === 'job-run')).toBe(true)
     expect(kept.some(event => event.serverId === 's0' && event.type === 'job-run')).toBe(false)
   })

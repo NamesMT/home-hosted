@@ -81,7 +81,6 @@ describe('log files', () => {
     expect(info.files.length).toBeGreaterThan(1)
     expect(info.files.some(file => file.name === 'web.log.1')).toBe(true)
 
-    // The tail spans the rotation boundary.
     const lines = (await files.readTail('web', 10))
     expect(lines.map(entry => entry.text)).toContain(`line 199 ${'x'.repeat(80)}`)
     expect(lines.length).toBe(10)
@@ -99,9 +98,6 @@ describe('log files', () => {
   })
 
   it('clears lines that are still pending, not only the bytes already on disk', async () => {
-    // `clear` removed the files but left the unflushed batch alone, and `flush()` writes that batch
-    // out — so the lines a delete was meant to remove reappeared a moment later (or on `dispose`,
-    // after the timer was cleared). The test above flushes first, so it cannot see this.
     const { files } = await makeLogs()
     files.append('web', line('LINE THE USER ASKED TO DELETE'))
     files.clear('web')
@@ -120,14 +116,6 @@ describe('log files', () => {
   })
 })
 
-/**
- * A tail larger than one read chunk, which used to be silently truncated.
- *
- * The reader opened the file once, took a single fixed 256 KB window and stopped. A JSONL line
- * here runs a couple of hundred bytes, so that window holds roughly 1500 of them — while the
- * route accepts `tail=5000`. Asking for 5000 returned 1464 and dropped 3536 lines with no
- * error, and the oldest line handed back was not the one asked for.
- */
 describe('a tail larger than one read chunk', () => {
   const jsonLine = (i: number): string =>
     JSON.stringify({ ts: 1_700_000_000_000 + i, stream: 'stdout', text: `line ${i} ${'x'.repeat(120)}` })
@@ -144,7 +132,6 @@ describe('a tail larger than one read chunk', () => {
 
     const tail = (await files.readTail('web', total))
     expect(tail).toHaveLength(total)
-    // The oldest line is the one at index 0 — the truncation showed up here first.
     expect(tail[0]!.ts).toBe(1_700_000_000_000)
     expect(tail.at(-1)!.ts).toBe(1_700_000_000_000 + total - 1)
   })
@@ -161,11 +148,6 @@ describe('a tail larger than one read chunk', () => {
     expect(tail.map(line => line.ts)).toEqual([1_700_000_000_000 + 1197, 1_700_000_000_000 + 1198, 1_700_000_000_000 + 1199])
   })
 
-  /**
-   * The route widens its window to `MAX_TAIL` (5000) whenever a search is present, so the
-   * truncation had a second symptom: a match near the start of that window was never read, and
-   * the UI reported "no results" for a line that exists.
-   */
   it('reaches a match that sits at the start of the search window', async () => {
     const { files, dir } = await makeLogs()
     await fs.promises.mkdir(path.join(dir, 'logs'), { recursive: true })
@@ -191,14 +173,6 @@ describe('a tail larger than one read chunk', () => {
   })
 })
 
-/**
- * The values the Logs page actually offers, against a log of realistic size.
- *
- * The dropdown is 200 / 500 / 2000 / 5000, and one 256 KB read window holds only ~1300 lines
- * at 200 bytes each — so "2000 lines" and "5000 lines" were silently short for ordinary
- * content, not just for an API caller asking for an extreme. This pins the numbers a person
- * picks from the UI rather than a synthetic tail.
- */
 describe('the tail sizes the Logs page offers', () => {
   it('returns as many lines as the dropdown says, from a real-size log', async () => {
     const { files, dir } = await makeLogs()
@@ -211,26 +185,16 @@ describe('the tail sizes the Logs page offers', () => {
       `${Array.from({ length: total }, (_, i) => line(i)).join('\n')}\n`,
     )
 
-    // 200 bytes a line is ~730 KB of file, so any window smaller than the whole thing proves
-    // the reader grew to meet the request.
+    // ~730 KB of file, so any window smaller than the whole proves the reader grew to meet the request.
     for (const asked of [200, 500, 2000]) {
       expect((await files.readTail('web', asked)), `asked ${asked}`).toHaveLength(asked)
     }
-    // More than the file holds: everything there is, and the true oldest line first.
     const all = (await files.readTail('web', 5000))
     expect(all).toHaveLength(total)
     expect(all[0]!.ts).toBe(1_700_000_000_000)
   })
 })
 
-/**
- * `keep` is a promise about the directory, not about a rename loop.
- *
- * Three readers disagreed with it in the same way: the list, the size and the tail all believed
- * `keep` described what was on disk, so a rotation numbered above it was invisible, unreadable
- * and unremovable. The tail half is the damaging one — a search that answers "no matches" while
- * the matching line sits on the disk is worse than a shorter window.
- */
 describe('what `keep` actually bounds', () => {
   const jsonLine = (i: number, text = `line ${i}`): string =>
     JSON.stringify({ ts: 1_700_000_000_000 + i, stream: 'stdout', text: `${text} ${'x'.repeat(100)}` })
@@ -251,7 +215,6 @@ describe('what `keep` actually bounds', () => {
     const { files, dir } = await makeLogs({ maxBytes: 10000, keep: 3 })
     await writeRotations(dir, 3)
 
-    // Four files of ten lines each; the old reader walked the current file and `.1` only.
     const tail = (await files.readTail('web', 40))
     expect(tail).toHaveLength(40)
     expect(tail[0]!.ts).toBe(1_700_000_000_000)
@@ -278,12 +241,10 @@ describe('what `keep` actually bounds', () => {
   it('drops the rotations a lowered `keep` no longer covers', async () => {
     const { dir } = await makeLogs({ maxBytes: 10000, keep: 5 })
     await writeRotations(dir, 5)
-    // A person lowers the ceiling from the settings page; nothing renames down.
     const lowered = new LogFiles(path.join(dir, 'logs'), () => ({ persist: true, maxBytes: 10000, keep: 1 }))
 
     expect(lowered.info('web').files.map(file => file.name)).toEqual(['web.log', 'web.log.1'])
-    // A rotation is what runs the prune — the one path that already walks the ceiling — so
-    // write past `maxBytes` and let one happen.
+    // A rotation is what runs the prune, so write past maxBytes to trigger one.
     for (let index = 0; index < 200; index++) lowered.append('web', { ts: 1_700_000_000_000 + index, stream: 'stdout', text: `fresh ${index} ${'x'.repeat(100)}` })
     lowered.flush()
 
@@ -295,8 +256,6 @@ describe('what `keep` actually bounds', () => {
   it('prunes on demand, so lowering `keep` does not wait for the next rotation', async () => {
     const { dir } = await makeLogs({ maxBytes: 10000, keep: 5 })
     await writeRotations(dir, 5)
-    // A quiet entry may not fill a file for days; the settings save must not leave `.2`…`.5`
-    // sitting there until it does.
     const lowered = new LogFiles(path.join(dir, 'logs'), () => ({ persist: true, maxBytes: 10000, keep: 1 }))
 
     lowered.prune()
@@ -318,13 +277,6 @@ describe('what `keep` actually bounds', () => {
   })
 })
 
-/**
- * A tail costs what it returns, and never holds the event loop.
- *
- * The window used to grow by a fixed 256 KB and re-read and re-parse all of it each time, all
- * synchronously: 5000 lines of 8 KB each (what every search reads) took ~7 s of a 48 MB file
- * with the panel frozen throughout.
- */
 describe('tail cost', () => {
   it('reads lines longer than a chunk, CRLF, multibyte text and a torn last line like a whole-file parse', async () => {
     const { files, dir } = await makeLogs()

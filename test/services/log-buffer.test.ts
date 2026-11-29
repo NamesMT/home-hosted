@@ -15,24 +15,15 @@ describe('logBuffer', () => {
     expect(buffer.size).toBe(3)
   })
 
-  /**
-   * The line count is the user's setting; it must not double as a memory budget.
-   *
-   * A line is capped at 64 KiB by the splitter, so `logBufferLines: 500` of a chatty writer is
-   * ~32 MB of heap per server, held forever. The panel climbed from 284 MB to 601 MB with 2 MB
-   * lines in the operator audit. The ring now also caps total characters.
-   */
   it('drops the oldest lines past its total-size ceiling, not only past its line count', () => {
     const buffer = new LogBuffer(500)
     const chunk = 'x'.repeat(60 * 1024)
-    // Well under the 500-line capacity, and far over the ceiling.
     for (let index = 0; index < 200; index += 1)
       buffer.push({ ts: index, stream: 'stdout', text: `${index}:${chunk}` })
 
     const held = buffer.size
     expect(held).toBeLessThan(200)
     expect(held).toBeGreaterThan(1)
-    // The newest line always survives: a ceiling must never leave the panel with nothing to show.
     expect(buffer.list(1)[0]?.text.startsWith('199:')).toBe(true)
   })
 
@@ -103,18 +94,14 @@ describe('lineSplitter', () => {
 
     splitter.push('stdout', huge)
 
-    // Nothing is lost, but no piece is left growing in memory: a child that never
-    // sends a newline (a progress bar, one minified JSON blob) cannot OOM the daemon.
     expect(huge.startsWith(seen.join(''))).toBe(true)
     expect(seen.length).toBeGreaterThan(1)
     expect(seen.every(text => text.length <= 64 * 1024)).toBe(true)
 
-    // What is left buffered is the tail of that same line, not a copy.
     splitter.flush('stdout')
     expect(seen.join('')).toBe(huge)
   })
 
-  /** A pipe cuts wherever it likes: a `€` (3 bytes) split over two chunks must stay one `€`. */
   it('keeps a multibyte character that straddles two chunks', () => {
     const seen: string[] = []
     const splitter = new LineSplitter((_stream, text) => seen.push(text))

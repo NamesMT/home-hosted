@@ -74,7 +74,6 @@ describe('a start that never answers on its port', () => {
 describe('the force restart with the health probe off', () => {
   it('neither restarts nor gives up on an entry nothing is probing', () => {
     const entry = makeEntry(false, {} as ChildProcess)
-    // The state an older panel left behind: unhealthy, with a streak, and the probe since disabled.
     entry.status = 'running'
     entry.health = 'unhealthy'
     entry.unhealthySince = 0

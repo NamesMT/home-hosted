@@ -7,11 +7,7 @@ import { workspaceDdnsStatePath, workspaceLegacyDdnsStatePath } from '#src/helpe
 import { DdnsService } from '#src/services/ddns'
 import { parseDdnsConfig } from '../support/capabilities'
 
-/**
- * `.state/` holds `<id>.json` (nanny state), `<id>.spec.json` and `<id>.run.json` for every entry,
- * so the DDNS cache beside them must have a name no server id produces — `ddns.json` was a persistent
- * `ddns` entry's nanny state too, and each overwrote the other.
- */
+/** The DDNS cache shares .state/ with per-entry files, so its name must be one no server id produces. */
 const SERVER_ID = /^[a-z0-9][a-z0-9_-]*$/ // `serverSchema.id` in src/shared/contracts.ts
 
 const dirs: string[] = []

@@ -51,8 +51,7 @@ describe('password hashing', () => {
     expect(verifyPassword('pässwörd-with-composed-é'.normalize('NFC'), record)).toBe(true)
   })
 
-  // NTFS has no POSIX mode bits: Node reports a fixed 0o666/0o444 there whatever
-  // `mode` the write asked for, so this can only be asserted where it means something.
+  // NTFS has no POSIX mode bits; Node reports a fixed mode there whatever the write asked for.
   it.skipIf(process.platform === 'win32')('writes the secrets file with mode 0600', async () => {
     const { secrets, file } = await makeAuth()
     seedAccount(null, secrets, 'a-good-password')
@@ -71,18 +70,10 @@ describe('password hashing', () => {
   })
 })
 
-/**
- * Give this panel a way in: an account named `default` holding every scope.
- *
- * The tests used to call `auth.setPassword(...)`, which no longer exists — the credential model is an
- * account now, and creating one is what arms the guard. Keeping it a helper means each test still
- * reads as "a panel somebody can sign in to" rather than as a fixture detail.
- */
 function seedAccount(auth: { secrets?: never } | unknown, secrets: SecretsStore, secret: string, options: { id?: string, scopes?: string[], generated?: boolean } = {}): void {
   void auth
   const id = options.id ?? 'default'
-  // An existing account is **rotated**, not duplicated: calling `createAccount` twice with one id
-  // throws, and a test that meant "the secret changed" must not silently do nothing.
+  // An existing account is rotated, not re-created: createAccount throws on a duplicate id.
   if (secrets.account(id) !== null) {
     secrets.setAccountSecret(id, secret)
     return
@@ -109,11 +100,8 @@ describe('auth service', () => {
   it('never sends the first-run secret over the API, and drops it once replaced', async () => {
     const { auth, secrets } = await makeAuth({ enabled: true })
 
-    // What a first boot does: a generated secret, marked as the boot default so the machine can
-    // print it and exposure stays blocked.
     seedAccount(auth, secrets, 'abcd-efgh-jkmn', { generated: true })
     expect(auth.usingDefaultPassword).toBe(true)
-    // **Absent**, not `null`: a field that is always `null` promised a value that cannot arrive.
     expect(auth.sessionView(false)).not.toHaveProperty('defaultPassword')
     expect(secrets.initialPassword, 'the machine can still read it back').toBe('abcd-efgh-jkmn')
 
@@ -144,15 +132,6 @@ describe('auth service', () => {
     expect(auth.validate(outcome.token)).toBeNull()
   })
 
-  /**
-   * The session lifetime is an **idle** timeout, not an absolute one.
-   *
-   * `validate()` slides `expiresAt` forward on every request, so a session in regular use never
-   * expires — measured at 10x the configured lifetime. The login page said "Sessions last 7 days",
-   * which reads as the absolute reading, and `SessionRecord.createdAt` was written but never read
-   * anywhere, which is the vestige of an absolute cap that was never implemented. The wording now
-   * matches the behaviour and this pins the behaviour, so changing either is deliberate.
-   */
   it('extends the session on each use, so the lifetime is idle rather than absolute', async () => {
     vi.useFakeTimers()
     try {
@@ -162,13 +141,11 @@ describe('auth service', () => {
       if (!outcome.ok)
         throw new Error('login failed')
 
-      // Used every half-lifetime, it outlives its own nominal lifetime several times over.
       for (let i = 0; i < 20; i++) {
         vi.advanceTimersByTime(30_000)
         expect(auth.validate(outcome.token), `still valid at step ${i}`).not.toBeNull()
       }
 
-      // Idle for the whole lifetime and it is gone — that is the guarantee it does make.
       vi.advanceTimersByTime(60_001)
       expect(auth.validate(outcome.token), 'idle past the lifetime ends it').toBeNull()
     }
@@ -207,17 +184,9 @@ describe('auth service', () => {
       expect(locked.retryAfterMs).toBeGreaterThan(0)
     }
 
-    // A different address is unaffected.
     expect(auth.login('default', 'a-good-password', '10.0.0.2').ok).toBe(true)
   })
 
-  /**
-   * Rotating one account's secret invalidates **that account's** sessions, and no others.
-   *
-   * It used to compare every session against the `default` account's timestamp, so any credential
-   * change signed the whole panel out — which is wrong for the case accounts exist for: two people,
-   * two credentials, one panel.
-   */
   it('invalidates the sessions of the account whose secret changed, and no others', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')
@@ -230,20 +199,11 @@ describe('auth service', () => {
     expect(auth.validate(mine.token)).not.toBeNull()
     expect(auth.validate(theirs.token)).not.toBeNull()
 
-    // Another process rotating the `default` secret.
     new SecretsStore(secrets.path, undefined, 'global').setAccountSecret('default', 'rotated')
     expect(auth.validate(mine.token), 'the rotated account is signed out').toBeNull()
     expect(auth.validate(theirs.token), 'another account is untouched').not.toBeNull()
   })
 
-  /**
-   * A password written by *another process* must invalidate sessions too.
-   *
-   * `home-hosted set-password` writes the secrets file directly — it cannot reach this process's
-   * in-memory sessions — so the old behaviour rotated the hash the panel honoured while every
-   * existing cookie stayed valid for up to `sessionTtlMs` (a week by default). Sessions now carry
-   * the password revision they were issued under, so any rotation drops them whoever wrote it.
-   */
   it('lets another process rotate an account secret without the panel noticing a stale session', async () => {
     const { auth, secrets, file } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')
@@ -253,7 +213,6 @@ describe('auth service', () => {
       throw new Error('could not sign in')
     expect(auth.validate(outcome.token)).not.toBeNull()
 
-    // A second store over the same file is exactly what the CLI is: another process, same state.
     const second = new SecretsStore(file)
     second.setAccountSecret('default', 'written-by-the-cli')
 
@@ -269,22 +228,12 @@ describe('auth service', () => {
     if (!mine.ok || !other.ok)
       throw new Error('could not sign in twice')
 
-    // The service call, because it is what knows which session made the change; a bare store write
-    // invalidates both, which is the behaviour the test above pins.
     auth.setAccountSecret('default', 'a-different-password', { keepToken: mine.token })
 
     expect(auth.validate(mine.token), 'the session that made the change stays').not.toBeNull()
     expect(auth.validate(other.token), 'the account\'s other sessions end').toBeNull()
   })
 
-  /**
-   * Revoking an account ends its sessions.
-   *
-   * The old test called `clearPassword()`, which no longer exists: a credential is an account now, and
-   * the way one goes away is revocation. The rule that mattered — a valid cookie must not outlive the
-   * credential it was issued for — is asserted directly, and a second account proves only the revoked
-   * one is affected.
-   */
   it('ends the sessions of the account it revokes, and no others', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')
@@ -313,7 +262,6 @@ describe('auth service', () => {
 
     const session = auth.validate(outcome.token)
     expect(session).not.toBeNull()
-    // Sliding expiry pushes the deadline out on each use.
     if (session)
       session.expiresAt = Date.now() - 1
     expect(auth.validate(outcome.token)).toBeNull()
@@ -329,7 +277,6 @@ describe('secrets store', () => {
     const live = new SecretsStore(file)
     expect(live.passwordSet).toBe(false)
 
-    // A separate store instance models `home-hosted account create`.
     new SecretsStore(file).createAccount({ id: 'admin', label: 'admin', scopes: ['read', 'admin'], secret: 'a-good-password' })
 
     expect(live.passwordSet, 'a panel that was up sees the new account').toBe(true)
@@ -375,8 +322,6 @@ describe('api tokens', () => {
   it('refuses a corrupt token hash instead of throwing on every request', () => {
     const record = apiTokenRecord('hh_secret-value')
 
-    // A hand-edited or truncated secrets file used to make the auth guard throw
-    // RangeError, which turned every /api request into a 500.
     expect(verifyApiToken('hh_secret-value', { ...record, hash: record.hash.slice(0, 8) })).toBe(false)
     expect(verifyApiToken('hh_secret-value', { ...record, hash: '' })).toBe(false)
   })
@@ -390,13 +335,6 @@ describe('api tokens', () => {
     expect(bearerToken(undefined)).toBeNull()
   })
 
-  /**
-   * A bearer credential is a first-class way in — and it is `<id>:<secret>`.
-   *
-   * The id travels in the credential so the panel never has to ask "which account is this secret
-   * for": that would mean comparing every stored hash, which is slower *and* a timing signal. A value
-   * with no `:` is refused rather than guessed, so a 0.14 token cannot be silently reinterpreted.
-   */
   it('treats a bearer credential as a first-class one', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-script-secret', { id: 'script', scopes: ['read'] })
@@ -405,7 +343,6 @@ describe('api tokens', () => {
     expect(auth.accountFromBearer('script:a-script-secret')).toMatchObject({ id: 'script' })
     expect(auth.accountFromBearer('script:wrong')).toBeNull()
     expect(auth.accountFromBearer('ghost:a-script-secret')).toBeNull()
-    // No separator: this is a 0.14 token value, and it must not become an account.
     expect(auth.accountFromBearer('a-script-secret')).toBeNull()
     expect(auth.accountFromBearer(':a-script-secret')).toBeNull()
 
@@ -418,53 +355,23 @@ describe('api tokens', () => {
     expect(auth.authenticate({ cookieToken: null, bearerToken: 'script:not-the-secret' }).authenticated).toBe(false)
   })
 
-  /**
-   * A wrong bearer credential must not be an unbounded way to make the panel burn CPU.
-   *
-   * `login` is bounded twice over — per address, and panel-wide — because a guess costs a scrypt.
-   * The bearer path spends the *same* scrypt (equalised on every failed answer, so a miss cannot name
-   * an id) and had **no** bound at all: it is read on every `/api` request by `requestIdentity`, so an
-   * anonymous caller could loop `<made-up-id>:<guess>` and each attempt cost ~30 ms of synchronous
-   * scrypt on the event-loop thread. No valid credential and no known account id is needed.
-   *
-   * Measured against a scratch panel with 16 such workers: `/healthz` went from 2.3 ms to a sustained
-   * 1.02 s (~440×), the reverse proxy's health checks and every state frame queued behind the
-   * hashing, and it recovered the moment the load stopped. That is a denial of service available to
-   * anyone who can reach the port, on the one credential path that never got the login budget.
-   *
-   * The containment is **per address**, deliberately, not the panel-wide counter: the panel-wide one
-   * refuses a correct credential once spent (that is how it bounds a distributed guess), so reusing it
-   * here would let ~100 junk headers from one stranger stop every working script for ten minutes —
-   * trading a CPU DoS for an outage of the automation the panel exists to serve. The address that is
-   * guessing is the one that gets slowed down.
-   */
+  /** Contained per address, not panel-wide: the panel-wide budget would let one stranger lock out every script. */
   it('contains failed bearer guesses per address, and leaves other clients alone', async () => {
     const { secrets, config } = await makeAuth()
     const auth = new AuthService(secrets, () => config)
     seedAccount(auth, secrets, 'a-good-secret-value', { id: 'script', scopes: ['read'] })
 
-    // One address guesses until `maxLoginAttempts` is reached.
     const attempts = config.maxLoginAttempts
     for (let index = 0; index < attempts; index++)
       expect(auth.accountFromBearer(`script:wrong-${index}`, '203.0.113.7')).toBeNull()
 
-    // That address is now locked out, so even the correct secret waits — the lockout is the bound,
-    // and a bound the guesser's own valid credential could step over would bound nothing.
     expect(auth.accountFromBearer('script:a-good-secret-value', '203.0.113.7')).toBeNull()
 
-    // Every other client is untouched: a working script authenticates normally from its own address.
     expect(auth.accountFromBearer('script:a-good-secret-value', '198.51.100.2')).toMatchObject({ id: 'script' })
 
     auth.dispose()
   })
 
-  /**
-   * A bearer credential survives a **session** rotation, because it is not that account's session.
-   *
-   * The old rule was that rotating the password did not clear the API token, which is why retiring one
-   * was a separate act. With accounts the distinction is cleaner: a session ends when its account's
-   * secret changes, and any credential value already in use keeps working until it is revoked.
-   */
   it('keeps a bearer credential working across a session rotation', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')
@@ -475,12 +382,9 @@ describe('api tokens', () => {
       throw new Error('login failed')
 
     seedAccount(auth, secrets, 'a-different-password')
-    // The session it was issued under is gone…
     expect(auth.validate(outcome.token)).toBeNull()
-    // …and another account's credential is untouched.
     expect(auth.authenticate({ cookieToken: null, bearerToken: 'script:a-script-secret' })).toMatchObject({ authenticated: true, method: 'token' })
 
-    // Revoking the account is the act that retires it.
     auth.revokeAccount('script')
     expect(auth.authenticate({ cookieToken: null, bearerToken: 'script:a-script-secret' }).authenticated).toBe(false)
   })
@@ -546,7 +450,6 @@ describe('api tokens', () => {
     const live = new SecretsStore(file)
     expect(live.apiTokenSet).toBe(false)
 
-    // A separate instance models `home-hosted set-token` running alongside `up`.
     new SecretsStore(file).setApiToken('hh_written-elsewhere')
     expect(live.apiTokenSet).toBe(true)
     const record = live.apiToken
@@ -554,8 +457,6 @@ describe('api tokens', () => {
     if (record)
       expect(verifyApiToken('hh_written-elsewhere', record)).toBe(true)
 
-    // A secrets file with no token at all — written by a release before tokens existed,
-    // or simply never set — must read as "none set", never as authenticated.
     await fs.promises.writeFile(file, JSON.stringify({ password: null, telegram: null }))
     const older = new SecretsStore(file)
     expect(older.apiTokenSet).toBe(false)
@@ -563,11 +464,7 @@ describe('api tokens', () => {
   })
 })
 
-/**
- * With `trustProxy: true` the per-address key is the leftmost `X-Forwarded-For`, which srvx takes as
- * the client when every hop is trusted — so a new spelling per attempt dodged the per-address
- * lockout and grew the record map until the next minute's sweep.
- */
+/** With trustProxy the per-address key is the leftmost X-Forwarded-For, which a client can respell per attempt. */
 describe('login limits that do not trust the address', () => {
   async function limited(limits: ConstructorParameters<typeof AuthService>[2]) {
     const { secrets, config } = await makeAuth()

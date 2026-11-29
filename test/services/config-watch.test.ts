@@ -18,7 +18,6 @@ async function makeFile(): Promise<string> {
   return file
 }
 
-/** Polls until the expectation holds, so a test never guesses at a sleep. */
 async function until(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -32,12 +31,7 @@ async function until(predicate: () => boolean, timeoutMs = 4000): Promise<void> 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 describe('configWatch', () => {
-  /**
-   * `pollMs` stays on here, unlike the fs.watch-specific cases below: macOS does not
-   * guarantee that `fs.watch` fires for a plain overwrite, which made this the one test
-   * that failed CI at random. Production always runs the poll alongside the watch (2000ms
-   * by default) for exactly that reason, so this pins the combination the panel relies on.
-   */
+  /** pollMs stays on: macOS does not guarantee fs.watch fires for a plain overwrite, and production polls too. */
   it('sees a hand edit of the file it was pointed at', async () => {
     const file = await makeFile()
     let calls = 0
@@ -53,12 +47,6 @@ describe('configWatch', () => {
     }
   })
 
-  /**
-   * The filter compares by basename, because a platform may report the changed entry as
-   * a path rather than a bare name — macOS does — and comparing it raw dropped the very
-   * edit it had just been told about. This pins the edit being seen from a write that
-   * comes from outside the panel.
-   */
   it('sees an external write, reported as a path or as a name', async () => {
     const file = await makeFile()
     let calls = 0
@@ -74,7 +62,6 @@ describe('configWatch', () => {
     }
   })
 
-  /** The poll is what carries a file on a mount where `fs.watch` never fires. */
   it('checks on demand, exactly what the poll does', async () => {
     const file = await makeFile()
     let calls = 0
@@ -90,7 +77,6 @@ describe('configWatch', () => {
     }
   })
 
-  /** An editor writing in pieces, or a burst of them, is one edit. */
   it('coalesces a burst into a single callback', async () => {
     const file = await makeFile()
     let calls = 0
@@ -104,7 +90,6 @@ describe('configWatch', () => {
       await wait(120)
       expect(calls).toBe(1)
 
-      // …and a later change is a new one.
       watch.check()
       await until(() => calls === 2)
     }

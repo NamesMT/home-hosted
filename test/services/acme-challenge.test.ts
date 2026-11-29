@@ -21,7 +21,6 @@ interface ChallengeOutcome {
 
 interface Call { url: string, init: RequestInit | undefined }
 
-/** A Cloudflare that answers the zone walk, the TXT list and the writes. */
 function cloudflare(overrides: { existing?: boolean } = {}): { fetch: DdnsFetch, calls: Call[] } {
   const calls: Call[] = []
   const fetchImpl: DdnsFetch = async (url, init) => {
@@ -59,7 +58,6 @@ function service(input: {
 } = {}) {
   const auth = input.auth === undefined ? { username: 'panel', password: 'secret' } : input.auth
   return new AcmeChallengeService({
-    // Read per request, the way the panel does it.
     auth: () => auth,
     accountFor: () => (input.account === undefined ? ACCOUNT : input.account),
     fetchImpl: input.fetch,
@@ -180,8 +178,6 @@ describe('the ACME challenge endpoint', () => {
   })
 
   it('refuses everything while DNS-01 is off, credentials or not', async () => {
-    // `auth()` returns null exactly when the feature is off. Reading that as "no
-    // check to make" would leave the endpoint writing DNS with no lock at all.
     const { fetch, calls } = cloudflare()
     const response = await service({ auth: null, fetch }).handle(request({ fqdn: '_acme-challenge.git.example.com.', value: 'v' }), 'present')
 
@@ -197,7 +193,6 @@ describe('the challenge capability is declared, not assumed', () => {
     const byId = new Map(infos.map(info => [info.id, info]))
 
     expect(byId.get('cloudflare')?.txt).toBe(true)
-    // A router-style Dynamic DNS password cannot write a TXT record at all.
     expect(byId.get('duckdns')?.txt).toBe(false)
     expect(byId.get('namecheap')?.txt).toBe(false)
     expect(byId.get('noip')?.txt).toBe(false)

@@ -6,16 +6,7 @@ import { makeSupervisor, runCleanups, view, waitFor, waitForStatus } from '../su
 
 afterEach(runCleanups)
 
-/**
- * The supervisor's half of a deploy: one at a time, a restart after it, and a failed step that
- * leaves the running process alone.
- *
- * The steps themselves are `test/services/deploy.test.ts`. What matters here is what the supervisor
- * does **around** them — because a deploy that ran twice at once, or that stopped a healthy service
- * on its way to failing, is worse than one that was never offered.
- */
 describe('a deploy through the supervisor', () => {
-  /** An entry that runs for ever, with a deploy step writing a marker. */
   function deployable(dir: string, steps: Array<{ command: string, args?: string[] }>): Record<string, unknown> {
     return {
       id: 'app',
@@ -42,11 +33,9 @@ describe('a deploy through the supervisor', () => {
     expect(result.ok, result.error).toBe(true)
     expect(fs.readFileSync(marker, 'utf8'), 'the step ran').toBe('yes')
 
-    // A deploy exists to make the process pick the change up, so it restarts by default.
     await waitFor(() => view(harness.supervisor, 'app').pid !== before && view(harness.supervisor, 'app').status === 'running')
     const after = view(harness.supervisor, 'app')
     expect(after.deploy?.lastOutcome).toBe('ok')
-    // The restart is recorded, and the deploy's own event is in history.
     expect(harness.history.all().some(event => event.serverId === 'app' && event.type === 'deploy' && event.outcome === 'ok')).toBe(true)
   }, 45_000)
 
@@ -63,7 +52,6 @@ describe('a deploy through the supervisor', () => {
     expect(result.ok).toBe(false)
     expect(result.error).toContain('code 7')
 
-    // Half-deployed is the state this exists to avoid: the old process is what a person still has.
     expect(view(harness.supervisor, 'app').pid, 'the running process was not restarted').toBe(pid)
     expect(view(harness.supervisor, 'app').status).toBe('running')
     expect(view(harness.supervisor, 'app').deploy?.lastOutcome).toBe('failed')
@@ -99,14 +87,6 @@ describe('a deploy through the supervisor', () => {
   })
 })
 
-/**
- * A deploy step sees the **entry's own environment**, not a subset of it.
- *
- * The review measured `PLAIN=from-config` present but `envFile` and `secretEnv` both empty, which
- * contradicted both the code's comment and `docs/SERVERS.md` — a deploy needing a registry token
- * silently ran without it. The step below writes what it sees to a file, so the assertion is about
- * the child's real environment rather than the panel's intent.
- */
 describe('the environment a step runs with', () => {
   it('carries env, envFile and a declared secret', async () => {
     const harness = await makeSupervisor([])
@@ -143,14 +123,6 @@ describe('the environment a step runs with', () => {
   }, 45_000)
 })
 
-/**
- * A stop during a deploy is **not** a failed deploy.
- *
- * A stopped deploy used to take the same `outcome.ok === false` branch as a broken step, so it
- * notified the crash channel and recorded `outcome: failed` — telling a person something broke when
- * they were the one who stopped it. The job path already draws this distinction (`cancelled`), and
- * the deploy path now does too.
- */
 describe('a deploy that a stop interrupts', () => {
   it('records and reports it as stopped, not as failed', async () => {
     const harness = await makeSupervisor([])

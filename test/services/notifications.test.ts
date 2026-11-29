@@ -18,7 +18,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => fs.promises.rm(dir, { recursive: true, force: true })))
 })
 
-// A stubbed telegram client must never leak into the next test.
 afterEach(() => {
   forgetBots()
 })
@@ -26,13 +25,11 @@ afterEach(() => {
 const BOT_TOKEN = '123456:notification-test-token'
 const OVERRIDE_TOKEN = '654321:override-test-token'
 
-/** Replaces one cached bot API method: the only seam this service has. */
 function stubApi(token: string, method: string, impl: (...args: unknown[]) => unknown): void {
   const api = getBot(token).api as unknown as Record<string, unknown>
   api[method] = impl
 }
 
-/** The first destination's row, which is what the page reads. */
 function row(service: NotificationService, id = 'tg') {
   const found = service.destinations().find(entry => entry.id === id)
   if (found === undefined)
@@ -40,30 +37,21 @@ function row(service: NotificationService, id = 'tg') {
   return found
 }
 
-/** Lets a fire-and-forget `notify()` settle without depending on timing. */
 function flush(): Promise<void> {
   return new Promise(resolve => setImmediate(resolve))
 }
 
-/**
- * A service over one workspace's config, with an optional Telegram destination.
- *
- * `telegram` is the *destination*, not the old singleton: `id` is the list key and the bot token is
- * stored under it, so two services (or two destinations) can hold different tokens.
- */
 async function makeService(options: {
   telegram?: Record<string, unknown> | false
   token?: string
   id?: string
-  /** Overrides merged onto the general block, which every destination inherits by default. */
   defaults?: Record<string, unknown>
 } = {}) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-notify-'))
   dirs.push(dir)
 
   const id = options.id ?? 'tg'
-  // `useOwnSettings: true` by default so these cases drive *this destination's* toggles; the
-  // inheritance path has its own cases below.
+  // useOwnSettings is on by default so these cases drive the destination's own toggles.
   const destinations = options.telegram === false
     ? []
     : [{ kind: 'telegram', id, chatId: '', useOwnSettings: true, ...(options.telegram ?? {}) }]
@@ -102,9 +90,7 @@ describe('notification policy', () => {
 
     expect(service.shouldNotify(crash, now + 1000)).toBe(false)
     expect(service.shouldNotify(crash, now + 61000)).toBe(true)
-    // A different reason on the same server is not suppressed.
     expect(service.shouldNotify({ ...crash, reason: 'unhealthy' }, now + 1000)).toBe(true)
-    // Nor the same reason on another server.
     expect(service.shouldNotify({ ...crash, serverId: 'api' }, now + 1000)).toBe(true)
   })
 
@@ -142,12 +128,9 @@ describe('reason toggles', () => {
   it('maps every reason onto its own switch', async () => {
     const cases: Array<[NotificationReason, string]> = [
       ['crash', 'onCrash'],
-      // A memory limit is a crash by another name, so it follows the crash switch.
       ['rss', 'onCrash'],
       ['unhealthy', 'onUnhealthy'],
       ['forced-restart', 'onForcedRestart'],
-      // The closure of a force restart rides the same switch: someone who asked to be told
-      // about restarts asked to hear how each one ended.
       ['restart-ok', 'onForcedRestart'],
       ['recovered', 'onRecovered'],
       ['host', 'onHost'],
@@ -192,7 +175,6 @@ describe('telegram delivery', () => {
     expect(sent[0]![1]).toContain('Web (web) gave up restarting')
     expect(row(service).lastResult).toBe('sent')
 
-    // The same server crashing again inside the cooldown stays quiet.
     expect(await service.dispatch(crash)).toBe(false)
     expect(sent).toHaveLength(1)
   })
@@ -250,8 +232,7 @@ describe('telegram delivery', () => {
   })
 
   it('tries an unsaved bot token, as the route advertises', async () => {
-    // No token stored, so this only works if the override is honoured. The route's schema takes
-    // `botToken` and OpenAPI advertises it, but it was dropped on the way to the sender.
+    // No token stored, so this passes only if the botToken override is honoured.
     const service = await makeService({ telegram: { enabled: true, chatId: '42' } })
     const sent: unknown[][] = []
     stubApi(OVERRIDE_TOKEN, 'sendMessage', (...args) => {
@@ -302,16 +283,7 @@ describe('telegram delivery', () => {
   })
 })
 
-/**
- * The webhook transport, and why it is a list rather than one fixed shape.
- *
- * A webhook target carries its own URL, method, body format and headers, which is what lets it
- * talk to ntfy (plain body, `Title`/`Priority` headers) and to a JSON receiver (Discord, Slack,
- * a bespoke endpoint) without a per-service adapter. These pin both halves: the request each
- * shape produces, and that a list of targets is honoured target by target.
- */
 describe('the webhook transport', () => {
-  /** A fetch stub that records what it was called with and answers like the real thing. */
   function recordingFetch(status = 200, body = '') {
     const calls: Array<{ url: URL, init: RequestInit }> = []
     const impl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -342,21 +314,13 @@ describe('the webhook transport', () => {
     expect(sent.server).toBe('web')
   })
 
-  /**
-   * ntfy is the reason `format: text` and arbitrary headers exist. Its publish API takes the
-   * message as the plain body and the notification's title from a header, so a JSON target
-   * pointed at ntfy would show the JSON itself as the notification.
-   */
   it('publishes to ntfy from configuration alone: a plain body and header-carried fields', async () => {
     const { calls, impl } = recordingFetch()
     const result = await sendWebhook({
       url: 'https://ntfy.sh/hh-alerts',
       method: 'POST',
       format: 'text',
-      // The title a header can carry. An emoji cannot: HTTP header values are bytes, so
-      // `Title: 🔴 server down` — this case's own earlier fixture — threw inside `Headers`, and a
-      // stub `fetch` is what kept the test green. A receiver wanting one gets it encoded
-      // (`=?UTF-8?B?…?=`) or from the JSON body; `parseHeaders` refuses the raw one and says so.
+      // No emoji: header values are bytes, and a stub fetch would hide the throw.
       headers: 'Title: server down\nPriority: high\nAuthorization: Bearer tk_123',
     }, event, impl)
 
@@ -367,7 +331,6 @@ describe('the webhook transport', () => {
     expect(headers.Priority).toBe('high')
     expect(headers.Authorization).toBe('Bearer tk_123')
     expect(headers['content-type']).toBe('text/plain; charset=utf-8')
-    // The message, not a JSON envelope: this is the whole difference from a JSON target.
     expect(calls[0]!.init.body).toBe('Web (web) gave up restarting\ngave up')
   })
 
@@ -380,13 +343,6 @@ describe('the webhook transport', () => {
     expect(parseHeaders('not a header').errors).toHaveLength(1)
   })
 
-  /**
-   * A credential must not have to be written into the config file.
-   *
-   * `headers` is a workspace setting, so a literal `Authorization: Bearer …` would sit in
-   * `settings.json` — the one thing AGENTS.md rules out ("secrets never enter the config").
-   * `${ENV}` expands in the URL and the values, the same rule the rest of the config follows.
-   */
   it('expands an env placeholder in the URL and the header values', async () => {
     const { calls, impl } = recordingFetch()
     process.env.HH_TEST_WEBHOOK_TOKEN = 'secret-from-env'
@@ -407,13 +363,6 @@ describe('the webhook transport', () => {
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer secret-from-env')
   })
 
-  /**
-   * An unset placeholder must say so.
-   *
-   * `expandEnv` leaves an unknown `${NAME}` as written, which at the request becomes a generic
-   * "fetch failed" — the one message that does not tell a person their environment variable is
-   * missing.
-   */
   it('names an unexpanded URL placeholder instead of "fetch failed"', async () => {
     const open = '$'
     const { calls, impl } = recordingFetch()
@@ -427,15 +376,6 @@ describe('the webhook transport', () => {
     expect(calls, 'nothing was attempted').toHaveLength(0)
   })
 
-  /**
-   * A header placeholder is the *same* trap as a URL one, and it had no check at all.
-   *
-   * `expandEnv` leaves an unknown `${NAME}` as written, so an unset variable in `Authorization`
-   * went out literally: measured against a local receiver, a real crash alert arrived with
-   * `authorization: Bearer ${HH_NOT_SET}` and the panel recorded the send as delivered (the
-   * receiver answered 200 and ignored a header it could not use). The URL was checked; the
-   * headers were not.
-   */
   it('names an unexpanded header placeholder instead of sending it literally', async () => {
     const open = '$'
     const { calls, impl } = recordingFetch()
@@ -448,7 +388,6 @@ describe('the webhook transport', () => {
     expect(result.error).toContain('Authorization')
     expect(result.error).toContain('unexpanded placeholder')
     expect(calls, 'nothing was attempted').toHaveLength(0)
-    // A save is refused too, so the mistake is caught before an alert is already missing.
     expect(targetProblem({ url: 'https://hooks.example.com/x', headers: `Authorization: Bearer ${open}{HH_NOT_SET_ANYWHERE}` }))
       .toContain('unexpanded placeholder')
   })
@@ -482,16 +421,6 @@ describe('the webhook transport', () => {
     expect(calls[0]!.init.method).toBe('PUT')
   })
 
-  /**
-   * Header names are case-insensitive, so a target's own `Content-Type` replaces the default.
-   *
-   * Spreading the two object literals made the config's spelling a *second* name rather than an
-   * override, and `Headers` folds them into one comma-joined value — which no receiver parses.
-   * Measured against a real receiver: `Content-Type: application/json` arrived as
-   * `application/json, application/json`, and the form-urlencoded override arrived as
-   * `application/json, application/x-www-form-urlencoded`, the wrong one first. The docstring's
-   * "a target's own header wins" was true only for the one lowercase spelling this build writes.
-   */
   it('lets a header of any casing replace the default instead of joining it', async () => {
     for (const [headers, expected] of [
       ['Content-Type: application/json', 'application/json'],
@@ -502,35 +431,22 @@ describe('the webhook transport', () => {
       const result = await sendWebhook({ url: 'https://x.example/y', method: 'POST', format: 'json', headers }, event, impl)
       expect(result.ok, headers).toBe(true)
       const sent = calls[0]!.init.headers as Record<string, string>
-      // Exactly one, spelled as written: the value is the override, not a join of both.
       const names = Object.keys(sent).filter(name => name.toLowerCase() === 'content-type')
       expect(names, headers).toHaveLength(1)
       expect(sent[names[0]!], headers).toBe(expected)
     }
   })
 
-  /**
-   * A header line HTTP cannot carry is refused with the line named, not by a JS engine message.
-   *
-   * Headers are byte strings: a name with a space or a non-ASCII letter throws, and so does a
-   * value holding an emoji — so `Title: 🔴 server down` (the shape this file's own ntfy case
-   * writes, which passed only because a stub replaced `fetch`) failed at the request with
-   * `Cannot convert argument to a ByteString … value of 55357`, recorded as the destination's
-   * last result. The save is refused too, so the mistake is caught before an alert is missing.
-   */
   it('refuses a header HTTP cannot carry, naming the line', async () => {
     const problem = (headers: string) => targetProblem({ url: 'https://x.example/y', headers })
 
     expect(problem('Bad Name: x')).toContain('not a valid header name')
     expect(problem('Ünïcode: x')).toContain('not a valid header name')
     expect(problem('Title: 🔴 server down')).toMatch(/header cannot carry/)
-    // The rest of the line is untouched: a colon in the value, an accent inside Latin-1, an
-    // empty value and a tab are all legal and must keep working.
     expect(problem('Title: home-hosted: alerts')).toBeNull()
     expect(problem('Title: Serveur arrêté')).toBeNull()
     expect(problem('Title:')).toBeNull()
     expect(problem('X-Note: a\tb')).toBeNull()
-    // An unexpanded placeholder is reported as itself: the environment may still fill it.
     const open = '$'
     expect(problem(`Authorization: Bearer ${open}{HH_R7_UNSET}`)).toContain('unexpanded placeholder')
 
@@ -546,10 +462,6 @@ describe('the webhook transport', () => {
   })
 })
 
-/**
- * Fan-out across the list: a target's own toggles decide what it receives, and one target
- * being throttled or switched off must not affect another.
- */
 describe('a list of destinations', () => {
   async function makeService(destinations: Array<Record<string, unknown>>) {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-notify-hooks-'))
@@ -576,7 +488,6 @@ describe('a list of destinations', () => {
   })
 
   it('throttles per destination, so one going quiet does not silence another', async () => {
-    // The phone has a long cooldown, the chat none at all.
     const service = await makeService([{ ...phone, cooldownMs: 60_000 }, { ...chat, cooldownMs: 0 }])
     const now = 1_000_000
     expect(service.targetsFor(crash, now)).toHaveLength(2)
@@ -595,10 +506,6 @@ describe('a list of destinations', () => {
     expect(service.shouldNotify(crash)).toBe(true)
   })
 
-  /**
-   * A destination that does not opt out follows the general block *entirely* — no field merges,
-   * because a half-inherited policy is one nobody can reason about.
-   */
   it('inherits the general block when useOwnSettings is off', async () => {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-notify-inherit-'))
     dirs.push(dir)
@@ -610,7 +517,6 @@ describe('a list of destinations', () => {
       throw new Error(config.summary)
     const service = new NotificationService(new SecretsStore(path.join(dir, 'secrets.json')), () => config)
 
-    // The destination's own `onCrash: true` is *ignored*: it does not carry its own settings.
     expect(service.targetsFor(crash), 'the general block says no crashes').toEqual([])
     expect(service.effectivePolicy(config.destinations[0]!).cooldownMs).toBe(5_000)
   })
@@ -629,7 +535,6 @@ describe('a list of destinations', () => {
 
     expect(service.shouldNotify(crash)).toBe(true)
     defaults = { ...defaults, onCrash: false }
-    // The service reads the config on every call, so the next evaluation follows the new block.
     const updated = notificationsSchema({ defaults, destinations: config.destinations })
     if (updated instanceof type.errors)
       throw new Error(updated.summary)
@@ -637,16 +542,6 @@ describe('a list of destinations', () => {
     expect(following.shouldNotify(crash)).toBe(false)
   })
 
-  /**
-   * A window belongs to a message that *arrived*, not to one that was attempted.
-   *
-   * The window is armed before the send (two events already in flight must not both go out), but
-   * a send that failed told nobody anything. Measured on the built panel against a real receiver:
-   * a crash alert sent while it was down recorded `fetch failed`, and the next two crashes inside
-   * the five-minute window were silenced by it — so a receiver that came back up heard nothing
-   * until the window expired. The one alert that would have reached it was the one the outage
-   * took. Driven over a real socket, because the failure this is about is a real one.
-   */
   it('gives back the window when a send failed, so the next alert is not silenced', async () => {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-notify-cooldown-'))
     dirs.push(dir)
@@ -684,12 +579,10 @@ describe('a list of destinations', () => {
       expect(row(service, 'phone').lastResult).toContain('503')
       expect(delivered, 'nothing arrived').toBe(0)
 
-      // The receiver is back, and the same crash happens again, well inside the 5-minute window.
       down = false
       expect(service.shouldNotify(crash), 'a failed send must leave no window').toBe(true)
       expect(await service.dispatch(crash), 'so the next one goes out').toBe(true)
       expect(delivered, 'the receiver heard the second crash').toBe(1)
-      // A window that *did* deliver still collapses the flap — the half that was already right.
       expect(service.shouldNotify(crash, Date.now() + 1_000), 'the delivered send armed its window').toBe(false)
     }
     finally {
@@ -698,14 +591,6 @@ describe('a list of destinations', () => {
   })
 })
 
-/**
- * The receiver's last message must describe the server's state.
- *
- * The cooldown is per reason, so `unhealthy` → `recovered` → `unhealthy` inside one window sent the
- * first two and swallowed the third: the receiver read "recovered" for as long as the server stayed
- * down. The swallowed state is now sent when its window ends — and only when it differs from what
- * the receiver last heard, so a flap that ends where it began stays one message.
- */
 describe('a state change the cooldown swallowed', () => {
   async function withReceiver(body: (url: string, received: () => string[]) => Promise<void>): Promise<void> {
     const reasons: string[] = []

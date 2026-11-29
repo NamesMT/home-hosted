@@ -6,13 +6,6 @@ import { describe, expect, it } from 'vitest'
 import { HistoryStore } from '#src/services/history'
 import { buildView } from '#src/services/supervisor/view'
 
-/**
- * A run counts toward uptime whoever started it.
- *
- * The in-flight interval was added only when `entry.child` was set — a child this panel spawned. A
- * persistent entry reattached to its nanny, or a process adopted after a panel restart, has no child
- * handle: its card and `hh_server_uptime_ratio_24h` read `0` for as long as it served.
- */
 function liveEntry(startedAt: number, adopted: boolean): Entry {
   return {
     config: { id: 'web', bind: 'local', port: 8080, restart: { maxRetries: 3 } },
@@ -40,7 +33,6 @@ function liveEntry(startedAt: number, adopted: boolean): Entry {
 describe('uptime of a run the panel did not spawn', () => {
   it('counts an adopted or reattached run the same as a spawned one', () => {
     const history = new HistoryStore(path.join(os.tmpdir(), `hh-view-uptime-${process.pid}.json`))
-    // `load()` reads nothing from a path that does not exist; nothing here is saved.
     const startedAt = Date.now() - 60 * 60 * 1000
     history.record('web', { type: 'start', detail: 'started' }, startedAt)
 

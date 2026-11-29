@@ -11,15 +11,7 @@ let cert = ''
 let key = ''
 let otherKey = ''
 
-/**
- * Whether a real self-signed pair can be generated.
- *
- * Detected at module load, not in `beforeAll`: `it.runIf`/`it.skipIf` are evaluated when the
- * suite is collected, which happens before any hook runs. The alternative — an early `return
- * expect(true).toBe(true)` inside each test — reports a *pass* on a machine without hasOpenssl, so
- * a runner that cannot exercise the parsing paths says everything is fine. A skip is the honest
- * signal, and the repo already has the idiom (`it.runIf` in nanny/proc/port tests).
- */
+/** Detected at module load: it.runIf is evaluated at collection, before any hook runs. */
 
 beforeAll(async () => {
   if (!hasOpenssl)
@@ -27,7 +19,6 @@ beforeAll(async () => {
   dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-tls-'))
 
   try {
-    // A real self-signed pair, so the parsing paths are exercised for real.
     execFileSync('openssl', [
       'req',
       '-x509',
@@ -55,9 +46,7 @@ beforeAll(async () => {
     otherKey = await fs.promises.readFile(path.join(dir, 'other-key.pem'), 'utf8')
   }
   catch (error) {
-    // Not folded into the skip: `hasOpenssl version` succeeded, so a failure *here* is a broken
-    // fixture, not a missing tool. Swallowing it would run the assertions against empty strings
-    // and report whatever that produced.
+    // Not folded into the skip: openssl exists, so a failure here is a broken fixture.
     throw new Error(`could not generate a self-signed pair with hasOpenssl: ${String(error)}`)
   }
 })
@@ -83,13 +72,6 @@ describe('tls pair validation', () => {
     expect(validatePair(cert, key)).toEqual({ ok: true })
   })
 
-  /**
-   * Both ends of the validity window, not just the expiry.
-   *
-   * A certificate whose `notBefore` is in the future was accepted and stored, and
-   * `POST /settings/tls` then restarts the panel onto HTTPS — where every browser refuses it, so the
-   * user is locked out of the UI with no way back except the filesystem. Only `validTo` was checked.
-   */
   it.runIf(hasOpensslExplicitDates)('rejects a pair that is not valid yet', () => {
     const futureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-tls-future-'))
     try {
@@ -117,7 +99,6 @@ describe('tls pair validation', () => {
       expect(result.ok, 'a certificate browsers will refuse must not be accepted').toBe(false)
       expect(result.error).toContain('not valid until')
 
-      // The store is the path the route uses, so the same pair must not be written there either.
       const store = new TlsStore(path.join(futureDir, 'store'))
       expect(store.save(futureCert, futureKey).ok).toBe(false)
       expect(store.present, 'nothing may be written for a pair that is not valid yet').toBe(false)
@@ -165,12 +146,6 @@ describe('tls store', () => {
     expect(status.error).toBeNull()
   })
 
-  /**
-   * The settings page names the real reason, and does not confuse it with a key mismatch.
-   *
-   * With only the expiry checked, a certificate valid from the future showed a positive
-   * `daysRemaining` and a null `error` — the UI called it healthy while browsers refused it.
-   */
   it.runIf(hasOpensslExplicitDates)('reports a pair that is not valid yet, keeping the key verdict separate', () => {
     const futureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-tls-future-status-'))
     try {
@@ -198,8 +173,6 @@ describe('tls store', () => {
 
       const status = store.status(true)
       expect(status.error, 'not-yet-valid is the reason to show').toContain('not valid until')
-      // The key genuinely matches this certificate; reporting the window problem as a key mismatch
-      // would send the reader to fix the wrong file.
       expect(status.keyMatches, 'the key does match, and the UI should say so').toBe(true)
       expect(status.daysRemaining).toBeGreaterThan(0)
     }
@@ -215,17 +188,7 @@ describe('tls store', () => {
     expect(store.present).toBe(false)
   })
 
-  /**
-   * A pair that cannot be served is refused, not handed to srvx.
-   *
-   * `serve({ tls })` **throws synchronously** on a mismatched pair
-   * (`ERR_OSSL_X509_KEY_VALUES_MISMATCH`) — before `listen()`'s `ready()`/`error` race can catch it —
-   * so `start()` propagates it and the panel does not boot at all. `save()` cannot be made atomic
-   * across two files, and a pair also reaches disk by hand-copy, a restore, or a crash between the
-   * writes; the guard is what keeps any of those from bricking the next start.
-   *
-   * Written directly into the store's own paths, since `save()` refuses this pair by design.
-   */
+  /** Written into the store's own paths, since save() refuses this pair by design. */
   it.runIf(hasOpenssl)('does not serve a pair whose key does not match', async () => {
     const store = new TlsStore(path.join(dir, 'unservable'))
     fs.mkdirSync(store.directory, { recursive: true })
@@ -236,13 +199,6 @@ describe('tls store', () => {
     expect(store.servable(), 'but they must not be handed to the server').toBeNull()
   })
 
-  /**
-   * A pair the server refuses must not read as healthy.
-   *
-   * `status()` reported `keyMatches: false` with a **null** `error` for a mismatched pair, so the page
-   * said TLS was enabled and fine while `servable()` had quietly fallen back to http. The two fields
-   * answer different questions, and both are now filled.
-   */
   it.runIf(hasOpenssl)('reports a mismatched pair as an error, keeping the key verdict', () => {
     const store = new TlsStore(path.join(dir, 'status-mismatch'))
     fs.mkdirSync(store.directory, { recursive: true })
@@ -260,10 +216,6 @@ describe('tls store', () => {
     expect(store.servable()).toEqual({ cert: expect.stringContaining('BEGIN CERTIFICATE') as unknown as string, key: expect.any(String) as unknown as string })
   })
 
-  /**
-   * The state frame reads this every second, and building it parses the certificate and compares
-   * keys (~1.6 ms). It is reused inside a short window, and a save or clear drops it at once.
-   */
   it.runIf(hasOpenssl)('reuses its status between frames, and drops it on save and clear', () => {
     const store = new TlsStore(path.join(dir, 'status-cache'))
     store.save(cert, key)

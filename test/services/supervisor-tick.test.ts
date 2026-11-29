@@ -8,12 +8,6 @@ import { makeSupervisor, runCleanups, scratchDir, view, waitFor } from '../suppo
 
 afterEach(runCleanups)
 
-/**
- * The once-a-second tick. It awaited every force or memory restart inline (a stop grace of up to
- * several seconds) and had no in-flight guard, so ticks piled up behind one slow stop while every
- * other entry's probes waited — and the orphan scan re-read each orphan's birth (a `ps`, or a
- * PowerShell call on Windows) every second.
- */
 describe('the supervisor tick', () => {
   it('never runs two ticks at once', async () => {
     const { supervisor } = await makeSupervisor([])
@@ -29,14 +23,7 @@ describe('the supervisor tick', () => {
     expect(most).toBe(1)
   })
 
-  /**
-   * Windows cannot exercise this: `process.kill(pid, 'SIGTERM')` there is `TerminateProcess`, which
-   * ends the child outright however it handles the signal. The test needs a stop that *waits* its
-   * grace period, and on Windows there is no such stop — so the entry reaches `stopped` before the
-   * 3 s check and the premise ("still in its grace period") cannot hold. The behaviour under test
-   * — the tick keeps publishing while a stop is pending — is exercised by the other case in this
-   * file, which does not depend on signal handling.
-   */
+  /** Not on Windows: SIGTERM there is TerminateProcess, so no stop waits out its grace period. */
   it.skipIf(process.platform === 'win32')('keeps ticking while a memory restart waits out a slow stop', async () => {
     const harness = await makeSupervisor([{
       id: 'hog',
