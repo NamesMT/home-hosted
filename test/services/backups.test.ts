@@ -808,7 +808,7 @@ describe('backup service', () => {
     fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ password: { algo: 'scrypt', hash: 'CHANGEDHASH' }, apiToken: { algo: 'sha256', hash: 'LIVETOKEN' } }, null, 2)}\n`)
 
     const plan = await fixture.service.restore(path.join(fixture.service.directory, created.file!.name), { confirm: true, include: ['global:secrets'] })
-    expect(plan.applied, plan.error).toContain('Global secrets (password, API token)')
+    expect(plan.applied, plan.error).toContain('Global secrets (accounts, API tokens)')
 
     const live = JSON.parse(fs.readFileSync(fixture.globalSecretsPath, 'utf8')) as { password?: { hash?: string }, apiToken?: { hash?: string } }
     expect(live.password?.hash, 'the archived field is applied').toBe('ARCHHASH')

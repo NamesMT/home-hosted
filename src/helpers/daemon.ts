@@ -184,8 +184,8 @@ export interface ControlAnswer {
  * Drives a supervised server from this machine, authorised by run.json's token: only the owner of
  * that 0600 file, over loopback. The wait is generous because a start may run a 120 s bootstrap.
  */
-export async function requestControl(runtime: Runtime, path: string, timeoutMs = 150000, method: 'GET' | 'POST' = 'POST', payload?: unknown): Promise<ControlAnswer | null> {
-  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload))
+export async function requestControl(runtime: Runtime, path: string, timeoutMs = 150000, method: 'GET' | 'POST' = 'POST', payload?: unknown, headers: Record<string, string> = {}): Promise<ControlAnswer | null> {
+  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), headers)
   if (answer === null)
     return null
 
@@ -202,7 +202,7 @@ export async function requestControl(runtime: Runtime, path: string, timeoutMs =
  * Talks to the panel over loopback with http/https directly: Node's `fetch` cannot accept the
  * self-signed certificate an uploaded TLS pair usually is.
  */
-function localCall(base: string, path: string, method: 'GET' | 'POST', token: string | undefined, timeoutMs: number, payload?: string): Promise<{ status: number, body: string } | null> {
+function localCall(base: string, path: string, method: 'GET' | 'POST', token: string | undefined, timeoutMs: number, payload?: string, extra: Record<string, string> = {}): Promise<{ status: number, body: string } | null> {
   return new Promise((resolve) => {
     const url = new URL(`${base}${path}`)
     const secure = url.protocol === 'https:'
@@ -214,6 +214,7 @@ function localCall(base: string, path: string, method: 'GET' | 'POST', token: st
       // Only ever pointed at our own listener on this machine.
       ...(secure ? { rejectUnauthorized: false } : {}),
       headers: {
+        ...extra,
         ...(token === undefined ? {} : { 'x-home-hosted-token': token }),
         ...(payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) }),
       },

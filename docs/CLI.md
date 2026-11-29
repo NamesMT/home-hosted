@@ -1,35 +1,9 @@
 # The CLI
 
-`home-hosted <command>`, or `hh <command>` once installed. `home-hosted <command> --help` (or
-`home-hosted help <command>`) prints what a command takes, and a misspelled command or flag suggests
-the one you meant. Every command and flag on one screen: the README's
-[CLI section](../README.md#-cli). This page is what each command does.
-
-## Rules every command follows
-
-- A numeric flag must be a whole number (`--port 8000x` is refused, not read as 8000), and a flag a
-  command cannot honour is refused rather than ignored.
-- Server commands act in the panel's default workspace; `-w/--workspace <id>` picks another.
-- `--home <dir>` and `--project <dir>` (or `HHOSTED_HOME`/`HHOSTED_PROJECT`) work on every command;
-  hints name the command as you ran it, `--home` included, so they can be pasted.
-- Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
-  state files.
-
-## Scripting
-
-- `--json` prints **one JSON document on stdout, or nothing**; every refusal goes to stderr. Branch
-  on the exit code first, then the document. The one exception is a stream: `logs --follow --json`
-  prints one `{ path, line }` object per line.
-- Piping into `head` or `grep -q` exits 0, not with a broken-pipe error, so `set -o pipefail` is safe.
-- `start` and `restart <id>` wait until a server with a `port` is **running** (its readiness probe
-  passed, bounded by its `health.startTimeoutMs`), so `start web && curl …` works; one without a port
-  is watched for a second. A crash on boot, or a probe that never passes, exits 1.
-- Anything that writes on your behalf without a terminal to ask at — `backup create`/`restore`,
-  `import` — prints the plan and **exits 1** unless given `--confirm`, so a cron job without it fails
-  loudly. `backup … --json` without `--confirm` is a plan request and exits 0.
-- `import` exits **0** when it wrote the plan (`--confirm`) or showed it at a terminal, and **1** when
-  any entry is refused or fails to write, or when it ran without a terminal and without `--confirm`.
-  With `--json` a plan request exits 0; a refused or failed entry still exits 1.
+`home-hosted <command>`, or `hh <command>` once installed. `home-hosted --help` lists every command and
+flag; `home-hosted <command> --help` (or `home-hosted help <command>`) prints one command's. A
+misspelled command or flag suggests the one you meant. This page is what each command does; the rules
+a script can rely on are at the end, under [For scripts](#for-scripts).
 
 ## The panel and one server
 
@@ -297,3 +271,27 @@ the [release notes](https://github.com/NamesMT/home-hosted/releases).
 
 **Coming from 0.6.x:** install the latest 0.7.x and run it once — it moves the state into `.hh/` —
 then upgrade.
+
+## For scripts
+
+- A numeric flag must be a whole number (`--port 8000x` is refused, not read as 8000), and a flag a
+  command cannot honour is refused rather than ignored.
+- Server commands act in the panel's default workspace; `-w/--workspace <id>` picks another.
+- `--home <dir>` and `--project <dir>` (or `HHOSTED_HOME`/`HHOSTED_PROJECT`) work on every command;
+  hints name the command as you ran it, `--home` included, so they can be pasted.
+- Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
+  state files.
+
+- `--json` prints **one JSON document on stdout, or nothing**; every refusal goes to stderr. Branch
+  on the exit code first, then the document. The one exception is a stream: `logs --follow --json`
+  prints one `{ path, line }` object per line.
+- Piping into `head` or `grep -q` exits 0, not with a broken-pipe error, so `set -o pipefail` is safe.
+- `start` and `restart <id>` wait until a server with a `port` is **running** (its readiness probe
+  passed, bounded by its `health.startTimeoutMs`), so `start web && curl …` works; one without a port
+  is watched for a second. A crash on boot, or a probe that never passes, exits 1.
+- Anything that writes on your behalf without a terminal to ask at — `backup create`/`restore`,
+  `import` — prints the plan and **exits 1** unless given `--confirm`, so a cron job without it fails
+  loudly. `backup … --json` without `--confirm` is a plan request and exits 0.
+- `import` exits **0** when it wrote the plan (`--confirm`) or showed it at a terminal, and **1** when
+  any entry is refused or fails to write, or when it ran without a terminal and without `--confirm`.
+  With `--json` a plan request exits 0; a refused or failed entry still exits 1.

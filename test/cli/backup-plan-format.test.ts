@@ -41,9 +41,12 @@ describe('the plan tree', () => {
 
     expect(out).toMatch(/^ {2}global$/m)
     expect(out).toMatch(/^ {2}workspace$/m)
-    expect(out).toMatch(/^ {4}- global:settings$/m)
-    expect(out).toMatch(/^ {4}- workspace:default$/m)
-    expect(out).toMatch(/^ {6}- workspace:default:servers$/m)
+    expect(out).toMatch(/^ {4}- global:settings {2}Global settings$/m)
+    expect(out).toMatch(/^ {4}- workspace:default(?: {2}\S.*)?$/m)
+    expect(out).toMatch(/^ {6}- workspace:default:servers {2}Servers$/m)
+    expect(out).toMatch(/^ {4}- global:secrets {2}Global secrets \(accounts, API tokens\)/m)
+    // The pre-0.14 single-credential slots are noise while empty.
+    expect(out).not.toMatch(/global:secrets:(?:password|apiToken)/)
   }, 60_000)
 
   it('prints the same shape for a restore plan', () => {
@@ -54,8 +57,8 @@ describe('the plan tree', () => {
     const out = cli(home, ['backup', 'restore', archive, '--all'])
     expect(out).toMatch(/^ {2}global$/m)
     expect(out).toMatch(/^ {2}workspace$/m)
-    expect(out).toMatch(/^ {4}- workspace:default$/m)
-    expect(out).toMatch(/^ {6}- workspace:default:servers$/m)
+    expect(out).toMatch(/^ {4}- workspace:default(?: {2}\S.*)?$/m)
+    expect(out).toMatch(/^ {6}- workspace:default:servers(?: {2}\S.*)?$/m)
   }, 60_000)
 })
 

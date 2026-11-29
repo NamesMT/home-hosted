@@ -673,6 +673,19 @@ describe('/_hh/backups', () => {
     ]))
   })
 
+  it('takes the archive password from a header, so it never rides in a URL', async () => {
+    const created = await fixture()
+    const headers = { ...token, 'x-home-hosted-backup-password': 'a-long-archive-password' }
+    const made = await created.app.request('/_hh/backups?confirm=true', { method: 'POST', headers })
+    expect(made.status).toBe(200)
+    const name = ((await made.json()) as { file: { name: string } }).file.name
+
+    const locked = await created.app.request(`/_hh/backups/restore?name=${encodeURIComponent(name)}`, { method: 'POST', headers: token })
+    expect(await locked.json(), 'the header encrypted it').toMatchObject({ needsPassword: true })
+    const opened = await created.app.request(`/_hh/backups/restore?name=${encodeURIComponent(name)}`, { method: 'POST', headers })
+    expect(await opened.json()).toMatchObject({ needsPassword: false })
+  })
+
   it('lists the archives for a local caller', async () => {
     const created = await fixture()
     const response = await created.app.request('/_hh/backups', { headers: token })

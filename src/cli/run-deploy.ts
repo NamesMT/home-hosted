@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { dim, fail, green, invocation } from '#src/cli/io'
+import { dim, fail, green, invocation, printJson } from '#src/cli/io'
 
 /**
  * `home-hosted deploy <id>` — run an entry's deploy steps; waits, and exits 1 on failure. Through the
@@ -38,7 +38,7 @@ export const deployCommand = defineCommand({
         fail(body?.message ?? `the panel answered ${answer.status}`)
       }
       if (args.json === true) {
-        process.stdout.write(`${JSON.stringify({ server: id, ok: true })}\n`)
+        printJson({ server: id, ok: true })
         return
       }
       process.stdout.write(`${green('deployed')} ${id}\n`)
@@ -76,7 +76,7 @@ export const deployCommand = defineCommand({
       env: () => resolveRecord({ ...entry.env, ...entry.dataEnvs }, vars),
     })
     if (args.json === true) {
-      process.stdout.write(`${JSON.stringify({ server: id, ...outcome })}\n`)
+      printJson({ server: id, ...outcome })
       if (!outcome.ok)
         process.exitCode = 1
       return

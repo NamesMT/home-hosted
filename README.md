@@ -299,76 +299,13 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |
 | `home-hosted setup-temp` / `service` | CPU temperature on WSL2; start the panel at boot |
 
-<details>
-<summary><b>⚙️ Flags: every command</b></summary>
+Every command takes `--help` (`home-hosted add --help`) for its own flags, and `home-hosted --help`
+lists them all. `--json` prints one document; refusals go to stderr. Scripting rules and exit codes:
+[CLI.md](./docs/CLI.md#for-scripts).
 
-```text
-up                [-p/--port <port>] [--host <local|lan|ipv4>] [--open] [--no-autostart] [--foreground] [--print-config]
-down              [--with-persistent]
-restart           up's flags + [--with-persistent]          (the panel: down, then up)
-restart <id>      [-w/--workspace <id>]                     (one server; up's flags are refused)
-status            [--json]
-logs [<id>]       [--lines <n|all>] [--follow] [--json] [-w/--workspace <id>]
-usage             [--json]
-start <id>        [-w/--workspace <id>] [--free-port]
-stop <id>         [-w/--workspace <id>]
-free-port <id>    [-w/--workspace <id>]
-add <id>          [--port <n>] [--cwd <dir>] [-w/--workspace <id>] [--persistent] [--autostart] -- <command> [args…]
-ls                [-w/--workspace <id>] [--json]
-secret set <id> NAME    [--stdin] [-w/--workspace <id>]   (prompts without echo)
-secret unset <id> NAME  [-w/--workspace <id>]
-secret ls <id>          [-w/--workspace <id>] [--json]
-import pm2 <file>       [--confirm] [--dry-run] [--allow-js] [--env <name>] [-w/--workspace <id>] [--json]
-import compose <file>   [--confirm] [--dry-run] [--id <id>] [-w/--workspace <id>] [--json]
-deploy <id>             [-w/--workspace <id>] [--json]
-job ls                  [-w/--workspace <id>] [--json]
-job run <id>            [-w/--workspace <id>] [--json]
-job log <id>            [-w/--workspace <id>] [--json]
-backup list             [--json]
-backup create           (--include <ids> | --all) [--exclude <ids>] [--password <text>] [--confirm] [--json]
-backup restore          (<name> | --from <path>) (--include <ids> | --all) [--exclude <ids>] [--password <text>] [--confirm] [--json]
-account create <id>     [--scope <scopes>] [-w/--workspace <ids>] [--label <text>] [--json]
-account ls              [--json]
-account secret <id>     (prompts, or HHOSTED_SECRET)
-account revoke <id>
-account reset [<id>]    [--json]
-account disable-auth
-token create            --name <name> --scope <scopes> [-w/--workspace <ids>] [--json]
-token ls                [--json]
-token revoke <id>
-migrate                 [--dry-run] [-y/--yes]
-init                    [--dir <dir>] [--name <name>] [--pm <pnpm|npm|yarn|bun>] [--no-install] [-y/--yes]
-ui-switch               [--repo <owner/name>] [--tag <tag>] [--asset <name>] [--file <path|url>] [--insecure] [--list] [--token <token>] [-y/--yes]
-ui-update               [--check] [--tag <tag>] [--asset <name>] [--old] [--repo <owner/name>] [--token <token>] [-y/--yes]
-ui-revert               (no flags)
-setup-temp              [--wsl [--download | --no-download]] | [--clear]
-service [install|uninstall|status]   [--user | --system | --startup] [--print]
-
-every command     --home <dir> --project <dir> -h/--help -v/--version
-help <command>    the same as <command> --help
-environment       HHOSTED_HOME, HHOSTED_PROJECT, HHOSTED_SECRET, HHOSTED_MIGRATE=allow,
-                  HHOSTED_DDNS_SECRET, GITHUB_TOKEN / GH_TOKEN
-```
-
-`--scope` is a comma-separated subset of `read`, `lifecycle`, `config`, `proxy`, `admin`.
-`--json` prints one document on stdout or nothing (`logs --follow --json` prints one object per line);
-refusals go to stderr, so branch on the exit code. A flag a command cannot honour is refused.
-
-</details>
-
-<details>
-<summary><b>🧭 Upgrading, and why the panel sometimes refuses to start</b></summary>
-
-```bash
-home-hosted migrate --dry-run   # what would change
-home-hosted migrate             # asks once before any schema step, keeps a .bak beside each file
-```
-
-A newer release always reads an older config. A config it cannot read — a wrong value, a duplicate
-id, a newer schema — stops `up` with the exact problem instead of starting on defaults. **Coming from
-0.6.x:** run the latest 0.7.x once first. [CLI.md](./docs/CLI.md#upgrading).
-
-</details>
+**Upgrading:** a newer release reads an older config; `home-hosted migrate --dry-run` shows what it
+would change, and a config it cannot read stops `up` with the exact problem —
+[CLI.md](./docs/CLI.md#upgrading).
 
 ---
 
@@ -378,17 +315,9 @@ id, a newer schema — stops `up` with the exact problem instead of starting on 
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
 you set your own of at least 12 characters.
 
-<details>
-<summary><b>🛡️ The three things you actually have to do</b></summary>
-
-1. **Set your own secret (12+ characters) before exposing it**, then bind to `lan`.
-2. **Treat an API credential as the account it runs as**, with the least scope it needs.
-3. **Locked out?** `home-hosted account reset` on the machine prints a fresh secret; no login needed.
-
-How a request is trusted (Host, Origin, "this machine", lockout) and where secrets live:
-[SECURITY.md](./docs/SECURITY.md).
-
-</details>
+Set your own secret before exposing it, give a script the least `--scope` it needs, and if you are
+locked out, `home-hosted account reset` on the machine prints a fresh secret. How a request is trusted
+and where secrets live: **[SECURITY.md](./docs/SECURITY.md)**.
 
 ---
 
@@ -418,26 +347,12 @@ servers, secrets, declared data — plain or AES-256, on a schedule or by hand, 
 
 ```bash
 home-hosted backup create --all --confirm
-home-hosted backup create --all --exclude global:secrets --confirm   # keep credentials out
 home-hosted backup restore <name> --all --confirm
-home-hosted backup restore --from /media/usb/x.zip --all --confirm
 ```
 
-Both work with the panel **stopped**. **Not in the archive:** a server's code (its `cwd`) and its
-`envFile` — keep the code in git, and declare anything else that must travel in `backupPaths`.
-
-<details>
-<summary><b>🚚 One archive is a whole setup — and what not to restore</b></summary>
-
-- Restore on a **blank** home-hosted anywhere: workspaces come back, data lands where *this* machine's
-  config says, and `autostart` entries come up. A restore never writes where no config declares.
-- **`global:secrets` reinstates the old machine's credentials.** Leave it out, or rotate afterwards.
-- **A live database copied file by file can be torn.** Stop it around the backup, or declare
-  `dump`/`load` hooks.
-
-Item ids, schedules and retention: [BACKUPS.md](./docs/BACKUPS.md).
-
-</details>
+Both work with the panel **stopped**. A server's code and its `envFile` are not in the archive, and
+`global:secrets` carries the old machine's accounts. Item ids, encryption, schedules and what not to
+restore: **[BACKUPS.md](./docs/BACKUPS.md)**.
 
 ---
 
@@ -503,14 +418,7 @@ reached by IP). IPs and local names never need it.
 
 ## 🗂 Working on it
 
-```bash
-pnpm install
-pnpm dev            # panel :6600 + stock UI dev server :6601, state in .dev-state/ (password: dev)
-pnpm run check:fast # while working: lint/types (cached) + only the tests your changes reach
-pnpm run check      # before pushing: lint, types, doc links and the full suite with coverage
-```
-
-The code layout and the rules for changing it: [AGENTS.md](https://github.com/NamesMT/home-hosted/blob/main/AGENTS.md).
+Building, testing and the dev server: [CONTRIBUTING.md](https://github.com/NamesMT/home-hosted/blob/main/CONTRIBUTING.md).
 
 **The docs:** [servers](./docs/SERVERS.md) · [jobs](./docs/JOBS.md) · [CLI](./docs/CLI.md) ·
 [API](./docs/API.md) · [backups](./docs/BACKUPS.md) · [reverse proxy](./docs/REVERSE_PROXY.md) ·

@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, green, invocation, promptHidden } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, printJson, promptHidden } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -234,7 +234,7 @@ export const secretCommand = defineCommand({
       const label = context.domain === 'job' ? 'job' : 'server'
       if (args.json === true) {
         // `server` is kept for a server (existing scripts read it).
-        process.stdout.write(`${JSON.stringify({ [label]: id, workspace: context.workspace, declared: context.secretEnv, set: stored })}\n`)
+        printJson({ [label]: id, workspace: context.workspace, declared: context.secretEnv, set: stored })
         return
       }
       if (context.secretEnv.length === 0) {

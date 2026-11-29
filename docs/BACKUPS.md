@@ -10,7 +10,12 @@ home-hosted backup create --all --confirm
 home-hosted backup create --all --exclude global:secrets --confirm
 home-hosted backup restore <name> --all --confirm
 home-hosted backup restore --from /media/usb/x.zip --all --confirm
+home-hosted backup create --all --encrypt --confirm   # asks for an archive password, without echo
 ```
+
+An encrypted archive's password comes from `HHOSTED_BACKUP_PASSWORD` (for a script), or a prompt:
+`--encrypt` asks on `create`, and `restore` asks when the archive needs one. `--password <text>` still
+works but warns — it lands in shell history and the process list.
 
 The CLI works with the panel **stopped**, which is when you usually need it. Without `--confirm`,
 `create` and `restore` plan first: at a terminal they ask, and without one (cron, CI) they print the
@@ -27,7 +32,7 @@ Pick whole workspaces, or single pieces of one:
 
 | id | what |
 | --- | --- |
-| `global:settings`, `global:secrets`, `global:tls` | panel-wide settings, the password/token hashes, the TLS pair |
+| `global:settings`, `global:secrets`, `global:tls` | panel-wide settings; account and API-token hashes, plus server and job secret environment values; the TLS pair |
 | `workspace:<id>:settings` · `:servers` · `:jobs` · `:secrets` | a workspace's settings, its `servers.config.json`, its `jobs.config.json`, its secrets (notification and DDNS credentials, secret environment) |
 | `workspace:<id>:secrets:<name>` | one secret on its own; `:serverEnv` is every server's [secret environment](./SERVERS.md#secret-environment) |
 | `workspace:<id>:data:<path>` | one declared data directory |
@@ -71,9 +76,9 @@ seen are created, data lands where *this* machine's config says, and `autostart`
   replaced in place.
 - **Secrets merge by field** — restoring the Telegram token leaves DDNS credentials alone, and an
   excluded secret keeps its local copy.
-- **The password and token hashes are secrets too**: restoring them reinstates the old machine's
+- **Account and API-token hashes are secrets too**: restoring them reinstates the old machine's
   credentials. Leave `global:secrets` unticked, or rotate afterwards (`home-hosted account secret <id>`).
-- **The plaintext first-run password is never archived**, only its hash. It still signs in, but `up`
+- **The plaintext first-run secret is never archived**, only its hash. It still signs in, but `up`
   and `status` say "the first-run secret is in use but no longer recorded" until you run
   `home-hosted account reset`.
 - **DDNS credentials are sealed under `HHOSTED_DDNS_SECRET`**, which is not in the archive. Use the
@@ -87,7 +92,7 @@ seen are created, data lands where *this* machine's config says, and `autostart`
 | Jobs — schedules, commands, `secretEnv` names | ✅ | secret **values** come back with the workspace's secrets; schedules fire from the next matching time |
 | Declared data directories | ✅ | see [Databases](#databases) |
 | Notification and DDNS config | ✅ | DDNS credentials need the same `HHOSTED_DDNS_SECRET` |
-| Password and API token | per secret | leave unticked, or rotate |
+| Accounts and API tokens | per secret | leave unticked, or rotate |
 | Reverse-proxy routes | ✅ | certificates are reissued; re-upload a `manual` pair |
 | Reverse-proxy engine | ❌ | reinstall it from Global settings → Reverse proxy |
 | Logs, crash history, nanny state | ❌ | they describe the old box |

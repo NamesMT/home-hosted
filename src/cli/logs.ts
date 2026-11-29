@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, refusal } from '#src/cli/io'
+import { bold, dim, fail, printJson, refusal } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
 
 /** `logs` answers "what has the panel been saying" — the file `up` redirects it into. */
@@ -184,7 +184,7 @@ export async function runLogs(input: { id?: string, lines?: string, follow?: boo
   // Checked before either output form so `--json` and text agree on an unreadable log.
   if (output.length === 0 && isUnreadable(logPath)) {
     if (input.json === true) {
-      process.stdout.write(`${JSON.stringify({ path: logPath, error: 'unreadable' }, null, 2)}\n`)
+      printJson({ path: logPath, error: 'unreadable' })
     }
     else {
       // stderr: stdout is the answer.
@@ -195,7 +195,7 @@ export async function runLogs(input: { id?: string, lines?: string, follow?: boo
   }
 
   if (input.json === true) {
-    process.stdout.write(`${JSON.stringify({ path: logPath, lines: output }, null, 2)}\n`)
+    printJson({ path: logPath, lines: output })
     return
   }
 
