@@ -59,6 +59,7 @@ home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=�
 home-hosted account revoke monitor                # immediately; its sessions end too
 home-hosted account reset admin                   # the recovery path when you are locked out
 home-hosted account disable-auth                  # the guard off; the accounts are kept
+home-hosted account enable-auth                   # and back on
 ```
 
 An **account** is one credential: its id and secret both sign in to the panel and authenticate the API
@@ -71,7 +72,10 @@ all five), and `-w/--workspace` limits the account to some workspaces — what e
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
-all: on the machine that runs the panel, it writes a fresh generated secret and prints it.
+all: on the machine that runs the panel, it writes a fresh generated secret and prints it
+(`HHOSTED_SECRET` sets your own, held to the same length rule as `account secret`). With no id it picks
+an `admin` account, never a read-only one, and an account it resets is enabled again. Each subcommand
+takes only its own flags; `--json` on `create`, `ls`, `edit`, `revoke` and `reset` prints one document.
 
 A **token** is the API half only: it never signs in to the UI, and it can be minted with no panel
 running. Reach for `account` when a *person* signs in, `token` when a *script* calls the API.
@@ -82,8 +86,8 @@ home-hosted token ls                                              # ids, names, 
 home-hosted token revoke deploy-hook
 ```
 
-`--name` and `--scope` are required. **The id is a slug of the name**, and `revoke` takes the id — `ls`
-shows both. Either credential is managed only from a signed-in session or this CLI, never with a bearer
+`--name` and `--scope` are required; a name with a space needs quotes (an unquoted second word is
+refused). **The id is a slug of the name**, and `revoke` takes the id — `ls` shows both. Either credential is managed only from a signed-in session or this CLI, never with a bearer
 credential, so a leaked one cannot mint another; revoke one that may have leaked.
 
 ## Declaring servers

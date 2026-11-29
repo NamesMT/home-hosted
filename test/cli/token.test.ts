@@ -88,3 +88,29 @@ describe('home-hosted token', () => {
     expect(body.tokens[0]!.workspaces).toEqual(['default'])
   })
 })
+
+describe('token refuses what a subcommand cannot use', () => {
+  it('refuses a stray word, an unquoted two-word name, and a create flag on ls', async () => {
+    const dir = await home()
+    for (const argv of [
+      ['token', 'create', 'stray', '--name', 'x', '--scope', 'read'],
+      ['token', 'create', '--name', 'Deploy', 'Hook', '--scope', 'read'],
+      ['token', 'ls', '--name', 'zzz'],
+      ['token', 'revoke', 'x', '--scope', 'read'],
+    ]) {
+      const result = runCli(argv, { home: dir })
+      expect(result.status, argv.join(' ')).toBe(1)
+      expect(result.stderr, argv.join(' ')).toMatch(/Unexpected argument|Unknown option/)
+    }
+    expect(fs.existsSync(path.join(dir, '.hh', '.control-secrets.json')) ? idsOnDisk(dir) : []).toEqual([])
+  })
+
+  it('prints one document for revoke --json', async () => {
+    const dir = await home()
+    runCli(['token', 'create', '--name', 'monitor', '--scope', 'read'], { home: dir })
+    const [id] = idsOnDisk(dir)
+    const revoked = runCli(['token', 'revoke', id!, '--json'], { home: dir })
+    expect(revoked.status, revoked.stderr).toBe(0)
+    expect(JSON.parse(revoked.stdout)).toEqual({ id, revoked: true })
+  })
+})

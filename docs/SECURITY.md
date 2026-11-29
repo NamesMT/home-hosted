@@ -18,10 +18,11 @@ secret with your own of at least 12 characters.
    `home-hosted account revoke <id>`. `config` can run commands too — see
    [the scope table](#an-account-is-scoped-and-the-scopes-mean-something).
 3. **Forgot the secret?** Run `home-hosted account reset` on the machine: it writes a fresh generated
-   secret to the secrets file directly — no login needed — and prints it once. No credential can reset
-   another's secret through the API; the machine is the way in. (`home-hosted account disable-auth`
-   switches the guard off without deleting anything: only this machine reaches the panel until it is
-   switched back on.)
+   secret to the secrets file directly — no login needed — and prints it once (`HHOSTED_SECRET` sets
+   your own instead). With no id it picks an `admin` account, and it enables one that was disabled. No
+   credential can reset another's secret through the API; the machine is the way in.
+   (`home-hosted account disable-auth` switches the guard off without deleting anything: only this
+   machine reaches the panel until `home-hosted account enable-auth` switches it back on.)
 
 ## How a request is trusted
 
