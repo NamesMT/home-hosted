@@ -1211,12 +1211,6 @@ export const deliveryResultSchema = lazy(() => type({
   'error?': 'string',
 }))
 
-export const passwordSetResponseSchema = lazy(() => type({
-  ok: 'boolean',
-  enabled: 'boolean',
-  sessionsInvalidated: 'boolean',
-}))
-
 /** What both TLS mutation routes answer: the listener and the move in flight. */
 export const tlsReviewResponseSchema = lazy(() => type({
   control: controlViewSchema,

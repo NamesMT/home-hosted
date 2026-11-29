@@ -4,6 +4,7 @@ import type { ServerConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { deployFailure, writeServerSecrets } from '#src/api/server-ops'
 import { ConfigError } from '#src/config/store'
 import { actionAnswer, actionCode, statusForAction, unknownServerError } from '#src/helpers/action-result'
 import { configFailure } from '#src/helpers/error'
@@ -374,9 +375,7 @@ export function createServersRoute(deps: AppDeps) {
           const result = await runtime.supervisor.deploy(id)
           if (result.ok)
             return c.json({ ok: true })
-          // The three refusals name themselves, so a script branches on the code and not the English.
-          const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409
-          throw new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
+          throw deployFailure(result)
         })()
       },
     )
@@ -399,32 +398,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('json', serverSecretsSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        const { id } = c.req.valid('param')
-        const entry = runtime.store.getServer(id)
-        if (!entry)
-          throw unknownServerError(id)
-
-        const body = c.req.valid('json')
-        const declared = new Set(entry.secretEnv)
-        const writing = Object.keys(body.set ?? {})
-        const undeclared = writing.filter(name => !declared.has(name))
-        if (undeclared.length > 0) {
-          throw new DetailedError(
-            `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this server's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the entry first`,
-            { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-          )
-        }
-
-        const clearing = body.unset ?? []
-        if (clearing.length > 0)
-          runtime.secrets.unsetServerEnv(id, clearing)
-        if (writing.length > 0) {
-          // A merge over what is stored: `unset` and `set` in one call is a replace a form can do.
-          const next = { ...runtime.secrets.serverEnv(id) }
-          for (const [name, value] of Object.entries(body.set ?? {}))
-            next[name] = value
-          runtime.secrets.setServerEnv(id, next)
-        }
+        writeServerSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
         return c.json({ ok: true })
       },
     )
