@@ -369,7 +369,7 @@ seconds:
   is kept until you fix it.
 - **A lowered `logs.keep`** deletes rotations above it, as it would from the panel.
 - **The panel-wide `.hh/settings.json`** is watched too. A new `control.host` or `port` waits for a
-  restart; a revision that does not parse, or would newly expose the panel without a password, is
+  restart; a revision that does not parse, or would newly expose the panel without a secret, is
   logged and not applied.
 
 A panel save never overwrites an edit it has not read: if the file changed on disk, the save is refused

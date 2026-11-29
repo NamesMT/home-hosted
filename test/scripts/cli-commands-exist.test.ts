@@ -131,6 +131,7 @@ describe('the docs name the dev ports the script really binds', () => {
     const offenders: string[] = []
     const docs = [
       'README.md',
+      'CONTRIBUTING.md',
       ...fs.readdirSync(path.join(root, 'docs')).filter(name => name.endsWith('.md')).map(name => `docs/${name}`),
     ]
     for (const file of docs) {
