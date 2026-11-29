@@ -61,7 +61,6 @@ describe('auth guard', () => {
   it('with auth off, leaves the API open to this machine only', async () => {
     const { app } = await makeApp({ enabled: false, ip: '127.0.0.1' })
     expect((await app.request('http://127.0.0.1:3999/api/state')).status).toBe(200)
-    // A proxy on this machine relays from loopback, but its forwarding headers give it away.
     const relayed = await app.request('http://127.0.0.1:3999/api/state', { headers: { 'x-forwarded-for': '203.0.113.9' } })
     expect(relayed.status).toBe(401)
     expect(await relayed.json()).toMatchObject({ code: 'AUTH_DISABLED_REMOTE' })
@@ -79,7 +78,6 @@ describe('auth guard', () => {
     expect(state.status).toBe(401)
     expect(await state.json()).toMatchObject({ code: 'AUTH_REQUIRED' })
 
-    // The login screen needs these two.
     expect((await app.request('http://127.0.0.1:3999/api/auth/session')).status).toBe(200)
     expect((await app.request('http://127.0.0.1:3999/api/auth/login', { method: 'POST' })).status).toBe(200)
   })
@@ -135,7 +133,6 @@ describe('auth guard', () => {
   it('locks the API down while auth is enabled but no password is set', async () => {
     const { app } = await makeApp({ enabled: true })
 
-    // No client ip in this test harness, so a request counts as non-loopback.
     const remote = await app.request('http://192.168.1.10:3999/api/state')
     expect(remote.status).toBe(401)
     expect(await remote.json()).toMatchObject({ code: 'AUTH_UNARMED' })
@@ -143,10 +140,6 @@ describe('auth guard', () => {
 })
 
 describe('auth guard with an API credential', () => {
-  /**
-   * The credential is `<id>:<secret>`, so the id travels with it — the same reason a username travels
-   * with a password, and what lets the panel answer a wrong id and a wrong secret identically.
-   */
   function bearer(token: string, id = 'script'): Record<string, string> {
     return { authorization: `Bearer ${id}:${token}` }
   }
@@ -168,14 +161,6 @@ describe('auth guard with an API credential', () => {
     expect(forged.headers.get('www-authenticate')).toContain('Bearer')
   })
 
-  /**
-   * The refusal advertises `Bearer` whenever an account could have authenticated instead.
-   *
-   * A signed-in-looking browser that has lost its cookie is told what else works, which is the whole
-   * point of advertising a scheme. The old test asserted the header was *absent* when no token
-   * existed; with accounts the two credentials are one, so an account configured is an account that
-   * could have answered.
-   */
   it('advertises Bearer when an account exists', async () => {
     const { app } = await makeApp({ enabled: true, password: 'a-good-password' })
     const denied = await app.request('http://127.0.0.1:3999/api/state')
@@ -190,22 +175,13 @@ describe('auth guard with an API credential', () => {
     expect(denied.headers.get('www-authenticate'), 'nothing could have authenticated').toBeNull()
   })
 
-  /**
-   * A bearer credential reaches the panel from any address while the guard is armed.
-   *
-   * The old shape had two credentials and so could be "enabled with no password set but a token
-   * present"; an account is both at once, so the case it stood for — a remote script works without a
-   * browser session — is what is asserted.
-   */
   it('lets an account through from a remote address, with no session cookie', async () => {
     const token = generateApiToken()
     const { app } = await makeApp({ enabled: true, password: 'a-good-password', token })
 
-    // No socket in this harness, so a non-loopback url counts as remote.
     const remote = await app.request('http://192.168.1.10:3999/api/state', { headers: bearer(token) })
     expect(remote.status).toBe(200)
 
-    // Without it that same address is still refused.
     const bare = await app.request('http://192.168.1.10:3999/api/state')
     expect(bare.status).toBe(401)
     expect(await bare.json()).toMatchObject({ code: 'AUTH_REQUIRED' })
@@ -215,7 +191,6 @@ describe('auth guard with an API credential', () => {
     const token = generateApiToken()
     const { app } = await makeApp({ enabled: true, password: 'a-good-password', token })
 
-    // A script sends no Origin: nothing to check, and the token is the credential.
     const scripted = await app.request('http://127.0.0.1:3999/api/servers/demo/start', {
       method: 'POST',
       headers: bearer(token),
@@ -228,7 +203,6 @@ describe('auth guard with an API credential', () => {
     })
     expect(crossOrigin.status, 'a desktop client sends its own Origin with a token').toBe(200)
 
-    // A wrong token is not a credential, so it does not lift the same-origin rule.
     const forged = await app.request('http://127.0.0.1:3999/api/servers/demo/start', {
       method: 'POST',
       headers: { authorization: 'Bearer script:hh_not-the-token', origin: 'http://evil.example' },

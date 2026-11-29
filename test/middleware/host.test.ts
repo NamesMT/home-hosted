@@ -36,31 +36,14 @@ describe('isAllowedHost', () => {
     expect(hostnameOf('example.com.')).toBe('example.com')
   })
 
-  /**
-   * A `Host` with userinfo names the host **after** the `@`, and that is the one judged.
-   *
-   * `lastIndexOf(':')` sliced `example.com:3999@evil.com` at the colon and returned `example.com`, which
-   * matched a declared `allowedHosts` entry — so a request whose real destination was `evil.com` passed
-   * the DNS-rebinding guard. Measured live: with `example.com` declared, that header answered `200` while
-   * `Host: evil.com` answered `421`. `new URL('http://example.com:3999@evil.com')` agrees the host is
-   * `evil.com`.
-   */
   it('judges the host after the `@`, not the userinfo before it', () => {
     expect(hostnameOf('example.com:3999@evil.com')).toBe('evil.com')
     expect(hostnameOf('example.com@evil.com')).toBe('evil.com')
     expect(hostnameOf('user:pass@example.com:3999')).toBe('example.com')
-    // And the guard refuses the smuggling form even when the userinfo names a declared host.
     expect(isAllowedHost('example.com:3999@evil.com', ['example.com'])).toBe(false)
     expect(isAllowedHost('example.com:3999@example.com', ['example.com']), 'a genuine request still passes').toBe(true)
   })
 
-  /**
-   * A request naming no host is refused rather than waved through.
-   *
-   * This branch used to answer `true`, which is what turned "HTTP/2 has no `Host` header" into an open
-   * door: the guard returned "allowed" without having seen a name at all. Answering a *missing* name
-   * is not the same as answering an *allowed* one.
-   */
   it('refuses a request that names no host at all', () => {
     expect(isAllowedHost(undefined, [])).toBe(false)
     expect(isAllowedHost('', [])).toBe(false)
@@ -76,7 +59,6 @@ describe('the root app behind the host guard', () => {
     for (const dir of scratch.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  /** A scratch directory for a self-signed pair, swept with the fixtures. */
   function certDir(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-host-cert-'))
     scratch.push(dir)
@@ -108,14 +90,7 @@ describe('the root app behind the host guard', () => {
     expect(response.status).toBe(200)
   })
 
-  /**
-   * The guard must read the name the request actually carried, and HTTP/2 carries it in `:authority`
-   * rather than `Host`. srvx serves TLS through `nodeHTTP2` (with `allowHTTP1`), so every HTTPS panel
-   * answers h2 — and a guard reading only `Host` answered "allowed" for a name it never saw.
-   *
-   * Driven through a real TLS listener on purpose: `app.request()` cannot express a pseudo-header, so
-   * the tests above stayed green while the guard was open.
-   */
+  /** Driven through a real TLS listener: app.request() cannot send the h2 :authority pseudo-header. */
   it.runIf(hasOpenssl)('refuses a rebound name sent as :authority, and answers the real one', async () => {
     const dir = certDir()
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' })
