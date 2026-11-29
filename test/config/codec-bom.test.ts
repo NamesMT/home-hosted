@@ -5,14 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WorkspaceStore } from '#src/config/store'
 import { configJson } from '../support/config-fixture'
 
-/**
- * The decoder has its own suite; this is the seam that made the defect reach a person.
- *
- * `WorkspaceStore` is what `up` reads a workspace through, so a BOM on a hand-edited
- * `servers.config.json` was refused here with *"cannot parse … Unexpected token '\uFEFF'"*.
- * The helper alone passing would not prove the reader uses it — a new `fs.readFileSync(file,
- * 'utf8')` in the store reopens the defect with every helper test still green.
- */
+/** Pins that the store reads through the BOM-tolerant decoder, not a bare `readFileSync(file, 'utf8')`. */
 
 const dirs: string[] = []
 
@@ -47,7 +40,6 @@ describe('a config saved by a Windows editor', () => {
   it('loads a servers file that carries a byte-order mark', () => {
     const store = storeWith(withUtf8Bom(configJson({ servers: [{ id: 'app', command: 'node' }] })))
 
-    // Anti-vacuity: the exact failure was a parse error, so assert the file was read.
     expect(store.configError, 'a BOM must not read as broken JSON').toBeNull()
     expect(store.servers.map(server => server.id)).toEqual(['app'])
   })
@@ -69,8 +61,6 @@ describe('a config saved by a Windows editor', () => {
   })
 
   it('keeps the running config when a BOM\'d edit is broken, as it does for any bad edit', () => {
-    // The same file, reloaded from disk with the servers list replaced by a syntax error:
-    // the panel must keep what it has and report the error, never fall back to the seed.
     const dir = scratch()
     const servers = path.join(dir, 'servers.config.json')
     fs.writeFileSync(servers, configJson({ servers: [{ id: 'app', command: 'node' }] }))

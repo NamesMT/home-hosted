@@ -5,14 +5,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { jobProblems, JobStore } from '#src/config/jobs'
 
-/**
- * A workspace's jobs live in their own file, and a bad one is refused where it lands.
- *
- * This is the domain that came out of `kind: "job"` on a server entry. What matters is that the file
- * has one shape, that a job which cannot run never reaches disk, and that a hand-edit in progress is
- * never overwritten by the panel.
- */
-
 const dirs: string[] = []
 
 afterEach(() => {
@@ -79,10 +71,6 @@ describe('the jobs store', () => {
     expect(jobs.listOrEmpty()).toEqual([])
   })
 
-  /**
-   * A hand-edit mid-typing is somebody's work, so a write refuses rather than replacing it. The same
-   * rule `SecretsStore.save` and `WorkspaceStore` follow: an unparseable file is not ours to overwrite.
-   */
   it('refuses to write over a file it cannot parse', () => {
     const jobs = store()
     jobs.add(job())
@@ -96,7 +84,6 @@ describe('the jobs store', () => {
     const jobs = store()
     jobs.add(job())
     fs.writeFileSync(jobsFile(jobs), JSON.stringify({ jobs: [{ id: 'x' }] }))
-    // `listOrEmpty` is not "swallow errors": a file that exists and is wrong is reported.
     expect(() => jobs.listOrEmpty()).toThrow(/not a jobs file|runnable/)
   })
 })
@@ -111,18 +98,6 @@ describe('jobProblems', () => {
     expect(jobProblems({ schedule: '0 0 3 * * *' }).join(' ')).toMatch(/6/)
   })
 
-  /**
-   * A file a person edited in Notepad still reads.
-   *
-   * `jobs.config.json` is hand-editable — the whole point of it being a separate file is that someone
-   * can open it — and Windows' own editor writes a UTF-8 BOM before the first `{`. Read with a plain
-   * `'utf8'` `readFileSync`, the document failed as *"is not readable JSON (Unexpected token
-   * '\uFEFF')"*, so every job in it silently disappeared for the person who had just typed one.
-   *
-   * `servers.config.json` and `settings.json` already read through `readStateFile`; this file, added
-   * later to the same layer, did not. UTF-16 is checked too, because a BOM is the marker that tells the
-   * two apart and that is what the helper exists for.
-   */
   it('reads a file saved with a BOM, in either UTF-8 or UTF-16', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-jobs-bom-'))
     dirs.push(dir)
@@ -142,7 +117,6 @@ describe('jobProblems', () => {
   })
 })
 
-/** The file this store owns, read off the instance the test holds. */
 function jobsFile(jobs: JobStore): string {
   return (jobs as unknown as { file: string }).file
 }

@@ -45,7 +45,6 @@ describe('ddns credentials at rest', () => {
     const file = await tempFile()
     new SecretsStore(file, 'first').setDdnsCredentials('cf', 'cloudflare', { apiToken: 'x' })
     expect(new SecretsStore(file, 'second').getDdnsCredentials('cf', 'cloudflare')).toBeNull()
-    // The entry survives; only the key is missing.
     expect(read(file).ddns.cf.algo).toBe('aes-256-gcm')
   })
 
@@ -70,7 +69,6 @@ describe('ddns credentials at rest', () => {
     delete contents.ddns.cf
     fs.writeFileSync(file, JSON.stringify(contents, null, 2))
 
-    // The account id is authenticated as part of the ciphertext.
     expect(new SecretsStore(file, 's').getDdnsCredentials('stolen', 'cloudflare')).toBeNull()
   })
 
@@ -114,14 +112,6 @@ describe('ddns credentials at rest', () => {
     expect(new SecretsStore(file).getDdnsCredentials('cf', 'cloudflare')?.values).toEqual({ apiToken: 'cf-token-value' })
   })
 
-  /**
-   * Sealing is what stops a leaked *file* handing over the DNS credentials — under the built-in key the
-   * key is the literal `hh`, so anyone holding the file can open it. The docs said so; nothing at
-   * runtime did, and a user who never opens `docs/DDNS.md` reasonably reads "AES-256-GCM" as protected.
-   *
-   * Both directions asserted: a warning on every start would be noise, and there are no credentials to
-   * protect until an account exists.
-   */
   it('warns once when credentials are sealed under the built-in key', async () => {
     const warnings: string[] = []
     const savedWarn = logger.warn
@@ -133,7 +123,6 @@ describe('ddns credentials at rest', () => {
       const aboutSecret = (): number => warnings.filter(line => line.includes('HHOSTED_DDNS_SECRET')).length
       expect(aboutSecret(), 'warned exactly once').toBe(1)
 
-      // A second write must not warn again.
       withDefault.setDdnsCredentials('cf2', 'cloudflare', { apiToken: 'another-token' })
       expect(aboutSecret(), 'still just the once').toBe(1)
 
@@ -152,7 +141,6 @@ describe('ddns credentials on disk', () => {
   it('reads the recorded shape, and seals it on the next write', async () => {
     const file = await tempFile()
     fs.writeFileSync(file, JSON.stringify({
-      // A file from an older release still carries `version`; an unknown key is ignored.
       version: 3,
       password: null,
       apiToken: null,
@@ -176,7 +164,6 @@ describe('ddns credentials on disk', () => {
       password: null,
       apiToken: null,
       telegram: null,
-      // No provider recorded: nothing says which provider these fields belong to.
       ddns: { cf: { apiToken: 'legacy-token' } },
     }, null, 2))
 
@@ -212,12 +199,6 @@ describe('ddns credentials on disk', () => {
   })
 })
 
-/**
- * The two scopes are the split the layout migration makes: the password hash and
- * the API token hash are panel-wide; the Telegram bot token and DDNS credentials
- * belong to exactly one workspace. A scoped store neither reads nor writes the
- * other half, so a workspace file can never carry the panel's password.
- */
 describe('keys a newer release wrote', () => {
   it('survive a write from this one', async () => {
     const file = await tempFile()
@@ -241,10 +222,8 @@ describe('secret scopes', () => {
     store.setTelegramToken('tg', 'bot-token')
     store.setDdnsCredentials('cf', 'cloudflare', { apiToken: 'cf-token-value' })
 
-    // The panel-wide secrets are there…
     expect(store.passwordSet).toBe(true)
     expect(store.apiTokenSet).toBe(true)
-    // …and the workspace half was dropped, even from the write.
     expect(store.telegramToken('tg')).toBeNull()
     expect(store.ddnsAccountIds).toEqual([])
     expect(fs.readFileSync(file, 'utf8')).not.toContain('bot-token')
@@ -263,10 +242,8 @@ describe('secret scopes', () => {
     store.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-password' })
     store.setApiToken('hh_a-token')
 
-    // The workspace's own secrets are there…
     expect(store.telegramToken('tg')).toBe('bot-token')
     expect(store.getDdnsCredentials('cf', 'cloudflare')?.values).toEqual({ apiToken: 'cf-token-value' })
-    // …and the panel-wide half was dropped, never written into the workspace file.
     expect(store.passwordSet).toBe(false)
     expect(store.apiTokenSet).toBe(false)
     expect(fs.readFileSync(file, 'utf8')).not.toContain('a-password')
@@ -297,8 +274,6 @@ describe('secret scopes', () => {
 
   it('a global store leaves the all-scope file it reads intact on a write', async () => {
     const file = await tempFile()
-    // A backup archive carries the all-in-one shape; a global store opening it must
-    // still be able to read the password without the workspace half leaking back in.
     fs.writeFileSync(file, JSON.stringify({
       version: 3,
       password: null,
@@ -310,22 +285,12 @@ describe('secret scopes', () => {
     const global = new SecretsStore(file, 's', 'global')
     global.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-password' })
 
-    // The workspace half is not echoed back through a global write. The map reads as `{}` now
-    // rather than `null`: the tokens are keyed by destination id, and a scope keeps a map.
     expect(read(file).telegram).toEqual({})
     expect(read(file).ddns ?? {}).toEqual({})
   })
 })
 
-/**
- * An unparseable secrets file is not a first boot.
- *
- * Reading both as "nothing stored" destroyed the file: `runControlPlane` writes a
- * **default-password** file whenever no password is set, so a truncated
- * `.control-secrets.json` lost its password hash, API token, Telegram token and DDNS
- * credentials — announced only as the ordinary "no password was set" warning. The store
- * cannot refuse a boot itself, so it records the problem for its caller to act on.
- */
+/** `runControlPlane` writes a default-password file when none is set, so a corrupt file must not read as empty. */
 describe('an unreadable secrets file', () => {
   it('reports the problem instead of reading as an empty one', async () => {
     const file = await tempFile()
@@ -334,7 +299,6 @@ describe('an unreadable secrets file', () => {
 
     expect(store.configError).toContain('not readable JSON')
     expect(store.configError).toContain(file)
-    // It still answers, and answers safely: a corrupt file must not authenticate anyone.
     expect(store.passwordSet).toBe(false)
     expect(store.apiTokenSet).toBe(false)
   })
@@ -352,7 +316,6 @@ describe('an unreadable secrets file', () => {
     const store = new SecretsStore(file, 's', 'global')
     expect(store.configError).not.toBeNull()
 
-    // No read path may reach disk: the only copy of the secrets is the user's.
     expect(fs.readFileSync(file, 'utf8')).toBe('{ truncated')
   })
 
@@ -361,8 +324,6 @@ describe('an unreadable secrets file', () => {
     fs.writeFileSync(file, '{ truncated')
     const store = new SecretsStore(file, 's', 'global')
 
-    // `runControlPlane` refuses at boot; `set-password` and `set-token` never boot one,
-    // so the same rule has to hold on the write path or they would replace the file.
     expect(() => store.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-new-password' })).toThrowError(/refusing to write/)
     expect(fs.readFileSync(file, 'utf8')).toBe('{ truncated')
   })
@@ -373,8 +334,6 @@ describe('an unreadable secrets file', () => {
     const store = new SecretsStore(file, 's', 'global')
     expect(store.configError).not.toBeNull()
 
-    // The store re-reads whenever the file's stat changes, so repairing it must clear a
-    // standing refusal without a restart.
     fs.writeFileSync(file, JSON.stringify({ password: null, apiToken: null, telegram: null, ddns: {}, ddnsKdf: null }))
     expect(store.configError).toBeNull()
   })
@@ -396,7 +355,6 @@ describe('a password too short for exposure', () => {
   it('counts characters, not UTF-16 units', async () => {
     const file = await tempFile()
     const store = new SecretsStore(file, undefined, 'global')
-    // Six emoji are twelve UTF-16 units and six characters.
     store.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: '🔑🔑🔑🔑🔑🔑' })
     expect(store.passwordTooShort).toBe(true)
   })
@@ -411,22 +369,8 @@ describe('a password too short for exposure', () => {
   })
 })
 
-/**
- * An unknown id and a wrong secret must cost the same, because the difference names accounts.
- *
- * `docs/SECURITY.md` promises the login form is not an enumeration oracle. The *answer* was already
- * identical; the **work** was not — an unknown id returned before any hashing, while a wrong secret for
- * a known one ran a full scrypt. Measured through the login route on the fixture: median 1.2 ms against
- * 36.9 ms, a 30× signal that says whether an id exists.
- *
- * A timing assertion in a unit test is flaky at the scale of milliseconds, so this pins the property
- * that makes the timing equal rather than the wall-clock gap: **both answers do the same hashing
- * work.** It asserts a floor (the unknown-id answer is not the free early return it was) and, more
- * usefully, the ratio against a real mismatch with a generous bound — 4× is far outside the ~1 ms/~37 ms
- * split this exists to catch, and inside the noise of a busy CI box.
- */
+/** Pins equal hashing work, not a wall-clock gap; the 4x bound sits inside CI noise and far below the ~30x bug. */
 describe('an unknown id costs what a wrong secret costs', () => {
-  /** Median of a few runs: one slow sample must not decide the answer. */
   function medianMs(run: () => void): number {
     const samples: number[] = []
     for (let index = 0; index < 5; index++) {
@@ -441,55 +385,25 @@ describe('an unknown id costs what a wrong secret costs', () => {
   it('spends the same work on an unknown id as on a wrong secret', async () => {
     const file = await tempFile()
     const store = new SecretsStore(file, undefined, 'global')
-    // A person-typed secret, so the record is scrypt — the slowest path, and the one to match.
     store.createAccount({ id: 'known', label: 'known', scopes: ['read'], secret: 'a-typed-secret-value' })
 
     const unknown = medianMs(() => store.verifyAccountSecret('no-such-id', 'a-wrong-secret-value'))
     const wrong = medianMs(() => store.verifyAccountSecret('known', 'a-wrong-secret-value'))
 
-    // The early return this guards against was ~1 ms against ~37 ms; a scrypt is tens of ms.
     expect(unknown, 'an unknown id must not answer before hashing').toBeGreaterThan(wrong / 4)
     expect(unknown).toBeLessThan(wrong * 4)
   })
 
-  /**
-   * The same oracle, from the other side: an account whose secret the panel **generated**.
-   *
-   * The existing test above pairs an unknown id with a `scrypt` record, and that pairing is what hid
-   * this one. `spendVerifyWork` spends a scrypt for an id with no record, so the two matched — but a
-   * generated secret is stored as `sha256` (256 bits of randomness needs no stretching), and
-   * `verifyAccountSecret` then returns in microseconds. So the cost of a miss did not depend on the
-   * id being unknown at all; it depended on the **algorithm of the record the id names**, and the
-   * two answers are 2700× apart in the direction that matters:
-   *
-   * - `account create` mints a generated secret by default, and the first-run `default` account is
-   *   generated too — so the ids an attacker most wants to find are exactly the fast ones;
-   * - an id with no record costs a full scrypt, so the *slow* answer means "no such account".
-   *
-   * Measured through `verifyAccountSecret` on a store holding both shapes: unknown 29.7 ms,
-   * generated 0.011 ms, typed 34.2 ms. That is a working account-enumeration oracle — the one thing
-   * `docs/SECURITY.md` promises the login form is not — and it is the inverse of what the comment
-   * above assumed ("an account whose secret the panel generated still verifying faster is a property
-   * of that account, not a fact about an id they do not have"). It is precisely a fact about the id:
-   * asking about a real generated account is the only way to get the fast answer.
-   *
-   * A miss must therefore not be slower than a `sha256` hit. It is not required to be *equal* to a
-   * scrypt record — a stored algorithm is allowed to cost what it costs — but the floor has to be no
-   * higher than the cheapest real record, or the floor itself is the signal.
-   */
+  /** A generated secret is sha256 and verifies in microseconds, so a miss must not cost more than that. */
   it('spends no more on an unknown id than on a generated-secret account', async () => {
     const file = await tempFile()
     const store = new SecretsStore(file, undefined, 'global')
-    // The panel-generated shape: what `account create` and the first-run `default` both store.
     const minted = store.createAccount({ id: 'generated', label: 'generated', scopes: ['read'] })
 
     const unknown = medianMs(() => store.verifyAccountSecret('no-such-id', 'a-wrong-secret-value'))
     const generated = medianMs(() => store.verifyAccountSecret(minted.account.id, 'a-wrong-secret-value'))
 
-    // A wrong secret on a real generated account and a probe for an absent one must land in the same
-    // order of magnitude, in **both** directions. The bug was one direction only — the miss on the
-    // real account was ~2700× cheaper — so asserting only one side would leave the other open. The
-    // factor is generous against CI noise and still far below that gap.
+    // Asserted in both directions; the factor is generous against CI noise.
     expect(generated, 'a wrong secret for a real generated account must not be the cheap answer').toBeGreaterThan(unknown / 10)
     expect(unknown, 'an unknown id must not cost measurably more than a real generated account').toBeLessThan(generated * 10)
   })

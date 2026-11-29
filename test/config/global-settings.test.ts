@@ -25,7 +25,6 @@ async function tempDir(): Promise<string> {
   return dir
 }
 
-/** The global settings file, plus a workspace's two files to prove they stay apart. */
 async function makeStore(settings: Record<string, unknown> | null = {}) {
   const dir = await tempDir()
   const file = path.join(dir, 'settings.json')
@@ -51,7 +50,6 @@ describe('globalSettingsStore', () => {
     expect(store.control.host).toBe('local')
     expect(store.host.intervalMs).toBe(15000)
     expect(store.backups.keep).toBe(5)
-    // The writable shape still validates, and carries its stamp.
     expect(globalSettingsSchema(read(file)) instanceof type.errors, JSON.stringify(globalSettingsSchema(read(file)))).toBe(false)
     expect(read(file).meta.schema).toBe(CONFIG_SCHEMA)
   })
@@ -84,12 +82,6 @@ describe('globalSettingsStore', () => {
     expect(written.backups.keep).toBe(9)
   })
 
-  /**
-   * A nested group a patch touches merges, so sending one member does not reset the other.
-   * `backups` was patched with `EMPTY_MERGE_KEYS`, which *replaces* a nested object: a page
-   * sending only `schedule.intervalMs` would have silently restored `schedule.keep` to its
-   * default and dropped the retention the person chose.
-   */
   it('merges the backups schedule instead of replacing it', async () => {
     const { store, file } = await makeStore({})
 
@@ -114,13 +106,11 @@ describe('globalSettingsStore', () => {
     })
 
     expect(store.configError).toBeNull()
-    // The group kept its real values instead of falling back to schema defaults.
     expect(store.control.port).toBe(4123)
     const warnings = store.configWarnings.join('\n')
     expect(warnings).toContain('futurePanelFlag')
     expect(warnings).toContain('futureTopLevelBlock')
 
-    // Left on disk for the release that understands them.
     expect(read(file).futureTopLevelBlock).toBeDefined()
     expect(read(file).control.futurePanelFlag).toBe(true)
   })
@@ -178,10 +168,6 @@ describe('globalSettingsStore', () => {
     expect(read(file).host.tempCommand).toBe('cat /tmp/temp')
   })
 
-  /**
-   * The reload advanced the save baseline before the parse, so after a hand edit with a JSON typo
-   * the next panel save replaced the person's file with the last good revision plus the patch.
-   */
   it('refuses a save over a hand edit it could not parse, and keeps the file', async () => {
     const { store, file } = await makeStore({})
     const broken = '{ "host": { "tempCommand": "cat /tmp/temp" }, }'
@@ -190,7 +176,6 @@ describe('globalSettingsStore', () => {
 
     expect(() => store.updateBackups({ keep: 2 })).toThrow(/cannot be used .*cannot parse/)
     expect(await fs.promises.readFile(file, 'utf8')).toBe(broken)
-    // An unchanged broken file is not re-reported as a change on every tick.
     expect(store.reloadFromDisk().changed).toBe(false)
     expect(() => store.updateBackups({ keep: 2 })).toThrow(ConfigError)
     expect(await fs.promises.readFile(file, 'utf8')).toBe(broken)
@@ -222,7 +207,6 @@ describe('globalSettingsStore', () => {
   it('never rewrites a file a newer release wrote as its own schema', async () => {
     const newer = `${JSON.stringify({ meta: { writtenBy: '9.0.0', schema: 99 }, control: { port: 3999 }, future: { x: 1 } }, null, 2)}\n`
 
-    // Read at startup…
     const { store, file } = await makeStore({})
     await fs.promises.writeFile(file, newer)
     store.load()
@@ -230,7 +214,6 @@ describe('globalSettingsStore', () => {
     expect(() => store.updateBackups({ keep: 2 })).toThrow(/cannot be used .*schema 99/)
     expect(await fs.promises.readFile(file, 'utf8')).toBe(newer)
 
-    // …and picked up by the watcher of a panel already running on a good file.
     const running = await makeStore({})
     await fs.promises.writeFile(running.file, newer)
     expect(running.store.reloadFromDisk().applied).toBe(false)
@@ -248,7 +231,6 @@ describe('globalSettingsStore', () => {
     expect(result.changed).toBe(false)
     expect(result.error).toContain('is gone')
     expect(fs.existsSync(file)).toBe(false)
-    // The running settings are kept.
     expect(store.control.port).toBe(3999)
   })
 
@@ -271,19 +253,7 @@ describe('globalSettingsStore', () => {
     expect(store.pendingMigrations).toEqual([])
   })
 
-  /**
-   * A file that is not JSON has no schema to migrate.
-   *
-   * The startup guard prints `pendingMigrations` as "run migrate", and `migrate` refuses a file it
-   * cannot read — so a broken file must not reach that list, or the person is sent to the one
-   * command guaranteed not to help. It read as a migration candidate because a failed read leaves
-   * `schemaVersion` at `UNSTAMPED_SCHEMA`, which always has a step to run, while only the message
-   * was kept. The workspace pair got this rule in 5e92629; the global file, which the startup guard
-   * reads *first*, kept the old shape.
-   *
-   * The file is broken **before** the store is built: a store that read a good file first carries
-   * that read's `schemaVersion`, and the defect is invisible.
-   */
+  /** Break the file before building the store: a store that read a good file first keeps its schemaVersion. */
   it('does not claim a migration for a file that cannot be parsed', async () => {
     const dir = await tempDir()
     const file = path.join(dir, 'settings.json')
@@ -336,7 +306,6 @@ describe('globalSettingsStore', () => {
     expect(store.proxy.routes).toHaveLength(1)
     expect(store.proxy.routes[0]?.tls).toBe('auto')
 
-    // A second patch with no routes leaves them alone; one with an empty list clears them.
     store.updateProxy({ staging: true })
     expect(store.proxy.routes).toHaveLength(1)
     expect(store.proxy.staging).toBe(true)
@@ -366,25 +335,10 @@ describe('shipped global seed', () => {
   })
 })
 
-/**
- * Every group a parser reads must be named in that parser's `keys` list.
- *
- * `parseGrouped` reports any key absent from `keys` as **unrecognized** and says the release *ignores*
- * it — while the loop directly below still parses the group and puts it in the result. So one list
- * entry missing produces a config that works and a warning that says it does not.
- *
- * Nothing enforced the relationship: both are plain arrays, so adding a group without its key compiles
- * and every test still passes (measured). This pins it, and the check reads the shipped constants
- * rather than restating them.
- */
+/** `parseGrouped` warns that a group missing from `keys` is ignored while still parsing it. */
 describe('settings key lists', () => {
   it('names every group each parser reads, so a working key is never reported as ignored', () => {
-    // The keys a parser knows must cover the groups it parses. Read from source so a new group in
-    // `parse.ts` is covered without editing this test.
-    //
-    // Normalized to LF first: a Windows checkout has CRLF, where a `\n}\n` boundary is never found —
-    // the slice then ran past this function into the next one and picked up *its* groups. The suite
-    // caught it on the platform gate, not here.
+    // Normalised to LF first: with CRLF the `\n}\n` boundary is never found and the slice overruns.
     const source = fs.readFileSync(path.join(process.cwd(), 'src', 'config', 'parse.ts'), 'utf8')
       .replaceAll('\r\n', '\n')
 
@@ -397,21 +351,18 @@ describe('settings key lists', () => {
       return [...scoped.matchAll(/\['([a-z]+)', [a-zA-Z]+Schema/g)].map(m => m[1]!)
     }
 
-    // Global settings: every parsed group is a declared key.
     for (const group of groupsOf('parseGlobalSettings')) {
       if (group === 'meta')
         continue
       expect(GLOBAL_SETTINGS_KEYS as readonly string[], `global group '${group}'`).toContain(group)
     }
 
-    // Workspace settings: the same rule.
     for (const group of groupsOf('parseWorkspaceSettings')) {
       if (group === 'meta')
         continue
       expect(WORKSPACE_SETTINGS_KEYS as readonly string[], `workspace group '${group}'`).toContain(group)
     }
 
-    // Anti-vacuity: the extraction must actually find the groups, or the loops prove nothing.
     expect(groupsOf('parseGlobalSettings').length).toBeGreaterThan(0)
     expect(groupsOf('parseWorkspaceSettings').length).toBeGreaterThan(0)
   })

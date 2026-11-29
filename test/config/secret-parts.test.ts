@@ -41,8 +41,6 @@ describe('secretParts', () => {
     expect(ddns?.fields).toEqual(['ddns', 'ddnsKdf'])
   })
 
-  // The scope of a key this release does not know is the file it was read from. Classifying
-  // by name sent every future key to the workspace, which dropped a future *global* secret.
   it('takes an unknown key in the global file as a global part', () => {
     const parts = secretParts('global', ['password', 'futureGlobalSecret'])
     expect(parts.map(part => part.key)).toEqual(['password', 'futureGlobalSecret'])
@@ -90,14 +88,7 @@ describe('pickSecrets', () => {
       .toEqual({ telegram: { botToken: 'x' } })
   })
 
-  /**
-   * An archive is a copy *off* the box, and it is unencrypted unless someone gave it a password.
-   *
-   * The live secrets file keeps `password.initial` — the generated first-run password — so `up` and
-   * `status` can show it on the machine. Selecting the password into a backup carried that plaintext
-   * with it, so a reader of the zip held a working credential beside the hash that exists to avoid
-   * one. The hash alone restores a password, which is all a restore needs.
-   */
+  /** The live file keeps the plaintext first-run password; an archive must carry only the hash. */
   it('leaves the first-run password behind, and keeps the rest of the record', () => {
     const source = {
       password: { algo: 'scrypt', hash: 'h', salt: 's', isDefault: true, initial: 'abcd-efgh-jkmn' },

@@ -4,15 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { smokeRunner } from '../support/cli-smoke'
 
-/**
- * 0.8.0 dropped the pre-workspace relocation, so a `$HHOSTED_HOME` still holding the 0.6.x
- * layout must be refused out loud. The failure this guards is silent and expensive: the new
- * stores read the absent `.hh` files as empty, seed their own defaults, and the old
- * `servers.config.json` sits unread beside a panel supervising nothing — no error anywhere.
- *
- * `paths.ts` resolves `dataRoot` at import time, so every case sets `HHOSTED_HOME` to its own
- * temp dir and re-imports the module graph — never the developer's real home.
- */
+/** `paths.ts` resolves `dataRoot` at import time, so each case sets its own HHOSTED_HOME and re-imports. */
 const originalHome = process.env.HHOSTED_HOME
 const dirs: string[] = []
 
@@ -35,7 +27,6 @@ async function freshHome(): Promise<string> {
   return dir
 }
 
-/** A pre-workspace instance: the old files directly under `$HHOSTED_HOME`, no `.hh`. */
 async function makeLegacyHome(): Promise<string> {
   const home = await freshHome()
   fs.writeFileSync(path.join(home, 'servers.config.json'), JSON.stringify({ servers: [] }, null, 2))
@@ -63,22 +54,15 @@ describe('ensureLayout', () => {
     catch (error) {
       const message = (error as Error).message
       expect(message).toContain(path.join(home, 'servers.config.json'))
-      // The release names itself, so the message cannot go stale the way a literal would.
       expect(message).toContain(appVersion())
       expect(message).toContain('0.7.x')
       expect(message).toContain('Nothing has been changed or deleted')
     }
 
-    // The refusal is a refusal: the only copy of the definitions is untouched.
     expect(fs.existsSync(path.join(home, 'servers.config.json'))).toBe(true)
     expect(fs.existsSync(path.join(home, '.hh'))).toBe(false)
   })
 
-  /**
-   * `workspaces.json` means the layout is already current, so a stray root-level copy beside it is
-   * not an old instance. Refusing on the file alone would strand a working panel — a stale root
-   * `servers.config.json` is exactly what an already-migrated home can be left holding.
-   */
   it('starts against a migrated home that still has a stray root config', async () => {
     const home = await makeLegacyHome()
     fs.mkdirSync(path.join(home, '.hh'), { recursive: true })

@@ -7,19 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SecretsStore } from '#src/config/secrets'
 import { duplicateSecretEnvNames, serverPatchSchema, serverSchema } from '#src/shared/contracts'
 
-/**
- * A server's secret environment: **the names** live in the config, the values never do.
- *
- * A homelab service's secrets usually sit in an `envFile` beside its code — which a backup does not
- * include, so a move to a new machine silently loses them, and nothing on the panel says they are
- * missing. `secretEnv` declares the *names* on the entry; the workspace's `.secrets.json` (0600,
- * written atomically) holds the values.
- *
- * Two rules this file pins, and they are the whole security story:
- *  - a name is a valid environment-variable name, unique, and nothing else may appear in the array;
- *  - the value is **never** in the config, so no view, log, history event or error can carry it.
- */
-
 const dirs: string[] = []
 
 afterEach(async () => {
@@ -49,21 +36,15 @@ describe('secretEnv on the server schema', () => {
   })
 
   it('reports a duplicate name through the predicate, not the schema', () => {
-    // A duplicate cannot be a set, and the second value would silently win at spawn. It is a
-    // **predicate** rather than a schema `narrow`, because a `narrow` cannot be rendered to JSON
-    // Schema and every route's OpenAPI document calls `toJsonSchema()` — the same reason
-    // `duplicateWebhookIds` sits beside `notificationsSchema`.
+    // A predicate, not a schema `narrow`: a narrow cannot render to JSON Schema for the OpenAPI document.
     expect(duplicateSecretEnvNames(['A', 'A', 'B'])).toEqual(['A'])
     expect(duplicateSecretEnvNames(['A', 'B'])).toEqual([])
-    // And the schema still renders, which is the point of keeping it out.
     expect(() => serverSchema.toJsonSchema()).not.toThrow()
   })
 
   it('is optional, and absent by default', () => {
     const parsed = serverSchema({ id: 'web', command: 'node' })
     expect(parsed instanceof type.errors).toBe(false)
-    // A default, not `undefined`: every stored entry carries the list, so the spawn code and the
-    // editor read one shape. Empty means "no secrets", which is the ordinary case.
     expect((parsed as { secretEnv: string[] }).secretEnv).toEqual([])
   })
 
@@ -81,9 +62,7 @@ describe('the workspace store keeps the values out of the config', () => {
 
     const raw = fs.readFileSync(path.join(dir, '.secrets.json'), 'utf8')
     expect(raw, 'the value is in the secrets file').toContain('postgres://user:pw@db/app')
-    // 0600: the same rule every secret file follows. **Not on Windows**, which has no POSIX mode —
-    // there `stat().mode` reports a synthetic 0666 and the permission bits come from the ACL instead.
-    // Asserting it unconditionally passed on Linux and macOS and failed the first Windows CI run.
+    // Not on Windows: there is no POSIX mode, and `stat().mode` reports a synthetic 0666.
     if (process.platform !== 'win32')
       expect(fs.statSync(path.join(dir, '.secrets.json')).mode & 0o777).toBe(0o600)
   })
@@ -94,7 +73,6 @@ describe('the workspace store keeps the values out of the config', () => {
     store.setServerEnv('web', { DATABASE_URL: 'secret-value', API_KEY: 'another' })
 
     expect(store.serverEnv('web')).toEqual({ DATABASE_URL: 'secret-value', API_KEY: 'another' })
-    // What a view may show: the names only.
     expect(store.serverEnvNames('web').sort()).toEqual(['API_KEY', 'DATABASE_URL'])
   })
 
@@ -120,15 +98,6 @@ describe('the workspace store keeps the values out of the config', () => {
     expect(store.serverEnv('web')).toEqual({})
   })
 
-  /**
-   * A job and a server may share an id, so they must not share a value.
-   *
-   * Both resolve `secretEnv` by entry id, and the store keyed one map by id for both — so a job's
-   * value was handed to the server of the same id, and the server's view reported it as set. Measured
-   * on a real panel: `PUT /api/jobs/nightly/secrets {"DB_PASS": …}` stored under `nightly`, a server
-   * declared later as `nightly` declaring the same name answered `secretEnvSet: ["DB_PASS"]` and ran
-   * with that value in its own environment. Two domains, two maps.
-   */
   it('keeps a job\'s values out of a server of the same id, and the other way round', async () => {
     const dir = await scratch()
     const store = new SecretsStore(path.join(dir, '.secrets.json'), undefined, 'workspace')
@@ -149,16 +118,12 @@ describe('the workspace store keeps the values out of the config', () => {
   it('refuses a name that is not an environment-variable name', async () => {
     const dir = await scratch()
     const store = new SecretsStore(path.join(dir, '.secrets.json'), undefined, 'workspace')
-    // The store is the last line, not the first: a caller that bypassed the API still cannot put a
-    // name into a child's environment that no shell could read.
     expect(() => store.setServerEnv('web', { 'BAD-NAME': 'x' })).toThrow(/environment.variable name/)
   })
 
   it('keeps values out of a store of the other scope', async () => {
     const dir = await scratch()
     const globalStore = new SecretsStore(path.join(dir, '.control-secrets.json'), undefined, 'global')
-    // A global store neither reads nor writes a server's environment — that is the workspace's file.
-    // (`all` is the pre-workspace shape a backup archive carries, and it owns every field.)
     expect(globalStore.serverEnv('web')).toEqual({})
     expect(globalStore.jobEnv('nightly')).toEqual({})
     expect(() => globalStore.setServerEnv('web', { A: '1' })).toThrow(/workspace/)
@@ -166,14 +131,6 @@ describe('the workspace store keeps the values out of the config', () => {
   })
 })
 
-/**
- * The backup model offers a server's secrets as their own leaf, so one can be left out.
- *
- * `serverEnv` is a top-level workspace secret, so the existing rule already gives it a leaf. What a
- * person needs beyond that is **per server**: "back this workspace up, but not that one machine's
- * credentials" is a real request, and it is the reason the leaf ids are hierarchical (`workspace:<id>:secrets:server:<id>`)
- * rather than one flat `serverEnv`.
- */
 describe('the backup selection for a server\'s secrets', () => {
   it('offers one leaf per server that has values, under the workspace secrets item', async () => {
     const { secretParts } = await import('#src/config/secret-parts')
@@ -187,15 +144,11 @@ describe('the backup selection for a server\'s secrets', () => {
     const { pickSecrets, parseSecrets, mergeSecrets } = await import('#src/config/secret-parts')
     const source = { serverEnv: { web: { A: '1' }, api: { B: '2' } }, telegram: { tg: 'tok' } }
 
-    // What a backup writes for this leaf: the whole `serverEnv` document, as JSON.
     const picked = pickSecrets(source, ['serverEnv'])
     expect(picked, 'the leaf is captured').not.toBeNull()
     expect(JSON.parse(picked!)).toEqual({ serverEnv: source.serverEnv })
 
-    // A restore merges the archive's carried fields over the live file, by field: `serverEnv` is one
-    // field, so the archive's whole document replaces the live one and everything else is untouched.
     const restored = mergeSecrets(
-      // `parseSecrets` takes the file's **text**, which is what a restore reads.
       parseSecrets(JSON.stringify({ serverEnv: { stale: { OLD: 'x' } }, telegram: { tg: 'live' } })),
       JSON.parse(picked!) as Record<string, unknown>,
       ['serverEnv'],

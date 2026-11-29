@@ -4,19 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apiTokenRecord, generateApiToken, SecretsStore, verifyApiToken } from '#src/config/secrets'
 
-/**
- * Multiple named, scoped API tokens — and the old single token migrating to one of them.
- *
- * Today there is one token and it is full admin. That is the right shape for a single script and the
- * wrong one for a homelab: a monitor that only reads, a deploy hook that only restarts, and a phone
- * widget that only looks, all have to hold the same credential — and history cannot tell them apart,
- * because every token action is labelled `'agent'`.
- *
- * Two invariants carry the security:
- *  - only a **hash** is stored, compared in constant time like the single token was;
- *  - the existing token becomes one token named `default` with `['admin']` and no workspace limit, so
- *    nothing breaks on upgrade.
- */
+/** Only a hash is stored and compared in constant time; the legacy single token becomes `default` */
 
 const dirs: string[] = []
 
@@ -47,7 +35,6 @@ describe('the API token store', () => {
 
     const found = secrets.findApiToken(token)
     expect(found).toMatchObject({ name: 'monitor', scopes: ['read'] })
-    // And the stored record still verifies, in constant time.
     expect(verifyApiToken(token, apiTokenRecord(token))).toBe(true)
   })
 
@@ -65,7 +52,6 @@ describe('the API token store', () => {
     const listed = secrets.listApiTokens()
     expect(listed).toHaveLength(1)
     expect(listed[0]).toMatchObject({ name: 'monitor', scopes: ['read'] })
-    // No hash, no token: a listing is metadata.
     expect(JSON.stringify(listed)).not.toContain(token)
     expect(listed[0]).not.toHaveProperty('hash')
   })
@@ -95,7 +81,6 @@ describe('the API token store', () => {
     secrets.markApiTokenUsed(record.id)
     const listed = secrets.listApiTokens().find(entry => entry.id === record.id)!
     expect(listed.lastUsedAt).toBeTypeOf('number')
-    // Marking does not change which token is which.
     expect(secrets.findApiToken(token)).toMatchObject({ name: 'monitor' })
   })
 })
@@ -105,14 +90,12 @@ describe('migrating the single token', () => {
     const dir = await scratch()
     const file = path.join(dir, '.control-secrets.json')
     const legacy = generateApiToken()
-    // A file written by an older release: `apiToken` and nothing else.
     fs.writeFileSync(file, JSON.stringify({ version: 1, apiToken: apiTokenRecord(legacy) }), { mode: 0o600 })
 
     const secrets = new SecretsStore(file, undefined, 'global')
     const [migrated] = secrets.listApiTokens()
     expect(migrated).toMatchObject({ name: 'default', scopes: ['admin'] })
     expect(migrated!.workspaces, 'an old token was not workspace-limited').toBeUndefined()
-    // The old value still works — this is the whole "nothing breaks" promise.
     expect(secrets.findApiToken(legacy)).toMatchObject({ name: 'default' })
   })
 
@@ -126,7 +109,6 @@ describe('migrating the single token', () => {
     const [migrated] = secrets.listApiTokens()
     secrets.revokeApiToken(migrated!.id)
 
-    // A second read must not re-migrate the old field: it is gone from disk once written.
     const reopened = new SecretsStore(file, undefined, 'global')
     expect(reopened.listApiTokens()).toEqual([])
     expect(reopened.findApiToken(legacy)).toBeNull()

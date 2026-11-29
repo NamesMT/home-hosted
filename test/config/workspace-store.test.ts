@@ -21,7 +21,6 @@ interface TempStore {
   serversFile: string
 }
 
-/** Writes the two files a workspace owns, then loads them through the store. */
 async function tempStore(
   settings: Record<string, unknown> | null,
   servers: Record<string, unknown> | null = { servers: [] },
@@ -30,8 +29,7 @@ async function tempStore(
   dirs.push(dir)
   const settingsFile = path.join(dir, 'settings.json')
   const serversFile = path.join(dir, 'servers.config.json')
-  // Stamped as the current schema: these fixtures are written in today's shape, and an unstamped
-  // file reads as schema 1, which now has a migration pending.
+  // Stamped as current: an unstamped file reads as schema 1, which has a migration pending.
   if (settings !== null)
     await fs.promises.writeFile(settingsFile, JSON.stringify({ ...settings, meta: { writtenBy: 'test', schema: CONFIG_SCHEMA } }, null, 2))
   if (servers !== null)
@@ -45,7 +43,6 @@ async function storeWith(server: Record<string, unknown>, settings: Record<strin
   return created
 }
 
-/** A fixture file in today's shape. Every raw write goes through this, so none forgets the stamp. */
 function json(config: unknown): string {
   return JSON.stringify({ ...(config as Record<string, unknown>), meta: { writtenBy: 'test', schema: CONFIG_SCHEMA } }, null, 2)
 }
@@ -67,7 +64,6 @@ describe('workspaceStore', () => {
     expect(fs.existsSync(settingsFile)).toBe(true)
     expect(fs.existsSync(serversFile)).toBe(true)
     expect(store.configError).toBeNull()
-    // A fresh workspace ships nothing to supervise.
     expect(store.servers).toEqual([])
     expect(store.defaults.bind).toBe('local')
     expect(store.defaults.onPortConflict).toBe('block')
@@ -96,13 +92,10 @@ describe('workspaceStore', () => {
       { defaults: { restart: { baseDelayMs: 5000, maxRetries: 9 } } },
     )
 
-    // Deciding one member must not drop the workspace's default for the others.
     expect(store.getServer('b')?.restart.maxRetries).toBe(2)
     expect(store.getServer('b')?.restart.baseDelayMs).toBe(5000)
-    // …and the schema defaults still fill what neither side decided.
     expect(store.getServer('b')?.restart.factor).toBe(2)
 
-    // Same rule on the write path: a created entry inherits the group defaults.
     const created = store.addServer({ id: 'c', command: 'node', restart: { maxRetries: 1 } })
     expect(created.restart.baseDelayMs).toBe(5000)
     expect(created.restart.maxRetries).toBe(1)
@@ -121,7 +114,6 @@ describe('workspaceStore', () => {
       { id: 'good', command: 'node' },
       { defaults: {} },
     )
-    // A second bad entry, written directly so both are reported in one read.
     fs.writeFileSync(store.settingsPath, json({ defaults: {} }))
     fs.writeFileSync(store.path, json({
       servers: [
@@ -134,7 +126,6 @@ describe('workspaceStore', () => {
 
     expect(store.configError).toContain('servers[1]')
     expect(store.configError).toContain('servers[2]')
-    // Never a half-read list: neither invalid entry is served under its own id.
     expect(store.servers.map(server => server.id)).not.toContain('bad id')
     expect(store.servers.map(server => server.id)).not.toContain('missing-command')
   })
@@ -150,10 +141,6 @@ describe('workspaceStore', () => {
     expect(store.getServer('keep')).toBeDefined()
   })
 
-  /**
-   * The reload path a file watcher uses. `lastText` is what makes it quiet: our own
-   * writes are remembered, so only somebody else's bytes count as an edit.
-   */
   it('reloads a hand edit, and ignores the writes it made itself', async () => {
     const { store } = await storeWith({ id: 'a', command: 'node', autostart: false })
 
@@ -167,7 +154,6 @@ describe('workspaceStore', () => {
     expect(store.reloadFromDisk()).toEqual({ changed: true, applied: true, error: null })
     expect(store.getServer('a')?.label).toBe('via an editor')
     expect(store.getServer('b')).toBeDefined()
-    // Read once, reported once.
     expect(store.reloadFromDisk()).toEqual({ changed: false, applied: false, error: null })
   })
 
@@ -195,13 +181,10 @@ describe('workspaceStore', () => {
     expect(store.getServer('keep')).toBeDefined()
 
     await fs.promises.writeFile(store.path, good)
-    // Restoring the good bytes is an edit like any other; what matters is that the
-    // error is cleared and the running config is intact again.
     const recovered = store.reloadFromDisk()
     expect(recovered.error).toBeNull()
     expect(store.configError).toBeNull()
     expect(store.getServer('keep')).toBeDefined()
-    // Read once, reported once.
     expect(store.reloadFromDisk()).toEqual({ changed: false, applied: false, error: null })
   })
 
@@ -224,10 +207,6 @@ describe('workspaceStore', () => {
     expect(store.getServer('keep')).toBeDefined()
   })
 
-  /**
-   * Every write patches `raw`, so a read that could not be trusted must leave it
-   * alone: `{}` would turn the next save into a config with no servers.
-   */
   it('never lets a broken servers file become the config a write is built from', async () => {
     const { store } = await storeWith({ id: 'keep', command: 'node' })
 
@@ -235,16 +214,12 @@ describe('workspaceStore', () => {
     store.reloadFromDisk()
     expect(store.getServer('keep')).toBeDefined()
 
-    // A save would replace the person's file with the last trusted read plus the patch, losing the
-    // hand edit — it is refused, and the file on disk is left exactly as they wrote it.
     expect(() => store.updateServer('keep', { label: 'written while the file was broken' })).toThrow(/cannot be used .*cannot parse/)
     expect(fs.readFileSync(store.path, 'utf8')).toBe('{ nope')
-    // Asked again (the watcher ticks), the answer is the same: the broken bytes never become the baseline.
     store.reloadFromDisk()
     expect(() => store.updateServer('keep', { label: 'again' })).toThrow(/CONFIG_CHANGED_ON_DISK|cannot be used/)
     expect(fs.readFileSync(store.path, 'utf8')).toBe('{ nope')
 
-    // Once the file is fixed, it is picked up and the save builds on it.
     await fs.promises.writeFile(store.path, json({ servers: [{ id: 'keep', command: 'node' }, { id: 'hand', command: 'node' }] }))
     store.reloadFromDisk()
     store.updateServer('keep', { label: 'after the fix' })
@@ -290,7 +265,6 @@ describe('workspaceStore', () => {
     }))
     store.load()
     expect(store.configError).toContain('duplicate id')
-    // The duplicate is never served twice.
     const ids = store.servers.map(server => server.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
@@ -305,7 +279,6 @@ describe('workspaceStore', () => {
     const store = new WorkspaceStore('default', settingsFile, serversFile)
     store.load()
     expect(store.configError).not.toBeNull()
-    // A settings file this release cannot read never replaces the servers string.
     expect(store.servers).toEqual([])
   })
 
@@ -330,7 +303,6 @@ describe('workspaceStore', () => {
     let notified = 0
     store.onChange(() => notified++)
 
-    // Something else replaced the file, e.g. a restored backup.
     await fs.promises.writeFile(store.path, json({ servers: [{ id: 'b', command: 'node' }] }))
     store.load()
 
@@ -388,11 +360,9 @@ describe('server patching', () => {
     })
     expect(store.getServer('a')?.health.http.expectStatus).toBe(204)
 
-    // A partial patch must NOT reset the siblings it did not mention.
     store.updateServer('a', { health: { http: { expectStatus: 200 } } })
     expect(store.getServer('a')?.health.http).toMatchObject({ path: '/healthz', expectStatus: 200 })
 
-    // An explicit null is how a UI says "no exact status any more".
     store.updateServer('a', { health: { http: { expectStatus: null } } })
     expect(store.getServer('a')?.health.http.expectStatus).toBeUndefined()
     expect(store.getServer('a')?.health.http.path).toBe('/healthz')
@@ -457,9 +427,6 @@ describe('server patching', () => {
   })
 
   it('tolerates keys a newer release wrote, and says which ones it ignored', async () => {
-    // The compatibility rule: an unrecognized key is the normal way a newer file
-    // looks to an older panel, so it is kept on disk, reported, and ignored here —
-    // never allowed to fail the group it sits in.
     const { store, settingsFile, serversFile } = await tempStore(
       { defaults: { autostart: true }, futureSettingsBlock: { anything: true } },
       { servers: [{ id: 'a', command: 'node', autostartt: true }], futureServersBlock: { anything: true } },
@@ -475,7 +442,6 @@ describe('server patching', () => {
     expect(warnings).toContain('futureSettingsBlock')
     expect(warnings).toContain('futureServersBlock')
 
-    // Left on disk for the release that understands them.
     expect(read(settingsFile).futureSettingsBlock).toBeDefined()
     expect(read(serversFile).futureServersBlock).toBeDefined()
   })
@@ -531,7 +497,6 @@ describe('settings updates', () => {
     })
     expect(store.getServer('a')?.bind).toBe('lan')
 
-    // An unrelated error elsewhere in the file: the defaults block itself is fine.
     await fs.promises.writeFile(store.settingsPath, json({ defaults: { bind: 'lan', restart: { maxRetries: 9 } }, logs: { keep: 0 } }))
     store.reloadFromDisk()
 
@@ -571,13 +536,11 @@ describe('a save racing a hand edit', () => {
     expect(conflicts).toBe(1)
     expect(await fs.promises.readFile(store.path, 'utf8')).toBe(edited)
 
-    // The settings side is checked the same way.
     const settingsEdit = json({ defaults: { bind: 'lan' } })
     await fs.promises.writeFile(store.settingsPath, settingsEdit)
     expect(() => store.updateLogs({ keep: 2 })).toThrow(/changed on disk/)
     expect(await fs.promises.readFile(store.settingsPath, 'utf8')).toBe(settingsEdit)
 
-    // Once reloaded, the retry builds on the edit.
     store.reloadFromDisk()
     store.updateServer('a', { autostart: false })
     expect(read(store.path).servers[0].label).toBe('by hand')
@@ -592,7 +555,6 @@ describe('write separation', () => {
     store.updateDefaults({ autostart: true })
     store.updateLogs({ keep: 5 })
     expect(await fs.promises.readFile(store.path, 'utf8')).toBe(serversBefore)
-    // …and the settings landed where they belong.
     expect(read(store.settingsPath).defaults.autostart).toBe(true)
 
     const settingsBefore = await fs.promises.readFile(store.settingsPath, 'utf8')
@@ -642,8 +604,6 @@ describe('dynamic DNS config', () => {
   })
 
   it('still saves a block that carries a key this release does not know', async () => {
-    // `notify` was removed from the schema after 0.6.7 wrote it; a save must not
-    // fail on it, and the key stays on disk the way every unknown key does.
     const { store } = await storeWith({ id: 'a', command: 'node' }, {
       ddns: {
         enabled: true,
@@ -691,19 +651,9 @@ describe('logs, notifications and dependencies', () => {
     expect(store.logs.maxBytes).toBe(2000000)
     expect(store.notifications.destinations[0]?.kind).toBe('telegram')
     expect(store.notifications.destinations[0]).toMatchObject({ kind: 'telegram', chatId: '42' })
-    // The schema default: a destination set through the API carries its own policy unless it says
-    // otherwise. The page chooses inheritance when it creates one; a bare patch is taken literally.
     expect(store.notifications.destinations[0]?.useOwnSettings).toBe(true)
   })
 
-  /**
-   * A bot token in a config file is dropped, and reported.
-   *
-   * The token belongs in `.secrets.json`; `telegramDestinationSchema` was the one destination branch
-   * without `.onUndeclaredKey('reject')`, so a hand-edited `settings.json` loaded a plaintext token
-   * with no warning and served it back to the page. The config reader tolerates an unknown key by
-   * design (a newer release's file must keep working), so the guarantee is *dropped and named*.
-   */
   it('drops a bot token written into the config, and names it', async () => {
     const { store } = await storeWith({ id: 'a', command: 'node' }, {
       notifications: { destinations: [{ kind: 'telegram', id: 'tg', chatId: '1', botToken: 'PLAINTEXT-IN-CONFIG' }] },
@@ -714,15 +664,6 @@ describe('logs, notifications and dependencies', () => {
     expect(store.notifications.destinations[0]).toMatchObject({ kind: 'telegram', id: 'tg', chatId: '1' })
   })
 
-  /**
-   * The general block merges key by key, so one toggle must not rewrite the rest.
-   *
-   * `NOTIFICATION_MERGE_KEYS` still named the deleted `telegram` key after schema 2, which made
-   * `notifications.defaults` a *replaced* group: flipping one switch in the UI reset the cooldown
-   * to its schema default and turned `onRecovered` off for every inheriting destination, silently.
-   * The pair with the patch schema matters — a `.partial()` there re-added the defaults to the
-   * request body, so fixing only the merge key left the same overwrite.
-   */
   it('merges one general toggle without touching the others', async () => {
     const { store } = await storeWith({ id: 'a', command: 'node' }, {
       notifications: {
@@ -740,13 +681,6 @@ describe('logs, notifications and dependencies', () => {
     expect(defaults.onDdns).toBe(true)
   })
 
-  /**
-   * A webhook list is written whole, so its ids are the write's responsibility.
-   *
-   * `id` keys the per-target cooldown and last-result record; two targets sharing one would
-   * behave as a single target. Refused at the store, because the schema cannot express it
-   * without breaking `toJsonSchema()` for every route.
-   */
   it('refuses a webhook list with a duplicate id, and keeps the previous one', async () => {
     const { store, settingsFile } = await storeWith({ id: 'a', command: 'node' })
 
@@ -760,17 +694,10 @@ describe('logs, notifications and dependencies', () => {
       ],
     })).toThrow(/duplicate webhook id "phone"/)
 
-    // The refused write changed nothing: the file still holds the one good destination.
     expect(read(settingsFile)).toEqual(before)
     expect(store.notifications.destinations).toHaveLength(1)
   })
 
-  /**
-   * An enabled target that can never send is refused at the write.
-   *
-   * The page already will not save one, but `PATCH /api/settings/workspace` is a second door to
-   * the same list — and a target with no URL fails every event silently, for ever.
-   */
   it('refuses a webhook target with no usable URL', async () => {
     const { store } = await storeWith({ id: 'a', command: 'node' })
 
@@ -781,7 +708,6 @@ describe('logs, notifications and dependencies', () => {
     expect(() => store.updateNotifications({ destinations: [{ kind: 'webhook', id: 'ok', url: 'https://ntfy.sh/t', headers: 'nope' }] }))
       .toThrow(/Name: value/)
 
-    // A usable one lands.
     store.updateNotifications({ destinations: [{ kind: 'webhook', id: 'ok', url: 'https://ntfy.sh/t' }] })
     expect(store.notifications.destinations.map(target => target.id)).toEqual(['ok'])
   })
@@ -817,18 +743,7 @@ describe('logs, notifications and dependencies', () => {
   })
 })
 
-/**
- * The two files a workspace owns are stamped **independently**, and the migrations that have to
- * run belong to the older of the pair.
- *
- * `docs/SERVERS.md` invites a person to write `servers.config.json` by hand. A hand-written file
- * carries no `meta`, so it reads as the pre-stamp schema — beside a `settings.json` the panel just
- * wrote at the current one. `configSchemaVersion` answers `max()` (the shape this release
- * understands of the pair), and `pendingMigrations` used it, so the pair reported **no** pending
- * migration while `configError` was refusing the servers file for needing exactly one. The startup
- * branch that says `run migrate` was therefore unreachable, and the person was told to "fix … or
- * install the release that wrote it" — neither of which is the fix.
- */
+/** The pair's pending migrations belong to the older file; a hand-written servers file carries no stamp. */
 describe('a workspace whose two files are at different schemas', () => {
   async function mixed(settingsSchema: number, serversSchema: number | null): Promise<TempStore> {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-mixed-'))
@@ -836,14 +751,12 @@ describe('a workspace whose two files are at different schemas', () => {
     const settingsFile = path.join(dir, 'settings.json')
     const serversFile = path.join(dir, 'servers.config.json')
     await fs.promises.writeFile(settingsFile, JSON.stringify({ meta: { writtenBy: 'test', schema: settingsSchema }, defaults: {} }, null, 2))
-    // `null` writes no stamp at all, which is what a hand-edited file looks like.
     await fs.promises.writeFile(serversFile, JSON.stringify(serversSchema === null
       ? { servers: [{ id: 'app', command: 'node' }] }
       : { meta: { writtenBy: 'test', schema: serversSchema }, servers: [{ id: 'app', command: 'node' }] }, null, 2))
     return { store: new WorkspaceStore('default', settingsFile, serversFile), dir, settingsFile, serversFile }
   }
 
-  /** `load()` is what reads and applies the two files; `mixed` only writes them. */
   async function mixedLoaded(settingsSchema: number, serversSchema: number | null): Promise<TempStore> {
     const created = await mixed(settingsSchema, serversSchema)
     created.store.load()
@@ -851,7 +764,6 @@ describe('a workspace whose two files are at different schemas', () => {
   }
 
   it('loads a hand-written, unstamped servers file — no migration changes that kind', async () => {
-    // Current settings, hand-written (unstamped) servers — the documented way to add a server.
     const { store } = await mixedLoaded(CONFIG_SCHEMA, null)
 
     expect(store.configError).toBeNull()
@@ -860,8 +772,6 @@ describe('a workspace whose two files are at different schemas', () => {
   })
 
   it('reports it when the older file is on the settings side instead', async () => {
-    // The mirror image: a stale settings file beside a current servers config. `max()` hid this
-    // one for the same reason.
     const { store } = await mixedLoaded(CONFIG_SCHEMA - 1, CONFIG_SCHEMA)
 
     expect(store.configError).toContain('needs 1 migration')
@@ -869,7 +779,6 @@ describe('a workspace whose two files are at different schemas', () => {
   })
 
   it('still reports nothing to do when both files are current', async () => {
-    // The guard must not invent work for the ordinary case.
     const { store } = await mixedLoaded(CONFIG_SCHEMA, CONFIG_SCHEMA)
 
     expect(store.configError).toBeNull()
@@ -877,14 +786,6 @@ describe('a workspace whose two files are at different schemas', () => {
     expect(store.configSchemaVersion).toBe(CONFIG_SCHEMA)
   })
 
-  /**
-   * A file that is not JSON has no schema to migrate.
-   *
-   * The startup guard prints `pendingMigrations` as "run migrate", and `migrate` refuses a file it
-   * cannot read. So a broken file must not reach that list — the person would run the one command
-   * that is guaranteed not to help. Caught by the existing startup-guard test, which asserted the
-   * `cannot parse` wording and got "needs 1 migration(s)" instead.
-   */
   it('does not claim a migration for a file that cannot be parsed', async () => {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-broken-'))
     dirs.push(dir)

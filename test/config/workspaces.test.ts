@@ -44,7 +44,6 @@ describe('workspace registry', () => {
     const { registry } = await loaded({ workspaces: [{ id: 'alpha', label: 'Alpha' }, { id: 'default', label: 'Default' }] })
 
     expect(registry.all().map(workspace => workspace.id)).toEqual(['alpha', 'default'])
-    // `default` is preferred as the fallback even when it is not first.
     expect(registry.defaultId).toBe('default')
   })
 
@@ -53,16 +52,6 @@ describe('workspace registry', () => {
     expect(registry.defaultId).toBe('alpha')
   })
 
-  /**
-   * The same rule, for a caller that has a registry file and no panel.
-   *
-   * `logs` and `status` name a workspace when none was given, and both read the registry directly
-   * because they must work with no panel running. They had re-derived it as the literal
-   * `DEFAULT_WORKSPACE_ID`, so on a host declaring `["media"]` they named `.hh/default/.logs`,
-   * while the panel resolved the same omission to `media`. `readDefaultWorkspaceId` is the one
-   * answer; the fallbacks below are what keeps a diagnostic command working over a broken registry
-   * the panel itself would refuse to start on.
-   */
   it('answers the same way from a registry file as from the loaded registry', async () => {
     const { file } = await loaded({ workspaces: [{ id: 'media', label: 'Media' }] })
     expect(readDefaultWorkspaceId(file)).toBe('media')
@@ -79,7 +68,6 @@ describe('workspace registry', () => {
     await fs.promises.writeFile(broken, '{ not json')
     expect(readDefaultWorkspaceId(broken)).toBe('default')
 
-    // An empty registry is refused at startup; a read of one log must not fail over it.
     const empty = await tempFile()
     await fs.promises.writeFile(empty, JSON.stringify({ workspaces: [] }))
     expect(readDefaultWorkspaceId(empty)).toBe('default')
@@ -104,7 +92,6 @@ describe('workspace registry', () => {
   it('refuses a duplicate id', async () => {
     const { registry } = await loaded()
     expect(() => registry.create({ id: 'default', label: 'Again' })).toThrow(WorkspaceError)
-    // The refused create must not have changed anything.
     expect(registry.all()).toEqual([{ id: 'default', label: 'Default' }])
   })
 
@@ -146,7 +133,6 @@ describe('workspace registry', () => {
     expect(registry.remove('second')).toEqual({ id: 'second', label: 'Second' })
     expect(registry.all().map(workspace => workspace.id)).toEqual(['default'])
 
-    // At least one workspace always exists.
     expect(() => registry.remove('default')).toThrow(WorkspaceError)
     expect(registry.all()).toHaveLength(1)
     expect(() => registry.remove('ghost')).toThrow(WorkspaceError)
@@ -192,7 +178,6 @@ describe('workspace registry', () => {
       { id: 'media', label: 'Media' },
     ])
 
-    // A removed entry takes its keys with it.
     registry.remove('staging')
     expect(read(file).workspaces.map((entry: { id: string }) => entry.id)).toEqual(['default', 'media'])
   })

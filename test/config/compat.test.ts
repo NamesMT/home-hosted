@@ -11,12 +11,6 @@ import { configObject } from '../support/config-fixture'
 
 const fixtures = fileURLToPath(new URL('../fixtures/config/', import.meta.url))
 
-/**
- * A released config must keep loading, forever. The old all-in-one file is now
- * split three ways by the layout migration, so each released shape is read through
- * the reader that owns it — the end-to-end version of this (a real legacy home
- * migrated, then loaded) lives in `layout.test.ts`.
- */
 function fixture(name: string): Record<string, any> {
   return JSON.parse(fs.readFileSync(path.join(fixtures, name), 'utf8')) as Record<string, any>
 }
@@ -38,11 +32,8 @@ describe('reading configs from other releases', () => {
   it('loads a config written by the last release, after its migrations', () => {
     const raw = fixture('v0.3.0.json')
 
-    // The file predates the schema stamp, so this release cannot read its notifications as-is — it
-    // says so, and `migrate` is what lifts it. What must keep working is the *migrated* result.
     const stale = parseWorkspaceSettings(pick(raw, WORKSPACE_KEYS))
     expect(stale.errors.join(' '), 'a released file is refused only as "needs migration"').toContain('migration')
-    // The global settings and servers parts have no step to run, so they read as they are.
     expect(parseGlobalSettings(pick(raw, GLOBAL_KEYS)).errors).toEqual([])
     expect(parseServersFile(pick(raw, SERVERS_KEYS), {}).errors).toEqual([])
 
@@ -63,32 +54,23 @@ describe('reading configs from other releases', () => {
     expect(servers.errors).toEqual([])
     expect(servers.servers.map(server => server.id)).toEqual(['omniroute', 'static'])
     expect(servers.servers[1]?.port).toBe(4010)
-    // The workspace's own default reached the entry that did not decide it.
     expect(servers.servers[1]?.bind).toBe('local')
   })
 
-  /**
-   * An unstamped file is the **oldest** shape, not the current one — `tests/config/unstamped-schema.test.ts`
-   * owns that property. Today both constants are 1, so asserting `CONFIG_SCHEMA` here would pass either
-   * way and codify the wrong rule; this pins the constant that actually has to be read.
-   */
+  /** Pins UNSTAMPED_SCHEMA, not CONFIG_SCHEMA: both are 1 today, so the latter would pass either way. */
   it('treats an unstamped file as the oldest schema, whatever the current one is', () => {
     const parsed = parseWorkspaceSettings({ logs: { keep: 3 } })
 
-    // Unstamped is the *oldest* shape, not the current one — so once a migration exists it is
-    // refused with the reason a person can act on, rather than read as if it were current.
     expect(parsed.writtenBy).toBeNull()
     expect(parsed.schemaVersion).toBe(UNSTAMPED_SCHEMA)
     expect(parsed.errors.join(' ')).toContain('migration')
 
-    // And the migrated form reads, which is what a released home goes through.
     const lifted = parseWorkspaceSettings(applyConfigMigrations({ logs: { keep: 3 } }, UNSTAMPED_SCHEMA).config)
     expect(lifted.errors).toEqual([])
     expect(lifted.config?.logs.keep).toBe(3)
   })
 
   it('reads an unstamped file whose kind no migration changes', () => {
-    // The servers file docs/SERVERS.md shows has no `meta`: the notifications step cannot touch it.
     const servers = parseServersFile({ servers: [{ id: 'app', command: 'node' }] }, {})
     expect(servers.errors).toEqual([])
     expect(servers.schemaVersion).toBe(UNSTAMPED_SCHEMA)
@@ -102,12 +84,9 @@ describe('reading configs from other releases', () => {
   it('keeps what it knows of a config from a newer release, and lists the rest', () => {
     const raw = fixture('newer-release.json')
 
-    // Stamped schema 1, so it takes its migration first: this test is about unrecognized keys
-    // surviving a read, not about the schema gate (which the suite above pins).
     const global = parseGlobalSettings(pick(applyConfigMigrations(raw, UNSTAMPED_SCHEMA).config, GLOBAL_KEYS))
     expect(global.errors).toEqual([])
     expect(global.writtenBy).toBe('0.4.0')
-    // The values around the unknown keys survived, including nested groups.
     expect(global.config?.control.port).toBe(4123)
     expect(global.config?.control.auth.enabled).toBe(true)
     expect(global.unknownKeys).toEqual(expect.arrayContaining([
@@ -151,7 +130,6 @@ describe('reading configs from other releases', () => {
   })
 
   it('refuses a config that needs a migration, before running one', () => {
-    // A synthetic step stands in for the first real migration this project ships.
     const options = {
       to: 2,
       migrations: [{ to: 2, describe: 'add the thing', apply: (config: Record<string, unknown>) => config }] as ConfigMigration[],
@@ -199,7 +177,6 @@ describe('migration runner', () => {
     expect(planConfigMigrations(1, { migrations, to: 3 }).steps.map(step => step.to)).toEqual([2, 3])
     expect(planConfigMigrations(2, { migrations, to: 3 }).steps.map(step => step.to)).toEqual([3])
     expect(planConfigMigrations(3, { migrations, to: 3 }).steps).toEqual([])
-    // With this release's own target, nothing is pending.
     expect(planConfigMigrations(CONFIG_SCHEMA).steps).toEqual([])
   })
 
@@ -210,7 +187,6 @@ describe('migration runner', () => {
   })
 
   it('applies every step in order, leaving later steps to see earlier ones', () => {
-    // Each step proves it ran after the previous one: step 3 reads step 2's value.
     const ordered: ConfigMigration[] = [
       { to: 2, describe: 'two', apply: config => ({ ...config, control: { ...(config.control as Record<string, unknown>), label: 'two' } }) },
       { to: 3, describe: 'three', apply: config => ({ ...config, control: { ...(config.control as Record<string, unknown>), port: (config.control as Record<string, unknown> | undefined)?.label === 'two' ? 4333 : 0 } }) },
@@ -229,19 +205,7 @@ describe('migration runner', () => {
   })
 })
 
-/**
- * Every workspace default must be a value an entry can actually hold.
- *
- * `mergeDefaults` writes each default into the entry it is merging, so a key the entry schema
- * does not accept would be injected and then *rejected* — a workspace default that breaks the
- * entries it applies to. `defaultsSchema` is deliberately a subset of `serverSchema` (8 of 23:
- * a default only makes sense for the things a person would want uniform), and nothing pinned
- * that direction.
- *
- * The keys are read from the schema source rather than a hand-copied list, which is the thing
- * that would drift. The runtime half proves the stronger property: a merge of all eight
- * defaults still validates as an entry.
- */
+/** A default key the entry schema refuses would be injected by `mergeDefaults` and then rejected. */
 describe('workspace defaults fit the entry they merge into', () => {
   it('has no default key the entry schema would reject', async () => {
     const { mergeDefaults } = await import('#src/config/schema')
@@ -250,15 +214,11 @@ describe('workspace defaults fit the entry they merge into', () => {
     const defaults = defaultsSchema({}) as Record<string, unknown>
     const merged = mergeDefaults(defaults, { id: 'web', command: 'node' })
 
-    // The whole default set applied to a minimal entry must still be a valid entry, or the
-    // merge writes something the schema refuses. `instanceof type.errors`, not `instanceof
-    // Error`: ArkType's errors are not Errors, so the latter check never fires and the guard
-    // would pass whatever the schema did — which is how this assertion was written first.
+    // `instanceof type.errors`, not `instanceof Error`: ArkType errors are not Errors.
     const parsed = serverSchema(merged)
     if (parsed instanceof type.errors)
       throw new Error(`merging workspace defaults produced an invalid entry: ${parsed.summary}`)
 
-    // And each group that carried a default actually landed on the merged entry.
     for (const key of Object.keys(defaults))
       expect(merged, `default "${key}" vanished in the merge`).toHaveProperty(key)
   })
