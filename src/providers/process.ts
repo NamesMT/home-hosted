@@ -17,24 +17,15 @@ export interface SpawnSpec {
 }
 
 /**
- * The files `npm`/`pnpm` write into `node_modules/.bin` on Windows, in the order Node can
- * actually start them.
- *
- * All of `foo`, `foo.cmd` and `foo.ps1` exist there — the extension-less one is a `#!/bin/sh`
- * script, which is the POSIX shim, not a program Windows can spawn. Preferring it (the order
- * `[command, ...shims]` gave) resolved to a file whose first line is `#!/bin/sh`: Node has no
- * shell to hand it to, so the entry started nothing. `spawn` reports that as `ENOENT` and the
- * panel used to blame the missing program.
- *
- * `.exe` leads because it needs no shell; `.cmd`/`.bat` follow and go through `needsShell()`.
- * `.ps1` is last: it is a PowerShell script, which `cmd.exe` does not run on its own.
+ * The `node_modules/.bin` shims on Windows, in the order Node can start them. The extension-less
+ * one is a `#!/bin/sh` script Windows cannot spawn; `.cmd`/`.bat` go through `needsShell()`; `.ps1`
+ * is last because `cmd.exe` does not run it.
  */
 const WINDOWS_SHIM_EXTENSIONS = ['.exe', '.cmd', '.bat', '.ps1']
 
 /**
- * Resolves a bare command through the entry's own directory and the project's
- * `node_modules/.bin` first, so a server installed as a project dependency is
- * found even when the launcher's PATH has no pnpm-injected bin dir.
+ * Resolves a bare command through the entry's own directory and the project's `node_modules/.bin`
+ * first, so a project dependency is found even without a pnpm-injected PATH.
  */
 export function resolveCommand(command: string, ...searchDirs: string[]): string {
   if (command.includes('/') || command.includes('\\'))
@@ -58,10 +49,8 @@ export function resolveCommand(command: string, ...searchDirs: string[]): string
 }
 
 /**
- * A bare name that `PATH` resolves to a `.cmd`/`.bat` (`pnpm`, `npm`, `yarn`) comes back with that
- * extension, so `needsShell` sees it: `spawn` without a shell only finds `.com`/`.exe` and answers
- * `ENOENT`. The name stays bare (`npm.cmd`), so `cmd.exe` searches for it and a `Program Files`
- * path is never split. `null` when the first match by `PATHEXT` order needs no shell, or none exists.
+ * A bare name that `PATH` resolves to a `.cmd`/`.bat` comes back with that extension, so `needsShell`
+ * sees it. The name stays bare (`npm.cmd`), so a `Program Files` path is never split.
  */
 function windowsShimOnPath(command: string): string | null {
   const runnable = new Set(['.com', '.exe', '.bat', '.cmd'])
@@ -83,14 +72,8 @@ function pathDirs(): string[] {
 }
 
 /**
- * Does this program exist where `spawn` would look it up, and where?
- *
- * Used only to tell a **pasted command line** apart from a missing program: `spawn` answers both
- * with the same `ENOENT`, and the two have opposite fixes. `null` means it was not found anywhere
- * this process would search.
- *
- * A bare name is searched on `PATH` (plus `.exe`/`.cmd`/`.bat` on Windows, because that is what
- * the OS appends); anything with a separator is a path and is stat'd as written.
+ * Where `spawn` would find this program, or `null`. Only used to tell a pasted command line from a
+ * missing program — both are `ENOENT`, with opposite fixes.
  */
 export function findProgram(command: string, cwd: string = projectDir): string | null {
   const isPath = command.includes('/') || command.includes('\\')
@@ -110,7 +93,6 @@ export function findProgram(command: string, cwd: string = projectDir): string |
   return null
 }
 
-/** A file this user may run. A directory named like a program is not one. */
 function isExecutable(file: string): boolean {
   try {
     if (!fs.statSync(file).isFile())
@@ -137,21 +119,13 @@ export function needsShell(command: string): boolean {
 
 export interface SpawnOptions {
   /**
-   * A supervised child gets its own process group, so one `kill(-pid)` stops the tree.
-   * A child spawned by a nanny does not: it shares the nanny's group, which is the
-   * group the panel signals — so the same one-signal semantics still reach both.
+   * A supervised child gets its own process group, so one `kill(-pid)` stops the tree. A nanny's child
+   * shares the nanny's group, which is the one the panel signals.
    */
   detached?: boolean
   /**
-   * Open descriptors for the child's output, instead of a pipe this process reads.
-   *
-   * A pipe makes this process its **read end**, so the child does not survive us: kill the panel,
-   * the read end closes, and the child's next write to stdout fails with `EPIPE` — which ends a
-   * process that was supposed to outlive the panel. A file the child opens takes this process out of
-   * the chain: the descriptor belongs to the child, and the panel reads the bytes back afterwards.
-   *
-   * The caller owns these (it opens them with `openOutput` and closes its own copies after the
-   * spawn); `spawn` duplicates them onto the child's table.
+   * Descriptors for the child's output instead of a pipe: with a pipe, the panel's exit would make the
+   * child's next write fail with `EPIPE`. The caller opens and closes its own copies.
    */
   output?: { stdout: number, stderr: number }
 }
@@ -160,9 +134,7 @@ export function spawnManaged(spec: SpawnSpec, options: SpawnOptions = {}): Child
   return spawn(spec.command, spec.args, {
     cwd: spec.cwd,
     env: { ...process.env, ...spec.env },
-    // Own process group: a stop can signal the whole tree with one kill(-pid).
     detached: options.detached ?? true,
-    // A descriptor the child inherits, or a pipe we hold the other end of — see `SpawnOptions`.
     stdio: options.output === undefined
       ? ['ignore', 'pipe', 'pipe']
       : ['ignore', options.output.stdout, options.output.stderr],
@@ -179,7 +151,6 @@ export interface TerminateOptions {
   escalateGroup?: boolean
 }
 
-/** SIGTERM (default) to the child, escalating to SIGKILL after the grace period. */
 export async function terminate(child: ChildProcess, options: TerminateOptions): Promise<'exited' | 'force-killed'> {
   if (child.exitCode !== null || child.signalCode !== null)
     return 'exited'
@@ -195,16 +166,12 @@ export async function terminate(child: ChildProcess, options: TerminateOptions):
   return 'force-killed'
 }
 
-/**
- * Windows has no process groups and no SIGTERM: `taskkill /T` walks the tree and
- * `/F` is the only reliable way to stop a console process.
- */
+/** Windows has no process groups or SIGTERM: `taskkill /T /F` walks and stops the tree. */
 export async function killTreeWindows(pid: number): Promise<void> {
   try {
     await execFileAsync('taskkill', ['/pid', String(pid), '/T', '/F'], { timeout: 5000, windowsHide: true })
   }
   catch {
-    // Already gone, or taskkill is unavailable.
   }
 }
 
@@ -231,7 +198,6 @@ function signalPid(pid: number, signal: NodeJS.Signals, killGroup: boolean): voi
         process.kill(pid, signal)
       }
       catch {
-        // already exited
       }
     }
     return
@@ -251,18 +217,12 @@ function signalPid(pid: number, signal: NodeJS.Signals, killGroup: boolean): voi
     process.kill(pid, signal)
   }
   catch {
-    // already exited
   }
 }
 
 /**
- * The same shutdown a supervised child gets, for a process we adopted instead of
- * spawned: a detached successor is not our child, so it is signalled by pid (and
- * by process group when asked) and its exit is polled rather than awaited.
- *
- * Liveness comes from `isProcessAlive`, never a local signal-0 copy: a second definition returned
- * `false` for `EPERM`, so a process that was there but not ours to signal read as "exited" and
- * `'force-killed'` was returned for one still running. One predicate, one answer.
+ * The same shutdown for an adopted (not spawned) process: signalled by pid (and group when asked),
+ * its exit polled. Liveness comes from `isProcessAlive`, which treats `EPERM` as alive.
  */
 export async function terminatePid(pid: number, options: TerminateOptions): Promise<'exited' | 'force-killed'> {
   if (!isProcessAlive(pid))

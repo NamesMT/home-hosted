@@ -25,8 +25,7 @@ export function adminRequest(
     headers.origin = admin.origin
 
   return new Promise((resolve, reject) => {
-    // The engine can answer with headers and half a body and then destroy the
-    // socket. Only the first outcome wins, so a late 'error' after 'end' is noise.
+    // Only the first outcome wins: a late 'error' after 'end' is noise.
     let settled = false
     const succeed = (value: { status: number, body: string }): void => {
       if (settled)
@@ -51,9 +50,7 @@ export function adminRequest(
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
       response.on('end', () => succeed({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
-      // A truncated response is not an answer: without these the promise never
-      // settles, and everything awaiting it — apply(), start()'s waitReady() and
-      // the panel tick's sync() — waits for good.
+      // Without these a truncated response never settles, and apply(), waitReady() and the tick's sync() wait forever.
       response.on('error', fail)
       response.on('aborted', () => fail(new Error('the engine closed the connection before it answered')))
     })

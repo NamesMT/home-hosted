@@ -4,27 +4,16 @@ import { splitHost } from '#src/providers/ddns/zone'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * Namecheap through its XML API, which is the only way to write a `TXT` record
- * there: the router-style Dynamic DNS endpoint in `namecheap.ts` updates an
- * address and nothing else, and its password is not this one.
- *
- * The API has no "add one record" call. `setHosts` **replaces the whole record
- * set**, so answering a challenge means reading every record, writing them all
- * back with one added (or removed) — twice per issuance. That is why this is a
- * separate provider with its own credentials rather than a mode of the other one:
- * the failure mode is different in kind, and nobody should reach it by accident.
+ * Namecheap through its XML API, the only way to write a `TXT` record there. `setHosts` replaces the
+ * whole record set, so a challenge is a read-modify-write of the zone — a separate provider with its
+ * own credentials, so nobody reaches that by accident.
  */
 
 const ENDPOINT = 'https://api.namecheap.com/xml.response'
 
-/**
- * The most host records one `setHosts` call can carry. A zone with more than this
- * cannot be rewritten through the API at all, which is why the guard refuses rather
- * than sending a call that would silently drop the records it could not express.
- */
+/** The most host records one `setHosts` call can carry; a larger zone is refused rather than truncated. */
 const RECORD_LIMIT = 150
 
-/** TTL for the challenge record: short, because it is deleted minutes later. */
 const CHALLENGE_TTL = 60
 
 export interface NamecheapRecord {
@@ -43,11 +32,7 @@ interface ApiReply {
 
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' }
 
-/**
- * Namecheap escapes attribute values, so a value read back has to be unescaped
- * before it is written out again: the whole-zone rewrite would otherwise turn
- * `a&b` into `a&amp;b` on every challenge, corrupting a record we did not create.
- */
+/** Values read back must be unescaped, or every rewrite would turn `a&b` into `a&amp;b`. */
 function decodeXml(value: string): string {
   return value.replace(/&(#X?[0-9a-f]+|[a-z]+);/gi, (whole, body: string) => {
     if (body.startsWith('#')) {
@@ -64,7 +49,6 @@ function attr(tagText: string, name: string): string {
   return decodeXml(match?.[1] ?? '').trim()
 }
 
-/** Every `<Host ... />` in a `getHosts` reply, in the order the API listed them. */
 export function parseHosts(body: string): NamecheapRecord[] {
   const records: NamecheapRecord[] = []
   const pattern = /<Host\b([^>]*?)(?:\/>|>)/gi
@@ -83,19 +67,10 @@ export function parseHosts(body: string): NamecheapRecord[] {
   return records
 }
 
-/**
- * The errors a failed reply carries, as one sentence — **both** shapes the XML API uses.
- *
- * `<Errors><Error Number="1017105">…</Error></Errors>` is the documented form, and it was not read at
- * all: only `<Err1>…</ErrN>` was, so a reply carrying just the numbered shape answered *"the API refused
- * the request"* with no reason. `docs/DDNS.md` tells a person that error `1017105` means their client IP
- * is not whitelisted — a code they could only see if this kept the number.
- *
- * The existing test's fixture carries `<Error Number>` **and** `<Err1>`, which is why the gap survived it.
- */
+/** The errors a failed reply carries, as one sentence, from both `<Error Number>` and `<ErrN>` shapes. */
 export function describeErrors(body: string): string {
   const errors: string[] = []
-  // `<Error Number="1017105">text</Error>`, with the number kept: it is what the docs name.
+  // The number is kept: `docs/DDNS.md` names codes such as 1017105.
   const numbered = /<Error[^>]*\sNumber\s*=\s*"([^"]*)"[^>]*>([\s\S]*?)<\/Error>/gi
   for (const match of body.matchAll(numbered)) {
     const text = (match[2] ?? '').trim()
@@ -104,11 +79,9 @@ export function describeErrors(body: string): string {
     const code = (match[1] ?? '').trim()
     errors.push(code.length > 0 && !text.includes(code) ? `${text} (error ${code})` : text)
   }
-  // `<Err1>…</ErrN>`: the same API's other spelling, and still worth reading.
   const pattern = /<Err\d+>([\s\S]*?)<\/Err\d+>/gi
   for (const match of body.matchAll(pattern)) {
     const text = (match[1] ?? '').trim()
-    // The numbered pass may already have reported the same sentence.
     if (text.length > 0 && !errors.some(existing => existing.includes(text)))
       errors.push(text)
   }
@@ -125,13 +98,7 @@ function credentials(store: Record<string, string>): { apiUser: string, apiKey: 
   return { apiUser, apiKey, userName, clientIp }
 }
 
-/**
- * The numeric codes a failed reply carries, from `<Error Number="…">` elements.
- *
- * Namecheap documents its failures by number — `1011102` is "API Key is invalid", `1017105` is an
- * unwhitelisted client IP — and neither the code nor the fact that they are **permanent** reached a caller
- * before: `call` returned a bare sentence, so `ddns.ts` retried a rejected key every interval forever.
- */
+/** The numeric codes from `<Error Number="…">` elements (e.g. `1011102`, invalid API key). */
 export function errorCodes(body: string): string[] {
   return [...body.matchAll(/<Error[^>]*\sNumber\s*=\s*"([^"]*)"/gi)].map(match => (match[1] ?? '').trim()).filter(code => code.length > 0)
 }
@@ -166,7 +133,6 @@ async function call(command: string, params: Record<string, string>, context: Dd
   }
 }
 
-/** The registered domain split into the `SLD`/`TLD` pair the API asks for. */
 function apexParts(zone: string): { SLD: string, TLD: string } {
   const apex = normalizeHost(zone)
   const dot = apex.indexOf('.')
@@ -175,7 +141,6 @@ function apexParts(zone: string): { SLD: string, TLD: string } {
   return { SLD: apex.slice(0, dot), TLD: apex.slice(dot + 1) }
 }
 
-/** A failed call: the sentence a person reads, and the codes Namecheap named. */
 interface CallFailure {
   message: string
   codes: string[]
@@ -184,26 +149,13 @@ interface CallFailure {
 const isFailure = (reply: unknown): reply is CallFailure => typeof reply === 'object' && reply !== null && 'message' in reply
 
 /**
- * A failed call as a result, with **permanence** decided by Namecheap's own error numbers.
- *
- * `ddns.ts` reads `permanent` to end a record; without it a rejected key was retried every interval
- * forever. The codes come from the reply (`errorCodes`), and the ones that mean "this credential will
- * never work" are the documented auth failures.
- */
-/**
- * A failed call as a result, carrying Namecheap's number in the sentence.
- *
- * **No `permanent` here, deliberately.** This provider is DNS-01 only — its own comment says address
- * updates belong to the Dynamic DNS entry — so its one path is the ACME challenge, and
- * `acme-challenge.ts` answers `502` and lets the CA retry; it reads `ok` and `message`, never a
- * permanence flag. `DdnsChallengeResult` has no such field either. Adding one would have been code
- * nothing reads, which is worse than leaving it out.
+ * A failed call as a result, carrying Namecheap's number in the sentence. No `permanent`: this
+ * provider is DNS-01 only, and `acme-challenge.ts` never reads one.
  */
 function refuse(failure: CallFailure): DdnsChallengeResult {
   return { ok: false, message: failure.message }
 }
 
-/** The zone's records, or why they could not be read. */
 async function readHosts(zone: string, context: DdnsContext): Promise<{ records: NamecheapRecord[] } | CallFailure> {
   const reply = await call('namecheap.domains.dns.getHosts', { ...apexParts(zone) }, context)
   if (isFailure(reply))
@@ -211,7 +163,6 @@ async function readHosts(zone: string, context: DdnsContext): Promise<{ records:
   return { records: parseHosts(reply.body) }
 }
 
-/** Writes the whole record set back. */
 async function writeHosts(zone: string, records: NamecheapRecord[], context: DdnsContext): Promise<CallFailure | null> {
   const params: Record<string, string> = { ...apexParts(zone) }
   records.forEach((record, index) => {
@@ -220,8 +171,7 @@ async function writeHosts(zone: string, records: NamecheapRecord[], context: Ddn
     params[`RecordType${at}`] = record.type
     params[`Address${at}`] = record.address
     params[`TTL${at}`] = record.ttl
-    // The API carries MXPref on every record; sending it back unchanged keeps an
-    // MX record's preference from being silently reset to the default.
+    // Sending MXPref back unchanged keeps an MX record's preference from being reset.
     params[`MXPref${at}`] = record.mxPref
   })
 
@@ -229,7 +179,6 @@ async function writeHosts(zone: string, records: NamecheapRecord[], context: Ddn
   return isFailure(reply) ? reply : null
 }
 
-/** The record name Namecheap expects for a challenge, relative to the zone. */
 function challengeName(fqdn: string, zone: string): string {
   const normalized = normalizeHost(fqdn)
   const apex = normalizeHost(zone)
@@ -242,9 +191,7 @@ export const namecheapApiProvider: DdnsProvider = {
   id: 'namecheap-api',
   label: 'Namecheap (API)',
   docsUrl: 'https://www.namecheap.com/support/api/methods/domains-dns/set-hosts/',
-  // The XML API can manage any record type, but this entry exists for DNS-01:
-  // address updates belong to the Dynamic DNS provider, whose password is easier
-  // to live with than an IP-whitelisted API key.
+  // DNS-01 only: address updates belong to the Dynamic DNS provider.
   families: ['A'],
   ttl: true,
   proxied: false,
@@ -262,10 +209,7 @@ export const namecheapApiProvider: DdnsProvider = {
     return missing.length === 0 ? null : `set ${missing.join(', ')}`
   },
 
-  /**
-   * There is no per-record update here: `setHosts` replaces everything, so this is
-   * a read-modify-write of the whole zone.
-   */
+  /** `setHosts` replaces everything, so this is a read-modify-write of the whole zone. */
   async challenge(record: DdnsChallengeRecord, context: DdnsContext): Promise<DdnsChallengeResult> {
     const { zone } = splitHost(record.fqdn)
     const read = await readHosts(zone, context)
@@ -275,8 +219,7 @@ export const namecheapApiProvider: DdnsProvider = {
     const hosts = read.records
     const name = challengeName(record.fqdn, zone)
     const isChallenge = (host: NamecheapRecord) => host.type.toUpperCase() === 'TXT' && host.name.toLowerCase() === name.toLowerCase()
-    // Scoped by value, not just by name: a second challenge for the same hostname
-    // (or somebody's own TXT) must survive our cleanup.
+    // Scoped by value, not just name: another challenge for the same host (or someone's TXT) must survive.
     const isOurs = (host: NamecheapRecord) => isChallenge(host) && host.address === record.value
 
     if (record.action === 'present') {

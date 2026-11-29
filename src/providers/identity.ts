@@ -15,13 +15,8 @@ export interface SpawnInfo {
 }
 
 /**
- * Splits a command line into words, undoing the quoting Windows put there. `CommandLine`
- * is the raw string from the spawn call, so `"C:\a b\x.cmd" /c` is one argv entry plus
- * two words, and a quoted argument that contains spaces has to come back as one word.
- *
- * Windows also *escapes* a quote inside an argument as `\"` (Node does this for any argv
- * containing a quote), so the escape is undone here — otherwise every argument with a
- * quote in it survives as a stray backslash and never matches what the panel spawned.
+ * Splits a Windows `CommandLine` into words, undoing its quoting and its `\"` escapes, so it
+ * compares against the argv the panel spawned.
  */
 export function splitCommandLine(line: string): string[] {
   const words: string[] = []
@@ -33,11 +28,7 @@ export function splitCommandLine(line: string): string[] {
   for (let index = 0; index < chars.length; index += 1) {
     const char = chars[index]!
 
-    // A backslash run escapes only the quote that follows it; any other backslash is a
-    // literal path separator. Node emits `\"` for an argument's own quote, and treating
-    // that quote as a delimiter closed the argument early — so the rest of the line
-    // (including the *next* argument) was swallowed into the same word, and an entry
-    // whose argv contains a quote was not recognized as its own successor.
+    // A backslash run escapes only the quote that follows it; any other backslash is literal.
     if (char === '\\') {
       let run = 0
       while (chars[index + run] === '\\') run += 1
@@ -64,7 +55,6 @@ export function splitCommandLine(line: string): string[] {
 
     if (char === '"') {
       quoted = !quoted
-      // A quote is both a delimiter and proof that a (possibly empty) word exists.
       started = true
       continue
     }
@@ -85,45 +75,28 @@ export function splitCommandLine(line: string): string[] {
 }
 
 function comparable(target: string): string {
-  // Quotes around a whole word are stripped; whitespace never is. `SpawnInfo.args` is the
-  // argv `spawn` was handed, where a whitespace argument is still an argument, so trimming
-  // here would make it compare equal to a missing one. A `\"` is Windows' escape for a
-  // quote inside an argument, and the word it sits in is compared against the raw argv.
+  // Quotes around a whole word are stripped, whitespace never: a whitespace argument is still an argument.
   const value = target.replace(/^"(.*)"$/, '$1').replace(/\\(?=")/g, '')
   return process.platform === 'win32' ? value.toLowerCase() : value
 }
 
 /**
- * Literal comparison for an argument: the same text, modulo the case folding Windows needs
- * and the quoting a command line shuffles around.
- *
- * Deliberately *not* `sameWord`: folding an argument to its basename would let this
- * entry's `/srv/web/build/server.js` equal a stranger's `/tmp/evil/build/server.js`, and a
- * match here is what `reclaim` kills. Nor is it a plain string equality: reading an argv
- * back out of a Windows `CommandLine` cannot preserve quotes exactly — the OS escapes an
- * argument's own quote as `\"` and strips the structural ones — so quotes and backslashes
- * are dropped from both sides. That leaves the arguments' actual text, which is what the
- * match is about.
+ * Literal argument comparison, modulo Windows case folding and quoting (quotes and backslashes are
+ * dropped from both sides). Deliberately not `sameWord`: a basename match here is what `reclaim` kills.
  */
 function sameArg(a: string, b: string): boolean {
   const normalize = (value: string): string => comparable(value).replace(/["\\]/g, '')
   return normalize(a) === normalize(b)
 }
 
-/** Whether a value names a file with no directory part, under either platform's separator. */
 function isBare(value: string): boolean {
   return !value.includes('/') && !value.includes('\\')
 }
 
 /**
- * The same file spelled differently compares equal — but only while one of the two spellings is a
- * bare name, which is the case the fallback exists for: the config says `node` and the process table
- * reports `/usr/bin/node`, or the reverse on Windows.
- *
- * When **both** spellings name a directory, they are two different files. Comparing basenames
- * unconditionally made `/tmp/evil/server.js` match `/srv/web/server.js`, and a false match here is
- * not cosmetic: the panel would treat a process it never spawned as its own entry, so `follow` adopts
- * a stranger and `reclaim`/`kill` may remove one.
+ * The same file spelled differently compares equal, but only while one spelling is a bare name
+ * (`node` vs `/usr/bin/node`). Two spellings with directories are two files: a false match adopts
+ * or kills a stranger.
  */
 function sameWord(a: string, b: string): boolean {
   const left = comparable(a)
@@ -138,31 +111,24 @@ function sameWord(a: string, b: string): boolean {
 }
 
 /**
- * True when the argv a process is running is the entry's own: the image must match where
- * `spawn` would have looked it up — the image Path, or the first word of the command line
- * — and the words after it must open with the entry's args, compared literally. So
- * `spawn --port 4000` also covers `spawn -p 4000 --extra`, which is what a self-restarting
- * wrapper does, while `/tmp/evil/server.js` never covers `/srv/web/server.js` — two paths that name
- * a directory are different files, and the basename fallback applies only while one spelling is bare
- * (see `sameWord`).
+ * True when a process's argv is the entry's own: the image matches (image path or first word) and
+ * the following words open with the entry's args, compared literally — so a self-restarting wrapper
+ * that appends flags still matches.
  *
- * `words` must already be the process's own argv. A command-line *string* is only correct
- * on Windows, where the OS hands one out; `/proc/<pid>/cmdline` quotes are literal bytes
- * of an argument, so re-joining that argv into one string corrupts it.
+ * `words` must already be the process's argv: re-joining `/proc/<pid>/cmdline` into a string
+ * corrupts it.
  */
 export function matchesSpawn(info: { words: string[], imagePath?: string | null }, spawn: SpawnInfo): boolean {
   const { words } = info
   const first = words[0] ?? ''
 
-  // The image may be the first word, or absent from the command line entirely — a shim or
-  // an interpreter reports its own image while the argv still carries what we passed.
+  // A shim or interpreter may report its own image while the argv still carries what we passed.
   const imageMatches = sameWord(first, spawn.command)
     || (info.imagePath != null && info.imagePath !== '' && sameWord(info.imagePath, spawn.command))
   if (!imageMatches)
     return false
 
-  // `>` rather than `>=`: a process has to have *more* words than we have args, so an
-  // argument can never be satisfied by a word that is not there.
+  // A process must have more words than we have args.
   const offset = sameWord(first, spawn.command) ? 1 : 0
   if (words.length < spawn.args.length + offset)
     return false
@@ -170,7 +136,6 @@ export function matchesSpawn(info: { words: string[], imagePath?: string | null 
   return spawn.args.every((arg, index) => sameArg(words[index + offset]!, arg))
 }
 
-/** The argv of a pid on the platforms whose process table can answer it; null otherwise. */
 export async function processArgv(pid: number): Promise<string[] | null> {
   if (process.platform === 'win32')
     return null
@@ -178,10 +143,7 @@ export async function processArgv(pid: number): Promise<string[] | null> {
   if (process.platform === 'linux') {
     try {
       const raw = await fs.promises.readFile(`/proc/${pid}/cmdline`)
-      // Every word is NUL-terminated, so the file ends with an empty element to drop — and only
-      // that one. An argument may itself be empty, which is two NULs, and filtering every empty
-      // string pulled the words after it into its place: the entry's own successor stopped
-      // matching its argv, and a stranger's did.
+      // Drop only the final empty element: an argument may itself be empty.
       const words = raw.toString('utf8').split('\0')
       if (words.at(-1) === '')
         words.pop()
@@ -194,10 +156,8 @@ export async function processArgv(pid: number): Promise<string[] | null> {
 
   try {
     const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-ww', '-o', 'command='], { timeout: 3000 })
-    // macOS receives one line and has to split it back into words here. `ps` joins argv
-    // with spaces and quotes none of them, so an argument that itself contains a space
-    // cannot be told from two arguments — that entry then fails to match and blocks,
-    // which is the safe direction to be wrong in.
+    // `ps` joins argv unquoted, so an argument with a space cannot be split back; that entry then fails
+    // to match and blocks, the safe direction.
     const words = splitCommandLine(stdout.trim())
     return words.length > 0 ? words : null
   }
@@ -208,11 +168,7 @@ export async function processArgv(pid: number): Promise<string[] | null> {
 
 const windowsFilter = /^\d+$/
 
-/**
- * The first two rows of `ConvertTo-Csv` output: the header and the first record. PowerShell
- * quotes and doubles its way around CSV, so `a,"b""c"` is three fields with the second
- * reading `b"c`.
- */
+/** The header and first record of `ConvertTo-Csv` output (`a,"b""c"` is three fields). */
 function parseCsvRows(output: string): [string[] | null, string[] | null] {
   const rows: string[][] = []
   let row: string[] = []
@@ -261,12 +217,8 @@ function parseCsvRows(output: string): [string[] | null, string[] | null] {
 }
 
 /**
- * `Win32_Process` for one pid, or null when it cannot be read.
- *
- * The whole round trip — launching PowerShell, loading the CIM provider, serializing —
- * costs seconds on a cold runner, so the timeout is generous and the result is converted
- * to CSV rather than JSON: CSV survives a value that contains a quote or a newline, which
- * an argv legitimately can.
+ * `Win32_Process` for one pid, or null. The PowerShell round trip costs seconds on a cold runner,
+ * and CSV (not JSON) survives an argv containing a quote or newline.
  */
 async function windowsProcessInfo(pid: number): Promise<{ commandLine: string, imagePath: string | null } | null> {
   if (!windowsFilter.test(String(pid)))
@@ -294,10 +246,8 @@ async function windowsProcessInfo(pid: number): Promise<{ commandLine: string, i
 }
 
 /**
- * Which of these pids look like this entry's own detached successor. The environment
- * marker is authoritative where the platform can read it; otherwise the answer rests on
- * the entry's own argv, which is the only signal a detached successor is obliged to keep
- * — and the only one Windows exposes at all.
+ * Which pids look like this entry's own detached successor: the environment marker where readable,
+ * otherwise the entry's argv (all Windows exposes).
  */
 export async function identifyHolders(serverId: string, spawn: SpawnInfo, pids: number[]): Promise<number[]> {
   const found: number[] = []

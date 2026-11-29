@@ -11,40 +11,28 @@ import { logger } from '#src/helpers/logger'
 const execFileAsync = promisify(cp.execFile)
 
 /**
- * The WSL2 temperature bridge: a PowerShell helper that becomes `host.tempCommand`.
- *
- * A WSL2 guest has no sensor the kernel can read, and Windows' own ACPI class answers a constant
- * 20 °C whatever the load. LibreHardwareMonitor reads the real value. Opt-in and reversible.
+ * The WSL2 temperature bridge: a PowerShell helper that becomes `host.tempCommand`. A WSL2 guest
+ * has no readable sensor and Windows' ACPI class answers a constant 20 °C; LibreHardwareMonitor
+ * reads the real value.
  */
 
-/** The script that prints the CPU temperature, written beside the panel's own state. */
 const SCRIPT_NAME = 'cpu-temp.ps1'
 
 /**
  * `%ProgramData%`, not `%LOCALAPPDATA%`: a boot-started panel is SYSTEM in session 0, whose per-user
- * path differs. Not the drive root either — that clutters every account's Explorer.
+ * path differs.
  */
 export const LHM_SUBDIR = 'home-hosted\\LibreHardwareMonitor'
 
 /**
- * The last successful read of the Windows side, kept for this process's life.
- *
- * A **success** is permanent because `%ProgramData%` is a property of the host and cannot move under
- * a running panel. A failure is never stored: `powershell.exe` missing from this process's `PATH`, or
- * a transient interop hiccup, says nothing about the machine, and caching it would make one bad
- * moment permanent. A failed read costs an `ENOENT` — the 360 ms is the successful spawn.
+ * The Windows `%ProgramData%`, cached on success only: it cannot move under a running panel, but a
+ * failed read (no `powershell.exe` on PATH) says nothing about the machine.
  */
 let windowsBase: string | null = null
 
 /**
- * `$env:ProgramData` from the Windows side, read **once**.
- *
- * `powershell.exe` across the 9p mount measured ~360 ms here, and this is a **synchronous** spawn: it
- * stops the whole event loop, so the tick, the SSE hub and every in-flight request wait behind it.
- * Every bridge-state read did it twice — once for the install directory, once for the library — which
- * made `GET /api/host/temperature` block the panel for ~720 ms, on a route the settings page calls
- * whenever it opens. Same rule as `lanAddress()`: a host read on a request path is cached, never
- * paid per call.
+ * `$env:ProgramData` from the Windows side, read once: the synchronous `powershell.exe` spawn takes
+ * hundreds of ms and blocks the event loop.
  */
 function windowsProgramData(): string | null {
   if (windowsBase !== null)
@@ -56,18 +44,16 @@ function windowsProgramData(): string | null {
       windowsBase = base
   }
   catch {
-    // Not cached: see above.
   }
   return windowsBase
 }
 
-/** The install directory in Windows terms, read from the environment (the system drive may not be `C:`). */
+/** The install directory in Windows terms (the system drive may not be `C:`). */
 export function lhmDirectoryWindows(): string | null {
   const base = windowsProgramData()
   return base === null ? null : path.win32.join(base, LHM_SUBDIR)
 }
 
-/** Forgets the cached Windows path. A test that simulates the Windows side calls this first. */
 export function forgetWslPaths(): void {
   windowsBase = null
 }
@@ -77,22 +63,19 @@ export function toGuestPath(windowsPath: string): string | null {
   const match = /^([a-z]):\\(.*)$/i.exec(windowsPath)
   if (match === null)
     return null
-  // `path.posix`, not `path.join`: this is always a *Linux guest* path, and on a Windows checkout
-  // `path.join` would build it with backslashes — which is how the Windows gate caught this.
+  // `path.posix`: always a Linux guest path, even from a Windows checkout.
   return path.posix.join('/mnt', match[1]!.toLowerCase(), ...match[2]!.split('\\'))
 }
 
 /**
- * A guest directory standing in for `%ProgramData%`, set by the test setup for every test file and
- * every CLI it spawns. The helper and library live there machine-wide, shared by every home, so a
- * test run that reached the real one wrote over — and `--clear` deleted — a person's working bridge.
+ * A guest directory standing in for `%ProgramData%`, set by the test setup so a test run never
+ * touches the machine-wide bridge.
  */
 function programDataOverride(): string | null {
   const dir = process.env.HHOSTED_TEST_PROGRAMDATA?.trim()
   return dir === undefined || dir.length === 0 ? null : dir
 }
 
-/** The install directory as a guest path, or null when the Windows side cannot be reached. */
 export function lhmDirectory(): string | null {
   const override = programDataOverride()
   if (override !== null)
@@ -101,12 +84,7 @@ export function lhmDirectory(): string | null {
   return windows === null ? null : toGuestPath(windows)
 }
 
-/**
- * Whether this process is a WSL2 guest.
- *
- * `os.release()` carries `microsoft-standard-WSL2`, and `/proc/version` the same — checked on both
- * because a future WSL may rename the release while the version line keeps the vendor.
- */
+/** Whether this process is a WSL2 guest; both `os.release()` and `/proc/version` are checked. */
 export function isWsl(): boolean {
   if (process.platform !== 'linux')
     return false
@@ -120,7 +98,6 @@ export function isWsl(): boolean {
 
 /** A `/mnt/c/...` path as the `C:\...` path `powershell.exe` needs. Untranslatable paths pass through. */
 export function windowsScriptPath(scriptPath: string): string {
-  // `/mnt/c/Users/me/x.ps1` is `C:\Users\me\x.ps1` to powershell.exe.
   const match = /^\/mnt\/([a-z])\/(.*)$/i.exec(scriptPath)
   if (match === null)
     return scriptPath
@@ -141,7 +118,6 @@ export function wslScriptPath(): string | null {
   return path.join(guest, SCRIPT_NAME)
 }
 
-/** The `powershell.exe` invocation that runs `scriptPath` and prints the temperature. */
 export function tempCommandFor(scriptPath: string): string {
   return `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${windowsScriptPath(scriptPath)}"`
 }
@@ -187,9 +163,6 @@ export function wslTemperatureStatus(scriptPath: string | null, tempCommand: str
   const wsl = isWsl()
   const scriptWritten = scriptPath !== null && fs.existsSync(scriptPath)
   const configured = tempCommand.trim().length > 0
-  // `lhmInstalled`, not a second path of its own: this had a hardcoded `C:\Tools` copy, so it reported
-  // "missing" after the installer had put the library in `%ProgramData%` — and the page told a person
-  // to fix something that was already installed.
   const libraryPresent = lhmInstalled()
   return {
     wsl,
@@ -202,24 +175,14 @@ export function wslTemperatureStatus(scriptPath: string | null, tempCommand: str
   }
 }
 
-/** Write the helper script. Idempotent: re-running overwrites it with the current version. */
 export function writeWslTemperatureScript(scriptPath: string): void {
   fs.mkdirSync(path.dirname(scriptPath), { recursive: true })
   fs.writeFileSync(scriptPath, scriptBody(), { mode: 0o600 })
 }
 
 /**
- * Delete the helper script. Answers **whether it is gone**, which is not the same as whether we tried.
- *
- * The one home for it, because `--clear` promises it in the CLI help and in `docs/SERVERS.md` — and
- * the CLI cleared `host.tempCommand` without ever removing the file, so the helper outlived the
- * setting that pointed at it.
- *
- * The boolean matters because deleting can genuinely fail and the failure is invisible: a helper
- * written by a previous run can be owned by another account, and `%ProgramData%` on a 9p mount maps
- * that to an ACL this process cannot remove the file under — so `rm` answers `EPERM` while the caller
- * reported success. Measured: `DELETE /api/host/temperature` answered `200` with `scriptWritten: true`
- * in the same body, and the next setup attempt then failed on the write.
+ * Delete the helper script, answering whether it is gone: on a 9p mount a helper owned by another
+ * account can refuse removal with `EPERM`.
  */
 export function removeWslTemperatureScript(scriptPath: string | null): boolean {
   if (scriptPath === null)
@@ -228,14 +191,13 @@ export function removeWslTemperatureScript(scriptPath: string | null): boolean {
     fs.rmSync(scriptPath, { force: true })
   }
   catch {
-    // Reported by the caller; the command is cleared regardless, which is what stops it being used.
   }
   return !fs.existsSync(scriptPath)
 }
 
 /**
- * Pinned by version **and** sha256: this file is then executed on every sample, and the URL redirects
- * to a third-party CDN. Checked before anything is unpacked. Change all three fields together.
+ * Pinned by version and sha256, verified before unpacking: this file then runs on every sample.
+ * Change all three fields together.
  */
 export const LHM_RELEASE = {
   version: '0.9.6',
@@ -245,7 +207,6 @@ export const LHM_RELEASE = {
   url: 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip',
 } as const
 
-/** Whether the DLL the helper loads is installed where the helper expects it. */
 export function lhmInstalled(): boolean {
   const dir = lhmDirectory()
   if (dir === null)
@@ -274,7 +235,6 @@ export async function installLibreHardwareMonitor(options: { onProgress?: (messa
       return { dir: null, error: `the download answered ${response.status} for ${LHM_RELEASE.url}` }
     const bytes = Buffer.from(await response.arrayBuffer())
 
-    // Verify before unpacking: this file becomes code that runs on every sample.
     const digest = createHash('sha256').update(bytes).digest('hex')
     if (digest !== LHM_RELEASE.sha256) {
       return {
@@ -283,8 +243,7 @@ export async function installLibreHardwareMonitor(options: { onProgress?: (messa
       }
     }
 
-    // Stage beside the target, on the **Windows** drive: `Expand-Archive` runs on the Windows side and
-    // cannot open a Linux temp path. `/mnt/c` is shared, so both sides see the same file.
+    // Staged on the Windows drive: `Expand-Archive` runs on the Windows side and cannot open a Linux path.
     const stagingRoot = path.join(path.dirname(target), '.staging')
     await fs.promises.mkdir(stagingRoot, { recursive: true })
     staging = await fs.promises.mkdtemp(path.join(stagingRoot, 'run-'))
@@ -294,7 +253,6 @@ export async function installLibreHardwareMonitor(options: { onProgress?: (messa
     report(`unpacking into ${targetWindows}…`)
     await fs.promises.rm(target, { recursive: true, force: true })
     await fs.promises.mkdir(target, { recursive: true })
-    // Windows must unpack its own archive; `unzip` may not exist there.
     await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${windowsScriptPath(archive)}' -DestinationPath '${targetWindows}' -Force`],
@@ -311,7 +269,7 @@ export async function installLibreHardwareMonitor(options: { onProgress?: (messa
     return { dir: null, error: error instanceof Error ? error.message : String(error) }
   }
   finally {
-    // Ours, unlike the install: remove the `run-*` dir *and* its parent, or `.staging` lingers.
+    // Remove the `run-*` dir and its parent, or `.staging` lingers.
     if (staging !== null) {
       await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => {})
       await fs.promises.rmdir(path.dirname(staging)).catch(() => {})
@@ -320,13 +278,8 @@ export async function installLibreHardwareMonitor(options: { onProgress?: (messa
 }
 
 /**
- * The sentence for a helper that ran but read nothing, phrased so the next step is obvious.
- *
- * LibreHardwareMonitor's README: "Some sensors require administrator privileges to access the data."
- * A CPU's `Tctl`/`Package` sensor is one of them, so a panel started from a non-elevated shell gets
- * `0` from a sensor that exists — not an error, and not a missing install. Reporting that as
- * "the script printed 0, which is not a temperature" sent the reader to check an installation that
- * was already correct.
+ * A helper that ran but read 0: LibreHardwareMonitor needs administrator privileges for CPU
+ * sensors, so a non-elevated panel reads 0 from a sensor that exists.
  */
 export const PRIVILEGE_HINT = 'the sensor read 0 °C — LibreHardwareMonitor needs administrator rights for CPU temperature on this machine. Start the panel from an elevated (Administrator) shell, then set this up again'
 
@@ -345,16 +298,13 @@ export async function probeWslTemperature(tempCommand: string, timeoutMs: number
     }
     const celsius = Number.parseFloat(match[0])
     if (!Number.isFinite(celsius) || celsius <= 0 || celsius >= 150) {
-      // Reached only when the helper printed a bad number but exited 0 — an older script, or a
-      // command someone pointed at by hand. The privilege case exits 3 and lands in the catch below.
+      // A bad number with exit 0 — an older script or a hand-written command. The privilege case exits 3.
       return { celsius: null, error: `the script printed ${match[0]}, which is not a temperature` }
     }
     return { celsius, error: null }
   }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    // `execFile` rejects on a non-zero exit, and exit 3 is the privilege signal — so this branch, not
-    // the one above, is where a sensor that read 0 actually lands.
     if ((error as { code?: unknown } | null)?.code === 3) {
       logger.warn(`the WSL temperature probe read 0 °C: ${PRIVILEGE_HINT}`)
       return { celsius: null, error: PRIVILEGE_HINT }

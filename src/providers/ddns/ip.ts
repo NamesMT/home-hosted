@@ -3,9 +3,8 @@ import { isIP } from 'node:net'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * Keyless public-address services. The family-specific hostnames are the point:
- * a bare `ipify.org` answers over whichever family the connection happened to
- * take, which is exactly what an AAAA update must not get.
+ * Keyless public-address services. Family-specific hostnames matter: a bare `ipify.org` answers over
+ * whichever family the connection took.
  */
 const DEFAULT_IPV4_ENDPOINTS = [
   'https://api4.ipify.org',
@@ -44,8 +43,6 @@ export function isPublicAddress(ip: string, family: 'A' | 'AAAA'): boolean {
   if (words.every(word => word === 0) || (w0 === 0 && w1 === 0 && words.slice(2, 7).every(word => word === 0) && words[7] === 1))
     return false
   // `::ffff:0:0/96` (IPv4-mapped) and `::/96` (IPv4-compatible): an IPv4 address in an AAAA slot.
-  // The mapped block is where the earlier prefix checks failed — `::ffff:192.168.1.5` passed as
-  // "public", so a private address could be published as a AAAA record.
   if (w0 === 0 && w1 === 0 && words[2] === 0 && words[3] === 0 && (words[4] === 0xFFFF || words[4] === 0))
     return false
   // Multicast `ff00::/8`.
@@ -70,15 +67,11 @@ export function isPublicAddress(ip: string, family: 'A' | 'AAAA'): boolean {
 }
 
 /**
- * An IPv6 address as eight 16-bit words, or null when it cannot be parsed.
- *
- * The prefix checks above compare bits, and the same address has many spellings (`::ffff:c000:201`
- * and `::ffff:192.168.1.5` are one address), so a textual `startsWith` is not enough — that is how
- * the mapped block slipped through.
+ * An IPv6 address as eight 16-bit words, or null. The same address has many spellings, so prefixes
+ * are compared as bits, not text.
  */
 function ipv6Words(ip: string): number[] | null {
   let text = ip.toLowerCase()
-  // A trailing dotted quad is the IPv4 form of the last two words.
   const dotted = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text)
   if (dotted !== null) {
     const parts = dotted[1]!.split('.').map(part => Number.parseInt(part, 10))
@@ -94,8 +87,7 @@ function ipv6Words(ip: string): number[] | null {
     return null
   const head = halves[0] === '' ? [] : halves[0]!.split(':')
   const tail = halves.length === 1 || halves[1] === '' ? [] : halves[1]!.split(':')
-  // The elided words are zeroes. Built with a push loop rather than `Array.from`/`new Array`: the
-  // two lint-preferred spellings disagree with each other and both widen the element type.
+  // The elided words are zeroes. A push loop: the lint-preferred spellings widen the element type.
   const zeros: string[] = []
   if (halves.length > 1) {
     for (let index = 0; index < 8 - head.length - tail.length; index += 1)
@@ -132,7 +124,6 @@ export function parseAddressResponse(text: string, family: 'A' | 'AAAA'): string
       }
     }
     catch {
-      // Not JSON after all; the raw text below is the last chance.
     }
   }
   candidates.push(trimmed)
@@ -155,9 +146,8 @@ export interface DetectResult {
 }
 
 /**
- * Tries the configured endpoint, or the built-in list in order, and returns the
- * first address that is really public. A transient failure never deletes a
- * record; it just leaves the previous one in place.
+ * The configured endpoint, or the built-in list in order, returning the first really public address.
+ * A transient failure never deletes a record.
  */
 export async function detectPublicAddress(
   family: 'A' | 'AAAA',
@@ -175,7 +165,7 @@ export async function detectPublicAddress(
   for (const endpoint of endpoints) {
     if (signal?.aborted === true)
       break
-    // Per endpoint, so one that never answers costs its own budget and not the whole pass's.
+    // Per endpoint, so one that never answers costs only its own budget.
     const deadline = AbortSignal.timeout(timeoutMs)
     try {
       const response = await fetchImpl(endpoint, { signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]), headers: { Accept: 'text/plain, application/json' } })

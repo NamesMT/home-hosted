@@ -1,11 +1,8 @@
 import { errorMessage } from '#src/shared/error-message'
 
 /**
- * The three Bot API calls notifications make, over the built-in `fetch`.
- *
- * A retrying client: a 429 waits its `retry_after` (when that is at most 20 s), a 5xx or a network
- * failure backs off 1 s, 2 s, 4 s, and every attempt is bounded at 10 s, so a caller gets a result
- * or a real error, never a hang.
+ * The Bot API calls notifications make. Retrying: a 429 waits its `retry_after` (up to 20 s), a 5xx or
+ * network failure backs off 1/2/4 s, and every attempt is bounded at 10 s.
  */
 const API_BASE = 'https://api.telegram.org'
 const ATTEMPTS = 4
@@ -64,8 +61,7 @@ async function callApi<T>(token: string, method: string, body: Record<string, un
       lastError = new TelegramApiError(envelope.description ?? `Telegram answered ${response.status}`, envelope.error_code ?? response.status, envelope.parameters)
     }
     catch (error) {
-      // A network failure or timeout: worth another try. The token is in the URL, so the message is
-      // rebuilt rather than passed through (fetch errors can quote the URL).
+      // Worth another try. The message is rebuilt: fetch errors can quote the URL, which holds the token.
       lastError = new Error(`could not reach Telegram: ${error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : errorMessage(error).replaceAll(token, '<token>')}`)
     }
 
@@ -158,11 +154,7 @@ export interface TelegramChat {
   title: string
 }
 
-/**
- * Recent chats that talked to the bot, so a chat id can be picked instead of
- * hunted down by hand. Telegram only reports chats with pending updates, so the
- * caller is told to message the bot first.
- */
+/** Recent chats that talked to the bot; Telegram only reports chats with pending updates. */
 export async function listTelegramChats(token: string): Promise<{ ok: boolean, chats: TelegramChat[], error?: string }> {
   try {
     const updates = await getBot(token).api.getUpdates({

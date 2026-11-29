@@ -51,15 +51,8 @@ async function call<T>(
 }
 
 /**
- * Walks the host's parents through `GET /zones?name=`, which is how the
- * reference image resolves a zone without a pasted zone id; the id is cached in
- * the panel's state file, so it usually costs nothing.
- *
- * A cached id is **confirmed before use**, the same way `findRecord` treats its own. It was returned
- * outright, so a stale id — the zone deleted, the API token swapped to another account, a restored
- * `ddns.json` — made every later call address a zone the token cannot see, and the walk that would have
- * found the right one never ran: the update failed permanently, with the provider's error for a zone
- * that is not even the host's. One extra request per run, and only when a cache exists.
+ * Walks the host's parents through `GET /zones?name=`; the id is cached. A cached id is confirmed
+ * before use, so a stale one (zone deleted, token swapped) falls back to the walk.
  */
 async function resolveZone(
   host: string,
@@ -71,8 +64,7 @@ async function resolveZone(
     const confirmed = await call<CloudflareZone>(`/zones/${cached}`, headers, context)
     if (confirmed.error === null && confirmed.data !== null)
       return { id: cached, name: host }
-    // A network failure is not evidence the id is wrong; anything the API answered means the walk
-    // should decide instead.
+    // A network failure is not evidence the id is wrong.
     if (confirmed.status === 0)
       throw new Error(confirmed.error ?? 'could not reach Cloudflare')
   }
@@ -157,8 +149,7 @@ export const cloudflareProvider: DdnsProvider = {
         && existing.content === record.ip
         && existing.ttl === ttl
         && existing.proxied === record.proxied) {
-        // The ids are still worth keeping: without them the next real change pays
-        // for the zone walk and the record listing all over again.
+        // Return the ids anyway, so the next real change skips the zone walk.
         return { ...succeeded(`already ${record.ip}`, false), cache: { zoneId: zone.id, recordId: existing.id } }
       }
 
@@ -178,11 +169,7 @@ export const cloudflareProvider: DdnsProvider = {
     }
   },
 
-  /**
-   * One `_acme-challenge` TXT record, written and removed around a validation.
-   * Cloudflare has real per-record endpoints, so nothing else in the zone is read
-   * or rewritten — the failure mode that makes a whole-record-set API risky.
-   */
+  /** One `_acme-challenge` TXT record, via per-record endpoints: nothing else in the zone is rewritten. */
   async challenge(record, context): Promise<DdnsChallengeResult> {
     const headers = authHeaders(context.credentials)
     if (headers === null)
@@ -193,9 +180,7 @@ export const cloudflareProvider: DdnsProvider = {
       if (zone === null)
         return { ok: false, message: `cloudflare does not have a zone for ${record.fqdn}` }
 
-      // Every TXT at this name, because the CA may find several. What matters is
-      // whether the one carrying *this* value is among them: a different value left
-      // by an earlier attempt is not a substitute, and ACME checks the value.
+      // Every TXT at this name: only one carrying this value counts, since ACME checks the value.
       const listed = await call<CloudflareRecord[]>(
         `/zones/${zone.id}/dns_records?type=TXT&name=${encodeURIComponent(record.fqdn)}&per_page=100`,
         headers,
@@ -209,9 +194,7 @@ export const cloudflareProvider: DdnsProvider = {
       if (record.action === 'present') {
         if (ours.length > 0)
           return { ok: true, message: `${record.fqdn} already carries this value` }
-        // Another TXT at the same name is left alone: Cloudflare serves several, and
-        // deleting somebody else's record to make room is not ours to do.
-        // TTL 1 is Cloudflare's "automatic", which is what a record this short-lived wants.
+        // Another TXT at the same name is left alone. TTL 1 is Cloudflare's "automatic".
         const written = await call<CloudflareRecord>(`/zones/${zone.id}/dns_records`, headers, context, {
           method: 'POST',
           body: JSON.stringify({ type: 'TXT', name: record.fqdn, content: record.value, ttl: 1 }),
@@ -221,8 +204,7 @@ export const cloudflareProvider: DdnsProvider = {
         return { ok: true, message: `wrote the TXT record for ${record.fqdn}` }
       }
 
-      // Only the records carrying this value: a second challenge for the same name
-      // must survive our cleanup, and so must an unrelated TXT record.
+      // Only the records carrying this value: other challenges and TXT records survive.
       for (const entry of ours) {
         const removed = await call<unknown>(`/zones/${zone.id}/dns_records/${entry.id}`, headers, context, { method: 'DELETE' })
         // Already gone is the state we wanted: a retry must not fail on it.

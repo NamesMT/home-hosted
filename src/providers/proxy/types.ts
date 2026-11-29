@@ -1,10 +1,8 @@
 import type { ProxyEngineInfo } from '#src/shared/contracts'
 
 /**
- * How the panel reaches a running engine's admin endpoint. A unix socket is the
- * default where there is one — the engine's admin API is unauthenticated, so file
- * permissions are the only real control. Windows gets loopback TCP plus the
- * engine's own origin check, which the client must then satisfy.
+ * How the panel reaches the engine's unauthenticated admin endpoint: a unix socket where there is one
+ * (file permissions are the only control), else loopback TCP plus the engine's origin check (Windows).
  */
 export type ProxyAdminTransport
   = | { kind: 'unix', path: string }
@@ -19,35 +17,25 @@ export interface ProxyEngineTarget {
 
 export interface ProxyEngineDownload {
   url: string
-  /**
-   * The release that was asked for; empty when the current one was. What actually
-   * arrived is read from the binary, never assumed from this.
-   */
+  /** The release asked for; empty for the current one. What arrived is read from the binary. */
   version: string
 }
 
 export interface ProxyEngineRun {
-  /** The generated configuration the engine boots from. */
   configPath: string
   /** The directory the engine may write inside; nothing else is its. */
   engineDir: string
   admin: ProxyAdminTransport
 }
 
-/**
- * One reverse-proxy engine. Deliberately thin: the route model is the panel's,
- * so an engine only has to say where it comes from and how to start it.
- */
+/** One reverse-proxy engine. Thin: the route model is the panel's. */
 export interface ProxyEngine {
   readonly info: ProxyEngineInfo
-  /** The platform's executable name for this engine. */
   binaryName: (platform: NodeJS.Platform) => string
   /** Where to fetch it; `null` when this platform is not supported. */
   download: (target: ProxyEngineTarget) => ProxyEngineDownload | null
-  /** The argument vector that runs it against the generated config. */
   runArgs: (run: ProxyEngineRun) => string[]
   /** Environment keeping its data inside `engineDir` on this platform. */
   env: (run: ProxyEngineRun) => Record<string, string>
-  /** Reads a version out of the engine's own `version` output. */
   parseVersion: (output: string) => string | null
 }

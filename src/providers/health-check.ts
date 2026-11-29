@@ -11,7 +11,6 @@ export interface HealthProbeResult {
   detail: string
 }
 
-/** TCP connect timing, used for the default `port` mode and readiness. */
 export async function probeTcp(host: string, port: number, timeoutMs: number): Promise<HealthProbeResult> {
   const started = Date.now()
   const accepting = await probePort(host, port, timeoutMs)
@@ -26,24 +25,14 @@ export interface HttpProbeOptions extends Pick<HttpCheckConfig, 'scheme' | 'allo
 }
 
 /**
- * How much of a response body a probe will read.
- *
- * A probe asserts `expectStatus` and a substring; neither needs the whole document. The cap is
- * also a safety property, not just an allocation one: `http.request`'s `timeout` is an **idle**
- * timeout, so an endpoint that keeps streaming never trips it, and an unbounded `+=` on the
- * chunks grew until V8 threw `RangeError: Invalid string length` **inside the data handler** —
- * which kills the panel rather than failing one probe. Measured against a stream that writes
- * 64 KB every millisecond.
+ * How much of a response body a probe reads. Also a safety cap: `http.request`'s `timeout` is idle-only,
+ * so an endless stream grew a string until V8 threw inside the data handler and killed the panel.
  */
 const MAX_BODY_BYTES = 1_000_000
 
 /**
- * One request/response, capped at `timeoutMs` and `MAX_BODY_BYTES`.
- *
- * Node's `fetch` cannot be told to accept a certificate it does not trust, which is the normal
- * case for a backend on a home network: its own self-signed pair, or one from the engine's local
- * CA. So this speaks http/https directly, the same way `helpers/daemon.ts` reaches a panel with an
- * uploaded pair. A `HEAD` gets no body, which the caller already accounts for.
+ * One request/response, capped at `timeoutMs` and `MAX_BODY_BYTES`. Not `fetch`: it cannot accept a
+ * self-signed or local-CA certificate, the normal case for a home backend.
  */
 function request(
   url: URL,
@@ -53,12 +42,8 @@ function request(
 ): Promise<{ status: number, body: string, truncated: boolean }> {
   return new Promise((resolve, reject) => {
     const secure = url.protocol === 'https:'
-    // `req` is assigned below; the deadline and the settle wrappers close over it, which is why
-    // the request is created before any of them can run.
     let req: http.ClientRequest
-    // Every path settles through these, so the deadline is always cleared and a second
-    // settlement — a `timeout` after the deadline fired, a `destroy()` error after the cap —
-    // is dropped instead of escaping as an unhandled rejection.
+    // Every path settles through these, so the deadline is always cleared and a second settlement is dropped.
     let settled = false
     let deadline: NodeJS.Timeout
     const finish = (value: { status: number, body: string, truncated: boolean }): void => {
@@ -77,12 +62,8 @@ function request(
     }
 
     /**
-     * The whole exchange, not just the socket.
-     *
-     * `timeout` on the request is an **idle** timeout, so a server dripping one byte every half
-     * second keeps resetting it and the probe never returns — which hangs the supervisor's tick,
-     * since the probe is awaited. The old `fetch` path had `AbortSignal.timeout`, an absolute
-     * cap; this restores that guarantee.
+     * The whole exchange, not just the socket: the request's `timeout` is idle-only, so a dripping
+     * server would hang the awaited probe and the supervisor's tick.
      */
     deadline = setTimeout(() => {
       fail(new Error(`no complete response within ${timeoutMs}ms`))
@@ -95,7 +76,6 @@ function request(
       port: url.port,
       path: `${url.pathname}${url.search}`,
       method,
-      // Local and explicit: the operator asked the panel to trust this backend.
       ...(secure && allowInvalidCert ? { rejectUnauthorized: false } : {}),
       timeout: timeoutMs,
     }, (response) => {
@@ -108,8 +88,7 @@ function request(
           return
         bytes += Buffer.byteLength(chunk)
         if (bytes > MAX_BODY_BYTES) {
-          // Stop reading rather than accumulate: the assertion runs against this prefix, and
-          // the detail says so instead of reporting a silent pass.
+          // The assertion runs against this prefix, and the detail says so.
           truncated = true
           body += chunk.slice(0, Math.max(0, MAX_BODY_BYTES - (bytes - Buffer.byteLength(chunk))))
           response.destroy()
@@ -123,16 +102,12 @@ function request(
           finish({ status: response.statusCode ?? 0, body, truncated })
       })
       response.once('error', (error) => {
-        // A `destroy()` after the cap surfaces here; the resolution above already happened.
         if (!truncated)
           fail(error)
       })
     })
 
-    // The deadline above outlives these handlers, so a late error after it fired is ignored by
-    // the already-settled promise rather than escaping as an unhandled rejection.
     req.once('error', error => fail(error))
-    // Catches a socket that goes idle before the headers arrive, sooner than the deadline.
     req.once('timeout', () => {
       fail(new Error(`no response within ${timeoutMs}ms`))
       req.destroy()
@@ -141,16 +116,12 @@ function request(
   })
 }
 
-/**
- * Fetches the configured path and asserts the response, so "listening" is not
- * mistaken for "working".
- */
+/** Fetches the configured path and asserts the response, so "listening" is not mistaken for "working". */
 export async function probeHttp(host: string, port: number, options: HttpProbeOptions): Promise<HealthProbeResult> {
   const started = Date.now()
 
   try {
-    // Inside the `try`: a host the URL parser refuses must be a failed probe, not a throw out
-    // of the probe and into the supervisor's tick.
+    // Inside the `try`: an unparsable host must be a failed probe, not a throw into the tick.
     const url = new URL(`${options.scheme}://${host}:${port}${options.path.startsWith('/') ? options.path : `/${options.path}`}`)
     const response = await request(url, options.method, options.allowInvalidCert, options.timeoutMs)
     const ms = Date.now() - started
@@ -163,9 +134,7 @@ export async function probeHttp(host: string, port: number, options: HttpProbeOp
       return { healthy: false, ms, detail: `status ${response.status} is >= ${options.expectStatusBelow}` }
     }
 
-    // A `HEAD` cannot carry a body, so a configured body requirement is skipped — said in the detail
-    // rather than passed over in silence. The card and the log read this line, and `HTTP 200` looked
-    // identical whether or not the assertion ran; the config parser also warns at load.
+    // A `HEAD` cannot carry a body: the skipped assertion is said in the detail.
     const bodySkipped = options.expectBody.length > 0 && options.method === 'HEAD'
     if (options.expectBody.length > 0 && !bodySkipped) {
       if (!response.body.includes(options.expectBody)) {
@@ -195,8 +164,7 @@ export async function probeHealth(options: {
 }): Promise<HealthProbeResult> {
   let last: HealthProbeResult = { healthy: false, ms: 0, detail: 'not probed' }
 
-  // Try each candidate host in order (loopback first), so a server bound to one
-  // specific address is still probed somewhere it actually listens.
+  // Loopback first, so a server bound to one address is still probed where it listens.
   for (const host of options.hosts) {
     const result = options.mode === 'http'
       ? await probeHttp(host, options.port, { ...options.http, timeoutMs: options.timeoutMs })

@@ -27,7 +27,6 @@ export interface DyndnsReply {
   detail: string
 }
 
-/** The first word of the body is the code; the rest is provider detail. */
 function parseDyndnsReply(body: string): DyndnsReply {
   const trimmed = body.trim()
   const separator = trimmed.search(/\s/)
@@ -36,7 +35,6 @@ function parseDyndnsReply(body: string): DyndnsReply {
   return { code: trimmed.slice(0, separator).toLowerCase(), detail: trimmed.slice(separator).trim() }
 }
 
-/** Maps a dyndns2 body onto the panel's result shape. */
 export function describeDyndnsReply(body: string, provider: string): DdnsResult {
   const { code, detail } = parseDyndnsReply(body)
   const known = CODES[code]

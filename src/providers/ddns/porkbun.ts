@@ -8,13 +8,7 @@ const API = 'https://api.porkbun.com/api/json/v3'
 interface PorkbunEnvelope {
   status: 'SUCCESS' | 'ERROR'
   message?: string
-  /**
-   * The machine-readable code, documented as *"present when status is ERROR"*.
-   *
-   * It was not declared here, so it was never read: a rejected key answered with Porkbun's prose and
-   * nothing else, and nothing could tell "your credentials are wrong" from "the provider had a moment".
-   * That made every failure transient, and DDNS retries a transient one forever.
-   */
+  /** The machine-readable code, present when status is ERROR: it tells a bad credential from a hiccup. */
   code?: string
   records?: Array<{ id: string, name: string, type: string, content: string, ttl: string }>
   warnings?: string[]
@@ -79,14 +73,7 @@ export const porkbunProvider: DdnsProvider = {
       ttl,
     })
     if (written.error !== null) {
-      /**
-       * Two documented codes mean the credential is wrong, and retrying cannot fix either:
-       * `INVALID_API_KEYS_001` ("API key and secret combination is invalid") and `INVALID_USER` ("Account
-       * associated with the API key was not found or is not active"), from Porkbun's own reference.
-       *
-       * `src/services/ddns.ts` reads `permanent` to end a record, so without this the panel retried a
-       * rejected key every interval forever.
-       */
+      /** The two documented codes for a wrong credential: retrying cannot fix either. */
       const rejected = written.code === 'INVALID_API_KEYS_001' || written.code === 'INVALID_USER'
       return failed(rejected
         ? `${written.error} (${written.code})`

@@ -1,27 +1,16 @@
 import type { ProxyEngine, ProxyEngineDownload, ProxyEngineRun, ProxyEngineTarget } from '#src/providers/proxy/types'
 
 /**
- * Caddy, driven through its admin API.
- *
- * The panel generates the whole JSON configuration and applies it with
- * `POST /load`, which is atomic: a configuration that does not load leaves the
- * running one in place. Plugins are compiled into the binary by Caddy's own build
- * service, so the download is a single URL that names them.
- *
- * The release is **not** pinned: an install takes whatever the build service
- * currently serves, so a security fix reaches the user by pressing Update. What the
- * panel is known to work against is written down in `docs/REVERSE_PROXY.md`; the
- * version that actually arrived is read from the binary and recorded.
+ * Caddy, driven through its admin API: the panel generates the whole JSON config and applies it with
+ * the atomic `POST /load`. The release is not pinned, so a security fix arrives by pressing Update;
+ * the version that arrived is read from the binary.
  */
 
-/** The Next.js-style build service that returns a ready binary, plugins included. */
 const BUILD_URL = 'https://caddyserver.com/api/download'
 
 /**
- * The one module this build carries: the ACMEProxy DNS provider, which lets the
- * engine ask the panel to write a DNS-01 challenge record instead of holding DNS
- * credentials itself. It is compiled in for every install, not only when DNS-01 is
- * switched on, so the binary does not depend on a setting that can change later.
+ * The ACMEProxy DNS provider, so the engine asks the panel to write a DNS-01 record instead of holding
+ * DNS credentials. Compiled into every install, so the binary does not depend on a setting.
  */
 const PLUGINS = ['github.com/caddy-dns/acmeproxy']
 
@@ -44,7 +33,6 @@ export const caddyEngine: ProxyEngine = {
     releaseUrl: 'https://github.com/caddyserver/caddy/releases',
     acme: true,
     internalCa: true,
-    // Compiled in (see PLUGINS): the panel answers the challenge, the engine asks it.
     dns01: true,
     tcp: false,
   },
@@ -60,9 +48,7 @@ export const caddyEngine: ProxyEngine = {
     if (target.platform !== 'linux' && target.platform !== 'darwin' && target.platform !== 'win32')
       return null
 
-    // No `version` unless one was asked for, which is how "the current release" is
-    // spelled. A named release is only a request: the build service answers a URL
-    // that names plugins with its own current release either way.
+    // No `version` unless asked: a named release is only a request the build service may not honour.
     const wanted = target.version.length > 0 ? `&version=${encodeURIComponent(target.version)}` : ''
     const plugins = PLUGINS.map(plugin => `&p=${encodeURIComponent(plugin)}`).join('')
     const url = `${BUILD_URL}?os=${target.platform}&arch=${arch}${wanted}${plugins}`
@@ -70,15 +56,13 @@ export const caddyEngine: ProxyEngine = {
   },
 
   runArgs(run: ProxyEngineRun): string[] {
-    // No `--adapter`: the `.json` extension already selects the native adapter,
-    // and Caddy has no adapter it calls "json".
+    // No `--adapter`: the `.json` extension already selects the native adapter.
     return ['run', '--config', run.configPath]
   },
 
   /**
-   * Only a belt beside the generated config's own `storage.root`: the engine must
-   * never scatter certificates under a home directory the panel does not own.
-   * `APPDATA` is what Caddy calls the data directory on Windows.
+   * A belt beside the config's own `storage.root`: the engine must never scatter certificates under a
+   * home directory. `APPDATA` is Caddy's data directory on Windows.
    */
   env(run: ProxyEngineRun): Record<string, string> {
     return {

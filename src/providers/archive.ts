@@ -9,23 +9,16 @@ import { BlobReader, configure, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import { eventLoopSlicer } from '#src/helpers/copy-tree'
 
 /**
- * `Readable.toWeb` is typed against `node:stream/web`, while zip.js declares the
- * global `ReadableStream` — the same objects under two declarations, and which
- * one wins depends on the tsconfig (the SPA's adds lib.dom). These aliases take
- * the type zip.js expects, whichever it is where this file is compiled.
+ * `Readable.toWeb` and zip.js type `ReadableStream` under different declarations depending on the
+ * tsconfig; these aliases take the one zip.js expects.
  */
 type ZipInput = Parameters<ZipWriter<unknown>['add']>[1]
 type ZipOutput = ConstructorParameters<typeof ZipWriter>[0] & { abort: (reason?: unknown) => Promise<void> }
 type ZipDataOutput = Parameters<FileEntry['getData']>[0]
 
 /**
- * Backups are ordinary zip files: the same container whether or not they are
- * password-protected, openable by any archive manager (including the one built
- * into Windows and macOS), and produced without a native binary — zip.js is pure
- * JavaScript.
- *
- * A password means WinZip AES-256 (`encryptionStrength: 3`, AE-2): strong, and
- * still standard, unlike the legacy ZipCrypto encryption.
+ * Backups are ordinary zip files, openable by any archive manager and written by pure-JS zip.js.
+ * A password means WinZip AES-256 (AE-2), not legacy ZipCrypto.
  */
 
 // Deterministic, in-process codecs: a bundled CLI has no worker file to load.
@@ -56,14 +49,12 @@ export function isZipArchive(file: string): boolean {
 }
 
 export interface ArchiveEntry {
-  /** Forward-slash path inside the archive; directories end with `/`. */
   name: string
   directory: boolean
   encrypted: boolean
   symlink: boolean
   /** Uncompressed size, for callers that cap what they will extract. */
   size: number
-  /** The Unix mode the entry carries, when the archive recorded one. */
   mode?: number
 }
 
@@ -87,36 +78,23 @@ export async function listZip(file: string): Promise<ArchiveEntry[]> {
 }
 
 /**
- * True when the archive rejected the password we used.
- *
- * Matched on the wording zip.js raises for a bad password, not on the word alone: the message is
- * `Invalid password`, while a *file it cannot open* produces `ENOENT: … stat '/tmp/…/my-password-
- * backup.zip'` — which carries the word because the caller named the archive that. A substring test
- * read that as a wrong password and told the person to re-enter one, when the archive was simply
- * not there. (Caught by CI, where Node's fs message names the path; the local run said
- * `Unable to open file as blob`, so the same call looked fine.)
+ * True when the archive rejected the password. Matched on zip.js's exact wording: a missing file
+ * whose path contains "password" must not read as a wrong password.
  */
 export function isInvalidPassword(error: unknown): boolean {
   return error instanceof Error && /invalid password/i.test(error.message)
 }
 
 /**
- * Writes the contents of `sourceDir` into `destination`, preserving the tree and each
- * entry's permission bits.
- *
- * The mode is captured because the tree is somebody's data directory: a `0600` key, a `0700`
- * directory and a `0755` script are all routine there, and a backup that restores them as `0644`
- * changes who can read the data it was taken to protect. What a symlink may bring in is bounded by
- * the tree itself (`walk`): the target has to be inside it, so a declared path cannot capture bytes
- * from outside itself. Streams from disk to disk: nothing is buffered whole.
+ * Writes `sourceDir` into `destination`, streaming disk to disk and keeping each entry's permission
+ * bits (a `0600` key restored as `0644` would change who can read it). Symlinks may only bring in
+ * content from inside the tree (`walk`).
  */
 export async function createZip(sourceDir: string, destination: string, options: { password?: string } = {}): Promise<void> {
-  // Written beside the destination and renamed on success, so an interrupted run never leaves a
-  // `.zip` that reads as a finished archive.
+  // Written beside the destination and renamed on success, so an interrupted run leaves no `.zip`.
   const partial = path.join(path.dirname(destination), `.${path.basename(destination)}.partial`)
   const output = fs.createWriteStream(partial, { mode: 0o600 })
-  // Attached up front: the fd closes as part of the web stream ending, so a
-  // listener added afterwards would wait forever.
+  // Attached up front: a listener added after the web stream ends would wait forever.
   const flushed = finished(output)
   const writer = Writable.toWeb(output) as unknown as ZipOutput
   const zip = new ZipWriter(writer, {
@@ -131,8 +109,7 @@ export async function createZip(sourceDir: string, destination: string, options:
       if (item.directory)
         await zip.add(item.name, null, { directory: true, ...mode })
       else if (item.size === 0)
-        // An empty file carries no content to protect, and leaving it as a plain
-        // AE-2 entry makes older tools (p7zip 16.02) report a CRC failure on it.
+        // An empty file as a plain AE-2 entry makes older tools (p7zip 16.02) report a CRC failure.
         await zip.add(item.name, null, { directory: false, ...mode })
       else
         await zip.add(item.name, Readable.toWeb(fs.createReadStream(item.absolute)) as unknown as ZipInput, mode)
@@ -143,8 +120,7 @@ export async function createZip(sourceDir: string, destination: string, options:
   }
   catch (error) {
     await writer.abort(error).catch(() => {})
-    // The file stream also fails here (a full disk, a directory in the way), and
-    // an unobserved rejection would take the whole control plane down.
+    // An unobserved rejection (full disk) would take the control plane down.
     await flushed.catch(() => {})
     await fs.promises.rm(partial, { force: true }).catch(() => {})
     throw error
@@ -152,13 +128,9 @@ export async function createZip(sourceDir: string, destination: string, options:
 }
 
 /**
- * Extracts the given entries (already validated by the caller) into
- * `destination`. Symbolic links are never recreated — an archive is not allowed
- * to make the filesystem point somewhere else.
- *
- * An entry's permission bits are applied after it lands. The file is created under a restrictive
- * mode first, so a `0600` secret never exists world-readable between two calls, and a mode the
- * current umask would widen is set with an explicit `chmod` rather than left to the create.
+ * Extracts the given entries (already validated by the caller) into `destination`. Symbolic links
+ * are never recreated. Permission bits are applied after a file is created under a restrictive mode,
+ * so a `0600` secret is never world-readable in between.
  */
 export async function extractZip(
   file: string,
@@ -167,7 +139,6 @@ export async function extractZip(
 ): Promise<{ skipped: string[] }> {
   const reader = await open(file, options.password)
   const skipped: string[] = []
-  /** Directory modes, applied after their contents: a `0700` dir cannot be written into. */
   const pendingDirModes: Array<{ target: string, mode: number }> = []
 
   try {
@@ -183,9 +154,7 @@ export async function extractZip(
       const target = path.join(destination, name)
       if (entry.directory) {
         fs.mkdirSync(target, { recursive: true })
-        // A directory's mode is applied after the files under it are written, otherwise it would
-        // close itself to the writes that have not happened yet. `mkdir` gives it the umask's
-        // mode; this is the one the archive carried.
+        // Applied after the files under it are written, or a `0700` dir would close itself to them.
         const mode = permissionBits(entry.unixMode)
         if (mode !== null)
           pendingDirModes.push({ target, mode })
@@ -204,15 +173,13 @@ export async function extractZip(
           fs.chmodSync(target, mode)
         }
         catch {
-          // A filesystem without POSIX modes (a mounted FAT drive, a Windows share) keeps the file
-          // it wrote — refusing the whole restore over metadata would lose the data to save the bit.
+          // A filesystem without POSIX modes (FAT, a Windows share) keeps the file: the data matters more than the bit.
         }
       }
     }
   }
   finally {
     await reader.close()
-    // Deepest first, so a `0700` parent cannot lock out a child that has not been chmodded yet.
     for (const { target, mode } of pendingDirModes.sort((left, right) => right.target.length - left.target.length)) {
       try {
         fs.chmodSync(target, mode)
@@ -230,8 +197,7 @@ function writeOptions(entry: FileEntry, password: string | undefined): { passwor
 }
 
 async function open(file: string, password?: string): Promise<ZipReader<unknown>> {
-  // A lazily-read Blob keeps a multi-gigabyte archive out of memory: zip.js only
-  // pulls the byte ranges it needs.
+  // A lazily-read Blob keeps a multi-gigabyte archive out of memory.
   const blob = await fs.openAsBlob(file, { type: 'application/zip' })
   return password === undefined
     ? new ZipReader(new BlobReader(blob))
@@ -243,17 +209,10 @@ interface WalkedFile {
   absolute: string
   directory: boolean
   size: number
-  /** The permission bits to write into the archive, or `null` where the platform has none. */
   mode: number | null
 }
 
-/**
- * The `st_mode` an entry should carry, or `null` where the platform does not report one.
- *
- * Only the permission bits and the file type are kept: the archive records a mode, not an owner,
- * because a restore runs as whoever restores it and a foreign uid would be a worse lie than the
- * restoring user's own.
- */
+/** The permission bits and file type an entry should carry, or `null` where the platform reports none. No owner. */
 function archiveMode(stats: fs.Stats): number | null {
   const bits = stats.mode & 0o777
   if (process.platform === 'win32' || bits === 0)
@@ -262,12 +221,8 @@ function archiveMode(stats: fs.Stats): number | null {
 }
 
 /**
- * The permission bits an extracted entry should be given, or `null` when the archive carries none.
- *
- * Zip stores the type in the same field, so the file type is dropped: the entry is written as the
- * ordinary file or directory this call is creating, never as a fifo or a device node an archive
- * could name. The setuid/setgid/sticky bits are dropped too — an archive from another host does not
- * get to install a privileged binary here.
+ * The permission bits for an extracted entry, or `null` when the archive carries none. The file type
+ * and setuid/setgid/sticky bits are dropped: an archive may not install a device node or a privileged binary.
  */
 function permissionBits(unixMode: number | undefined): number | null {
   if (unixMode === undefined || unixMode === 0)
@@ -276,25 +231,15 @@ function permissionBits(unixMode: number | undefined): number | null {
   return bits === 0 ? null : bits
 }
 
-/** True when `child` is `parent` itself or lives underneath it, after resolving both. */
 function isUnderResolved(parent: string, child: string): boolean {
   const relative = path.relative(parent, child)
   return relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..'))
 }
 
 /**
- * Sorted, deterministic walk with directory loops broken and the declared tree respected.
- *
- * Every read is best-effort: a directory that vanishes mid-walk (a rotated log, a
- * build directory being cleaned, a container being torn down) must leave it out of
- * the archive rather than reject `createZip` and turn a backup into a failure.
- *
- * A link that resolves **outside** `root` is left out rather than followed. `root` is a copy of the
- * declared path, so a link inside it points back at the live tree — following one captured bytes
- * from outside the path the person declared (a `media -> /mnt/nas` symlink pulled the whole share
- * into the archive), and it captured the *live* copy of anything the copy had already frozen. A
- * restore never recreates links anyway, so the link itself has nothing to restore; its content, if
- * it is wanted, is declared as its own path.
+ * Sorted, deterministic walk with directory loops broken. Best-effort: a directory that vanishes
+ * mid-walk is left out rather than failing the backup. A link resolving outside `root` is left out
+ * rather than followed, so a declared path cannot capture bytes from outside itself.
  */
 async function walk(root: string): Promise<WalkedFile[]> {
   const files: WalkedFile[] = []
@@ -332,7 +277,6 @@ async function walk(root: string): Promise<WalkedFile[]> {
       real = fs.realpathSync(absolute)
     }
     catch {
-      // A link whose target went away; there is nothing to capture.
       return
     }
     if (!isUnderResolved(realRoot, real))

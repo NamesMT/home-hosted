@@ -6,7 +6,6 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
-/** True when something accepts TCP connections on host:port. */
 export function probePort(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ host, port })
@@ -22,15 +21,13 @@ export function probePort(host: string, port: number, timeoutMs = 1500): Promise
   })
 }
 
-/** A port is free when nothing is listening on it (loopback is enough to detect conflicts). */
 export async function isPortFree(port: number, host = '127.0.0.1', timeoutMs = 1000): Promise<boolean> {
   return !(await probePort(host, port, timeoutMs))
 }
 
 /**
- * Kills whatever holds the port, minus `exclude` (the panel's own process tree).
- * Only used as a last resort for wrappers that spawn their real server detached,
- * where a process-group signal cannot reach it.
+ * Kills whatever holds the port, minus `exclude` (the panel's own process tree). Last resort for
+ * wrappers that spawn their real server detached, out of reach of a group signal.
  */
 export async function killPortHolders(port: number, exclude?: ReadonlySet<number>): Promise<number[]> {
   const pids = (await listPortHolders(port)).filter(pid => !exclude?.has(pid))
@@ -39,19 +36,14 @@ export async function killPortHolders(port: number, exclude?: ReadonlySet<number
       process.kill(pid, 'SIGKILL')
     }
     catch {
-      // already gone
     }
   }
   return pids
 }
 
 /**
- * Signal 0 asks the OS whether the pid still exists, without touching it.
- *
- * `EPERM` means the process is there but is **not ours to signal** — a port holder owned by another
- * user is exactly that. Returning `false` for it made `nannyIsAlive` report a live nanny as gone, so
- * `resumePersistent` consumed its state file and started a second copy of the entry while the first ran
- * on untracked. `helpers/daemon.ts` already had this right; the two predicates now agree.
+ * Signal 0 asks whether the pid exists. `EPERM` means it exists but is not ours to signal, which is
+ * alive — reading it as gone made a live nanny look dead and started a second copy.
  */
 export function isProcessAlive(pid: number): boolean {
   try {
@@ -63,25 +55,17 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** Linux jiffies per second: the near-universal default, since `/proc` needs no `getconf`. */
 const LINUX_HZ = 100
 
-/** When a process started, and whether it has exited but is not reaped yet. */
 export interface ProcessBirth {
-  /** Epoch ms the process started, as the OS reports it. */
   startMs: number
   /** A zombie: exited, still answering signal 0, and nobody's to signal. */
   zombie: boolean
 }
 
 /**
- * `/proc/<pid>/stat` field 22 is the start time in clock ticks since boot, which only
- * becomes an epoch by adding `btime` from `/proc/stat`. Field 3 is the state.
- *
- * The comm field is parenthesised and may itself hold spaces and parentheses, so the
- * fields are counted from after the **last** `)`. Counting from the first would shift
- * every offset for a process whose name contains a `)`, and this value decides whether a
- * live-looking pid is really the daemon.
+ * `/proc/<pid>/stat` field 22 is the start time in ticks since boot (add `btime`); field 3 is the
+ * state. Fields are counted from after the last `)`, since the comm field may contain one.
  */
 export function parseProcBirth(content: string, btimeSeconds: number, hz = LINUX_HZ): ProcessBirth | null {
   const close = content.lastIndexOf(')')
@@ -94,11 +78,7 @@ export function parseProcBirth(content: string, btimeSeconds: number, hz = LINUX
   return { startMs: btimeSeconds * 1000 + (ticks / hz) * 1000, zombie: fields[0] === 'Z' }
 }
 
-/**
- * One `ps -o state=,lstart=` row, e.g. `S Wed Oct  7 19:43:26 2026` (macOS, other POSIX).
- * The leading weekday is stripped before parsing: `Date.parse` is not obliged to accept it
- * and it says nothing the date does not.
- */
+/** One `ps -o state=,lstart=` row, e.g. `S Wed Oct  7 19:43:26 2026`; the weekday is stripped for `Date.parse`. */
 export function parsePsBirth(output: string): ProcessBirth | null {
   const line = output.trim().split('\n')[0]?.trim() ?? ''
   if (line.length === 0)
@@ -110,18 +90,11 @@ export function parsePsBirth(output: string): ProcessBirth | null {
   return { startMs, zombie: state.startsWith('Z') }
 }
 
-/** 100ns ticks between the FILETIME epoch (1601) and the Unix epoch (1970). */
 const FILETIME_UNIX_OFFSET_MS = 11644473600000
 
 /**
- * FILETIME ticks (100ns since **1601**, UTC) to a Unix epoch in ms — the shape
- * `DateTime.ToFileTimeUtc()` returns.
- *
- * The epoch matters: `DateTime.Ticks` counts from **0001**, not 1601, and the two differ by
- * 1600 years. Reading the wrong one put every Windows panel ~1600 years in the future, which
- * `processLiveness` then called `recycled` — a live panel that could never signal-stop itself.
- * The PowerShell call below therefore asks for `ToFileTimeUtc()` explicitly, and this is exported
- * so the conversion is pinned by a test.
+ * FILETIME ticks (100ns since 1601, UTC) to a Unix epoch in ms, as `ToFileTimeUtc()` returns.
+ * `DateTime.Ticks` counts from 0001 instead, which would put every Windows process 1600 years ahead.
  */
 export function parseFiletime(ticks: number): number | null {
   if (!Number.isFinite(ticks) || ticks <= 0)
@@ -129,11 +102,7 @@ export function parseFiletime(ticks: number): number | null {
   return ticks / 1e4 - FILETIME_UNIX_OFFSET_MS
 }
 
-/**
- * When the pid started, from the platform's own process table. `null` when the platform
- * cannot say — an unreadable `/proc`, no `ps`, or no PowerShell — which the caller must
- * read as "unknown", never as "gone".
- */
+/** When the pid started. `null` when the platform cannot say, which means "unknown", never "gone". */
 export async function processBirth(pid: number): Promise<ProcessBirth | null> {
   if (!Number.isInteger(pid) || pid <= 0)
     return null
@@ -156,9 +125,7 @@ export async function processBirth(pid: number): Promise<ProcessBirth | null> {
 
   if (process.platform === 'win32') {
     try {
-      // `ToFileTimeUtc()`, not `.Ticks`: the latter is 100ns since 0001 and would be read as
-      // ~1600 years in the future. ToFileTimeUtc normalizes to UTC and the 1601 epoch, which is
-      // what `parseFiletime` expects.
+      // `ToFileTimeUtc()`, not `.Ticks` (see `parseFiletime`).
       const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CreationDate.ToFileTimeUtc() }`
       const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 20000, windowsHide: true })
       const startMs = parseFiletime(Number.parseFloat(stdout.trim()))
@@ -178,32 +145,20 @@ export async function processBirth(pid: number): Promise<ProcessBirth | null> {
   }
 }
 
-/** Is the process at `pid` the one a record stamped `startedAt` describes? */
 export type ProcessLiveness
-  /** Alive, and born when the record implies. */
   = | 'live'
-  /** Nothing is running behind the pid: absent, or a zombie nobody has reaped. */
     | 'gone'
-  /** A live pid, but born *after* the record was written — the OS recycled it. */
+  /** A live pid, but born after the record was written — the OS recycled it. */
     | 'recycled'
-  /** The platform would not report a birth time, so the live pid is all there is to go on. */
+  /** The platform would not report a birth time. */
     | 'unknown'
 
 /**
- * A pid is **not** an identity. The OS hands a dead process's pid to an unrelated one later, and a
- * zombie — exited but not yet reaped by its parent — still answers signal 0. So `isProcessAlive`
- * alone can report a long-dead daemon as live, which is what let `up` say "already running" and
- * `status` say "running, but not answering" against a stale `run.json`, and what let `down` signal
- * whatever stranger had inherited the pid.
+ * A pid is not an identity: pids are recycled and a zombie still answers signal 0. A record is
+ * written during its process's boot, so a pid born after `startedAt` is someone else. The check is
+ * one-sided: a record is never stale for being older than its process.
  *
- * `startedAt` settles it in one direction, with no threshold to guess at: the daemon writes its
- * record *during its own boot*, so its process is necessarily born **before** that stamp. A pid born
- * after it is not that process, whoever else it now is. The comparison is deliberately one-sided —
- * the other direction would have to tell a recycled pid from a wall clock that merely moved, and it
- * cannot, so a record is never called stale for being *older* than its process.
- *
- * `'unknown'` is not `'gone'`: a platform that cannot report a birth time must not have its live pid
- * dismissed, or a running panel's record would be cleared out from under it.
+ * `'unknown'` is not `'gone'`: a live pid must not be dismissed because the birth time is unreadable.
  */
 export async function processLiveness(
   pid: number,
@@ -219,8 +174,7 @@ export async function processLiveness(
   if (birth.zombie)
     return 'gone'
 
-  // The tolerance absorbs the one-second granularity of `ps -o lstart=`, which can report a
-  // process as born a fraction *after* `startedAt` even though it really started before it.
+  // Absorbs the one-second granularity of `ps -o lstart=`.
   return birth.startMs > startedAt + (options.toleranceMs ?? 2000) ? 'recycled' : 'live'
 }
 
@@ -229,7 +183,6 @@ function signalPid(pid: number, name: NodeJS.Signals): void {
     process.kill(pid, name)
   }
   catch {
-    // already gone, or not ours to signal
   }
 }
 
@@ -238,9 +191,8 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
- * Asks specific pids to leave, politely first: a stray dev server stops on
- * SIGTERM, and only what ignores it is killed. Deciding *which* pids may be
- * touched belongs to the caller — this only does the signalling.
+ * Asks specific pids to leave, SIGTERM first, killing only what ignores it. Which pids may be
+ * touched is the caller's decision.
  */
 export async function terminatePids(
   pids: number[],
@@ -248,8 +200,7 @@ export async function terminatePids(
 ): Promise<{ stopped: number[], forced: number[] }> {
   const graceMs = options.graceMs ?? 3000
   const targets = [...new Set(pids)]
-  // Only what was actually there is claimed as stopped; a pid that had already
-  // exited is neither ours to report nor ours to kill.
+  // Only what was actually there is claimed as stopped.
   const aliveBefore = targets.filter(isProcessAlive)
 
   for (const pid of aliveBefore) signalPid(pid, 'SIGTERM')
@@ -270,9 +221,8 @@ export async function terminatePids(
 }
 
 /**
- * One filtered `netstat` per family. `-p TCP` alone lists IPv4 only, while Node's default `listen()`
- * binds `[::]`; an unfiltered `-ano` lists every connection and UDP socket, which is slow enough on a
- * busy machine to hit the lookup's timeout — and a timeout reads as "nothing holds the port".
+ * One filtered `netstat` per family: `-p TCP` alone lists IPv4 only, and an unfiltered `-ano` is slow
+ * enough to time out — which reads as "nothing holds the port".
  */
 export const NETSTAT_LISTENER_ARGS: ReadonlyArray<readonly string[]> = [['-ano', '-p', 'TCP'], ['-ano', '-p', 'TCPv6']]
 
@@ -300,17 +250,12 @@ export function parseNetstatListeners(output: string, port: number): number[] {
 }
 
 /**
- * The container publishing a host port, when docker is holding it.
- *
- * A published port is bound by `docker-proxy`, which runs as **root** — so `lsof`/`fuser` return
- * nothing for it, and `listPortHolders` reports an empty list for a port that is plainly refusing
- * every bind. Docker itself answers the question without privileges, and names the stack too, so
- * the caller can say *whose* stack it is instead of "nothing is listening".
+ * The container publishing a host port. Its socket belongs to a root-owned `docker-proxy`, invisible
+ * to `lsof`/`fuser`, but docker answers without privileges and names the stack.
  */
 export interface DockerPortHolder {
-  /** `com.docker.compose.project.working_dir` when the container came from compose. */
   composeDir: string | null
-  /** `com.docker.compose.project`, so a caller can tell this entry's own stack from a stranger's. */
+  /** Lets a caller tell this entry's own stack from a stranger's. */
   project: string | null
   container: string
   port: number
@@ -345,12 +290,8 @@ export async function findDockerPortHolder(port: number): Promise<DockerPortHold
 }
 
 /**
- * Stops the container publishing a host port, which is how docker's port is freed.
- *
- * The socket belongs to a root-owned `docker-proxy`, so there is no pid this process may signal —
- * but the container is the panel's to stop through docker itself, which needs no privileges
- * beyond the socket the user already has. `docker stop` releases the published port and leaves the
- * stack's other services alone.
+ * Stops the container publishing a host port: there is no pid this process may signal, but
+ * `docker stop` frees the port and leaves the stack's other services alone.
  */
 export async function releaseDockerPort(holder: DockerPortHolder, timeoutMs = 20000): Promise<boolean> {
   try {
@@ -374,7 +315,6 @@ export async function listPortHolders(port: number): Promise<number[]> {
     return parsePids(stdout)
   }
   catch {
-    // lsof missing or nothing listening
   }
 
   try {
@@ -387,12 +327,8 @@ export async function listPortHolders(port: number): Promise<number[]> {
 }
 
 /**
- * Pids from `lsof -ti` (one per line) or `fuser` (space-separated, on one line, with a leading
- * space) — both shapes arrive here, which is why the split is on `\s+` rather than `\n`.
- *
- * Exported for its test: this feeds `killPortHolders`, which sends SIGKILL, so a parser that
- * picked up the wrong number would kill an unrelated process. The filter is not decorative —
- * `Number.parseInt('')` is NaN for the empty leading cell, and a pid of 0 or our own is dropped.
+ * Pids from `lsof -ti` (one per line) or `fuser` (space-separated, leading space). This feeds a
+ * SIGKILL, so 0, NaN and our own pid are dropped.
  */
 export function parsePids(stdout: string): number[] {
   return [...new Set(

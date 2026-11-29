@@ -37,10 +37,7 @@ export interface HostParts {
   name: string
 }
 
-/**
- * Splits a hostname into the zone and the record name, which is what every
- * provider that has no zone lookup needs. `zone` short-circuits the heuristic.
- */
+/** Splits a hostname into zone and record name; `zone` short-circuits the heuristic. */
 export function splitHost(host: string, zone?: string): HostParts {
   const normalized = normalizeHost(host)
   const override = normalizeHost(zone ?? '')

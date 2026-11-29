@@ -102,10 +102,7 @@ async function getClockTicks(): Promise<number> {
   return clockTicks
 }
 
-/**
- * `/proc/<pid>/stat` needs care: the comm field is parenthesised and may itself
- * contain spaces or parentheses, so parsing starts after the last `)`.
- */
+/** The comm field is parenthesised and may contain spaces or parentheses: parse after the last `)`. */
 function parseStat(pid: number, content: string, pageSizeKb = 4): ProcRow | null {
   const close = content.lastIndexOf(')')
   if (close < 0)
@@ -134,7 +131,6 @@ async function readLinux(): Promise<ProcRow[]> {
     return rows
   }
 
-  // One read per process: `stat`'s resident page count times the real page size is VmRSS.
   const pageSizeKb = await getPageKb()
   let read = 0
   for (const name of names) {
@@ -147,7 +143,6 @@ async function readLinux(): Promise<ProcRow[]> {
         rows.push(row)
     }
     catch {
-      // Exited between listing and reading.
     }
     if (++read % SCAN_BATCH === 0)
       await new Promise(resolve => setImmediate(resolve))
@@ -208,15 +203,12 @@ interface ProcessScan { at: number, rows: ProcRow[] }
 let lastScan: { at: number, scan: Promise<ProcessScan> } | null = null
 
 /**
- * The process table. `reuseMs` lets a caller accept a scan that is in flight or that recent — the
- * resource samplers do, because every workspace has one and entries come due on their own second,
- * so one tick could otherwise walk `/proc` (or spawn PowerShell) once per workspace per due entry.
- * Anything deciding *ownership* passes 0: a process spawned a moment ago must be in its answer.
+ * The process table. `reuseMs` lets a resource sampler accept a scan in flight or that recent, so
+ * one tick does not walk `/proc` once per workspace. Anything deciding ownership passes 0.
  */
 function readProcesses(now = Date.now(), reuseMs = 0): Promise<ProcessScan> {
   if (reuseMs > 0 && lastScan !== null && now - lastScan.at < reuseMs)
     return lastScan.scan
-  // Stamped with when it was taken, so a sampler handed a reused scan times its CPU delta right.
   const scan = scanProcesses().then(rows => ({ at: now, rows }))
   lastScan = { at: now, scan }
   scan.catch(() => {
@@ -249,22 +241,12 @@ function collectTree(rootPid: number, children: Map<number, number[]>): number[]
 }
 
 /**
- * CPU time a tree used over one interval, from per-pid cumulative counters.
+ * CPU time a tree used over one interval, from per-pid cumulative counters. `previous` is the
+ * whole process table of the prior scan, not just this tree.
  *
- * Pure, and separated from the scan because a live process table cannot pin arithmetic that depends
- * on a child appearing or vanishing between two reads.
- *
- * `previous` is the **whole process table** of the prior scan, not just this tree: that is what lets
- * a process which joins the tree later be charged only its interval, and what the caller guarantees.
- *
- * Three rules make the answer a real interval:
- *
- * - A pid in both maps contributes the difference. `next >= previous` is required: a recycled pid
- *   reports less than the process that used to hold it, and that is not a delta.
- * - A pid only in `next` was **born inside the window**, so its whole counter accrued in it.
- * - A pid only in `previous` **exited inside the window**; its time is already accounted for by the
- *   samples where it was alive, and it contributes nothing. Summing the tree on both sides would make
- *   an exit drop the total, turn the delta negative and discard the reading.
+ * - A pid in both maps contributes the difference, only when `next >= previous` (pid recycling).
+ * - A pid only in `next` was born inside the window, so its whole counter accrued in it.
+ * - A pid only in `previous` exited; it contributes nothing, so an exit cannot turn the delta negative.
  *
  * `null` when the map has nothing usable, so a caller reports "unknown" instead of `0`.
  */
@@ -294,23 +276,9 @@ export function treeCpuUsedSeconds(
 }
 
 /**
- * The same walk, keeping *which root* each pid belongs to.
- *
- * A refusal has to name the server to go and stop, and a pid on its own is not that: the panel
- * supervised 14 entries and told the operator "held by pid 135113, which this panel supervises —
- * stop that server instead", with no way to tell which of the 14 it meant. The tree loses that
- * fact, so the attribution is collected here, where the walk already happens, rather than by a
- * second scan.
- *
- * Ownership has to mean the *tree*: a persistent entry runs under a nanny, and a wrapper entry
- * spawns the real server one generation down. Both keep the pid the panel recorded, but the process
- * holding the port is a descendant of it — and a descendant classified as a stranger is one
- * `kill`/`free-port` away from stopping a server this panel is responsible for.
- *
- * A backend that cannot run answers with the roots alone, which is the old, narrower behaviour
- * rather than a wrong one.
- *
- * When two roots are nested, the ancestor keeps the pid: it is the older claim and still true.
+ * The same walk, keeping which root each pid belongs to, so a refusal can name the server to stop.
+ * Ownership means the tree: a nanny or wrapper's descendant holding the port is still the panel's.
+ * A backend that cannot run answers with the roots alone. Nested roots: the ancestor keeps the pid.
  */
 export async function processTreeOwners(roots: number[]): Promise<Map<number, number>> {
   const owners = new Map<number, number>()
@@ -344,47 +312,24 @@ export async function processTreeOwners(roots: number[]): Promise<Map<number, nu
 }
 
 /**
- * Samples CPU and RSS for a process *and its descendants*.
- *
- * Descendants matter: a wrapper that spawns the real server detached owns the
- * tree, and only the tree's RSS means anything.
- *
- * Backends: `/proc` on Linux, `ps` on macOS/other POSIX, and Win32_Process via
- * PowerShell (wmic as a fallback) on Windows. When a backend cannot run, samples
- * are null rather than wrong.
+ * Samples CPU and RSS for a process and its descendants — a wrapper that spawns the real server
+ * owns the tree. Backends: `/proc` on Linux, `ps` on other POSIX, Win32_Process via PowerShell
+ * (wmic fallback) on Windows. When a backend cannot run, samples are null rather than wrong.
  */
 export class ProcessSampler {
   /**
    * `reuseMs`: accept a process scan this recent from any sampler (0 = always scan fresh).
-   * `staleBaselineMs`: a previous scan older than this is no baseline — the supervisor samples every
-   * 5 s, so a gap this long is a sampler that sat idle (nothing running), not an interval to divide by.
+   * `staleBaselineMs`: a previous scan older than this is no baseline to divide by.
    */
   constructor(private readonly reuseMs = 0, private readonly staleBaselineMs = 30_000) {}
 
   /**
-   * Cumulative CPU seconds per pid, from the **whole process table** of the last scan.
-   *
-   * A tree is not a fixed set of processes: a wrapper spawns and reaps children continuously, so
-   * "the sum over whatever is in the tree now" is not comparable with the previous sum. Measuring
-   * that rule against a wrapper respawning a 1.5 s worker, **two samples in every three were
-   * discarded**: the child's exit made the sum drop, the delta went negative, and the reading was
-   * thrown away — the gaps a person sees on a live server.
-   *
-   * Baselining every pid the scan saw, rather than only the tree's, is what makes each delta a
-   * real interval. A process that was already running has a previous counter even if it only
-   * joined this tree afterwards, so it cannot be charged its whole lifetime; and a pid absent from
-   * the previous scan was born inside the window, so its counter really did accrue in it.
+   * Cumulative CPU seconds per pid, from the whole process table of the last scan. A tree gains and
+   * loses children between scans, so only a table-wide baseline makes each delta a real interval.
    */
   private previousTable: { at: number, cpuSeconds: Map<number, number> } | null = null
 
-  /**
-   * Roots whose next sample must not be differenced.
-   *
-   * `forget` is called when an entry stops, exits or is restarted: the pid is gone, so the reading
-   * after it must be `null` rather than a delta against a previous life. The baseline is one table
-   * for the whole scan, so this is the per-root suppression. A pid no scan lists any more is pruned,
-   * which bounds it to processes still alive.
-   */
+  /** Roots whose next sample must not be differenced (stopped, exited or restarted). */
   private readonly forgotten = new Set<number>()
 
   /** Each root's latest reading, answered again when the only scan available is one already used. */
@@ -426,15 +371,13 @@ export class ProcessSampler {
       children.set(row.ppid, siblings)
     }
 
-    // One baseline for the scan, shared by every root: they were all read at the same instant. A
-    // baseline hours old is none: a pid born since would be charged its whole counter over hours —
-    // a fabricated near-0% — so this scan only re-baselines.
+    // One baseline for the scan, shared by every root. A baseline hours old is none: this scan only
+    // re-baselines.
     const previous = this.previousTable
     const before = previous !== null && scannedAt - previous.at <= this.staleBaselineMs ? previous : null
     const elapsedSeconds = before === null ? 0 : (scannedAt - before.at) / 1000
     const ticks = process.platform === 'linux' ? await getClockTicks() : 1
-    // Stored in *seconds*, the unit the comparison uses. Keeping raw jiffies here made every
-    // Linux delta compare `seconds` against `jiffies`, so each one looked negative and was skipped.
+    // Stored in seconds, the unit the comparison uses (Linux reports jiffies).
     const tableCpuSeconds = new Map<number, number>()
     for (const row of rows) {
       if (row.cpuSeconds !== undefined)
@@ -447,14 +390,10 @@ export class ProcessSampler {
         continue
       }
 
-      // A root forgotten since the last scan has no baseline to be measured against: its next
-      // reading is the first of a new life, so it reports "no window yet" and re-baselines.
       const wasForgotten = this.forgotten.delete(rootPid)
       const pids = collectTree(rootPid, children)
       let rssKb = 0
       let percentAverage: number | null = null
-      // Per-pid cumulative seconds for this tree, in the unit the comparison uses. Linux reports
-      // jiffies; every other backend reports seconds already.
       const treeSeconds = new Map<number, number>()
 
       for (const pid of pids) {
@@ -499,14 +438,7 @@ export class ProcessSampler {
     return results
   }
 
-  /**
-   * Marks a root's next reading as the first of a new life.
-   *
-   * Called when an entry stops, exits or is restarted. Without it a recycled pid — or the very
-   * next sample of the same root — would be differenced against a counter from the previous run,
-   * which is not an interval. The scan-wide table cannot be cleared per root, so the suppression
-   * is remembered here and consumed by that root's next sample.
-   */
+  /** Marks a root's next reading as the first of a new life, so it is not differenced against a previous run. */
   forget(rootPid: number): void {
     this.lastReadings.delete(rootPid)
     this.forgotten.add(rootPid)
@@ -514,14 +446,8 @@ export class ProcessSampler {
 }
 
 /**
- * Does this process carry the environment the supervisor gave the entry?
- *
- * A program that restarts itself — especially a plugin doing it — leaves behind a
- * detached process that still inherits `HHOSTED_SERVER_ID`, and that marker is what
- * tells a legitimate successor apart from a stranger squatting on the port.
- *
- * Linux reads `/proc`; macOS asks `ps -E`; Windows has no per-process environment,
- * so the answer is always "no" there and ownership falls back to the port policy.
+ * Does this process carry the supervisor's `HHOSTED_SERVER_ID`? It tells a self-restarted successor
+ * apart from a stranger on the port. Linux reads `/proc`, macOS `ps -E`; Windows always answers no.
  */
 export async function processCarriesServerId(pid: number, serverId: string): Promise<boolean> {
   if (serverId.length === 0)

@@ -9,13 +9,8 @@ import { resolveCwd } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 
 /**
- * Runs one backup hook (`dump` before capture, `load` after restore).
- *
- * Same discipline as `bootstrap`: one program plus args, never a shell string, so a path with a space
- * cannot become two arguments and nothing is interpreted. Not the same code, because the failure
- * handling is the opposite — a bootstrap is best-effort and a hook is not. A `dump` that fails must
- * refuse the backup: archiving the live data directory beside a failed dump would produce an archive
- * that looks complete and is not.
+ * Runs one backup hook (`dump` before capture, `load` after restore): one program plus args, never a
+ * shell string. Unlike `bootstrap` it is not best-effort — a failed `dump` must refuse the backup.
  */
 
 export interface HookResult {
@@ -27,7 +22,6 @@ export interface HookResult {
   error?: string
 }
 
-/** Output kept for the error message and the plan; the rest is dropped rather than buffered. */
 const OUTPUT_TAIL_BYTES = 8 * 1024
 
 function tail(previous: string, chunk: string): string {
@@ -35,12 +29,7 @@ function tail(previous: string, chunk: string): string {
   return next.length <= OUTPUT_TAIL_BYTES ? next : next.slice(next.length - OUTPUT_TAIL_BYTES)
 }
 
-/**
- * Run a hook for one entry.
- *
- * `dumpDir` is passed in rather than templated by the caller so the same absolute path can be handed
- * to `dump` and later to `load`, which is what makes the pair symmetric.
- */
+/** Run a hook for one entry. `dumpDir` is passed in so `dump` and `load` get the same absolute path. */
 export async function runBackupHook(
   hook: BackupHookConfig,
   server: ServerConfig,
@@ -51,14 +40,12 @@ export async function runBackupHook(
   const cwd = resolveCwd(server.cwd)
   const args = resolveTemplates(hook.args, vars)
 
-  // A hook that names `{dumpDir}` must be given a directory that exists, or `mongodump` creates a
-  // file at a path whose parent is missing and fails with a much less useful message.
+  // A hook naming `{dumpDir}` gets a directory that exists, or the tool fails with a worse message.
   if (options.requireDumpDir !== false)
     ensureStateDir(dumpDir)
 
   let child: ChildProcess
   try {
-    // `shell: false` is the default: the command is a program, never a command line.
     child = spawn(hook.command, args, {
       cwd,
       env: { ...process.env, ...resolveRecord(hook.env, vars) },
@@ -84,7 +71,6 @@ export async function runBackupHook(
         child.kill('SIGKILL')
       }
       catch {
-        // already gone
       }
       resolve({ code: null, error: `timed out after ${hook.timeoutMs}ms` })
     }, hook.timeoutMs)
@@ -94,15 +80,7 @@ export async function runBackupHook(
     })
     child.once('error', (error) => {
       clearTimeout(timer)
-      /**
-       * The same sentence the `catch` above produces, because it is the same failure.
-       *
-       * A spawn that never started surfaces here as well as by throwing — `ENOENT` for a missing
-       * binary arrives on the `error` event, not from `spawn()` itself — and this used to report the raw
-       * `spawn <command> ENOENT`, so the same problem read two ways depending on which path fired. The
-       * test that asserted only `error` was defined could not see the difference; naming the message is
-       * what surfaced it.
-       */
+      // The same sentence as the `catch` above: `ENOENT` for a missing binary arrives on this event.
       resolve({ code: null, error: `could not start: ${error.message}` })
     })
   })
@@ -115,12 +93,7 @@ export async function runBackupHook(
   }
 }
 
-/**
- * The line a person reads when a hook fails.
- *
- * Names the entry, the program and the last thing it said — a bare "the backup failed" would send
- * them to the panel's log to find out which of five databases refused.
- */
+/** The line a person reads when a hook fails: the entry, the program and its last output. */
 export function hookFailure(action: 'dump' | 'load', server: ServerConfig, result: HookResult): string {
   const detail = result.error ?? (result.code === null ? 'no exit code' : `exit ${result.code}`)
   const said = result.output.trim().split('\n').filter(line => line.trim().length > 0).slice(-3).join(' / ')

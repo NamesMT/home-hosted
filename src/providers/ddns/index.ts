@@ -53,9 +53,8 @@ export function ddnsProviderInfos(): DdnsProviderInfo[] {
 }
 
 /**
- * Cross-field problems ArkType cannot see. Credentials are deliberately not
- * required here: an account is normally added before its secret is typed in,
- * and a missing secret is reported per record instead of blocking the save.
+ * Cross-field problems ArkType cannot see. Credentials are not required: a missing secret is
+ * reported per record instead of blocking the save.
  */
 export function validateDdnsConfig(config: DdnsConfig): string[] {
   const errors: string[] = []
@@ -77,9 +76,7 @@ export function validateDdnsConfig(config: DdnsConfig): string[] {
       errors.push(`"${domain.host}" points at unknown account "${domain.account}"`)
       continue
     }
-    // A `zone` is a short-circuit for the split heuristic, so one that does not contain the host makes
-    // `splitHost` return the **whole** fqdn as the record name — GoDaddy was then asked for
-    // `exmple.com/records/A/home.example.com`, a domain that is not the user's, and reported success.
+    // A `zone` that does not contain the host would make `splitHost` return the whole fqdn as the name.
     const zone = domain.zone?.trim().toLowerCase()
     if (zone !== undefined && zone.length > 0 && domain.host.toLowerCase() !== zone && !domain.host.toLowerCase().endsWith(`.${zone}`))
       errors.push(`"${domain.host}" has zone "${domain.zone}", which it is not inside — a zone is the registered domain the record lives in`)

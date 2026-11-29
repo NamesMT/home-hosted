@@ -6,14 +6,12 @@ import path from 'node:path'
 import { invocation } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
 /**
- * The GitHub-release side of installing a UI: which repo, which tag, which asset, how
- * to read the release metadata and how to download one. `ui-switch` picks a release by
- * hand and `ui-update` follows what an installed UI declared, but both go through this
- * one implementation — the failure messages and the asset matching are the same problem.
+ * The GitHub-release side of installing a UI (repo, tag, asset, metadata, download), shared by
+ * `ui-switch` and `ui-update`.
  */
 
 export const DEFAULT_REPO = 'NamesMT/home-hosted'
-/** Mirrors the cap `UiService` enforces uncompressed — the same body, before it is parsed. */
+/** Mirrors the cap `UiService` enforces uncompressed. */
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 
 export interface RepoSlug {
@@ -38,7 +36,6 @@ export interface GithubRelease {
   assets?: GithubAsset[]
 }
 
-/** What both commands need from the CLI that owns the readline prompts and the colours. */
 export interface UiSourceIo {
   write: (text: string) => void
   prompt?: (question: string) => Promise<string>
@@ -57,7 +54,6 @@ export interface UiSourceContext {
   quiet?: boolean
 }
 
-/** `owner/name`, the only slug GitHub releases are addressed by. */
 export function parseRepoSlug(value: string): RepoSlug | null {
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(value.trim())
   if (match === null)
@@ -69,15 +65,13 @@ export function repoSlug(repo: RepoSlug): string {
   return `${repo.owner}/${repo.name}`
 }
 
-/** The repo the default tag rule is about; `DEFAULT_REPO` is its only definition. */
 export function isOwnRepo(repo: RepoSlug): boolean {
   return repoSlug(repo).toLowerCase() === DEFAULT_REPO.toLowerCase()
 }
 
 /**
- * Our own release tag matches this CLI's version, so a UI is paired with the panel
- * it was built for. Another repo has no such pairing, so its latest release is used.
- * `null` means "latest".
+ * Our own release tag matches this CLI's version, pairing a UI with its panel; another repo uses its
+ * latest release. `null` means "latest".
  */
 export function defaultReleaseTag(repo: RepoSlug, version: string): string | null {
   return isOwnRepo(repo) ? `v${version}` : null
@@ -90,12 +84,11 @@ export function releaseApiUrl(repo: RepoSlug, tag: string | null): string {
   return `${base}/tags/${encodeURIComponent(tag)}`
 }
 
-/** Every published release, newest first, as GitHub orders them. */
 export function releasesApiUrl(repo: RepoSlug, perPage = 30): string {
   return `https://api.github.com/repos/${repo.owner}/${repo.name}/releases?per_page=${perPage}`
 }
 
-/** Generous and predictable: a UI bundle is an asset whose name ends in `.zip`. */
+/** A UI bundle is an asset whose name ends in `.zip`. */
 export function isUiAsset(name: string): boolean {
   return /\.zip$/i.test(name.trim())
 }
@@ -126,7 +119,6 @@ export function matchAsset(names: readonly string[], query: string): { ok: true,
   return { ok: true, name: partial[0]! }
 }
 
-/** `^https?://` means a URL; anything else is a filesystem path with `~` expanded. */
 export function parseFileSource(value: string): { kind: 'url', url: string } | { kind: 'path', path: string } {
   const trimmed = value.trim()
   if (/^https?:\/\//i.test(trimmed))
@@ -142,10 +134,7 @@ function expandHome(value: string): string {
   return value
 }
 
-/**
- * A token is only ever sent to GitHub: `--file <url>` may point anywhere, and a
- * credential must not leak to a host the user did not vouch for.
- */
+/** A token is only ever sent to GitHub, never to a `--file <url>` host the user did not vouch for. */
 export function isGithubHost(url: string): boolean {
   try {
     const parsed = new URL(url)
@@ -161,16 +150,11 @@ export function isGithubHost(url: string): boolean {
   }
 }
 
-/**
- * A hung connection must not become a hung command. `fetch` has no default timeout, and
- * the startup hook is fire-and-forget: without this a stalled request would keep that
- * promise (and its temp directory) pending for as long as the process lives.
- */
+/** `fetch` has no default timeout, and a stalled request in the startup hook would pend forever. */
 const REQUEST_TIMEOUT_MS = 30_000
 const DOWNLOAD_TIMEOUT_MS = 120_000
 
 function timeoutSignal(ms: number): AbortSignal | undefined {
-  // `AbortSignal.timeout` exists from Node 17.3; the engines field requires 24.
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(ms)
     : undefined
@@ -187,7 +171,6 @@ export function fallbackUiName(source: string): string {
   return stripped.length > 0 ? stripped : 'custom-ui'
 }
 
-/** One release's assets, or a message that says what was wrong with the answer. */
 export async function fetchRelease(repo: RepoSlug, tag: string | null, context: UiSourceContext): Promise<{ tag: string, assets: GithubAsset[] }> {
   const url = releaseApiUrl(repo, tag)
   let response: Response
@@ -205,7 +188,6 @@ export async function fetchRelease(repo: RepoSlug, tag: string | null, context: 
   return { tag: body.tag_name ?? tag ?? 'latest', assets: Array.isArray(body.assets) ? body.assets : [] }
 }
 
-/** Every published release, newest first. Drafts and unusable entries are dropped. */
 export async function fetchReleases(repo: RepoSlug, context: UiSourceContext, perPage = 30): Promise<Array<{ tag: string, assets: GithubAsset[], publishedAt: string | null }>> {
   let response: Response
   try {
@@ -238,7 +220,6 @@ export function assetDownloadUrl(asset: GithubAsset): string {
   return url
 }
 
-/** Streams to `os.tmpdir()` so a large body is never buffered in memory. */
 export async function downloadToTemp(url: string, headers: Record<string, string>, context: UiSourceContext): Promise<{ dir: string, file: string }> {
   let response: Response
   try {
@@ -284,10 +265,7 @@ export async function downloadToTemp(url: string, headers: Record<string, string
   return { dir, file }
 }
 
-/**
- * Refuses a download whose bytes are not the ones the release metadata names. Only `sha256` is
- * checked; an asset with no digest (uploaded before GitHub published one) has nothing to check.
- */
+/** Refuses a download whose sha256 differs from the release metadata; an asset with no digest is not checked. */
 export async function verifyAssetDigest(file: string, digest: string | null | undefined): Promise<void> {
   if (typeof digest !== 'string')
     return
@@ -374,9 +352,8 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
- * Tag ordering: `v1.2.3` beats `v1.2.2`, a prerelease loses to its release, and anything
- * that is not a version sorts below every version that is. Enough to answer "is this
- * release newer than the one the UI came from" without a semver dependency.
+ * Tag ordering without a semver dependency: `v1.2.3` beats `v1.2.2`, a prerelease loses to its
+ * release, and a non-version sorts below every version.
  */
 export function compareTags(a: string, b: string): number {
   const left = parseTag(a)
@@ -394,9 +371,7 @@ export function compareTags(a: string, b: string): number {
       return difference
   }
 
-  // A release outranks its own prereleases, and two prereleases are ordered by their
-  // identifiers — `rc.2` after `rc.1`. Comparing only "is it a prerelease" made every
-  // pair of them equal, so `ui-update` hid each one from the other.
+  // A release outranks its prereleases; two prereleases are ordered by identifiers (`rc.2` after `rc.1`).
   if (left.prerelease.length === 0 && right.prerelease.length === 0)
     return 0
   if (left.prerelease.length === 0)

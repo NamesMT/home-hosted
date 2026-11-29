@@ -6,16 +6,10 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { entryStateSchema } from '#src/shared/contracts'
 
 /**
- * The small slice of a server's runtime the panel has to remember across its own
- * restarts: how much of the retry budget is spent, and whether a `runOnce` bootstrap
- * already ran.
- *
- * Both lived only in memory, so a panel restart — a `restart`, a crash, a reboot —
- * handed a crash-looping server a fresh `maxRetries` and re-ran its bootstrap. The
- * retry counter has to outlive the process that increments it to bound anything.
+ * The runtime the panel must remember across its own restarts: the spent retry budget and whether a
+ * `runOnce` bootstrap ran. In memory only, a restart reset a crash loop's `maxRetries`.
  */
 
-/** One JSON file per entry, beside the nanny's own state. */
 export function entryStatePath(dir: string, id: string): string {
   return path.join(dir, `${id}.run.json`)
 }
