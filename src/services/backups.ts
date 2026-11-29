@@ -1,8 +1,7 @@
 import type { ResolvedGlobalConfig } from '#src/config/schema'
 import type { SecretScope } from '#src/config/secret-parts'
-import type { TemplateVars } from '#src/helpers/template'
+import type { BackupPath, BackupVars } from '#src/services/backups/paths'
 import type { BackupEntry, BackupFile, BackupsConfig, BackupSelection, BackupsView, RestoreItem, RestorePlan, RestoreSkip, ServerConfig } from '#src/shared/contracts'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -17,23 +16,27 @@ import { parseWorkspacesFile } from '#src/config/workspaces'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { copyTree } from '#src/helpers/copy-tree'
-import { expandEnv } from '#src/helpers/env-file'
 import { logger } from '#src/helpers/logger'
-import { ensureStateDir, projectDir, resolveUserPath } from '#src/helpers/paths'
+import { ensureStateDir, projectDir } from '#src/helpers/paths'
 import { acquireRestoreLock, restoreLockHolder } from '#src/helpers/restore-lock'
-import { resolveTemplate } from '#src/helpers/template'
 import { appVersion } from '#src/helpers/version'
-import { createZip, extractZip, isInvalidPassword, isZipArchive, listZip } from '#src/providers/archive'
+import { createZip, extractZip, isInvalidPassword, listZip } from '#src/providers/archive'
 import { hookFailure, runBackupHook } from '#src/providers/backup-hook'
 import { isProcessAlive } from '#src/providers/port'
 import { serverTemplateVars } from '#src/providers/server-vars'
+import { admitArchive, isInside, isInsideResolved, MANIFEST, resolveExisting } from '#src/services/backups/archive-safety'
+import { legacySlug, resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
 import { GLOBAL_RESTORE_ITEMS, scopeSelection, selectedBy, selectionOf } from '#src/shared/backup-scope'
 import { jobsFileSchema, serverSchema, workspaceIdSchema } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 import { isGeneratedPath } from '#src/shared/generated'
 import { isRecord } from '#src/shared/shape'
 
-const MANIFEST = 'manifest.json'
+export type { ArchiveAdmission } from '#src/services/backups/archive-safety'
+export { admitArchive, isInside, isInsideResolved, isSafeArchiveEntry } from '#src/services/backups/archive-safety'
+export type { BackupPath, BackupVars } from '#src/services/backups/paths'
+export { resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
+
 const serverIdSchema = serverSchema.get('id')
 /** The workspace registry inside an archive, under `global/`. */
 const REGISTRY = 'workspaces.json'
@@ -53,7 +56,6 @@ const SECRET_DOCUMENT_NAMES = new RegExp(
 function isSecretDocument(name: string): boolean {
   return SECRET_DOCUMENT_NAMES.test(name)
 }
-const ALLOWED_ROOTS = new Set(['global', 'workspaces', 'data', 'dumps'])
 /** Every archive this service writes is a zip, encrypted or not. */
 const SUFFIX = '.zip'
 /** Where a restore parks a dump until the entry's next start can load it. */
@@ -129,198 +131,6 @@ function readArchivedServers(staging: string, workspaceId: string, defaults: Rec
   catch {
     return []
   }
-}
-
-/**
- * Whether one archive path segment is a name a filesystem will accept as-is: no separator (`\` on
- * Windows), no `:` (drive/stream), no control character.
- */
-function isPortableSegment(segment: string): boolean {
-  for (const character of segment) {
-    const code = character.codePointAt(0) ?? 0
-    if (character === '\\' || character === ':' || code < 0x20 || code === 0x7F)
-      return false
-  }
-  return true
-}
-
-/**
- * Structural allowlist for archive entries. A regex alone is not enough: `..`
- * is made of allowed characters, so segments are checked explicitly and any
- * entry that could resolve outside the staging directory aborts the restore.
- */
-export function isSafeArchiveEntry(entry: string): boolean {
-  if (entry.startsWith('/') || entry.includes('\0'))
-    return false
-
-  const cleaned = entry.replace(/^\.\//, '').replace(/\/+$/, '')
-  if (cleaned.length === 0)
-    return true
-  if (cleaned === MANIFEST)
-    return true
-
-  const segments = cleaned.split('/')
-  if (segments.some(segment => segment.length === 0 || segment === '.' || segment === '..'))
-    return false
-  if (!ALLOWED_ROOTS.has(segments[0]!))
-    return false
-  // Not a character allowlist: a declared tree holds arbitrary names; only a segment that could move
-  // the path is refused.
-  return segments.every(isPortableSegment)
-}
-
-/**
- * The gates an archive passes before a restore is planned from it: it is a zip, and every entry is
- * inside the layout this service writes. Shared by the upload route and `backup restore --from`.
- */
-export type ArchiveAdmission
-  = | { ok: true, entries: Awaited<ReturnType<typeof listZip>> }
-    | { ok: false, error: string }
-
-export async function admitArchive(archivePath: string): Promise<ArchiveAdmission> {
-  if (!isZipArchive(archivePath))
-    return { ok: false, error: 'the archive is not a home-hosted backup (a zip file was expected)' }
-
-  // The central directory is readable without a password, so a backup can be listed and its
-  // selection offered before the password is ever entered.
-  let entries: Awaited<ReturnType<typeof listZip>>
-  try {
-    entries = await listZip(archivePath)
-  }
-  catch (error) {
-    return { ok: false, error: `the archive could not be read: ${errorMessage(error)}` }
-  }
-
-  if (entries.length === 0)
-    return { ok: false, error: 'the archive is empty' }
-  if (entries.length > 100_000)
-    return { ok: false, error: 'the archive has too many entries' }
-
-  const invalid = entries.filter(entry => !isSafeArchiveEntry(entry.name))
-  if (invalid.length > 0)
-    return { ok: false, error: `the archive contains unexpected entries (e.g. ${invalid.slice(0, 3).map(entry => entry.name).join(', ')})` }
-
-  return { ok: true, entries }
-}
-
-/** True when `child` is `parent` itself or lives underneath it. */
-export function isInside(parent: string, child: string): boolean {
-  if (parent === child)
-    return true
-  // `path.relative` is case-insensitive on Windows and empty for a case-only difference.
-  const relative = path.relative(parent, child)
-  return !path.isAbsolute(relative) && (relative.length === 0 || !relative.startsWith('..'))
-}
-
-/** Resolves symlinks on the deepest existing ancestor, keeping the rest verbatim. */
-function resolveExisting(target: string): string {
-  let prefix = target
-  const rest: string[] = []
-  for (;;) {
-    try {
-      return path.join(fs.realpathSync(prefix), ...rest)
-    }
-    catch {
-      const parent = path.dirname(prefix)
-      if (parent === prefix)
-        return target
-      rest.unshift(path.basename(prefix))
-      prefix = parent
-    }
-  }
-}
-
-/**
- * `isInside` after resolving symlinks, so a link inside a declared path cannot stand for somewhere
- * else on either capture or restore.
- */
-export function isInsideResolved(parent: string, child: string): boolean {
-  // Both sides resolve, so a symlinked ancestor (`/var` on macOS) cancels out.
-  return isInside(resolveExisting(path.resolve(parent)), resolveExisting(path.resolve(child)))
-}
-
-/** One declared data path, with the verdict the UI shows. */
-export interface BackupPath {
-  path: string
-  origin: string
-  included: boolean
-  note: string | null
-  /** The verdict as a catalog key; `note` stays for older UIs and `noc-console`. */
-  noteKey?: string
-  noteParams?: Record<string, string>
-  ignoreGenerated: boolean
-}
-
-/** The `{…}` placeholders a *global* declared path may use. */
-export interface BackupVars {
-  projectDir: string
-  dataRoot: string
-  home: string
-}
-
-interface DeclaredPath {
-  path: string
-  origin: string
-  depth: number
-  order: number
-  ignoreGenerated: boolean
-}
-
-/**
- * Every path a backup should capture: the global list, then each server's `backupPaths` and
- * `dataEnvs` values. A path covered by a declared parent is reported but not captured.
- * `vars` only feeds the global list.
- */
-export function resolveBackupPaths(servers: ServerConfig[], includePaths: string[] = [], vars?: Partial<BackupVars>): BackupPath[] {
-  const declared: DeclaredPath[] = []
-  const globalVars: TemplateVars = {
-    projectDir: vars?.projectDir ?? projectDir,
-    dataRoot: vars?.dataRoot ?? (servers[0] === undefined ? projectDir : String(serverTemplateVars(servers[0]).dataRoot ?? projectDir)),
-    home: vars?.home ?? os.homedir(),
-  }
-
-  const add = (value: string, origin: string, templateVars: TemplateVars, ignoreGenerated: boolean): void => {
-    if (value.trim().length === 0)
-      return
-    // Normalized, so a trailing or doubled slash cannot defeat the parent/child comparison.
-    const resolved = path.normalize(resolveUserPath(expandEnv(resolveTemplate(value, templateVars), process.env)))
-    declared.push({
-      path: resolved,
-      origin,
-      depth: path.normalize(resolved).split(path.sep).filter(Boolean).length,
-      order: declared.length,
-      ignoreGenerated,
-    })
-  }
-
-  // A global extra path is named by hand, so it is captured as it stands.
-  for (const value of includePaths) add(value, 'global', globalVars, false)
-
-  for (const config of servers) {
-    const templateVars = serverTemplateVars(config)
-    const ignoreGenerated = config.backupIgnoreGenerated !== false
-    for (const [name, value] of Object.entries(config.dataEnvs)) add(value, `${config.id}:${name}`, templateVars, ignoreGenerated)
-    for (const value of config.backupPaths) add(value, `${config.id}:backupPaths`, templateVars, ignoreGenerated)
-  }
-
-  // Shallowest first, so a parent absorbs its descendants; ties keep declaration order.
-  const sorted = [...declared].sort((a, b) => a.depth - b.depth || a.order - b.order)
-
-  return sorted.map((entry, index) => {
-    const parent = sorted.slice(0, index).find(candidate => isInside(candidate.path, entry.path))
-    if (parent === undefined)
-      return { path: entry.path, origin: entry.origin, included: true, note: null, ignoreGenerated: entry.ignoreGenerated }
-    const note = parent.path === entry.path
-      ? `already declared by ${parent.origin}`
-      : `covered by ${parent.path}`
-    const noteKey = parent.path === entry.path
-      ? 'settings.backup.noteAlreadyDeclared'
-      : 'settings.backup.noteCovered'
-    const noteParams: Record<string, string> = parent.path === entry.path
-      ? { origin: parent.origin }
-      : { path: parent.path }
-    return { path: entry.path, origin: entry.origin, included: false, note, noteKey, noteParams, ignoreGenerated: entry.ignoreGenerated }
-  })
 }
 
 /** One workspace's state, as the backup and restore sides both read it. */
@@ -570,21 +380,6 @@ function holdsAnyFile(root: string): boolean {
     return false
   }
   return names.some(name => holdsAnyFile(path.join(root, name)))
-}
-
-/**
- * Stable, filesystem-safe name for a data path inside the archive. The hash keeps paths whose
- * readable parts collide apart; a restore reads the slug from the manifest.
- */
-export function slugifyPath(target: string): string {
-  const hash = createHash('sha256').update(path.resolve(target)).digest('hex').slice(0, 8)
-  return `${legacySlug(target).slice(-71)}-${hash}`
-}
-
-/** The hashless slug archives were written with before; only a manifest without a slug falls back to it. */
-function legacySlug(target: string): string {
-  const cleaned = target.replace(/[^A-Z0-9]+/gi, '-').replace(/^-+|-+$/g, '')
-  return cleaned.length > 0 ? cleaned.slice(-80) : 'path'
 }
 
 /**
