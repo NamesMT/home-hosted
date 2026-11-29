@@ -82,4 +82,5 @@ state/
 
 # generated i18n catalogs (built from `uis/*/i18n/sheets/*.csv` by scripts/build-locales.mjs)
 uis/*/i18n/generated/
+uis/*/i18n/.generated-*/
 .claude/worktrees/

@@ -60,27 +60,39 @@ async function build(ui) {
   const sheetsDir = path.join(i18nDir, 'sheets')
   const outDir = path.join(i18nDir, 'generated')
 
-  fs.rmSync(outDir, { recursive: true, force: true })
-  await scanConvert({
-    outDir,
-    // Every shard is a CSV, at any depth, and they merge into one file per locale.
-    include: /\.csv$/,
-    // Flat keys are the catalog's convention, and the plural rows have to keep their exact names.
-    keyStyle: 'flat',
-    // The default turns a space before `!?:;` into U+00A0; that is the sheets' choice to make.
-    replacePunctuationSpace: false,
-  }, sheetsDir)
+  // Built beside the output and renamed into place file by file, so a test run or the dev server
+  // reading the catalogs meanwhile never sees a missing or half-written one.
+  const stage = fs.mkdtempSync(path.join(i18nDir, '.generated-'))
+  try {
+    await scanConvert({
+      outDir: stage,
+      // Every shard is a CSV, at any depth, and they merge into one file per locale.
+      include: /\.csv$/,
+      // Flat keys are the catalog's convention, and the plural rows have to keep their exact names.
+      keyStyle: 'flat',
+      // The default turns a space before `!?:;` into U+00A0; that is the sheets' choice to make.
+      replacePunctuationSpace: false,
+    }, sheetsDir)
 
-  let keys = 0
-  const files = fs.readdirSync(outDir).filter(name => name.endsWith('.json')).sort()
-  for (const file of files) {
-    const full = path.join(outDir, file)
-    const catalog = foldPlurals(JSON.parse(fs.readFileSync(full, 'utf8')))
-    keys = Math.max(keys, Object.keys(catalog).length)
-    fs.writeFileSync(full, `${JSON.stringify(catalog, null, 2)}\n`)
+    fs.mkdirSync(outDir, { recursive: true })
+    const files = fs.readdirSync(stage).filter(name => name.endsWith('.json')).sort()
+    let keys = 0
+    for (const file of files) {
+      const staged = path.join(stage, file)
+      const catalog = foldPlurals(JSON.parse(fs.readFileSync(staged, 'utf8')))
+      keys = Math.max(keys, Object.keys(catalog).length)
+      fs.writeFileSync(staged, `${JSON.stringify(catalog, null, 2)}\n`)
+      fs.renameSync(staged, path.join(outDir, file))
+    }
+    for (const stale of fs.readdirSync(outDir)) {
+      if (!files.includes(stale))
+        fs.rmSync(path.join(outDir, stale), { recursive: true, force: true })
+    }
+    console.log(`[locales] ${ui}: ${files.length} catalogs, ${keys} keys each`)
   }
-
-  console.log(`[locales] ${ui}: ${files.length} catalogs, ${keys} keys each`)
+  finally {
+    fs.rmSync(stage, { recursive: true, force: true })
+  }
 }
 
 const requested = process.argv.slice(2)
