@@ -154,6 +154,20 @@ describe('auth service', () => {
     }
   })
 
+  it('records a sign-in as a use, so the signed-in account does not read "never used"', async () => {
+    const { auth, secrets } = await makeAuth()
+    seedAccount(auth, secrets, 'a-good-password')
+    expect(auth.login('default', 'wrong', '127.0.0.1').ok).toBe(false)
+    expect(secrets.account('default')?.lastUsedAt, 'a failed sign-in is not a use').toBeUndefined()
+
+    const updatedAt = secrets.account('default')?.updatedAt
+    const before = Date.now()
+    expect(auth.login('default', 'a-good-password', '127.0.0.1').ok).toBe(true)
+    expect(secrets.account('default')?.lastUsedAt).toBeGreaterThanOrEqual(before)
+    // `updatedAt` is the session revision: moving it would sign the new session straight out.
+    expect(secrets.account('default')?.updatedAt).toBe(updatedAt)
+  })
+
   it('rejects a wrong password with 401', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')

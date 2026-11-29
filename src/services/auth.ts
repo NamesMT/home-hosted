@@ -418,6 +418,13 @@ export class AuthService {
       lastSeenAt: now,
       ip,
     })
+    // A sign-in is a use; best-effort, as for a bearer request.
+    try {
+      this.secrets.markAccountUsed(account.id, now)
+    }
+    catch {
+      // A read-only secrets file must not refuse a correct sign-in.
+    }
 
     return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
   }
