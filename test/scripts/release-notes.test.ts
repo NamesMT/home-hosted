@@ -5,20 +5,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
 
-/**
- * The release body must carry **every** migration a person has to read, not just the matching number.
- *
- * This branch carried three releases' worth of breaking work at once — the account model, the
- * 12-character exposure bar, and jobs leaving the server entry — with a section written for `0.14.0`,
- * `0.15.0` and `0.16.0` as though they would ship one after another. They could not: `package.json`
- * was still at `0.13.0`, so one dispatch would ship all three changes while the body printed the
- * migration for only the version whose number was dispatched. The two it dropped were the ones a
- * person must act on, so the release would have read as if nothing needed doing.
- *
- * The script reads its root from its own location, so the cases here run against a throwaway root —
- * the same shape `release-version.test.ts` uses, and for the same reason: asserting against this
- * repository's real files turns red when they change for unrelated reasons.
- */
+/** The script reads its root from its own location, so cases run against a throwaway root. */
 const repo = process.cwd()
 const roots: string[] = []
 
@@ -68,8 +55,6 @@ describe('release-notes carries every pending migration', () => {
     const dir = project({ version: '0.16.0', sections: THREE })
     const body = notes(dir, '0.16.0')
 
-    // The bug: only the 0.16.0 paragraph used to be printed, so a person reading the release was told
-    // about jobs and not about the credential change or the exposure bar.
     expect(body).toContain('Jobs left the server entry')
     expect(body, 'the account migration was dropped').toContain('A password is now an account')
     expect(body, 'the exposure migration was dropped').toContain('Exposing the panel needs 12 characters')
@@ -109,14 +94,6 @@ describe('release-notes carries every pending migration', () => {
       expect(body, `no sub-heading for ${version}`).toContain(`### ${version}`)
   })
 
-  /**
-   * The migration comes **first**, above the changelog.
-   *
-   * The body is what most people read instead of the git footer, and a person upgrading has to act on
-   * the migration before anything else. Under a changelog of a hundred and fifty entries it is a
-   * section nobody scrolls to, which is the same as not shipping it. Only its *absence* was asserted
-   * before, never where it sat.
-   */
   it('puts the migration above the changelog, not buried under it', () => {
     const dir = project({ version: '0.16.0', sections: THREE })
     const body = notes(dir, '0.16.0')
@@ -126,7 +103,6 @@ describe('release-notes carries every pending migration', () => {
     expect(upgrading, 'the body must carry an Upgrading section').toBeGreaterThan(-1)
     expect(firstChangelogHeading, 'the body must still carry the changelog').toBeGreaterThan(-1)
     expect(upgrading, 'the migration is below the changelog, where nobody reads it').toBeLessThan(firstChangelogHeading)
-    // And the whole body opens with it — a preamble above it would push it down the page.
     expect(body.trimStart().startsWith('## Upgrading'), 'the body must open with the migration').toBe(true)
   })
 

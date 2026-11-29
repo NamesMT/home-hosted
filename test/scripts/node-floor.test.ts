@@ -1,19 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-/**
- * The runtime Node floor `bin/home-hosted.mjs` enforces must match `package.json#engines`.
- *
- * The guard exists because `engines` alone does not stop anything: npm only *warns* by default,
- * `--engine-strict=false` is common, and `pnpm dlx` or a global install can land on whatever `node` is
- * first on `PATH`. Without it the failure is whatever the first modern-API call happens to throw — an
- * `Unknown option --import` from the `tsx` fallback, or a `SyntaxError` deep in `dist/` — neither of
- * which names the cause.
- *
- * The floor is a literal in the entry point on purpose (reading the manifest would mean an `fs` call
- * before the check that reports a broken runtime), so the two copies can drift. This is what stops
- * them: bump `engines` without touching the guard and it fails, and the reverse does too.
- */
+/** The floor is a literal in the entry point (no `fs` before the runtime check), so it can drift from `engines`. */
 describe('the Node floor is enforced and not just declared', () => {
   it('declares the same major in package.json#engines and in the entry point', () => {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
@@ -43,8 +31,6 @@ describe('the Node floor is enforced and not just declared', () => {
   })
 
   it('keeps the guard honest about the current runtime, which passes it', () => {
-    // Anti-vacuity: this test suite runs on a Node the guard accepts, so the boundary below it is the
-    // interesting one and it is what the message names.
     const entry = readFileSync(new URL('../../bin/home-hosted.mjs', import.meta.url), 'utf8')
     const required = Number(/const REQUIRED_MAJOR = (\d+)/.exec(entry)?.[1])
     const running = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10)

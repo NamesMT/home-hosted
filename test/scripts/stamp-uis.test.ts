@@ -5,14 +5,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
 
-/**
- * The pre-commit guard that keeps a UI's `ui.json` in step with what it ships.
- *
- * It reads the **index**, so every case here stages a real change in a throwaway git repository —
- * there is no seam to inject a file list through, and the filter is exactly what one of these tests
- * exists to pin. The script derives its root from its own location, so the copy lives under the
- * scratch root, beside the `uis/` tree the case builds.
- */
+/** The script reads the git index, so each case stages a real change in a throwaway repository. */
 const repo = process.cwd()
 const roots: string[] = []
 
@@ -44,14 +37,12 @@ function write(root: string, relative: string, contents: string): void {
   fs.writeFileSync(file, contents)
 }
 
-/** A git root holding a copy of the real script and the staged state a case describes. */
 function stage(options: Case): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-stamp-'))
   roots.push(dir)
   fs.cpSync(path.join(repo, 'scripts'), path.join(dir, 'scripts'), { recursive: true })
 
-  // `HEAD` is what the script compares the staged `ui.json` against, so what it must hold is
-  // committed before anything is staged. A UI with no committed version is one this commit adds.
+  // `HEAD` is the baseline, so it is committed before anything is staged; a UI with none is new.
   for (const [name, version] of Object.entries(options.committed ?? {}))
     write(dir, `uis/${name}/public/ui.json`, JSON.stringify({ name, version }))
   for (const [relative, contents] of Object.entries(options.deleted ?? {}))
@@ -119,16 +110,6 @@ describe('stamp-uis', () => {
     expect(run(root).code).toBe(0)
   })
 
-  /**
-   * A deletion is a change to what the UI ships, and the hook could not see one.
-   *
-   * The filter was `ACMR`, so a file staged as `D` alone never entered the list: `343b8fd`
-   * ("chore(noc-console): drop the unused typed RPC client") deleted a shipped source file with no
-   * `ui.json` bump. That particular asset happened to be unreachable, so the omission was harmless
-   * there* — but the rule the hook enforces is "a change to what the UI ships bumps the version",
-   * and deleting an export, a component or a whole module changes the built asset whether or not
-   * this instance did.
-   */
   it('demands a bump for a deleted shipped file, which `ACMR` could not see', () => {
     const root = stage({
       committed: { 'noc-console': '2.0.0' },
@@ -151,7 +132,6 @@ describe('stamp-uis', () => {
     expect(out).toContain('noc-console: 2.0.0 -> 2.0.1')
   })
 
-  /** Deleting a UI's test file ships nothing, by the same rule that writing one does not. */
   it('does not demand a bump for a deleted test file', () => {
     const root = stage({
       committed: { stock: '1.0.0' },
