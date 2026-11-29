@@ -20,6 +20,7 @@ export const ERROR_CODES = {
   LENGTH_REQUIRED: { status: 411, meaning: 'the request body was chunked, so its size could not be checked before reading it — send a `Content-Length`' },
   INTERNAL_ERROR: { status: 500, meaning: 'a failure with no more specific code; the panel logged it' },
   DETAILED_ERROR: { status: 500, meaning: 'a `DetailedError` thrown without a code — a bug in the panel' },
+  HTTP_EXCEPTION: { status: 500, meaning: 'a refusal from the HTTP framework itself (an unsupported media type, say); the status line carries its real status' },
 
   // ── Authentication and exposure ──────────────────────────────────────────────────────────────────
   AUTH_REQUIRED: { status: 401, meaning: 'no valid session or token; show the login screen' },
@@ -44,6 +45,9 @@ export const ERROR_CODES = {
   CONFIG_CHANGED_ON_DISK: { status: 409, meaning: 'the config file was edited since the panel read it; it reloads, so retry' },
   UNKNOWN_WORKSPACE: { status: 404, meaning: '`?workspace=` names no workspace this panel has' },
   SERVER_EXISTS: { status: 409, meaning: 'a server with this id already exists in the workspace' },
+  INVALID_SERVER: { status: 400, meaning: 'the store refused the entry as written; the message names the field' },
+  WORKSPACE_EXISTS: { status: 409, meaning: 'a workspace with that id already exists' },
+  INVALID_WORKSPACE: { status: 400, meaning: 'the workspace registry refused the change (a bad id or label, or removing the only workspace)' },
   NO_DEPLOY: { status: 400, meaning: 'this server has no deploy steps — nothing to run. Add a `deploy` block to its entry' },
   DEPLOY_RUNNING: { status: 409, meaning: 'a deploy is already running for this server; wait for it, or stop the server to cancel it' },
   DEPLOY_FAILED: { status: 409, meaning: 'a deploy step failed — the previous process is still running, and its log names the step' },
@@ -63,6 +67,7 @@ export const ERROR_CODES = {
   SERVER_BUSY: { status: 409, meaning: 'a stop, or the same action, is already in flight' },
   JOB_FAILED: { status: 409, meaning: 'the run happened and failed — its exit code is the outcome, and its log says why' },
   PORT_IN_USE: { status: 409, meaning: 'the entry\'s port is held and could not be freed' },
+  FREE_PORT_FAILED: { status: 409, meaning: 'the entry\'s port could not be freed: nothing holds it, or the holder is supervised by this panel' },
   DEPENDENCY_FAILED: { status: 409, meaning: 'an entry in `dependsOn` could not be started' },
   ACTION_FAILED: { status: 409, meaning: 'a lifecycle refusal none of the more specific codes describes' },
   UNKNOWN_ORPHAN: { status: 404, meaning: 'no orphaned process is running under that id' },
@@ -100,6 +105,8 @@ export const ERROR_CODES = {
   BACKUP_FAILED: { status: 400, meaning: 'the archive could not be written' },
   BACKUP_NOT_FOUND: { status: 404, meaning: 'no archive has that name' },
   MISSING_ARCHIVE: { status: 400, meaning: 'a restore needs a backup name or an uploaded file' },
+  INVALID_INCLUDE: { status: 400, meaning: 'an upload\'s `include` field is not a JSON array of item ids' },
+  INVALID_EXCLUDE: { status: 400, meaning: 'an upload\'s `exclude` field is not a JSON array of item ids' },
   MISSING_FILE: { status: 400, meaning: 'the multipart body carried no `file` field' },
   MISSING_NAME: { status: 400, meaning: 'a restore needs `name` (or `from`)' },
   NAME_AND_FROM: { status: 400, meaning: 'a restore takes `name` or `from`, not both' },
@@ -113,6 +120,7 @@ export const ERROR_CODES = {
   // ── Notifications, DDNS and the temperature bridge ──────────────────────────────────────────────
   TELEGRAM_TOKEN_REJECTED: { status: 400, meaning: 'Telegram did not accept the bot token' },
   TELEGRAM_LIST_FAILED: { status: 400, meaning: 'listing chats from Telegram failed' },
+  TELEGRAM_SEND_FAILED: { status: 400, meaning: 'the test message could not be delivered through Telegram' },
   WEBHOOK_SEND_FAILED: { status: 400, meaning: 'the test webhook could not be delivered' },
   INVALID_DDNS: { status: 400, meaning: 'the DDNS configuration failed validation; `detail` lists the problems' },
   INVALID_DDNS_CREDENTIALS: { status: 400, meaning: 'the DDNS account credentials were rejected by their provider' },

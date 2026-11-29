@@ -93,6 +93,7 @@ in the same envelope, never the UI's `index.html`.
 | `LENGTH_REQUIRED` | 411 | the request body was chunked, so its size could not be checked before reading it — send a `Content-Length` |
 | `INTERNAL_ERROR` | 500 | a failure with no more specific code; the panel logged it |
 | `DETAILED_ERROR` | 500 | a `DetailedError` thrown without a code — a bug in the panel |
+| `HTTP_EXCEPTION` | 500 | a refusal from the HTTP framework itself; the status line carries its real status |
 | `AUTH_REQUIRED` | 401 | no valid session or token; show the login screen |
 | `AUTH_UNARMED` | 401 | authentication is on but no password is set, and the caller is not this machine |
 | `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
@@ -125,10 +126,14 @@ in the same envelope, never the UI's `index.html`.
 | `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
 | `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
 | `SERVER_EXISTS` | 409 | a server with this id already exists in the workspace |
+| `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |
+| `WORKSPACE_EXISTS` | 409 | a workspace with that id already exists |
+| `INVALID_WORKSPACE` | 400 | the workspace registry refused the change (a bad id or label, or removing the only workspace) |
 | `UNKNOWN_SERVER` | 404 | no server has that id in the workspace |
 | `SERVER_DISABLED` | 409 | the entry is switched off (`enabled: false`) |
 | `SERVER_BUSY` | 409 | a stop, or the same action, is already in flight |
 | `PORT_IN_USE` | 409 | the entry's port is held and could not be freed |
+| `FREE_PORT_FAILED` | 409 | the port could not be freed: nothing holds it, or the holder is supervised by this panel |
 | `DEPENDENCY_FAILED` | 409 | an entry in `dependsOn` could not be started |
 | `JOB_FAILED` | 409 | the run happened and failed; its exit code is the outcome and its log says why |
 | `ACTION_FAILED` | 409 | a lifecycle refusal none of the more specific codes describes |
@@ -163,6 +168,8 @@ in the same envelope, never the UI's `index.html`.
 | `BACKUP_FAILED` | 400 | the archive could not be written |
 | `BACKUP_NOT_FOUND` | 404 | no archive has that name |
 | `MISSING_ARCHIVE` | 400 | a restore needs a backup name or an uploaded file |
+| `INVALID_INCLUDE` | 400 | an upload's `include` field is not a JSON array of item ids |
+| `INVALID_EXCLUDE` | 400 | an upload's `exclude` field is not a JSON array of item ids |
 | `MISSING_FILE` | 400 | the multipart body carried no `file` field |
 | `MISSING_NAME` | 400 | a restore needs `name` (or `from`) |
 | `NAME_AND_FROM` | 400 | a restore takes `name` or `from`, not both |
@@ -174,6 +181,7 @@ in the same envelope, never the UI's `index.html`.
 | `CONFIG_COPY_CONFLICT` | 400 | a directory could not be copied over a non-directory |
 | `TELEGRAM_TOKEN_REJECTED` | 400 | Telegram did not accept the bot token |
 | `TELEGRAM_LIST_FAILED` | 400 | listing chats from Telegram failed |
+| `TELEGRAM_SEND_FAILED` | 400 | the test message could not be delivered through Telegram |
 | `WEBHOOK_SEND_FAILED` | 400 | the test webhook could not be delivered |
 | `INVALID_DDNS` | 400 | the DDNS configuration failed validation; `detail` lists the problems |
 | `INVALID_DDNS_CREDENTIALS` | 400 | the DDNS account credentials were rejected by their provider |
