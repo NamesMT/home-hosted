@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
-import type { ProxyConfig } from '#src/shared/contracts'
+import type { ProxyConfig, ProxyPatch, ProxyRoute } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -18,6 +18,7 @@ import {
   proxyConfigSchema,
   proxyEngineInstallSchema,
   proxyPatchSchema,
+  proxyRouteSchema,
   proxyViewSchema,
 } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
@@ -37,6 +38,44 @@ function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): 
   return parsed
 }
 
+/** Key-order-independent equality for two stored routes. */
+function sameRoute(a: unknown, b: ProxyRoute): boolean {
+  const parsed = proxyRouteSchema(a)
+  if (parsed instanceof type.errors)
+    return false
+  const canonical = (route: Record<string, unknown>): string => JSON.stringify(Object.keys(route).sort().map(key => [key, route[key]]))
+  return canonical(parsed) === canonical(b)
+}
+
+/**
+ * The route table a workspace-limited account's patch stands for. It owns the rows naming one of its
+ * workspaces; any other row — another workspace's, or a `panel`/`external` one naming none — is kept
+ * exactly where it is. Its own rows fill its rows' places in the order it sent them, and extra rows
+ * go at the end. A row it cannot own may come back only unchanged (the narrowed view lists the
+ * workspace-less ones), so a limited credential can neither rewrite nor publish the panel.
+ */
+function limitedRoutes(current: ProxyRoute[], sent: NonNullable<ProxyPatch['routes']>, limit: string[]): NonNullable<ProxyPatch['routes']> {
+  const owns = (workspace: string | undefined): boolean => workspace !== undefined && workspace.length > 0 && limit.includes(workspace)
+  const foreign = sent.filter(route => !owns(route.workspace)
+    && !current.some(stored => stored.id === route.id && !owns(stored.workspace) && sameRoute(route, stored)))
+  if (foreign.length > 0) {
+    throw new DetailedError(
+      `this account is limited to ${limit.join(', ')} — ${foreign.map(route => `"${route.id}"`).join(', ')} would act on a route outside it`,
+      { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: limit } },
+    )
+  }
+  const queue = sent.filter(route => owns(route.workspace))
+  const merged: NonNullable<ProxyPatch['routes']> = []
+  for (const stored of current) {
+    if (!owns(stored.workspace))
+      merged.push(stored)
+    else if (queue.length > 0)
+      merged.push(queue.shift()!)
+  }
+  merged.push(...queue)
+  return merged
+}
+
 /**
  * The reverse proxy is panel-wide: one engine, one route table, one set of ports. Routes name the
  * workspace of the entry they point at.
@@ -44,7 +83,10 @@ function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): 
 export function createProxyRoute(deps: AppDeps) {
   const proxy = () => deps.proxy
   /** The view, narrowed to what the credential may act on — writes answer it too. */
-  const answer = (c: Context) => c.json(narrowProxyFor(proxy().view(), workspaceLimit(c)))
+  const answer = (c: Context, applyError: string | null = null) => {
+    const view = narrowProxyFor(proxy().view(), workspaceLimit(c))
+    return c.json(applyError === null ? view : { ...view, applyError })
+  }
 
   /** Everything that has to hold before a change is written to disk. */
   const guard = (candidate: ProxyConfig): void => {
@@ -89,7 +131,7 @@ export function createProxyRoute(deps: AppDeps) {
         responses: { 200: { description: 'The proxy view', content: jsonBody(proxyViewSchema) } },
       }),
       // Every row names its workspace, so a limit narrows the route table and the DNS-account picker.
-      answer,
+      c => answer(c),
     )
 
     .patch(
@@ -97,7 +139,8 @@ export function createProxyRoute(deps: AppDeps) {
       describeRoute({
         tags: ['proxy'],
         summary: 'Change the reverse proxy settings or its route table',
-        responses: { 200: { description: 'Saved and applied', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
+        description: 'A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer\'s `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged.',
+        responses: { 200: { description: 'Saved; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 409: ERROR_RESPONSES[409] },
       }),
       validate('json', proxyPatchSchema),
       async (c) => {
@@ -108,18 +151,8 @@ export function createProxyRoute(deps: AppDeps) {
          * outside the limit is refused.
          */
         let patch = c.req.valid('json')
-        if (limit !== null && patch.routes !== undefined) {
-          const outside = patch.routes.filter(route => route.workspace !== undefined && route.workspace.length > 0 && !limit.includes(route.workspace))
-          if (outside.length > 0) {
-            throw new DetailedError(
-              `this account is limited to ${limit.join(', ')} — ${outside.map(route => `"${route.id}"`).join(', ')} would act on a workspace it does not name`,
-              { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: limit } },
-            )
-          }
-          // Carry over every row this account cannot write, or the replacement would delete it.
-          const kept = proxy().config.routes.filter(route => route.workspace.length > 0 && !limit.includes(route.workspace))
-          patch = { ...patch, routes: [...kept, ...patch.routes] }
-        }
+        if (limit !== null && patch.routes !== undefined)
+          patch = { ...patch, routes: limitedRoutes(proxy().config.routes, patch.routes, limit) }
         const candidate = candidateConfig(proxy().config, patch)
         guard(candidate)
 
@@ -132,8 +165,10 @@ export function createProxyRoute(deps: AppDeps) {
           throw error
         }
 
-        await reconcile()
-        return answer(c)
+        // Saved is saved: an engine that then fails to apply is reported in the answer, not as a failed
+        // write a client would retry.
+        const applyError = await reconcile().then(() => null, (error: unknown) => errorMessage(error))
+        return answer(c, applyError)
       },
     )
 
@@ -147,8 +182,8 @@ export function createProxyRoute(deps: AppDeps) {
       validate('json', proxyEngineInstallSchema),
       async (c) => {
         await proxy().install(c.req.valid('json').version)
-        await reconcile()
-        return answer(c)
+        const applyError = await reconcile().then(() => null, (error: unknown) => errorMessage(error))
+        return answer(c, applyError)
       },
     )
 

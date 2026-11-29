@@ -165,6 +165,8 @@ export const proxyViewSchema = lazy(() => type({
   'certificates': proxyCertificateViewSchema.array(),
   /** Every DNS account a route may name. Optional: an older panel omits it. */
   'dnsAccounts?': proxyDnsAccountViewSchema.array(),
+  /** On a write's answer only: the change was saved, but the engine did not apply it, and this says why. */
+  'applyError?': 'string',
 }).onDeepUndeclaredKey('ignore'))
 export type ProxyView = typeof proxyViewSchema.infer
 

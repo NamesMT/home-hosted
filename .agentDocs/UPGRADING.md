@@ -40,3 +40,5 @@ release with nothing to act on has no section.
 **Drop the `@types/node` workaround from a browser project using `home-hosted/client`.**
 
 **Delete the shared WSL temperature helper yourself after `setup-temp --clear`** if no other home uses it.
+
+**Read `applyError` on a `PATCH /api/proxy` or `POST /api/proxy/engine` answer**: a change that saved but the engine did not apply is now `200` with `applyError`, not an error status.

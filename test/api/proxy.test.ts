@@ -88,15 +88,16 @@ describe('pATCH /api/proxy', () => {
   it('saves the settings, and reports that there is no engine yet', async () => {
     const fixture = await makeApp()
 
-    const refused = await fixture.app.request('/api/proxy', patch({
+    const saved = await fixture.app.request('/api/proxy', patch({
       enabled: true,
       httpPort: 4480,
       httpsPort: 4443,
       email: 'me@example.com',
       routes: [{ id: 'git', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' }],
     }))
-    expect(refused.status).toBe(400)
-    expect((await refused.json() as ProxyBody).code).toBe('ENGINE_MISSING')
+    // Saved, so not a failure a client would retry; the engine's refusal rides along.
+    expect(saved.status).toBe(200)
+    expect((await saved.json() as { applyError?: string }).applyError).toContain('not installed')
 
     const view = await (await fixture.app.request('/api/proxy')).json() as ProxyBody
     expect(view.config).toMatchObject({ enabled: true, httpPort: 4480, httpsPort: 4443 })
