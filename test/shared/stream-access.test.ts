@@ -4,12 +4,8 @@ import { AuthRequiredError, backupWarnings, LocalOnlyError, request } from '#src
 import { streamRecovery } from '#src/shared/stream-access'
 
 /**
- * After the browser gives up on an event stream, the UIs ask why.
- *
- * The panel now ends a stream whose credential stopped being valid, and with no password in force a
- * caller that is not the panel's machine gets `AUTH_DISABLED_REMOTE` (or `AUTH_UNARMED`). Both UIs
- * decided only from the session, which says `authRequired: false` in that case — so they reconnected
- * forever, each attempt another 401.
+ * With no password a remote caller gets `AUTH_DISABLED_REMOTE` while the session says
+ * `authRequired: false`, so deciding from the session alone reconnects forever.
  */
 function session(overrides: Partial<SessionView> = {}): SessionView {
   return { authenticated: false, authRequired: false, passwordSet: false, usingDefaultPassword: false, sessionTtlMs: 1, ...overrides }

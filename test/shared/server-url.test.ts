@@ -1,15 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browserServerUrl, isLoopbackHost, pageHostname } from '#src/shared/server-url'
 
-/**
- * The link a viewer can actually reach.
- *
- * A `lan` entry is reported at this machine's LAN address, which is unroutable for anyone arriving
- * over a public hostname or a tunnel — the exact users the bind was opened for. The panel cannot see
- * the browser's name, so the swap is made client-side and shared, and the cases it must *not* touch
- * are what these pin: a loopback entry, a specific-IP entry, and a viewer already on this machine.
- */
-
 /** An entry that listens on every interface, reported at its LAN address. */
 function lan(overrides: Partial<{ url: string | null, bindHost: string }> = {}) {
   return { url: 'http://192.168.1.20:4991', bindHost: '0.0.0.0', ...overrides }
@@ -21,19 +12,10 @@ describe('isLoopbackHost', () => {
       expect(isLoopbackHost(host), host).toBe(true)
   })
 
-  /**
-   * Including the IPv4-mapped spellings a **URL** hands back.
-   *
-   * `new URL('http://[::ffff:127.0.0.1]:3999').hostname` is `[::ffff:7f00:1]`, not `127.0.0.1` — `URL`
-   * normalises the dotted tail into hextets and keeps the brackets. Without these,
-   * `createClient({ baseUrl: 'http://[::ffff:127.0.0.1]:3999' })` refused a genuinely local panel with
-   * "refusing to send the API token over plain http … use https, a loopback address" — for a loopBack
-   * address. Measured before and after.
-   */
+  /** `URL` normalises `::ffff:127.0.0.1` to `[::ffff:7f00:1]`, brackets kept. */
   it('recognizes the IPv4-mapped forms a URL produces', () => {
     for (const host of ['::ffff:127.0.0.1', '[::ffff:127.0.0.1]', '::ffff:7f00:1', '[::ffff:7f00:1]', '0:0:0:0:0:ffff:7f00:1'])
       expect(isLoopbackHost(host), host).toBe(true)
-    // The same shape with a non-loopback tail must not be swept in.
     for (const host of ['::ffff:8.8.8.8', '[::ffff:808:808]'])
       expect(isLoopbackHost(host), host).toBe(false)
   })
@@ -73,7 +55,6 @@ describe('browserServerUrl', () => {
   })
 
   it('keeps the LAN address when there is no page host to read', () => {
-    // An empty host is "cannot tell", not "local": rewriting it would build `http://:4991`.
     expect(browserServerUrl(lan(), '')).toBe('http://192.168.1.20:4991')
   })
 
@@ -87,8 +68,6 @@ describe('browserServerUrl', () => {
   })
 
   it('drops the trailing slash `URL` adds, so the link matches what the panel reported', () => {
-    // `new URL('http://host:4991').pathname` is `/`; keeping it would render `http://host:4991/`
-    // where every other link reads `http://host:4991`.
     expect(browserServerUrl(lan(), 'box.example')).toBe('http://box.example:4991')
   })
 
@@ -102,8 +81,7 @@ describe('browserServerUrl', () => {
   })
 
   it('adds no port when the reported url carries none', () => {
-    // A hand-written frame can omit it, and `URL` drops a default one (`:80` on http has
-    // `port === ''`). Either way the authority must not gain a bare colon.
+    // A frame can omit the port and `URL` drops a default one; the authority must not gain a bare colon.
     expect(browserServerUrl(lan({ url: 'http://192.168.1.20/x' }), 'box.example')).toBe('http://box.example/x')
     expect(browserServerUrl(lan({ url: 'http://192.168.1.20:80/x' }), 'box.example')).toBe('http://box.example/x')
   })
@@ -124,7 +102,6 @@ describe('pageHostname', () => {
   })
 
   it('answers an empty string where there is no location', () => {
-    // Node and any non-DOM run must not throw; an empty host reads as "cannot tell".
     vi.stubGlobal('location', undefined)
     expect(pageHostname()).toBe('')
   })

@@ -7,26 +7,7 @@ import { uiNames } from '../support/uis'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
-/**
- * A destructive action confirms in a popover, never by arming the same button.
- *
- * `AGENTS.md` states it: *"a destructive action one click away confirms in a popover, never by
- * arming the same button for a second press — an impatient double click fires an armed button."*
- * Both UIs carry the popover component for it (`ConfirmButton`), and every settings section uses
- * it — except the one that deletes the uploaded UI.
- *
- * `InterfaceSection.vue` flipped its own label (`Revert to stock` → `Confirm revert`) and, on a
- * second click anywhere in a five-second window, called `DELETE /api/settings/ui`. That route
- * `rmSync`s `$HHOSTED_HOME/.hh/.ui` with no archive, so an impatient double click destroys a build
- * the person may have no copy of. The *same action* in `noc-console` already used `ConfirmButton`,
- * so this is one surface not following a rule its twin follows.
- *
- * The label-and-flag shape is the defect, not the spelling: so this reads the **shape** out of each
- * `.vue` — a button whose own label is chosen by a confirmation flag, and an action function that
- * raises that flag from the same click and then performs the action. A mount can only see the
- * component someone thought to mount; the next armed button would be written in a file no test
- * mounts, which is exactly how this one survived.
- */
+/** Reads the armed-button shape from every `.vue`: a mount sees only the component someone thought to mount. */
 function vueFiles(): string[] {
   const out: string[] = []
   for (const ui of uiNames()) {
@@ -43,14 +24,11 @@ const rel = (file: string): string => path.relative(root, file).replaceAll('\\',
 
 /** A button whose visible label is picked by a confirmation flag: the armed-button shape. */
 function armedLabels(source: string): string[] {
-  // The template region, not everything from the root tag onward: a `<script>` above it is not markup.
   const template = templateRegion(source)
   const found: string[] = []
   for (const button of template.matchAll(/<(?:button|AppButton)\b([^>]*)>([\s\S]{0,400}?)<\/(?:button|AppButton)>/g)) {
     for (const slot of (button[2] ?? '').matchAll(/\{\{([\s\S]*?)\}\}/g)) {
-      // `confirmingRevert ? … : …` — the same control, renamed, waiting for a second press.
-      // `props.confirmLabel`/`confirmLabel` is the *separate* button inside the popover, which is
-      // the pattern the rule asks for, so a bare identifier without a ternary is not a finding.
+      // A bare `confirmLabel` is the separate button inside the popover, the pattern the rule asks for.
       if (/\bconfirming\w*\s*\?/.test(slot[1] ?? '') || /\bconfirm\w*\s*\?\s*t\(/.test(slot[1] ?? ''))
         found.push(`{{ ${(slot[1] ?? '').trim().replace(/\s+/g, ' ')} }}`)
     }
@@ -58,14 +36,7 @@ function armedLabels(source: string): string[] {
   return found
 }
 
-/**
- * Every function-shaped thing in a `<script>`, with its body read to the matching brace.
- *
- * A handler is written as `function askRemove() {}`, `const askRemove = (): void => {}` or
- * `const askRemove = e => {}`, and Vue treats all three as the same click handler. Matching only the
- * declaration form is how this guard passed a planted arrow handler (`WorkspacePicker.vue`) that
- * raised its flag and emitted the removal in one click — the exact shape its comment claims to fail.
- */
+/** Vue treats a function declaration and both arrow forms as the same click handler. */
 function functions(script: string): Array<{ name: string, body: string }> {
   const found: Array<{ name: string, body: string }> = []
   const heads = [
@@ -94,18 +65,9 @@ function functions(script: string): Array<{ name: string, body: string }> {
   return found
 }
 
-/**
- * A function that raises an arming flag and then calls the destructive action it guards.
- *
- * Reading the function body is what separates "two honest answers in one popover" from "the same
- * button again": the popover's confirm handler does not raise anything, it just acts.
- */
 function armingActions(source: string): string[] {
   const script = source.slice(0, source.indexOf('</script>'))
-  // Any ref whose name carries the word: `confirmingRevert` and `confirmArmed` are the same idea,
-  // and a fixed list of spellings is a guard the next author trips over by renaming a ref — measured
-  // on the re-break, where `confirmArmed` walked past a `confirming\w*|armed\w*` list. The type
-  // argument is optional: `ref<boolean>(false)` is the same ref, and it walked past the matcher.
+  // Any ref whose name carries the word, with or without a type argument: a fixed spelling list breaks on a rename.
   const flags = [...script.matchAll(/const\s+(\w*(?:confirm|arm)\w*)\s*=\s*(?:shallowRef|ref)\s*(?:<[^>]*>)?\(/gi)]
     .map(match => match[1]!)
   if (flags.length === 0)
@@ -115,9 +77,7 @@ function armingActions(source: string): string[] {
     const raised = flags.filter(flag => new RegExp(`\\b${flag}(?:\\.value)?\\s*=\\s*true`).test(body))
     if (raised.length === 0)
       continue
-    // The action it guards is whatever the same function calls after the flag, so a handler that
-    // only opens a confirmation is not a finding. The emit is the third spelling: a child component
-    // hands the destructive action to its parent, which then calls the API.
+    // Only a handler that acts after raising the flag is a finding; an emit hands the action to a parent.
     const acted = /(?:await\s+)?(?:api|control|workspace|props)\??\.\w+\(/.test(body)
       || /\b(?:revertUi|uploadUi|remove|delete|destroy|clear|forget)\w*\s*\(/.test(body)
       || /\bemit\s*\(\s*['"](?:remove|delete|destroy|clear|forget|revert)\w*['"]/.test(body)
@@ -127,18 +87,7 @@ function armingActions(source: string): string[] {
   return found
 }
 
-/**
- * The armed idiom, with no name to go on: the first press raises a flag and returns, the second
- * press performs the destructive action.
- *
- * `armingActions` above needs the flag to be called `confirm*`/`arm*`, so an armed button with a
- * differently-named flag is a shape it cannot see — measured on the pre-fix `InterfaceSection.vue`,
- * whose flag was `confirmingRevert` and would have passed just as well as `asking`. This reads the
- * branch instead: `if (!flag.value) { flag.value = true; … return }` followed by the action, which
- * is the double-click hazard itself and is identical however the ref is spelled. The historical
- * defect is reproduced from git in the anti-vacuity test below, so this is pinned against a real
- * one, not a shape invented for the scan.
- */
+/** Name-agnostic: `if (!flag.value) { flag.value = true; return }` followed by the action, however the ref is spelled. */
 function armedFirstPress(source: string): string[] {
   const script = source.slice(0, source.indexOf('</script>'))
   const acted = /(?:await\s+)?(?:api|control|workspace|props)\??\.\w+\(/
@@ -162,8 +111,6 @@ function armedFirstPress(source: string): string[] {
 
 describe('a destructive action confirms in a popover, not by arming its own button', () => {
   it('finds the components to check, so a broken glob cannot pass for free', () => {
-    // Anti-vacuity: every assertion below is a "no offenders" list, which an empty file set would
-    // satisfy. Both UIs are Vue apps with dozens of components.
     expect(vueFiles().length).toBeGreaterThan(60)
   })
 
@@ -185,14 +132,6 @@ describe('a destructive action confirms in a popover, not by arming its own butt
     expect(offenders, 'an armed button needs no `confirm` in its name to fire on a double click').toEqual([])
   })
 
-  /**
-   * Every way a handler that arms can be *written*, not the one spelling the corpus happens to use.
-   *
-   * The scan above is a "no offenders" list, so a matcher that sees nothing is indistinguishable
-   * from a corpus that is clean. Measured on `WorkspacePicker.vue`: a `const askRemove = (): void
-   * => { confirming.value = true; emit('remove', …) }` left the suite green, because the matcher
-   * read `function` declarations only. Each shape below is a handler no author would call unusual.
-   */
   it('sees every spelling of an arming handler, so a green run means something', () => {
     const shapes: Record<string, string> = {
       'a function declaration': 'function askRemove(): void {\n  confirming.value = true\n  void api.deleteWorkspace(id)\n}',
@@ -206,20 +145,10 @@ describe('a destructive action confirms in a popover, not by arming its own butt
       .map(([shape]) => shape)
     expect(missed, 'a handler shape the scan cannot see is the next armed button').toEqual([])
 
-    // And the honest ones stay clear: the popover's own confirm acts without arming anything.
     const popover = '<script setup lang="ts">\nconst open = ref(false)\nfunction confirm(): void {\n  open.value = false\n  emit(\'confirm\')\n}\n</script>'
     expect(armingActions(popover)).toEqual([])
   })
 
-  /**
-   * The name-agnostic scan, against the defect it was written from: the revert handler in
-   * `InterfaceSection.vue` before `c83a9e6`, with its flag renamed to `asking`.
-   *
-   * The historic flag was `confirmingRevert`, so the *name* scan catches that one too — the rename
-   * is what makes this a test of the branch shape rather than of a spelling. The real file is
-   * planted with it in the test below; this is the same handler written out, so the failure names
-   * the shape even if that file is ever rewritten.
-   */
   it('sees the armed branch even when the flag is not called `confirm…`', () => {
     const armed = [
       'const asking = ref(false)',
@@ -265,14 +194,7 @@ describe('a destructive action confirms in a popover, not by arming its own butt
   })
 })
 
-/**
- * The command palette is a second door to the same actions, and it skipped the confirmation.
- *
- * Both workspace views put "Stop all" behind a `ConfirmButton` that names its cost (and offers to
- * include persistent entries); the stock palette's `act:stop-all` called the action directly, so two
- * keystrokes stopped every server with no question asked. A palette entry cannot host the popover, so
- * the action is reached from the views only.
- */
+/** A palette entry cannot host the confirmation popover, so stop-all is reached from the views only. */
 describe('the command palette', () => {
   it('offers no stop-all that bypasses the views\' confirmation', () => {
     const source = fs.readFileSync(path.join(root, 'uis/stock/src/components/shell/CommandPalette.vue'), 'utf8')

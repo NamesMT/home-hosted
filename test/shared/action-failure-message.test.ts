@@ -11,32 +11,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 
 /**
  * A failed lifecycle call must show the panel's own sentence, never a status code.
- *
- * This API answers two error envelopes and both are real: a thrown `DetailedError` carries
- * `{ message, code, detail }`, while a **refusal** from start/stop/restart/free-port carries
- * `{ ok: false, error }`. The UIs' call sites read only `message`, so the second became
- * `request failed with 409` — on the one button a person presses when a server will not start.
- *
- * `failureMessage` is the single reader, and this is the scan that keeps the next call site from
- * skipping it. A unit test cannot see a *new* file that hand-rolls the ternary; a source rule can.
- *
- * **The first version of this scan read one spelling of the defect, not the defect.** It matched
- * `.message ?? \`request failed with` literally, so the rule it named — "a failed response is
- * answered from the panel's own sentence" — was enforced only for that wording. Measured: a
- * hand-rolled branch rewriting the sentence as `` `request failed (${response.status})` `` walked
- * straight past it, and so did a helper that destructured the payload first
- * (`const { message } = payload ?? {}`) and only then fell back. Those are the same defect spelled
- * differently, and a matcher for one English phrase can never see them.
- *
- * So this reads the **construct**, not the sentence: a Response is a value some `await fetch(...)`/
- * `await rpc.…$post(...)` bound to a name, a failure is a branch testing that binding's `ok`, and a
- * branch that refuses (throws, or builds an `Error`) must answer through `failureMessage`. A status
- * number interpolated into an error's own text is the same rule from the other side, so it is
- * refused wherever it appears.
- *
- * The boundary is deliberate and on record: a helper that takes the status as its own *parameter*
- * (`failureText(payload, status)`) names no response binding here, so only the planted cases below
- * — one of which is exactly that shape — say what this scan does and does not reach.
+ * Reads the construct (a failed Response branch that refuses), not one wording of it.
  */
 describe('every UI reads a failed action through failureMessage', () => {
   /** Every `.ts`/`.vue` file under a UI's `src`, in POSIX form and with comments blanked. */
@@ -61,7 +36,6 @@ describe('every UI reads a failed action through failureMessage', () => {
     return found.sort((a, b) => a.rel.localeCompare(b.rel))
   }
 
-  /** The index just past the `)`/`}` that closes the group opened at `from`. */
   function closeOf(source: string, from: number, open: string, close: string): number {
     let depth = 1
     for (let index = from; index < source.length; index += 1) {
@@ -82,10 +56,8 @@ describe('every UI reads a failed action through failureMessage', () => {
   }
 
   /**
-   * The names a Response is held in: `await fetch(...)` and the typed RPC call (`…$post(...)`) both
-   * answer one, and both are used in these UIs. Read from the awaited *call* — the head is whatever
-   * stands before its `(` — never from a character class, because an RPC callee is written
-   * `rpc.api.servers[':id']['free-port'].$post`, which no `[\w.$]` pattern reaches.
+   * Read from the awaited call's head, not a character class: an RPC callee such as
+   * `rpc.api.servers[':id']['free-port'].$post` matches no `[\w.$]` pattern.
    */
   function responseBindings(source: string): string[] {
     const names = new Set<string>()
@@ -103,21 +75,17 @@ describe('every UI reads a failed action through failureMessage', () => {
     return [...names]
   }
 
-  /** The text of a `if (…)` branch: its braced block, or the one statement it guards. */
   function branchBody(source: string, from: number): string {
     let start = from
     while (start < source.length && /\s/.test(source[start]!))
       start += 1
     if (source[start] === '{')
       return source.slice(start, closeOf(source, start + 1, '{', '}'))
-    // Unbraced, the statement ends at the end of its own line (`throw new Error(…)` has no `;`
-    // in this corpus). Reading to the next `)` instead ran into the *next* function, whose
-    // `failureMessage` call then vouched for this branch — a guard green on a real plant.
+    // Unbraced, the statement ends at its own line; reading to the next `)` runs into the next function.
     const end = source.indexOf('\n', start)
     return source.slice(start, end < 0 ? source.length : end)
   }
 
-  /** Every `if` branch in `source` whose condition tests `name.ok` as a failure. */
   function failedBranches(source: string, name: string): string[] {
     const condition = new RegExp(`^\\s*(?:!\\s*${name}\\s*\\.\\s*ok\\b|${name}\\s*\\.\\s*ok\\s*===\\s*false\\b|false\\s*===\\s*${name}\\s*\\.\\s*ok\\b)`)
     const found: string[] = []
@@ -131,25 +99,15 @@ describe('every UI reads a failed action through failureMessage', () => {
     return found
   }
 
-  /** Whether a branch refuses: it throws, or it builds the error the caller will see. */
   function refuses(body: string): boolean {
     return /\bthrow\b|\bnew\s+(?:[A-Za-z_$][\w$]*\.)*Error\s*\(/.test(body)
   }
 
-  /**
-   * Every string a person could read: a whole template literal, and a whole `+` chain.
-   *
-   * A status number is never text — the reader takes it as a *parameter* and only falls back to it
-   * when the payload carried no sentence — so this reads the text shapes rather than one call that
-   * happens to assemble them, and an error built elsewhere is reached the same way.
-   */
   function textShapes(source: string): string[] {
     const found: string[] = []
     for (const match of source.matchAll(/`(?:\\[\s\S]|[^\\`])*`/g))
       found.push(match[0])
-    // `'failed: (' + response.status + ')'` — a chain is one text, so it is read whole. Stepped
-    // over by hand rather than by a pattern: a quantifier that may exchange whitespace with a
-    // greedy `[^;\n]+` is a backtracking trap on a source this size.
+    // Stepped by hand: a whitespace quantifier beside a greedy `[^;\n]+` backtracks badly on a source this size.
     for (let index = 0; index < source.length; index += 1) {
       const quote = source[index]!
       if (quote !== '\'' && quote !== '"')
@@ -171,10 +129,6 @@ describe('every UI reads a failed action through failureMessage', () => {
     return found
   }
 
-  /**
-   * The defect, read as a shape: a failed response refused without the shared reader. A status
-   * number in text a person reads is the same thing said the other way.
-   */
   function offendersIn(source: string): string[] {
     const found: string[] = []
     const texts = textShapes(source)
@@ -199,10 +153,6 @@ describe('every UI reads a failed action through failureMessage', () => {
     expect(offenders).toEqual([])
   })
 
-  /**
-   * The matcher is a claim about every spelling, so each is driven here. The first two are what the
-   * old phrase-match could not see; the third is the shape both UIs actually write.
-   */
   it('still reaches every way a failed response is refused', () => {
     const planted: Array<[string, string]> = [
       [
@@ -281,19 +231,11 @@ describe('every UI reads a failed action through failureMessage', () => {
   })
 
   it('is what both UIs actually use for a lifecycle action', () => {
-    // Anti-vacuity: the scan above passes trivially if the call sites simply stopped existing, or if
-    // the shared reader were deleted. The lifecycle action is what a person presses when a server
-    // will not start, so it must be answered through the shared reader.
-    //
-    // It is asserted on the **shared client**, where that action lives: the two `lib/api.ts` copies
-    // were collapsed into `src/shared/api-client.ts`, so naming either UI's file here would pin a
-    // location the shared module deliberately took over. Both UIs still route through it — they call
-    // the exported `serverAction`, and neither re-implements the reader.
+    // Anti-vacuity: the scan passes trivially if the shared reader or its call sites disappeared.
     const client = fs.readFileSync(path.join(root, 'src/shared/api-client.ts'), 'utf8')
     expect(client, 'the shared client owns the lifecycle action').toContain('export async function serverAction')
     const action = /export async function serverAction[\s\S]*?\n\}/.exec(client)?.[0] ?? ''
     expect(action, 'serverAction must use the shared reader').toContain('failureMessage(')
-    // And the helper itself is one definition, in the shared client.
     expect(action, 'serverAction must not re-implement it').not.toContain('function failureMessage')
     for (const ui of uiNames()) {
       const api = fs.readFileSync(path.join(root, 'uis', ui, 'src', 'lib', 'api.ts'), 'utf8')

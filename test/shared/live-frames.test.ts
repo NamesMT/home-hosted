@@ -8,9 +8,8 @@ import { isStateShape, parseFrame, parseState } from '#src/shared/live-frames'
 import { makeFixture, makeView } from '../api/fixture'
 
 /**
- * A newer panel may send an enum value this UI has never heard of. The full schema refused the whole
- * frame for it — and every frame after it — so the UI froze on its last good frame. The client parser
- * keeps the envelope and the containers strict and lets an unknown leaf through as-is.
+ * The client parser keeps the envelope strict and lets an unknown enum leaf through,
+ * so a newer panel cannot freeze the UI on its last good frame.
  */
 let state: AppState
 let cleanup: () => Promise<void>
@@ -42,13 +41,11 @@ describe('the lenient frame parser', () => {
 
   it('accepts a state frame carrying a status this UI does not know', () => {
     const frame = { type: 'state', ts: 1, state: withStatus('hibernating') }
-    // The strict schema is unchanged: this is exactly the frame it refuses.
     expect(sseMessageSchema(frame) instanceof type.errors).toBe(true)
 
     const parsed = parseFrame(JSON.stringify(frame))
     expect(parsed?.lenient).toBe(true)
     expect(parsed?.frame.type).toBe('state')
-    // The unknown value is carried as it came, for the UI to show.
     const servers = parsed?.frame.type === 'state' ? parsed.frame.state.workspaces[0]!.servers : []
     expect(servers[0]?.status).toBe('hibernating')
     expect(parseState(withStatus('hibernating'))?.workspaces[0]?.servers[0]?.status).toBe('hibernating')
@@ -62,29 +59,12 @@ describe('the lenient frame parser', () => {
   })
 
   /**
-   * The fallback must accept **every** frame type the schema declares.
-   *
-   * `isFrameShape` is a hand-written mirror of `sseMessageSchema`, used when the strict schema refuses
-   * a frame because a *field* carries a value this build does not know — the older-UI-against-newer-panel
-   * case the whole lenient path exists for. It had no `ping` case, so it answered `false` for a
-   * keep-alive: latent today, because the strict schema accepts a `ping`, but the moment any other
-   * field of that frame is unknown the fallback decides and every keep-alive would be logged as
-   * "ignored malformed SSE frame".
-   *
-   * Read from the source because the mirror has no runtime identity to compare; a type-level
-   * exhaustiveness check on a `(value: unknown) => boolean` cannot fail, which is why the list drifted.
+   * `isFrameShape` hand-mirrors `sseMessageSchema`; it is read from source because a type-level
+   * exhaustiveness check on `(value: unknown) => boolean` cannot fail.
    */
   it('lists every frame type the schema declares', () => {
-    // The frames moved to their own module; the scan follows them rather than the old location.
     const contract = readFileSync(fileURLToPath(new URL('../../src/shared/contracts/frames.ts', import.meta.url)), 'utf8')
-    /**
-     * Only the SSE frame block, and both spellings the file uses there: `type: '"hello" | "state"'`
-     * and — because the key is optional in some frames — `'type': '"server"'`.
-     *
-     * Scoping matters: scanning the whole file matched `'start'`, a lifecycle status in an unrelated
-     * schema, and reported a frame type that does not exist. The `declared.size` guard below is what
-     * caught the first version finding two of four.
-     */
+    /** Scoped to the SSE frame block: the whole file also matches `'start'`, a lifecycle status. */
     const framesBlock = contract.slice(contract.indexOf('export const sseStateFrameSchema'), contract.indexOf('export type SseMessage ='))
     const declared = new Set([...framesBlock.matchAll(/'?type'?: '([^']+)'/g)]
       .flatMap(match => [...(match[1] ?? '').matchAll(/"([a-z]+)"/g)].map(inner => inner[1]!)))

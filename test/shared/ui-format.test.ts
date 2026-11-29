@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatAgo, formatClock, formatDuration, formatRatio, relativeFrom } from '#src/shared/ui-format'
 
-/**
- * The four formatters both UIs share.
- *
- * They were byte-identical copies in `uis/stock/src/lib/format.ts` and
- * `uis/noc-console/src/lib/format.ts` — 911 duplicated characters — and the cost showed: fixing
- * `formatRatio`'s missing `Number.isFinite` guard in one UI left the other still rendering `NaN%`.
- * `proxy-form.ts` was created for exactly this reason; this is the same fix for the same class.
- */
 describe('shared UI formatting', () => {
   it('renders a duration as its two largest units', () => {
     expect(formatDuration(0)).toBe('0s')
@@ -31,14 +23,6 @@ describe('shared UI formatting', () => {
     expect(relativeFrom(121_000, 1_000)).toBe('in 2m')
   })
 
-  /**
-   * The countdown climbs the same s/m/h/d ladder `formatAgo` does.
-   *
-   * It stopped at minutes, so a job due tomorrow morning rendered `in 694m` — the Jobs page's
-   * **Next** column, where every row past an hour needed dividing by 60 to mean anything. noc-console
-   * already grouped those by hand (`in 12 hours`), which is how the two UIs disagreed about one
-   * number.
-   */
   it('climbs to hours and days on a long countdown', () => {
     expect(relativeFrom(1_000 + 3_600_000, 1_000), 'an hour').toBe('in 1h')
     expect(relativeFrom(1_000 + 19_980_000, 1_000), 'just over 5h20m rounds up').toBe('in 6h')
@@ -57,18 +41,10 @@ describe('shared UI formatting', () => {
     expect(formatAgo(1_000, 1_000 + 86_400_000)).toBe('1d ago')
   })
 
-  /**
-   * Unknown reads as an em-dash, never the literal `NaN%`.
-   *
-   * This function is why the module exists: its `!Number.isFinite` guard was added to one UI and not
-   * the other, so the same server showed `NaN%` in `stock` and `—` in `noc-console`. Both copies were
-   * identical once both had the guard, which is when it moved here.
-   */
   it('renders a ratio, and refuses to print NaN', () => {
     expect(formatRatio(0)).toBe('0.0%')
     expect(formatRatio(0.5)).toBe('50.0%')
     expect(formatRatio(0.998)).toBe('99.8%')
-    // 0.999 and up drop the decimal, so a healthy server reads "100%".
     expect(formatRatio(0.999)).toBe('100%')
     expect(formatRatio(1)).toBe('100%')
     expect(formatRatio(null)).toBe('—')

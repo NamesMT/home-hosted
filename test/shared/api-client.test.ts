@@ -37,19 +37,10 @@ import {
 } from '#src/shared/api-client'
 import { makeFixture, makeView } from '../api/fixture'
 
-/**
- * The panel API client both UIs share.
- *
- * These calls moved out of the UIs' own `lib/api.ts`, where their tests exercised them; the code is
- * the same, but coverage is measured per file, so the moved module needs its own. The cases below are
- * the ones worth pinning — the URL each call builds, the method, and what the body carries — rather
- * than a call per function.
- */
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** Records every request and answers with `body`. */
 function stub(body: unknown, status = 200): ReturnType<typeof vi.fn> {
   const mock = vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }))
   vi.stubGlobal('fetch', mock)
@@ -60,8 +51,7 @@ function lastCall(mock: ReturnType<typeof vi.fn>): [string, RequestInit | undefi
   return mock.mock.calls.at(-1) as unknown as [string, RequestInit | undefined]
 }
 
-// The real body `/api/proxy` answers with, captured from the fixture rather than hand-written: every
-// field the schema requires, so this pins the client and not my guess at the contract.
+// Captured from the fixture, not hand-written, so it pins the client rather than a guess at the contract.
 const proxyPayload = {
   config: {
     email: '',
@@ -127,8 +117,6 @@ describe('request', () => {
   it('reports the status of a failure whose body is not JSON, rather than a SyntaxError', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('404 Not Found', { status: 404 })))
     await expect(fetchSettings()).rejects.toThrow('request failed with 404')
-    // The same rule on a mutating call: a 5xx from something in front of the panel answers HTML, and
-    // a SyntaxError there would hide both the status and the fact that nothing was changed.
     vi.stubGlobal('fetch', vi.fn(async () => new Response('not json at all', { status: 500 })))
     await expect(disableAuth()).rejects.toThrow('request failed with 500')
   })
@@ -148,16 +136,7 @@ describe('request', () => {
   })
 })
 
-/**
- * The two envelopes this API really uses, and the sentence a person sees from each.
- *
- * A thrown `DetailedError` answers `{ message, code, detail }`; a **lifecycle refusal** answers
- * `{ ok: false, error }` with a 409. Both UIs read only `message` for start/stop/restart, so a
- * refused start reached the toast as `request failed with 409` — measured in Chromium on a real
- * panel whose port was held: the card explained `port 3000 is already in use (pid 2409394)` while
- * the toast beside it said nothing at all. The CLI has always read `error` first, so the two
- * transports disagreed about the same refusal.
- */
+/** A DetailedError answers `{ message, code, detail }`; a lifecycle refusal answers `{ ok: false, error }` (409). */
 describe('failureMessage', () => {
   it('prefers the thrown-error envelope', () => {
     expect(failureMessage({ message: 'body: port must be 1..65535', code: 'INVALID_INPUT', detail: null }, 400))
@@ -165,7 +144,6 @@ describe('failureMessage', () => {
   })
 
   it('reads the lifecycle envelope, which carries `error` and no `message`', () => {
-    // The exact body a refused start answers with.
     expect(failureMessage({ ok: false, error: 'port 3000 is already in use (pid 2409394)', code: 'ACTION_FAILED' }, 409))
       .toBe('port 3000 is already in use (pid 2409394)')
     expect(failureMessage({ ok: false, error: 'server "web" is disabled', code: 'ACTION_FAILED' }, 409))
@@ -175,17 +153,11 @@ describe('failureMessage', () => {
   it('falls back to the status when there is no sentence to show', () => {
     expect(failureMessage(null, 502)).toBe('request failed with 502')
     expect(failureMessage({}, 409)).toBe('request failed with 409')
-    // A non-string `error` is still better than nothing, but an empty one is not a message.
     expect(failureMessage({ error: '' }, 409)).toBe('request failed with 409')
   })
 })
 
 describe('the ddns contract is validated at the boundary', () => {
-  /**
-   * `ddnsView` was never called by a test — the only uncovered function in this module — so its
-   * mismatch path was unexercised. Driven through the real fixture rather than a hand-written payload:
-   * the contract is 9 KB of config, and a fixture I typed would pin my guess at it.
-   */
   it('accepts what the panel actually sends and rejects a payload that is not one', async () => {
     const created = await makeFixture({ views: [makeView('web')] })
     try {
@@ -248,9 +220,7 @@ describe('the proxy contract is validated at the boundary', () => {
   })
 
   it('rejects a certificate the schema refuses, before sending it', async () => {
-    // The label may be empty — the schema defaults it — but a certificate or key may not: it requires
-    // at least one character. Asserted both ways, since assuming the label was required is what the
-    // first version of this test got wrong.
+    // The label may be empty (the schema defaults it); a certificate or key may not.
     const ok = stub(proxyPayload)
     await expect(uploadProxyCertificate('id', '', 'CERT', 'KEY')).resolves.toBeDefined()
     expect(ok, 'an empty label is valid').toHaveBeenCalledTimes(1)
@@ -290,17 +260,9 @@ describe('auth and backups', () => {
     await expect(login('default', 'a-good-password')).resolves.toBeDefined()
     expect(mock).toHaveBeenCalledTimes(1)
 
-    /**
-     * An empty secret or id is refused **before** the request.
-     *
-     * `loginSchema` used to accept an empty password, so it reached the server and came back 401. A
-     * credential is two non-empty halves now, and an empty one is not a guess worth spending a request
-     * — or an attempt against the address budget — on.
-     */
     const fresh = vi.fn(async () => new Response(JSON.stringify({ message: 'invalid account id or secret', code: 'LOGIN_FAILED', detail: null }), { status: 401 }))
     vi.stubGlobal('fetch', fresh)
-    // It throws synchronously — the schema check runs before a promise is ever produced — so the
-    // assertion is `toThrow`, not `rejects`.
+    // Throws synchronously: the schema check runs before any promise exists.
     expect(() => login('default', '')).toThrow('secret')
     expect(() => login('', 'a-good-password')).toThrow('id')
     expect(fresh, 'neither reached the server').not.toHaveBeenCalled()
@@ -314,12 +276,6 @@ describe('auth and backups', () => {
     expect(lastCall(mock)[1]?.method).toBe('DELETE')
   })
 
-  /**
-   * A job's log takes a **server log's** filters, so the client builds the same query.
-   *
-   * The two must not drift: a page that offers a stream filter on a job has to send the parameter a
-   * page that offers one on a server sends, or the same control silently means two things.
-   */
   it('asks for a job log with only the filters it was given', async () => {
     const mock = stub({ jobId: 'backup', enabled: true, sizeBytes: 0, files: [], lines: [] })
     await fetchJobLog('backup')
@@ -337,12 +293,7 @@ describe('auth and backups', () => {
     expect(lastCall(mock)[0]).toBe('/api/jobs/backup/log')
   })
 
-  /**
-   * A job's secret values go through the **job's** route, keyed by its id — not the server one.
-   *
-   * The two stores are the same file, so a call sent to the wrong route would look like it worked and
-   * write under a key nothing reads.
-   */
+  /** Both stores are one file, so a call on the wrong route would seem to work and write a key nothing reads. */
   it('writes a job\'s secret values through its own route', async () => {
     const mock = stub({ ok: true })
     await setJobSecrets('a/b', { set: { TOKEN: 'x' }, unset: ['OLD'] })
@@ -357,14 +308,6 @@ describe('auth and backups', () => {
     expect(restoreBody({ password: 'p', include: ['a'] })).toEqual({ password: 'p', include: ['a'] })
   })
 
-  /**
-   * A restore may say what to leave out, the way the CLI's `--exclude` does.
-   *
-   * `restoreBody` had its own copy of the selection builder that carried only `password` and
-   * `include`, so a UI could tick items but never express "everything except the credentials" —
-   * the one shape the docs recommend for an archive that moves between machines. The server's
-   * schema refused the key it never sent, so the two halves were wrong together.
-   */
   it('sends a restore selection in either direction, and refuses an empty one', async () => {
     expect(restoreBody({ exclude: ['global:secrets'] })).toEqual({ exclude: ['global:secrets'] })
     expect(restoreBody({ include: ['workspace:default'], exclude: ['workspace:default:secrets'] }))
@@ -384,11 +327,8 @@ describe('auth and backups', () => {
     expect(lastCall(mock)[1]?.method).toBe('POST')
     expect(JSON.parse(String(lastCall(mock)[1]?.body))).toEqual({ exclude: ['global:secrets'] })
 
-    // Both at once is what the CLI means by `--include … --exclude …`: the exclusion applies after.
     expect(createBackupBody({ password: '', include: ['a'], exclude: ['a:b'] })).toEqual({ include: ['a'], exclude: ['a:b'] })
 
-    // An empty list must never travel: omitting `include` means "everything" to the server and an
-    // empty `exclude` would leave in exactly what was meant to be dropped.
     expect(() => createBackupBody({ include: [] })).toThrow('nothing is selected')
     expect(() => createBackupBody({ exclude: [] })).toThrow('nothing is excluded')
   })
@@ -413,13 +353,7 @@ describe('auth and backups', () => {
   })
 })
 
-/**
- * The WSL temperature bridge's three calls.
- *
- * The `download` query is consent, and it is the whole safety property: a press without it writes the
- * helper and answers `needsDownload`, so no click installs a binary the person was not told about.
- * A URL assertion is the only place that is visible — the panel's own branch is tested beside it.
- */
+/** The `download` query is consent: without it the panel answers `needsDownload` instead of installing a binary. */
 describe('the WSL temperature bridge', () => {
   const status = { wsl: true, supported: true, configured: false, scriptWritten: false, libraryPresent: false, scriptPath: null }
 

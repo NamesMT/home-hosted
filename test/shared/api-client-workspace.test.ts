@@ -26,15 +26,6 @@ import {
   useWorkspaceResolver,
 } from '#src/shared/api-client'
 
-/**
- * The workspace-scoped half of the panel client.
- *
- * These 35 calls were a hand-maintained copy in each UI's `lib/api.ts` — 387 and 386 lines, 61%
- * identical — so they sat outside `src/shared` and outside its coverage floor. Collapsing them moved
- * the code here, where the floor applies and the cases below pay for it. What is worth pinning is the
- * part the two copies disagreed about: the URL each call builds, and what happens when a call omits
- * the workspace.
- */
 afterEach(() => {
   vi.unstubAllGlobals()
   // The resolver is module state: leaving one installed would leak into the next test.
@@ -47,7 +38,6 @@ function stub(body: unknown, status = 200): ReturnType<typeof vi.fn> {
   return mock
 }
 
-/** The smallest body `workspaceViewSchema` accepts, so a validating call can be driven end to end. */
 function workspaceView(): Record<string, unknown> {
   return {
     id: 'alpha',
@@ -80,8 +70,6 @@ describe('scoped', () => {
   })
 
   it('omits the key when no workspace is named and none is resolved', () => {
-    // An omitted workspace means "the panel's default", which is what a single-workspace instance
-    // wants; `?workspace=` would be a lookup of a workspace whose id is empty.
     expect(scoped('/api/logs')).toBe('/api/logs')
     expect(scoped('/api/logs', '')).toBe('/api/logs')
     expect(scoped('/api/logs', null)).toBe('/api/logs')
@@ -93,15 +81,12 @@ describe('scoped', () => {
   })
 
   it('prefers the caller\'s own workspace to the resolver', () => {
-    // `stock` threads the workspace explicitly and installs no resolver; `noc-console` installs one
-    // and passes nothing. Both must work, and an explicit argument always wins.
+    // `stock` passes the workspace explicitly; `noc-console` installs a resolver. An explicit argument wins.
     useWorkspaceResolver(() => 'from-resolver')
     expect(scoped('/api/logs', 'explicit')).toBe('/api/logs?workspace=explicit')
   })
 
   it('joins with `&` when the path already carries a query', () => {
-    // The bug this unifies: `stock`'s copy always wrote `?`, so a path with its own query produced
-    // `/api/logs/x/download?file=y?workspace=z`. It was latent only because no caller passed one.
     expect(scoped('/api/logs/x/download?file=a.log', 'alpha')).toBe('/api/logs/x/download?file=a.log&workspace=alpha')
   })
 
@@ -116,8 +101,6 @@ describe('scoped', () => {
 
 describe('the routes these calls name', () => {
   it('builds each workspace-scoped URL', async () => {
-    // One table rather than a test per call: what matters is the path and the method, and a table
-    // makes an inconsistency between siblings visible at a glance.
     const cases: Array<[string, () => Promise<unknown>, string, string]> = [
       ['fetchLogServers', () => fetchLogServers('alpha'), '/api/logs?workspace=alpha', 'GET'],
       ['clearLogHistory', () => clearLogHistory('web', 'alpha'), '/api/logs/web?workspace=alpha', 'DELETE'],
@@ -135,8 +118,7 @@ describe('the routes these calls name', () => {
     ]
     for (const [, call, path, method] of cases) {
       const mock = stub({})
-      // These calls validate their answer, so a body that does not satisfy the contract throws — that
-      // is a separate assertion below. Here only the request matters.
+      // These calls validate their answer, so the stub body throws; only the request is asserted here.
       await call().catch(() => null)
       expect(url(mock), `${method} ${path}`).toBe(path)
       expect(init(mock).method ?? 'GET', `${method} ${path}`).toBe(method)
@@ -150,8 +132,6 @@ describe('the routes these calls name', () => {
   })
 
   it('sends the workspace in the log-history query alongside the filters', async () => {
-    // The two copies built this differently: one composed the whole query, the other prepended a
-    // pre-built `?…`. One spelling now, and every parameter lands in the same query string.
     const mock = stub({ serverId: 'web', enabled: true, sizeBytes: 1, files: [], searched: null, lines: [] })
     await fetchLogHistory('web', { tail: 50, search: 'boom', stream: 'stderr' }, 'alpha')
     const built = new URL(url(mock), 'http://x')
@@ -173,8 +153,6 @@ describe('the routes these calls name', () => {
 
 describe('validation at the boundary', () => {
   it('refuses a backups payload that is not one', async () => {
-    // The drift this collapse resolved: `stock` cast this response, `noc-console` validated it, so a
-    // contract change would have shown as an empty capture tree in one product only.
     stub({ dir: '.backups' })
     await expect(fetchBackups()).rejects.toThrow('backups contract mismatch')
   })
@@ -191,22 +169,10 @@ describe('validation at the boundary', () => {
 
   it('refuses an invalid workspace-settings patch before sending it', async () => {
     const mock = stub({})
-    // `defaults` must be an object; a string is a client bug, and the schema says so locally rather
-    // than letting the server answer 400 after every other pending edit has been bundled in.
     await expect(patchWorkspaceSettings({ defaults: 'nope' } as never, 'alpha')).rejects.toThrow()
     expect(mock).not.toHaveBeenCalled()
   })
 
-  /**
-   * A rejected **outgoing** value speaks to the person who typed it, not about a contract.
-   *
-   * `patchWorkspaceSettings` ran the outgoing patch through `boundary()`, whose message is written for a
-   * response* that drifted: `workspace settings patch contract mismatch: …`. Measured in Chromium on
-   * `/w/default/settings`, typing `0` into a field with a floor of 50 showed exactly that — panel
-   * internals where the person needed advice about the field.
-   *
-   * The assertion names the wording, because "rejects" was already true and could not tell the two apart.
-   */
   it('names the field and the bound when an outgoing patch is refused', async () => {
     const mock = stub({})
     const error = await patchWorkspaceSettings({ defaults: { logBufferLines: 0 } } as never, 'alpha')
@@ -226,8 +192,6 @@ describe('validation at the boundary', () => {
 
 describe('a lifecycle refusal', () => {
   it('reads the `{ ok: false, error }` envelope, not just `message`', async () => {
-    // The refusal shape is why the shared `failureMessage` exists: reading only `message` showed
-    // "request failed with 409" for the one button a person presses when a server will not start.
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: false, error: 'port 3000 is already in use' }), { status: 409, headers: { 'content-type': 'application/json' } })))
     await expect(serverAction('web', 'start', 'alpha')).rejects.toThrow('port 3000 is already in use')
   })
@@ -270,17 +234,12 @@ describe('workspace CRUD', () => {
 
 describe('the settings answer', () => {
   it('validates the rebinding pair a save depends on', async () => {
-    // A cast here would let a missing `rebinding` read as `undefined`, which is falsy, and leave the
-    // page on a stale origin after the listener moved.
     stub({ control: {}, host: {}, backups: {}, ui: {} })
     await expect(patchSettings({})).rejects.toThrow('settings contract mismatch')
   })
 
   it('sends only the group that changed', async () => {
-    // A patch that re-sent the whole config is how a page starts rewriting settings nobody edited.
-    // The answer is not asserted here: the shape a real save returns is driven end to end against the
-    // route in `test/api/settings.test.ts` (which validates it with `settingsSavedSchema`), and a
-    // hand-written body here would pin my guess at that payload instead of the client.
+    // The response shape is driven end to end in test/api/settings.test.ts; only the request is pinned here.
     const mock = stub({})
     await patchSettings({ host: { enabled: true } }).catch(() => null)
     expect(init(mock).body).toBe('{"host":{"enabled":true}}')

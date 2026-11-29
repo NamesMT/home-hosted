@@ -7,30 +7,13 @@ import { stripComments } from '../helpers/strip-comments'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 
-/**
- * "Is anything broken" is one question, and it had seven hand-picked answers.
- *
- * The panel's `/healthz` and the UIs' counts and filters each spelled the rule out as their own
- * disjunction. They had disagreed in both directions, and each surface looked right on its own:
- *
- *  - `/healthz` answered `ok` with a `conflict` entry — measured on a panel whose only entry was
- *    blocked on its port: `200 {"status":"ok"}` beside `web conflict` in `usage` and on the card,
- *    so a monitor watching the one endpoint built for it reported a healthy home with a server down;
- *  - the UIs never counted `stoppedByPanel`, so an entry the panel gave up on after its health
- *    budget was spent read as an ordinary `stopped` — the one status the rule deliberately treats
- *    as fine — while `/healthz` answered 503 about that same entry.
- */
 describe('needsAttention', () => {
   it('counts every status that means the entry is down for a reason nobody chose', () => {
-    // `crashed` is the obvious one; `conflict` is the one `/healthz` left out — the entry cannot
-    // start because something else holds its port.
     expect(needsAttention({ status: 'crashed' })).toBe(true)
     expect(needsAttention({ status: 'conflict' })).toBe(true)
   })
 
   it('counts an entry the panel gave up on, which is `stopped` with a reason', () => {
-    // The status alone cannot tell an operator's stop from the panel's own; this field is the one
-    // thing that does, and the UIs did not read it.
     expect(needsAttention({ status: 'stopped', stoppedByPanel: true })).toBe(true)
   })
 
@@ -39,9 +22,7 @@ describe('needsAttention', () => {
   })
 
   it('does not count an operator’s stop, however unhealthy it last was', () => {
-    // `health` keeps its last value through a stop, so a stopped entry must not hold the panel
-    // degraded for ever. This is the case the old `/healthz` filter got right and the next reader
-    // is most likely to break.
+    // `health` keeps its last value through a stop, so a stopped entry must not hold the panel degraded.
     expect(needsAttention({ status: 'stopped', health: 'unhealthy' })).toBe(false)
     expect(needsAttention({ status: 'stopped', health: 'healthy' })).toBe(false)
   })
@@ -49,30 +30,18 @@ describe('needsAttention', () => {
   it('does not count the ordinary states', () => {
     for (const status of ['stopped', 'starting', 'running', 'stopping', 'backoff'] as const)
       expect(needsAttention({ status, health: 'healthy' }), status).toBe(false)
-    // `backoff` is a retry in flight, not a verdict; a `running` entry with no verdict yet is fine.
     expect(needsAttention({ status: 'running', health: 'unknown' })).toBe(false)
     expect(needsAttention({ status: 'running', health: 'disabled' })).toBe(false)
   })
 
   it('treats an absent stoppedByPanel as false', () => {
-    // Optional on the wire: a newer UI reads an older panel's frame.
     expect(needsAttention({ status: 'stopped' })).toBe(false)
   })
 })
 
 /**
- * And no surface re-derives it.
- *
- * A unit test cannot see a *new* call site that spells the disjunction out again, which is exactly
- * how the seven came to differ. So this reads the sources for the construct rather than for a
- * sentence: **a `filter` whose predicate both tests a down status and tests `unhealthy`** is
- * somebody re-answering the question.
- *
- * The boundary is deliberate. Counts that ask one thing at a time are not this defect —
- * `/healthz`'s authenticated detail block counts `crashed` and `unhealthy` in two separate
- * `filter`s, and neither is a verdict about what is broken. The `if (…)` form is covered instead by
- * the next test, which names the four surfaces that own this question and the one shared answer
- * they must call.
+ * A unit test cannot see a new call site re-deriving the rule, so this scans for the construct:
+ * a `filter` that tests both a down status and `unhealthy`.
  */
 describe('the attention rule lives in one place', () => {
   function sources(dir: string, found: string[] = []): string[] {
@@ -135,9 +104,7 @@ describe('the attention rule lives in one place', () => {
 
   it('is what `/healthz` and both UIs actually call', () => {
     const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8')
-    // The endpoint a monitor polls.
     expect(read('src/api/health.ts')).toContain('needsAttention')
-    // Every surface that counts or filters "needs attention", in both UIs.
     for (const rel of [
       'uis/stock/src/views/OverviewView.vue',
       'uis/stock/src/views/GlobalOverviewView.vue',
@@ -147,10 +114,6 @@ describe('the attention rule lives in one place', () => {
       expect(read(rel), rel).toContain('needsAttention')
   })
 
-  /**
-   * Anti-vacuity: the walk really sees these files, the extractor reads a real predicate, and the
-   * stripper leaves a live comparison alone while removing one a comment merely mentions.
-   */
   it('reads the sources it claims to', () => {
     expect(fs.existsSync(path.join(root, 'src', 'api', 'health.ts'))).toBe(true)
     const planted = `servers.filter(server =>\n  server.status === 'crashed' || server.health === 'unhealthy')`

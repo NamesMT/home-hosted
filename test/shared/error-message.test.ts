@@ -7,7 +7,6 @@ describe('errorMessage', () => {
   })
 
   it('renders a thrown non-Error as its text, because `catch` binds unknown', () => {
-    // A child process, a native addon or a `throw 'string'` all reach a catch this way.
     expect(errorMessage('boom')).toBe('boom')
     expect(errorMessage(42)).toBe('42')
     expect(errorMessage(null)).toBe('null')

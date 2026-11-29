@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { commaList, envToText, linesToArray, textToEnv } from '#src/shared/fields'
 
-/**
- * The textarea round-trips both UIs' server forms read. They were byte-identical copies
- * in each UI (and had been copied again inside one of them), so a change to how a line is
- * parsed had to be made in several places and could be missed in one.
- */
 describe('the server form textarea round-trips', () => {
   it('splits one entry per line, trimming and dropping blanks', () => {
     expect(linesToArray(' a \n\n  b  \n')).toEqual(['a', 'b'])

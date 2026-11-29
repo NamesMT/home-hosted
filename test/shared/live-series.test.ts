@@ -2,14 +2,6 @@ import type { ServerView } from '#src/shared/contracts'
 import { describe, expect, it } from 'vitest'
 import { createSeries, recordSample as recordWith } from '#src/shared/live-series'
 
-/**
- * The resource charts are built client-side, so this module owns what they show.
- *
- * It had **no test at all** (5.71% statements, 0% branches): the ring buffer, the rule that decides
- * whether an SSE frame is a new sample or a fresher reading of the same one, and the two accessors all
- * ran unverified behind every chart in the panel.
- */
-
 function view(overrides: Partial<ServerView> & { sampledAt?: number } = {}): ServerView {
   const { sampledAt = 1, ...rest } = overrides
   return {
@@ -41,7 +33,6 @@ describe('the telemetry ring buffer', () => {
     recordSample(series, view({ sampledAt: 1000 }), 10_000)
     const length = series.ts.length
 
-    // Same `sampledAt`, inside the gap: not a new point, but the probe reading is newer.
     recordSample(series, { ...view({ sampledAt: 1000 }), responseMs: 99 } as ServerView, 10_500)
     expect(series.ts.length).toBe(length)
     expect(series.probe.at(-1)).toBe(99)
@@ -51,10 +42,8 @@ describe('the telemetry ring buffer', () => {
   it('takes a new point when the sample is new, or when the gap has passed', () => {
     const series = createSeries()
     recordSample(series, view({ sampledAt: 1000 }), 10_000)
-    // A newer sample arriving almost immediately is still a new point.
     recordSample(series, view({ sampledAt: 2000 }), 10_500)
     expect(series.ts.length).toBe(2)
-    // So is the same sample once the control plane's own 5s cadence has passed.
     recordSample(series, view({ sampledAt: 2000 }), 20_000)
     expect(series.ts.length).toBe(3)
   })
@@ -62,15 +51,10 @@ describe('the telemetry ring buffer', () => {
   it('records a stopped server as nulls rather than dropping the point', () => {
     const series = createSeries()
     recordSample(series, view({ status: 'stopped', resources: null }), 1)
-    // The x-axis must advance so the gap is visible where the server was down.
     expect(series.ts).toEqual([1])
     expect(series.cpu).toEqual([null])
     expect(series.rss).toEqual([null])
-    // The probe reading goes the same way as the other two. This case used to assert `[5]`, on the
-    // stated reason that a probe reading is "the readiness latency" — but `awaitReadiness` never
-    // writes `responseMs` (only `probeEntry` does, `src/services/supervisor.ts`), so a stopped entry
-    // has a probe value only when it is **stale**: the last successful probe of the process that
-    // ended. Kept, it drew a live-looking latency on the chart of a server that is not running.
+    // `awaitReadiness` never writes `responseMs`, so a stopped entry's probe value is stale and must not be drawn.
     expect(series.probe).toEqual([null])
   })
 })

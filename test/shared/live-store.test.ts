@@ -3,7 +3,6 @@ import type { LiveEventSource, LiveStoreOptions } from '#src/shared/live-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBackoff, createLiveStore, EVENT_SOURCE_CLOSED } from '#src/shared/live-store'
 
-/** An EventSource the test drives by hand: open it, push frames, fail it. */
 class FakeSource implements LiveEventSource {
   static all: FakeSource[] = []
   readyState = 0
@@ -35,7 +34,6 @@ class FakeSource implements LiveEventSource {
       listener({ data: JSON.stringify({ ts: 1, ...payload }) })
   }
 
-  /** The browser's transient retry (CONNECTING) or its final give-up (CLOSED, e.g. a 401). */
   fail(final: boolean): void {
     this.readyState = final ? EVENT_SOURCE_CLOSED : 0
     this.onerror?.()
@@ -108,7 +106,6 @@ describe('the panel-wide stream', () => {
     latest('/events').emit({ type: 'state', state: state([{ id: 'a', servers: [server('web')] }]) })
     expect(live.state()?.workspaces[0]?.servers[0]?.id).toBe('web')
     expect(live.connection).toEqual(['connecting', 'open'])
-    // A state frame samples every server it carries.
     expect(live.store.series('a/web').ts).toEqual([10_000])
   })
 
@@ -122,10 +119,7 @@ describe('the panel-wide stream', () => {
     expect(sources('/events')).toHaveLength(1)
   })
 
-  /**
-   * The reported bug: a restarted panel forgets its in-memory sessions, the browser's reconnect gets
-   * 401, and an EventSource stops retrying on any non-200 — the live view froze for good.
-   */
+  /** A restarted panel forgets its sessions; the reconnect gets 401, and an EventSource stops retrying on non-200. */
   it('reconnects with backoff after the browser gives up, and resets the delay once open', async () => {
     const live = harness()
     live.store.connect()
@@ -137,14 +131,12 @@ describe('the panel-wide stream', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(sources('/events')).toHaveLength(2)
 
-    // Still down: the next wait is twice as long.
     latest('/events').fail(true)
     await vi.advanceTimersByTimeAsync(1999)
     expect(sources('/events')).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(sources('/events')).toHaveLength(3)
 
-    // Open resets it.
     latest('/events').open()
     latest('/events').fail(true)
     await vi.advanceTimersByTimeAsync(1000)
@@ -159,7 +151,6 @@ describe('the panel-wide stream', () => {
     await vi.runAllTimersAsync()
     expect(sources('/events')).toHaveLength(1)
 
-    // Signed in again: the shell connects, and that must not be a no-op.
     live.store.connect()
     expect(sources('/events')).toHaveLength(2)
   })
@@ -182,7 +173,6 @@ describe('the panel-wide stream', () => {
     await vi.runAllTimersAsync()
     expect(sources('/events')).toHaveLength(1)
 
-    // Events from a source that is no longer current change nothing.
     first.open()
     first.emit({ type: 'state', state: state([]) })
     expect(live.state()).toBeNull()
@@ -203,7 +193,6 @@ describe('the panel-wide stream', () => {
     const live = harness()
     live.store.connect()
     const events = latest('/events')
-    // Before any state, a server frame has nowhere to go.
     events.emit({ type: 'server', serverId: 'web', server: server('web') })
     expect(live.state()).toBeNull()
 
@@ -211,15 +200,12 @@ describe('the panel-wide stream', () => {
     events.emit({ type: 'server', serverId: 'web', workspaceId: 'a', server: server('web', { workspaceId: 'a', status: 'stopped' }) })
     expect(live.state()?.workspaces[0]?.servers[0]?.status).toBe('stopped')
 
-    // No workspace and an id in two of them: ambiguous, dropped.
     events.emit({ type: 'server', serverId: 'web', server: server('web', { status: 'crashed' }) })
     expect(live.state()?.workspaces.map(w => w.servers[0]?.status)).toEqual(['stopped', 'running'])
 
-    // No workspace but a unique id: placed, and given its workspace.
     events.emit({ type: 'server', serverId: 'db', server: server('db', { status: 'starting' }) })
     expect(live.state()?.workspaces[1]?.servers[1]).toMatchObject({ status: 'starting', workspaceId: 'b' })
 
-    // A new id in a named workspace is appended.
     events.emit({ type: 'server', serverId: 'api', workspaceId: 'a', server: server('api', { workspaceId: 'a' }) })
     expect(live.state()?.workspaces[0]?.servers.map(entry => entry.id)).toEqual(['web', 'api'])
   })
@@ -246,7 +232,6 @@ describe('the per-server log streams', () => {
     expect(latest('/stream/a/web').closed).toBe(false)
     live.store.releaseLogs('a', 'web')
     expect(latest('/stream/a/web').closed).toBe(true)
-    // Releasing what nobody holds is harmless.
     live.store.releaseLogs('a', 'web')
     live.store.releaseLogs('a', 'none')
   })
@@ -264,10 +249,6 @@ describe('the per-server log streams', () => {
     expect(live.store.logVersion('a/web')).toBeGreaterThan(2)
   })
 
-  /**
-   * Each connect replays the panel's last 200 lines. Clearing only when the stream was created left
-   * the browser's own reconnect (and ours) appending the replay to what was already shown.
-   */
   it('clears the buffer on every (re)open, so a replay is not shown twice', async () => {
     const live = harness({ maxLines: 100 })
     live.store.acquireLogs('a', 'web')
@@ -275,13 +256,11 @@ describe('the per-server log streams', () => {
     latest('/stream/a/web').open()
     latest('/stream/a/web').emit({ type: 'log', serverId: 'web', lines: tail })
 
-    // The browser reconnects on its own and fires open again before the replay.
     latest('/stream/a/web').fail(false)
     latest('/stream/a/web').open()
     latest('/stream/a/web').emit({ type: 'log', serverId: 'web', lines: tail })
     expect(live.store.lines('a/web').map(entry => entry.text)).toEqual(['a', 'b'])
 
-    // And after it gave up and the store reconnected.
     latest('/stream/a/web').fail(true)
     await vi.advanceTimersByTimeAsync(1000)
     expect(sources('/stream/a/web')).toHaveLength(2)
@@ -315,7 +294,6 @@ describe('the per-server log streams', () => {
     latest('/stream/a/web').emit({ type: 'log', serverId: 'web', lines: [line('x')] })
     live.store.resetLogs('a/web')
     expect(live.store.lines('a/web')).toEqual([])
-    // A key with no buffer stays absent.
     live.store.resetLogs('a/none')
     expect(live.store.logVersion('a/none')).toBe(0)
 

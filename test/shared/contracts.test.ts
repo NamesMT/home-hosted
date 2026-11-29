@@ -99,10 +99,6 @@ describe('server schema', () => {
     expect(bootstrapOrNullSchema({ command: 'node', timeoutMs: 10 }) instanceof type.errors).toBe(true)
   })
 
-  /**
-   * The `dump`/`load` hooks, and the thing that actually bites: a field in `serverSchema` but not in
-   * the **patch** cannot be edited at all, and a field in neither is silently dropped on save.
-   */
   it('carries the dump and load hooks through both the schema and the patch', () => {
     const hooks = {
       dump: { command: 'mongodump', args: ['--archive={dumpDir}/db.archive'] },
@@ -111,7 +107,6 @@ describe('server schema', () => {
     const parsed = unwrap(serverSchema({ id: 'db', command: 'node', ...hooks }))
     expect(parsed.dump?.command).toBe('mongodump')
     expect(parsed.load?.command).toBe('mongorestore')
-    // The default timeout is the long one: a database dump is not a 2-minute job.
     expect(parsed.dump?.timeoutMs).toBe(600000)
 
     // The patch is what the editor sends, so a missing key here is an uneditable field.
@@ -119,9 +114,7 @@ describe('server schema', () => {
     expect(patched.dump?.command).toBe('mongodump')
     expect(patched.load?.command).toBe('mongorestore')
 
-    // `null` clears it, the same spelling `bootstrap` uses.
     expect(unwrap(serverPatchSchema({ dump: null })).dump).toBeNull()
-    // An unknown key inside the hook is refused rather than stored and ignored.
     expect(serverSchema({ id: 'db', command: 'node', dump: { command: 'x', nope: 1 } }) instanceof type.errors).toBe(true)
   })
 
@@ -142,7 +135,6 @@ describe('server schema', () => {
 
     expect(onPortConflictSchema('nuke') instanceof type.errors).toBe(true)
     expect(unwrap(serverSchema({ id: 'a', command: 'node' })).onPortConflict).toBe('block')
-    // A patch carries only what changed, so it must not fill the default in.
     expect(unwrap(serverPatchSchema({}))).toEqual({})
     expect(unwrap(serverPatchSchema({ onPortConflict: 'kill' }))).toEqual({ onPortConflict: 'kill' })
   })
@@ -201,32 +193,20 @@ describe('patch surface', () => {
   })
 
   /**
-   * The groups a patch **replaces** carry no defaults either — and these did.
-   *
-   * `bootstrap`, `dump` and `load` are not in `SERVER_MERGE_KEYS`, so `applyPatch` replaces the whole
-   * group. Their patch shapes used to be the full config schemas, defaults and all, so the defaults
-   * arrived with the patch and overwrote stored values nobody sent. Measured on
-   * `PATCH /api/servers/db` with `{"bootstrap":{"command":"next.sh"}}`: `args: ["--ci"]` became `[]`,
-   * `runOnce: false` became `true` — re-arming a one-shot bootstrap to run on every `up` — and
-   * `timeoutMs: 5000` became `120000`.
-   *
-   * The parity loop above covered `restart`/`health`/`stop` only, which is exactly why these three
-   * were never caught. Populating the group is what makes the test bite: an empty patch is
-   * default-free under either shape.
+   * `applyPatch` replaces these groups whole, so a default in their patch overwrites stored siblings.
+   * Populate the group: an empty patch is default-free under either shape.
    */
   it('fills no default into a replaced group, so a partial edit keeps the siblings', () => {
     for (const group of ['bootstrap', 'dump', 'load'] as const) {
       expect(unwrap(serverPatchSchema({ [group]: { command: 'x' } } as never)), group)
         .toEqual({ [group]: { command: 'x' } })
     }
-    // `waitMs` is the one whose reset is silent: a `load` waiting on a slow database drops to 2 s.
     expect(unwrap(serverPatchSchema({ load: { command: 'mongorestore', waitMs: 9000 } } as never)))
       .toEqual({ load: { command: 'mongorestore', waitMs: 9000 } })
 
     // The full config schema still seeds them, or a hand-written entry loses its documented defaults.
     expect(unwrap(serverSchema({ id: 'a', command: 'node', bootstrap: { command: 'x' } } as never)))
       .toMatchObject({ bootstrap: { command: 'x', args: [], env: {}, timeoutMs: 120000, runOnce: true } })
-    // `null` still clears the group.
     expect(unwrap(serverPatchSchema({ bootstrap: null } as never))).toEqual({ bootstrap: null })
   })
 
@@ -238,23 +218,15 @@ describe('patch surface', () => {
     expect(unwrap(serverPatchSchema({ restart: { maxRetries: 1 } }))).toEqual({ restart: { maxRetries: 1 } })
   })
 
-  /**
-   * The schedule's scope: what an automatic backup contains, in the CLI's own vocabulary.
-   *
-   * Every existing `settings.json` carries a schedule with no `scope`, and that has to keep meaning
-   * the full default — so the field is optional and has **no** default. Filling one in would rewrite
-   * every home on its first save, and a default of "nothing" would stop their backups silently.
-   */
+  /** Existing files carry no `scope`, so it stays optional with no default: one would rewrite every home on save. */
   it('keeps the schedule scope optional, bounded, and free of defaults', () => {
     const schedule = unwrap(backupScheduleSchema({}))
     expect('scope' in schedule, 'an untouched config must not grow a scope').toBe(false)
-    // The two existing members keep their defaults, so an old file reads exactly as it did.
     expect(schedule).toMatchObject({ intervalMs: 0, keep: 7 })
 
     expect(unwrap(backupScheduleSchema({ scope: { mode: 'only', ids: ['global:settings'] } })).scope)
       .toEqual({ mode: 'only', ids: ['global:settings'] })
 
-    // An empty list is refused: it is the one value a reader could take as "nothing" or "everything".
     expect(backupScheduleSchema({ scope: { mode: 'only', ids: [] } }) instanceof type.errors).toBe(true)
     expect(backupScheduleSchema({ scope: { mode: 'only', ids: [''] } }) instanceof type.errors).toBe(true)
     expect(backupScheduleSchema({ scope: { mode: 'maybe', ids: ['a'] } }) instanceof type.errors).toBe(true)
@@ -270,31 +242,19 @@ describe('patch surface', () => {
     expect(backupCreateSchema({ include: [] }) instanceof type.errors).toBe(true)
     expect(backupCreateSchema({ include: 'config' } as unknown) instanceof type.errors).toBe(true)
 
-    // `exclude` is the CLI's `--exclude`, over HTTP: everything but the named ids.
     expect(backupCreateSchema({ exclude: ['global:secrets'] }) instanceof type.errors).toBe(false)
-    // Empty is refused here too — it reads as "nothing" to a person and as "everything" to the
-    // service, and a script's unset `$LIST` must not silently leave the credentials in.
     expect(backupCreateSchema({ exclude: [] }) instanceof type.errors).toBe(true)
     expect(backupCreateSchema({ exclude: 'global:secrets' } as unknown) instanceof type.errors).toBe(true)
-    // Both together are allowed: the exclusion applies after the selection, as on the CLI.
     expect(backupCreateSchema({ include: ['workspace:default'], exclude: ['workspace:default:secrets'] }) instanceof type.errors).toBe(false)
-    // An undeclared key is still refused, so a typo cannot be read as a selection.
     expect(backupCreateSchema({ excludes: ['global:secrets'] } as unknown) instanceof type.errors).toBe(true)
   })
 
-  /**
-   * The restore body mirrors the create body's selection, because the CLI's `--exclude` pairs with
-   * `backup restore` too — `backup restore <name> --all --exclude global:secrets` is the command the
-   * docs recommend for an archive that moves between machines.
-   */
   it('mirrors the restore payload, including the exclusion', () => {
     expect(restoreRequestSchema({}) instanceof type.errors).toBe(false)
     expect(restoreRequestSchema({ name: 'x.zip' }) instanceof type.errors).toBe(false)
     expect(restoreRequestSchema({ name: 'x.zip', include: ['global:settings'] }) instanceof type.errors).toBe(false)
     expect(restoreRequestSchema({ name: 'x.zip', exclude: ['global:secrets'] }) instanceof type.errors).toBe(false)
-    // Both together are allowed and mean what the flags mean: the exclusion applies after.
     expect(restoreRequestSchema({ name: 'x.zip', include: ['workspace:default'], exclude: ['workspace:default:secrets'] }) instanceof type.errors).toBe(false)
-    // Empty is refused for the same reason it is on a create.
     expect(restoreRequestSchema({ name: 'x.zip', exclude: [] }) instanceof type.errors).toBe(true)
     expect(restoreRequestSchema({ name: 'x.zip', excludes: ['global:secrets'] } as unknown) instanceof type.errors).toBe(true)
   })
@@ -344,17 +304,11 @@ describe('view contracts', () => {
 
     expect(serverViewSchema(view) instanceof type.errors).toBe(false)
 
-    /**
-     * `restartRequired` is an optional server-view flag: absent while the running config matches the
-     * one the process started from, `true` once a restart-worthy field changes. Absent rather than
-     * `false`, like `adopted` and `stoppedByPanel`, so an older panel's view parses unchanged.
-     */
     expect(serverViewSchema(view), 'absent is valid').not.toBeInstanceOf(type.errors)
     expect(view).not.toHaveProperty('restartRequired')
     expect(serverViewSchema({ ...view, restartRequired: true }) instanceof type.errors, 'true is valid').toBe(false)
     expect(serverViewSchema({ ...view, restartRequired: 'yes' }) instanceof type.errors, 'a non-boolean is not').toBe(true)
 
-    // Everything a workspace owns now lives under `workspaces`, not at the top.
     const workspace = {
       id: 'default',
       label: 'Default',
@@ -446,10 +400,8 @@ describe('view contracts', () => {
         sampledAt: null,
       },
       /**
-       * No `schedule`, no `lastAutomaticAt`: this is the frame a panel from before the
-       * scheduled backup sends. Both fields are optional for exactly that reason — a required
-       * one rejects the whole frame and blanks the UI that an older panel is serving. Do not
-       * add them here to make a newer assertion pass; assert the newer shape separately.
+       * A frame from before the scheduled backup: do not add `schedule`/`lastAutomaticAt` here;
+       * assert the newer shape separately.
        */
       backups: { enabled: true, dir: '/repo/.backups', keep: 5, includePaths: [], entries: [], files: [] },
       ui: { custom: false, dir: '/repo/.home-hosted/.hh/.ui', meta: null },
@@ -457,39 +409,27 @@ describe('view contracts', () => {
       projectDir: '/repo',
       dataRoot: '/repo/.home-hosted',
     })
-    // No `version`: a panel from before the field still frames a state the UI accepts.
     expect(state instanceof type.errors).toBe(false)
     expect(appStateSchema({ ...(state as Record<string, unknown>), version: '0.7.0' }) instanceof type.errors).toBe(false)
 
-    // And the backups block may carry the schedule a newer panel sends, or omit it (above).
     const frame = state as Record<string, unknown>
     expect(appStateSchema({
       ...frame,
       backups: { ...(frame.backups as Record<string, unknown>), schedule: { intervalMs: 86_400_000, keep: 7 }, lastAutomaticAt: null },
     }) instanceof type.errors, 'a newer frame is still accepted').toBe(false)
 
-    // The host may name readings it could not take — including one a newer panel learns to name,
-    // which an older client must not answer by dropping the whole frame.
     const host = frame.host as Record<string, unknown>
     expect(appStateSchema({ ...frame, host: { ...host, unmeasured: ['load', 'swap'] } }) instanceof type.errors).toBe(false)
     expect(appStateSchema({ ...frame, host: { ...host, unmeasured: ['gpu'] } }) instanceof type.errors).toBe(false)
     expect(appStateSchema({ ...frame, host: { ...host, unmeasured: 'load' } }) instanceof type.errors).toBe(true)
   })
 
-  /**
-   * A newer panel's schedule scope reaches an older client, at **both** levels of the schedule.
-   *
-   * `backupsViewSchema` is a response schema, so it must not reject. That rule is applied to the
-   * outer object by `onUndeclaredKey('ignore')` — which does not reach `schedule.scope`, one level
-   * down. A client that rejected there would drop the whole frame the moment a panel learned to
-   * write a scope, and the backups page would blank.
-   */
+  /** `onUndeclaredKey('ignore')` does not reach `schedule.scope`, one level down. */
   it('carries a schedule scope, and accepts fields it does not know at either level', () => {
     const backups = { enabled: true, dir: '/repo/.backups', keep: 5, includePaths: [], entries: [], files: [] }
     const scoped = { ...backups, schedule: { intervalMs: 86_400_000, keep: 7, scope: { mode: 'except', ids: ['global:secrets'] } } }
     expect(backupsViewSchema(scoped) instanceof type.errors, 'a scope is readable').toBe(false)
 
-    // A field added by a later release, beside the scope and inside it.
     expect(backupsViewSchema({
       ...scoped,
       futureTopLevel: 1,
@@ -497,26 +437,10 @@ describe('view contracts', () => {
     }) instanceof type.errors, 'an unknown field at either level must not blank the page').toBe(false)
   })
 
-  /**
-   * **Every** response schema that carries a nested config group must use the deep variant.
-   *
-   * `onUndeclaredKey('ignore')` only tolerates unknowns at its own level; a nested strict group
-   * still rejects its own extras. `backupsViewSchema` learned this one frame at a time above, and
-   * the fix was applied to `backupScheduleViewSchema` alone — so every other view schema that
-   * embeds a config group (`serverSchema`, `defaultsSchema`, `logsSchema`, `hostSchema`, …) rejected
-   * a newer panel's additive nested key, and both UIs turn that into a thrown
-   * `state contract mismatch` — a blank app, which is the outcome AGENTS.md's optional-field rule
-   * exists to prevent.
-   *
-   * This scans the source rather than a hand-kept list of schemas: a schema added tomorrow is
-   * covered without anyone remembering to add it, which is the same reason the genericity block
-   * below walks `src/`.
-   */
   it('takes either answer of the local backup channel: the plan, or the archive written', () => {
     const file = { name: 'b.zip', sizeBytes: 1, createdAt: 1, encrypted: false }
     expect(backupLocalResponseSchema({ apply: false, entries: [], includePaths: [] }) instanceof type.errors).toBe(false)
     expect(backupLocalResponseSchema({ file, files: [file] }) instanceof type.errors).toBe(false)
-    // A plan is never `apply: true`: that would be an archive with no file named.
     expect(backupLocalResponseSchema({ apply: true, entries: [], includePaths: [] }) instanceof type.errors).toBe(true)
   })
 
@@ -524,14 +448,7 @@ describe('view contracts', () => {
     // The barrel and every submodule, so a split cannot shrink the scan.
     const source = contractsSource(packageRoot)
 
-    /**
-     * Every `export const X = lazy(() => type({…}))` declaration, with its own body and its own trailer.
-     *
-     * A schema's body ends at the first `\n})` at column 0 *after its own declaration start* — the
-     * same boundary `health-sequence.test.ts` uses for a method body. Matching a whole declaration
-     * with one regex instead is what made an earlier version of this scan lie: `[\s\S]*?` ran past a
-     * schema that is not strict into the next one that is, so unrelated views were reported.
-     */
+    /** A body ends at the first column-0 `\n})` after its start; one lazy regex would run on into the next schema. */
     function declarations(): Array<{ name: string, body: string, trailer: string }> {
       const found: Array<{ name: string, body: string, trailer: string }> = []
       for (const match of source.matchAll(/^export const (\w+) = lazy\(\(\) => type\(\{/gm)) {
@@ -541,7 +458,6 @@ describe('view contracts', () => {
           continue
         found.push({
           name: match[1]!,
-          // The body without the declaration line, so a schema never matches its own name.
           body: source.slice(start, end).replace(`export const ${match[1]!} = lazy(() => type({`, ''),
           trailer: source.slice(end, end + 40),
         })
@@ -552,13 +468,6 @@ describe('view contracts', () => {
     const all = declarations()
     const strict = new Set(all.filter(decl => decl.trailer.startsWith('\n}).onUndeclaredKey(\'reject\')')).map(decl => decl.name))
     expect(strict.size, 'the parser must find the config schemas, or this scan guards nothing').toBeGreaterThan(10)
-    /**
-     * The scan must cover **every** contract module, not only `contracts.ts`.
-     *
-     * It read one file until the schemas were split out of it, at which point the moved ones silently
-     * stopped being checked while this test stayed green. A floor on the declaration count is what makes
-     * a future split widen the scan instead of shrinking it.
-     */
     expect(all.length, 'the scan must cover the whole contracts directory, not only the barrel').toBeGreaterThan(100)
 
     const VIEW = /(?:View|State|Saved|Status|Message|Response)Schema$/
@@ -568,8 +477,6 @@ describe('view contracts', () => {
     for (const decl of all) {
       if (!VIEW.test(decl.name) || strict.has(decl.name))
         continue
-      // Only a view embedding a *strict config group* inherits its reject. A leaf view built from
-      // scalars and other view schemas is not at risk and needs nothing.
       if (![...strict].some(name => new RegExp(`\\b${name}\\b`).test(decl.body)))
         continue
       considered += 1
@@ -581,12 +488,6 @@ describe('view contracts', () => {
     expect(offenders, 'a response schema embedding a strict group must use onDeepUndeclaredKey').toEqual([])
   })
 
-  /**
-   * The rule the scan above guards, proved by behaviour rather than by the spelling of a call.
-   *
-   * A field a later release adds inside a nested config block has to survive a round-trip through
-   * the view schema; without the deep variant it does not, and the client blanks.
-   */
   it('accepts a nested unknown key on every view that embeds a config group', () => {
     const host = {
       enabled: true,
@@ -599,30 +500,17 @@ describe('view contracts', () => {
       tempCelsius: 80,
     }
 
-    // `settingsViewSchema.host` embeds `hostSchema`, which ends in `.onUndeclaredKey('reject')`.
-    // The only error a nested addition may produce is a *missing* one — never "must be removed".
+    // The only error a nested addition may produce is a missing key, never "must be removed".
     const withFuture = settingsViewSchema({ control: {}, host: { ...host, futureKnob: 42 }, backups: {}, ui: {} } as never)
     const summary = withFuture instanceof type.errors ? withFuture.summary : ''
     expect(summary, 'a nested addition must not be named as removable').not.toContain('futureKnob')
 
-    // And the config schema itself still refuses it, which is what keeps the ignore honest.
     expect(hostSchema({ ...host, futureKnob: 42 } as never) instanceof type.errors, 'a config file still rejects').toBe(true)
   })
 })
 
-/**
- * Core may not special-case a *server entry*: no blessed ids, no blessed paths.
- *
- * Infrastructure the panel owns (the proxy engine, docker, notification and DDNS providers) is not
- * a server entry and is expected in `src/` — this only stops an entry from becoming a code path.
- *
- * Scans every source file rather than a hand-kept list: a list is exactly how this
- * rots — `src/providers/proc.ts` named a real server in a comment and stayed green
- * for releases, because it was never on the list to begin with. A file added
- * tomorrow is covered without anyone remembering to add it.
- */
+/** Core may not special-case a server entry; panel-owned infrastructure (proxy, docker, providers) is fine. */
 describe('genericity', () => {
-  /** Every `.ts` under `src/`, so a new module is covered the moment it exists. */
   async function sourceFiles(dir: string): Promise<string[]> {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true })
     const found: string[] = []
@@ -664,7 +552,6 @@ describe('account secret payload', () => {
   })
 })
 
-/** Two-sided bounds are written inclusively (`1 <= number <= 512`); these pin them down. */
 describe('numeric bounds', () => {
   const ok = (schema: (input: unknown) => unknown, input: unknown): boolean =>
     !(schema(input) instanceof type.errors)
@@ -703,14 +590,6 @@ describe('numeric bounds', () => {
     expect(ok(healthSchema, { forceRestartAfterMs: -1 })).toBe(false)
   })
 
-  /**
-   * The probe's scheme is config, so it is validated like config.
-   *
-   * A TLS-only backend could not be probed at all before: `probeHttp` built an `http://` URL from
-   * the host and port alone, so every check against an HTTPS backend failed on the protocol — and
-   * `forceRestartAfterMs` then restarted a healthy server. Both fields are additive, and the
-   * defaults keep an existing config reading exactly as it did.
-   */
   it('accepts both probe schemes, and defaults to the old http one', () => {
     const defaults = unwrap(healthSchema({}))
     expect(defaults.http.scheme, 'an existing config must not start probing https').toBe('http')
@@ -718,19 +597,11 @@ describe('numeric bounds', () => {
 
     expect(ok(healthSchema, { http: { scheme: 'https' } })).toBe(true)
     expect(ok(healthSchema, { http: { scheme: 'https', allowInvalidCert: true } })).toBe(true)
-    // Only the two protocols the probe can actually speak.
     expect(ok(healthSchema, { http: { scheme: 'ftp' } })).toBe(false)
     expect(ok(healthSchema, { http: { scheme: 'https', bogus: 1 } })).toBe(false)
   })
 
-  /**
-   * Two webhook targets cannot share an id.
-   *
-   * `id` is the list key: the per-target cooldown and the last-result record are keyed by it, so
-   * a duplicate would make two targets throttle and report as one. The schema checks the shape
-   * and the id pattern; uniqueness is a separate predicate because a schema `narrow` cannot be
-   * rendered to JSON Schema, and every route's OpenAPI document calls `toJsonSchema()`.
-   */
+  /** Uniqueness is a separate predicate: a `narrow` cannot render to the JSON Schema every route's OpenAPI uses. */
   it('checks the destination list shape, and reports duplicate ids separately', () => {
     const parses = (destinations: unknown): boolean => !(notificationsSchema({ destinations } as unknown) instanceof type.errors)
     expect(parses([])).toBe(true)
@@ -738,12 +609,10 @@ describe('numeric bounds', () => {
       { kind: 'telegram', id: 'tg', chatId: '42' },
       { kind: 'webhook', id: 'phone', url: 'https://ntfy.sh/a' },
     ])).toBe(true)
-    // The id pattern is the shared one, and `kind` is required: a bare entry is not a destination.
     expect(parses([{ kind: 'webhook', id: 'Bad Id', url: 'https://a/' }]), 'the id pattern still rejects').toBe(false)
     expect(parses([{ id: 'nokind', url: 'https://a/' }]), 'a destination needs a kind').toBe(false)
     expect(parses([{ kind: 'email', id: 'x' }]), 'an unknown kind is not deliverable').toBe(false)
 
-    // Uniqueness spans kinds — the id keys a token as well as a cooldown — so the helper does it.
     expect(duplicateWebhookIds([{ id: 'a' }, { id: 'b' }]), 'a unique list reports nothing').toEqual([])
     expect(duplicateWebhookIds([{ id: 'a' }, { id: 'a' }, { id: 'b' }, { id: 'b' }])).toEqual(['a', 'b'])
   })
@@ -783,7 +652,6 @@ describe('dynamic DNS schema', () => {
 
   it('defaults a hostname to an A record, not proxied', () => {
     const parsed = unwrap(ddnsConfigSchema({ accounts: [{ id: 'cf', provider: 'cloudflare' }], domains: [{ host: 'home.example.com', account: 'cf' }] }))
-    // Proxying belongs to the record, so there is no panel-wide default for it.
     expect(parsed.domains[0]).toMatchObject({ types: ['A'], enabled: true, proxied: false })
     expect(parsed).not.toHaveProperty('proxied')
   })
@@ -804,14 +672,12 @@ describe('dynamic DNS schema', () => {
     expect(unwrap(notificationDefaultsSchema({})).onDdns).toBe(true)
     const patch = unwrap(workspaceSettingsPatchSchema({ notifications: { defaults: { onDdns: false } } }))
     expect(patch.notifications?.defaults?.onDdns).toBe(false)
-    // Notifications belong to a workspace now: the global patch rejects the block.
     expect(settingsPatchSchema({ notifications: { defaults: {} } } as unknown) instanceof type.errors).toBe(true)
   })
 
   it('lets a state frame from a panel without DDNS still parse', () => {
     const withDdns = unwrap(ddnsStatusSchema({ enabled: true, running: false, lastRunAt: null, lastResult: null, ipv4: '203.0.113.7', ipv6: null, records: [] }))
     expect(withDdns.records).toEqual([])
-    // DDNS moved into the workspace subtree, and stays optional there.
     expect('ddns' in properties(workspaceViewSchema)).toBe(true)
     expect('ddns' in properties(appStateSchema)).toBe(false)
   })
@@ -829,7 +695,6 @@ describe('reverse proxy schema', () => {
   it('defaults a route to the supervised entry, automatic TLS, whole host', () => {
     const route = unwrap(proxyRouteSchema({ id: 'gitea', host: 'git.example.com' }))
     expect(route).toMatchObject({ enabled: true, target: 'server', tls: 'auto', path: '', workspace: '', server: '', url: '' })
-    // Absent means verified, and a config that never set it is not rewritten with it.
     expect(route).not.toHaveProperty('upstreamSkipVerify')
   })
 
@@ -837,7 +702,6 @@ describe('reverse proxy schema', () => {
     expect(unwrap(proxyRouteSchema({ id: 'a', host: 'a.lan', upstreamSkipVerify: true })).upstreamSkipVerify).toBe(true)
     expect(ok(proxyRouteSchema, { id: 'a', host: 'a.lan', upstreamSkipVerify: 'yes' })).toBe(false)
     expect(unwrap(proxyPatchSchema({ routes: [{ id: 'a', host: 'a.lan', upstreamSkipVerify: true }] })).routes?.[0]?.upstreamSkipVerify).toBe(true)
-    // No default in a patch: an absent key is not a reset.
     expect(unwrap(proxyPatchSchema({ routes: [{ id: 'a', host: 'a.lan' }] })).routes?.[0]).not.toHaveProperty('upstreamSkipVerify')
   })
 
@@ -876,7 +740,6 @@ describe('reverse proxy schema', () => {
       certificate: { state: 'pending', message: 'the engine is waiting for a certificate' },
     }))
     expect(view.certificate?.state).toBe('pending')
-    // Optional: an older panel's frame still parses without it.
     expect(unwrap(proxyRouteViewSchema({ route, status: 'ok', upstream: null, message: null })).certificate).toBeUndefined()
     expect(ok(proxyRouteViewSchema, { route, status: 'ok', upstream: null, message: null, certificate: { state: 'nope', message: null } })).toBe(false)
   })
@@ -909,34 +772,21 @@ describe('reverse proxy schema', () => {
   })
 })
 
-/**
- * The two response schemas that used to be written inline in their routes.
- *
- * `AGENTS.md` ("Where to extend") puts route schemas in this file, and these two were the exception —
- * `/healthz` and `POST /notifications/detect-chats`. `telegramChatsSchema` also described the same two
- * fields as `TelegramChat` in `providers/telegram.ts`, one shape declared twice.
- */
 describe('schemas moved out of their routes', () => {
   it('healthResponseSchema accepts both statuses, and only its own fields', () => {
     // The 503 body shares this response's `content`, so `degraded` has to be allowed.
     for (const status of ['ok', 'degraded'] as const)
       expect(healthResponseSchema({ status, uptimeMs: 1 }) instanceof type.errors, status).toBe(false)
 
-    // The optional halves appear only for an authenticated caller.
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, servers: { total: 0, running: 0, crashed: 0, unhealthy: 0 } }) instanceof type.errors).toBe(false)
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, hostAlerts: ['disk'] }) instanceof type.errors).toBe(false)
-    // `home` is for a loopback caller only, so it is optional too.
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, home: '0123456789abcdef' }) instanceof type.errors).toBe(false)
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, home: 1 }) instanceof type.errors).toBe(true)
 
-    // `uptimeMs` is not optional.
     expect(healthResponseSchema({ status: 'ok' }) instanceof type.errors).toBe(true)
 
-    // An unknown key is **accepted**, and deliberately: this is a *response* schema, and every request
-    // schema rejects undeclared keys while every view schema tolerates them. A newer panel may add a
-    // field while an older client is still reading this one, so rejecting here would blank that client.
+    // Accepted deliberately: a response schema tolerates a newer panel's extra key.
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, extra: true }) instanceof type.errors).toBe(false)
-    // An incomplete `servers` block is a real mistake, not a partial one.
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, servers: { total: 1 } }) instanceof type.errors).toBe(true)
   })
 
@@ -953,18 +803,11 @@ describe('schemas moved out of their routes', () => {
     expect(telegramChatsSchema({ chats: [] }) instanceof type.errors).toBe(false)
     expect(telegramChatsSchema({ chats: [{ id: 1 }] }) instanceof type.errors).toBe(true)
     expect(telegramChatsSchema({}) instanceof type.errors).toBe(true)
-    // A response schema tolerates an extra key; see the note above.
     expect(telegramChatsSchema({ chats: [], note: 'newer panel' }) instanceof type.errors).toBe(false)
   })
 })
 
-/**
- * The panel formats some display text itself — a backup entry's name, why a restore skipped a row.
- *
- * A UI cannot translate a string the panel already built, so the panel sends its English *and* a
- * catalog key beside it. This pins the shape that makes that safe: the English is required (an older
- * UI reads only that) and the keys are optional (a UI newer than its panel reads none of them).
- */
+/** The English is required (an older UI reads only that); the catalog keys are optional. */
 describe('panel-supplied display text', () => {
   const entry = {
     id: 'global:settings',
@@ -994,7 +837,6 @@ describe('panel-supplied display text', () => {
     }
     expect(restoreItemSchema(item) instanceof type.errors).toBe(false)
     expect(restoreItemSchema({ ...item, labelKey: 'settings.backup.entryGlobalSettings', note: 'x', noteKey: 'k' }) instanceof type.errors).toBe(false)
-    // A skip row is label + optional reason; a row with neither key is still valid.
     expect(restoreSkipSchema({ label: 'Global settings' }) instanceof type.errors).toBe(false)
     expect(restoreSkipSchema({ label: 'Global settings', labelKey: 'k', reasonKey: 'r', reasonParams: { a: 'b' } }) instanceof type.errors).toBe(false)
   })
@@ -1015,15 +857,7 @@ describe('panel-supplied display text', () => {
   })
 })
 
-/**
- * The scope names are declared once, and every surface that enumerates them must agree.
- *
- * They now live in `#src/shared/api-scopes.ts` because `src/cli.ts` needs them and must not import a
- * state module. Three places consume them — the store (`API_TOKEN_SCOPES`), the **request schema**
- * (`apiTokenScopeSchema`, which must enumerate what it accepts), and the CLI's help text — and a copy
- * drifting from the original is not hypothetical: `--scope` advertised four scopes for a release after
- * `proxy` existed, because `src/cli.ts` kept its own list.
- */
+/** Declared once in `api-scopes.ts`; the store, the request schema and the CLI help must all agree. */
 describe('the API scope catalogue', () => {
   it('accepts exactly the scopes the store knows, in the request schema', () => {
     const accepted = ['read', 'lifecycle', 'config', 'proxy', 'admin']
@@ -1031,8 +865,6 @@ describe('the API scope catalogue', () => {
       const parsed = apiTokenScopeSchema(scope)
       expect(parsed instanceof type.errors, `${scope} must be accepted`).toBe(false)
     }
-    // A scope the store does not know is one the guard can never enforce, so the two lists must be
-    // the same set — compared in both directions rather than one.
     expect([...API_TOKEN_SCOPES].sort()).toEqual([...accepted].sort())
     for (const scope of API_TOKEN_SCOPES) {
       const parsed = apiTokenScopeSchema(scope)
@@ -1048,16 +880,7 @@ describe('the API scope catalogue', () => {
       expect(byscope[scope], `${scope} is panel-wide`).toBe(false)
   })
 
-  /**
-   * A health check's status expectation has to be a status a server can return.
-   *
-   * `expectStatus: 999` was accepted, and a probe can never match it — so a server that answers `200`
-   * reported **unhealthy forever**. With `forceRestartAfterMs` set, persistent unhealthiness is exactly
-   * what triggers a restart, so a typo in one number turned into a restart loop against a working server.
-   * `expectStatusBelow: 0` is the same shape: nothing is below zero.
-   *
-   * `599` is the top of the registered block and `expectStatusBelow: 600` is "any status", both legal.
-   */
+  /** An unmatchable status reports unhealthy forever, and `forceRestartAfterMs` turns that into a restart loop. */
   it('refuses a health status expectation no server can meet', () => {
     // `ok` is declared inside the sibling describes, not at file scope: inline the check.
     const accepts = (input: unknown): boolean => !(healthSchema(input) instanceof type.errors)
@@ -1067,7 +890,6 @@ describe('the API scope catalogue', () => {
     for (const value of [0, 5000])
       expect(accepts({ mode: 'http', http: { expectStatusBelow: value } }), `below ${value}`).toBe(false)
 
-    // Anti-vacuity: real statuses, and the inclusive top of the range, stay accepted.
     for (const value of [200, 204, 404, 599])
       expect(accepts({ mode: 'http', http: { expectStatus: value } }), `expectStatus ${value}`).toBe(true)
     expect(accepts({ mode: 'http', http: { expectStatusBelow: 600 } }), 'any status below 600').toBe(true)

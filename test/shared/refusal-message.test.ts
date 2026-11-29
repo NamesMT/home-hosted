@@ -1,18 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { refusalMessage } from '#src/shared/api-client'
 
-/**
- * A lifecycle refusal reads as **what to do**, not as the sentence the server happened to send.
- *
- * The panel now answers `SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE` and `DEPENDENCY_FAILED`
- * instead of one `ACTION_FAILED`, and each is a different fix. The UIs showed the panel's sentence
- * either way — which is honest and often enough — but a person looking at "server \"web\" is
- * disabled" still has to know that means *switch the entry on first*. This maps the code to the one
- * instruction, and falls back to the server's own text whenever it has nothing better to say.
- *
- * One function in `src/shared` because both UIs and the CLI must agree: two copies of this table is
- * how the wording drifts.
- */
 describe('refusalMessage', () => {
   it.each([
     ['SERVER_DISABLED', 'switch this server on first'],
@@ -24,7 +12,6 @@ describe('refusalMessage', () => {
   })
 
   it('keeps the panel sentence when the code has nothing better to say', () => {
-    // The refusal's own words are the only thing that describes an unclassified failure.
     expect(refusalMessage({ ok: false, code: 'ACTION_FAILED', error: 'server "web" has no port configured' }))
       .toBe('server "web" has no port configured')
     expect(refusalMessage({ ok: false, error: 'no code at all' })).toBe('no code at all')

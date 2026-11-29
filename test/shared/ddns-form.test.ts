@@ -17,7 +17,6 @@ function config(): DdnsConfig {
   return parsed as DdnsConfig
 }
 
-/** Two hostnames and both families: the shape the settings page was reported on. */
 function fullConfig(): DdnsConfig {
   const parsed = ddnsConfigSchema({
     enabled: true,
@@ -47,10 +46,6 @@ describe('clonePlain', () => {
     expect(copy.a).not.toBe(source.a)
   })
 
-  /**
-   * The regression: `structuredClone(toRaw(value))` throws on a **nested** proxy, which is what a
-   * reactive list holds once the form rebuilt it (`domains = domains.filter(...)`).
-   */
   it('copies through a proxy at every level, not just the root', () => {
     const wrapped = reactive({ domains: [{ host: 'a' }, { host: 'b' }] })
     wrapped.domains = wrapped.domains.filter(entry => entry !== wrapped.domains[0])
@@ -73,11 +68,6 @@ describe('clonePlain', () => {
 })
 
 describe('cloneDdnsConfig', () => {
-  /**
-   * The regression this exists for: `structuredClone` over a Vue proxy threw `DataCloneError`,
-   * which made every later edit unable to publish a patch — and removing a hostname was the
-   * reported path, because a `filter` writes the row proxies into the rebuilt array.
-   */
   it('clones a config the form holds reactively, list members included', () => {
     const live = reactive(config())
     const cloned = cloneDdnsConfig(live)
@@ -101,10 +91,6 @@ describe('cloneDdnsConfig', () => {
     expect(live.domains[0]!.host).toBe('home.example.com')
   })
 
-  /**
-   * The reported flow: the section holds the draft in a `ref`, removing a hostname rebuilds the
-   * list, and the next clone threw. `cloneDdnsConfig` must survive its own output becoming live.
-   */
   it('clones a draft whose list a removal rebuilt, held the way the section holds it', () => {
     const draft = ref(cloneDdnsConfig(fullConfig()))
     // What `removeDomain` does.
@@ -151,10 +137,6 @@ describe('toDdnsConfig', () => {
   })
 })
 
-/**
- * The count the settings footer prints. Reporting the whole block listed all nine of its leaves for
- * a single IPv6 toggle, untouched ones included (`true → true` in the change list).
- */
 describe('ddnsConfigPatch', () => {
   it('reports one field for a single toggle', () => {
     const baseline = fullConfig()
@@ -190,17 +172,11 @@ describe('ddnsConfigPatch', () => {
 
     const patch = ddnsConfigPatch(baseline, draft)
     expect(patch).toEqual({ ttl: 300, accounts: [...baseline.accounts, { id: 'other', provider: 'namecheap', label: '' }] })
-    // The wire shape, not the draft: no row key may travel.
     expect(JSON.stringify(patch)).not.toContain('ddns-row-')
   })
 })
 
-/**
- * `intervalMs` and `ttl` are required by the schema, but a non-nullable `NumberField`
- * reports `NaN` for a cleared box — `JSON.stringify` turns that into `null`, and the panel
- * refused the WHOLE workspace-settings save for it. This is the rule the section's setter
- * applies.
- */
+/** A cleared non-nullable `NumberField` reports `NaN`, which serialises as `null` and fails the whole save. */
 describe('requiredDdnsNumber', () => {
   it('falls back to the schema default for an emptied field', () => {
     expect(requiredDdnsNumber(Number.NaN, 'intervalMs')).toBe(300000)
@@ -214,8 +190,6 @@ describe('requiredDdnsNumber', () => {
   })
 
   it('produces a body the schema accepts, where null would not', () => {
-    // The whole point: a NaN written through becomes `null` in the body, and that is what
-    // the panel rejects — taking the entire workspace-settings save with it.
     const valid = { enabled: true, intervalMs: 300000, ttl: requiredDdnsNumber(Number.NaN, 'ttl') }
     expect(JSON.parse(JSON.stringify(valid)).ttl).toBe(1)
     expect(JSON.parse(JSON.stringify({ ...valid, ttl: Number.NaN })).ttl).toBeNull()

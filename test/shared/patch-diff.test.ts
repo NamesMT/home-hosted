@@ -41,7 +41,6 @@ describe('diffServerConfig', () => {
 
   it('does not freeze inherited defaults into the file', () => {
     const current = config({ restart: { maxRetries: 5 } })
-    // Form echoes the effective value back for an untouched field.
     const patch = diffServerConfig(current, { restart: { maxRetries: 5 } })
     expect(patch).toEqual({})
   })
@@ -143,7 +142,6 @@ describe('nested group comparison', () => {
     const withoutStatus = { health: { ...current.health, http: { ...current.health.http } } }
 
     expect(diffFields(current, withoutStatus, ['health'])).toEqual({})
-    // Clearing a value the config does have is still a change.
     expect(diffFields(withStatus, withoutStatus, ['health'])).toEqual({ health: { http: withoutStatus.health.http } })
   })
 
@@ -155,9 +153,7 @@ describe('nested group comparison', () => {
   })
 
   it('ignores a null member inside a group member the form rebuilt', () => {
-    // The reported bug: a fresh console editor listed every `health.http.*` row
-    // with identical values, because the config has no `expectStatus` key and the
-    // form carries `expectStatus: null`.
+    // The config has no `expectStatus` key while the form carries `expectStatus: null`.
     const configured = {
       health: {
         enabled: true,
@@ -174,7 +170,6 @@ describe('nested group comparison', () => {
     }
 
     expect(diffFields(configured, fromForm, ['health'])).toEqual({})
-    // …and clearing a value the config does have is still a change.
     const withStatus = { health: { ...configured.health, http: { ...configured.health.http, expectStatus: 200 } } }
     expect(diffFields(withStatus, fromForm, ['health']))
       .toEqual({ health: { http: fromForm.health.http } })
@@ -187,13 +182,8 @@ describe('nested group comparison', () => {
 })
 
 /**
- * A list a patch **replaces** is all-or-nothing on the wire: what a save sends becomes the whole
- * list. So "did this form change it?" must be answered against the list the form was *filled with*,
- * never against live state — live state moving is what another client's save looks like.
- *
- * Measured on the built panel, two clients on one workspace settings page: with the page open on
- * `alpha`, a second client added `beta`, and saving an unrelated policy toggle on the first page
- * removed `beta` from `settings.json`. `destinations` and `routes` are both replaced lists.
+ * A replaced list is diffed against what the form was filled with, never live state:
+ * live state moving is another client's save.
  */
 describe('mergeReplacedList — a replaced list survives a concurrent save', () => {
   const key = (entry: { id: string }): string => entry.id
@@ -205,7 +195,6 @@ describe('mergeReplacedList — a replaced list survives a concurrent save', () 
   })
 
   it('keeps an entry that arrived while the form was open', () => {
-    // The form added nothing and removed nothing; it must not erase `beta`.
     expect(mergeReplacedList({
       filled: [{ id: 'alpha' }],
       draft: [{ id: 'alpha' }, { id: 'gamma' }],
@@ -238,18 +227,6 @@ describe('mergeReplacedList — a replaced list survives a concurrent save', () 
   })
 })
 
-/**
- * The half a three-way merge cannot fix: two clients editing the *same* entry.
- *
- * The merge keeps a concurrent addition and honours a removal, but when both sides changed one
- * entry from the same baseline, one value must lose — and it lost silently. Measured with two
- * browser tabs on one workspace settings page: each tab edited the same destination, the later save
- * won, and the earlier edit was gone with nothing said.
- *
- * The predicate names the clash so the save can refuse. Every case below is a *different answer* to
- * "is this a conflict", which is what makes the three-way test worth having rather than a plain
- * "does the draft differ from live".
- */
 describe('replacedListConflicts — a same-entry clash is named, not silently resolved', () => {
   const key = (entry: { id: string, label?: string }): string => entry.id
 
@@ -263,7 +240,6 @@ describe('replacedListConflicts — a same-entry clash is named, not silently re
   })
 
   it('says nothing when only this form changed the entry', () => {
-    // The ordinary edit: the panel still holds the baseline.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha', label: 'A' }],
       draft: [{ id: 'alpha', label: 'mine' }],
@@ -273,8 +249,7 @@ describe('replacedListConflicts — a same-entry clash is named, not silently re
   })
 
   it('says nothing when only another client changed it', () => {
-    // Their save landed before this form was touched, so the form is simply stale — merging the
-    // form's unchanged entry is the right answer, not a refusal.
+    // Their save predates this form's edit, so the form is only stale: merge, do not refuse.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha', label: 'A' }],
       draft: [{ id: 'alpha', label: 'A' }],
@@ -284,21 +259,18 @@ describe('replacedListConflicts — a same-entry clash is named, not silently re
   })
 
   it('does not call a concurrent removal or addition a conflict', () => {
-    // Removed here: this form's intent, and the merge keeps it removed.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha' }, { id: 'beta' }],
       draft: [{ id: 'beta' }],
       live: [{ id: 'alpha' }, { id: 'beta' }],
       key,
     })).toEqual([])
-    // Removed elsewhere: nothing left to clash with.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha' }, { id: 'beta' }],
       draft: [{ id: 'alpha', label: 'mine' }, { id: 'beta' }],
       live: [{ id: 'beta' }],
       key,
     })).toEqual([])
-    // Added elsewhere while this form edited the list: the merge keeps both.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha' }],
       draft: [{ id: 'alpha', label: 'mine' }],
@@ -321,8 +293,6 @@ describe('replacedListConflicts — a same-entry clash is named, not silently re
   })
 
   it('treats an unset field as equal to one the panel omits', () => {
-    // `same()` normalizes away null/undefined members, so a form that carries `label: undefined`
-    // and a config that omits `label` are the same value — not a change on either side.
     expect(replacedListConflicts({
       filled: [{ id: 'alpha' }],
       draft: [{ id: 'alpha', label: undefined }],
@@ -332,15 +302,7 @@ describe('replacedListConflicts — a same-entry clash is named, not silently re
   })
 })
 
-/**
- * `routeConflicts` is the same rule over the proxy's route table.
- *
- * The proxy page replaces its routes the same way the destinations list is replaced, so it has the
- * same unreconcilable case. This pins that it is the *shared* predicate and not a second rule that
- * will drift: the cases mirror `replacedListConflicts` through the route shape.
- */
 describe('routeConflicts', () => {
-  /** The route shape the proxy form edits; `key` is what the draft adds on top. */
   const route = (id: string, host: string) => ({
     id,
     host,

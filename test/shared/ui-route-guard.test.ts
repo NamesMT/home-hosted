@@ -5,16 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { uiNames } from '../support/uis'
 
 /**
- * Every workspace route the router declares must be in the guard's `WORKSPACE_ROUTES`.
- *
- * A name missing from that set is not a small omission. The guard falls through to its "replace the
- * workspace" branch for a name it does not know, and an already-canonical URL is then redirected to
- * **itself** — an infinite navigation loop that locks the browser renderer. Measured on the Jobs
- * page: `DOMContentLoaded` fired, `load` never did, and Chrome stopped answering CDP reads. An empty
- * component hung identically, which is what proved the route — not the view — was the cause.
- *
- * A source check, because the failure is invisible to every other test: a unit test mounts the
- * component directly and never runs the guard.
+ * A route missing from `WORKSPACE_ROUTES` redirects a canonical URL to itself, an infinite loop.
+ * A source check, because a mounted component never runs the guard.
  */
 describe('the workspace route guard', () => {
   for (const ui of uiNames()) {

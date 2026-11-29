@@ -7,10 +7,6 @@ import { lazy } from '#src/shared/lazy'
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url))
 
-/**
- * `lazy()` stands in for an ArkType schema until first use. Everything that composes or calls a
- * schema must get the same answer it would from the schema itself.
- */
 describe('lazy schemas', () => {
   const port = lazy(() => type('1 <= number.integer <= 65535'))
   const entry = lazy(() => type({ id: 'string', port }).onUndeclaredKey('reject'))
@@ -33,7 +29,6 @@ describe('lazy schemas', () => {
     expect(orNull(null)).toBeNull()
     expect(type({ ports: port.array() })({ ports: [1, 2] })).toEqual({ ports: [1, 2] })
     expect(type.or(port, 'string')('x')).toBe('x')
-    // The composed node holds the real schema, not the wrapper, so its description is the real one.
     expect(type({ port }).expression).toBe(type({ port: type('1 <= number.integer <= 65535') }).expression)
   })
 
@@ -64,10 +59,7 @@ describe('the shared contracts', () => {
     expect(lazyBuilds() - before).toBe(0)
   })
 
-  /**
-   * A route module that composes a schema at its top level (`x.merge(y)`, an inline `type(...)`)
-   * builds it — and everything it names — on import, which undoes the above for every `up`.
-   */
+  /** A top-level `merge` or inline `type(...)` in a route module builds the schema on import, at every `up`. */
   it('builds nothing when the route modules and the app are imported', async () => {
     vi.resetModules()
     const { lazyBuilds } = await import('#src/shared/lazy')
@@ -81,15 +73,7 @@ describe('the shared contracts', () => {
     expect(lazyBuilds() - before).toBe(0)
   })
 
-  /**
-   * Every schema `contracts.ts` declares must build, whether or not it is exported.
-   *
-   * A definition error no longer fails the import — that is what `lazy` buys — so something has to
-   * build them to find one. This walked the module's **exports** until un-exporting 58 internal-only
-   * schemas quietly dropped its coverage from 153 to 95 and the threshold here caught it. `lazy()`
-   * now registers each schema it wraps, so the check follows what the module *declares*: a schema
-   * that is not public API is still a schema that must parse.
-   */
+  /** Follows what `lazy()` registers, not the exports, so an internal-only schema is still built. */
   it('every declared schema builds — a definition error no longer fails the import, so this does', async () => {
     const { lazySchemas } = await import('#src/shared/lazy')
     await import('#src/shared/contracts')

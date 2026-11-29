@@ -23,11 +23,6 @@ describe('the shared server edit form', () => {
     expect(serverEditPatch(serverEditForm(filled), filled)).toEqual({})
   })
 
-  /**
-   * The console read every box with `Number(...)`: a cleared `grace (ms)` saved `0`, an instant
-   * SIGKILL on the next stop; cleared retries saved `0`, and a cleared `healthy below` saved `0`,
-   * which no response satisfies.
-   */
   it('treats a cleared box as "nothing decided", never as 0', () => {
     const filled = config({ stop: { graceMs: 8000 }, restart: { maxRetries: 4 } })
     const form: ServerEditForm = serverEditForm(filled)

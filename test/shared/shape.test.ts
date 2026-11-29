@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isRecord } from '#src/shared/shape'
 
-/**
- * One predicate for every untyped boundary, after eight private copies.
- *
- * The array case is the reason this needs its own test: `typeof [] === 'object'` is true, so
- * without `!Array.isArray` an array narrows to a record — and the callers then read properties off
- * it (getting `undefined` instead of a failure) or iterate it with `Object.entries`, which yields
- * the *indices*. Two of the eight copies had exactly that hole; it was unobservable on the payloads
- * they saw, which is why nothing caught it.
- */
+/** `typeof [] === 'object'`, so without `!Array.isArray` an array would narrow to a record. */
 describe('isRecord', () => {
   it('accepts a plain object', () => {
     expect(isRecord({})).toBe(true)

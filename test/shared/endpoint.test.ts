@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForEndpoint } from '#src/shared/endpoint'
 
-/**
- * Waiting for a rebind, not sleeping through it.
- *
- * The listener can move to another host and port, and the browser follows to a socket that is not
- * accepting yet. This polls `/api/auth/session` — a route that needs no session — so it returns as soon
- * as the panel answers rather than after a fixed delay. It was byte-identical in both UIs.
- */
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -20,7 +13,6 @@ describe('waitForEndpoint', () => {
 
     const started = Date.now()
     await expect(waitForEndpoint('http://127.0.0.1:3999', 5_000)).resolves.toBe(true)
-    // One call, not a poll loop: it succeeded on the first probe.
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(Date.now() - started, 'it must not sleep after a success').toBeLessThan(1_000)
   })
@@ -42,7 +34,6 @@ describe('waitForEndpoint', () => {
     const started = Date.now()
     await expect(waitForEndpoint('http://127.0.0.1:3999', 300)).resolves.toBe(false)
     expect(Date.now() - started).toBeGreaterThanOrEqual(250)
-    // A deadline the loop ignores would hang until vitest's own timeout; failing here instead keeps
-    // the signal local and the run fast.
+    // Fail fast here rather than hang until vitest's own timeout.
   }, 5_000)
 })
