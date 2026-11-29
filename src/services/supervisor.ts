@@ -665,7 +665,7 @@ export class Supervisor {
       // Cleared after the await, like the tail below.
       entry.stopping = false
       if (refuseLingeringStack(this.ctx, entry, stack))
-        return { ok: false, error: entry.lastError! }
+        return { ok: false, error: entry.lastError!, reason: 'lingering-stack' }
       entry.status = 'stopped'
       this.publishServer(entry)
       return { ok: true }
@@ -767,7 +767,7 @@ export class Supervisor {
     this.publishServer(entry)
     return entry.status === 'stopped'
       ? { ok: true, ...(orphaned.length === 0 ? {} : { dependents: orphaned.map(dependent => dependent.id) }) }
-      : { ok: false, error: entry.lastError! }
+      : { ok: false, error: entry.lastError!, reason: survivor !== null ? 'survivor' : 'lingering-stack' }
   }
 
   private sync(): void {

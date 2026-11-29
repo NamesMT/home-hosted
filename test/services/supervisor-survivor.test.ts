@@ -81,6 +81,7 @@ describe('a process that survives its stop', () => {
     const result = await supervisor.stop('web')
     expect(result.ok).toBe(false)
     expect(result.error).toContain(`pid ${successorPid} survived the stop`)
+    expect(result.reason, 'callers decide from the code, not the text').toBe('survivor')
     expect(view(supervisor, 'web').status).toBe('conflict')
   })
 

@@ -241,6 +241,30 @@ describe('panelService', () => {
     }
   })
 
+  it.each([
+    ['a stop that threw', () => Promise.reject(new Error('docker hung'))],
+    ['a stack whose containers stayed up', () => Promise.resolve({ ok: false, error: 'the stack "stuck" is still running: container stuck-db-1', reason: 'lingering-stack' as const })],
+  ])('refuses to remove a workspace after %s', async (_label, stop) => {
+    const { panel, dispose } = await makeHarness({
+      workspaces: [{ id: 'default', label: 'Default' }, { id: 'staging', label: 'Staging' }],
+    })
+
+    try {
+      const runtime = panel.requireWorkspace('staging')
+      const dir = path.dirname(runtime.store.path)
+      fs.writeFileSync(runtime.store.path, JSON.stringify({ $schema: './servers.config.schema.json', meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, servers: [{ id: 'stuck', command: process.execPath, args: ['-e', 'null'] }] }, null, 2))
+      runtime.store.reloadFromDisk()
+      vi.spyOn(runtime.supervisor, 'stop').mockImplementation(stop)
+
+      await expect(panel.remove('staging')).rejects.toThrow(/stuck did not stop/)
+      expect(panel.workspace('staging')).toBeDefined()
+      expect(fs.existsSync(dir), 'the state that finds what still runs must survive').toBe(true)
+    }
+    finally {
+      await dispose()
+    }
+  })
+
   it('never runs two panel ticks at once', async () => {
     const { panel, dispose } = await makeHarness()
     try {

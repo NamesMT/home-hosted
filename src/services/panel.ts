@@ -15,6 +15,7 @@ import path from 'node:path'
 import { SecretsStore } from '#src/config/secrets'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceError } from '#src/config/workspaces'
+import { UNKNOWN_SERVER } from '#src/helpers/action-result'
 import { logger } from '#src/helpers/logger'
 import {
   dataRoot,
@@ -321,14 +322,17 @@ export class PanelService {
 
     try {
       for (const server of runtime.store.servers) {
-        const stopped = await runtime.supervisor.stop(server.id).catch((error: unknown) => {
-          logger.warn(`could not stop ${server.id} while removing workspace "${id}"`, error)
-          return { ok: true, error: undefined } as Awaited<ReturnType<typeof runtime.supervisor.stop>>
-        })
-        // A pid that survived SIGKILL is findable only through its nanny state under `workspaceDir(id)`;
-        // deleting that would orphan the process, so refuse.
-        if (!stopped.ok && stopped.error?.includes('survived the stop'))
-          throw new WorkspaceError(`cannot remove "${id}": ${stopped.error} — stop it first, or the workspace would be deleted while that process is still running and unreachable from here`)
+        let stopped: Awaited<ReturnType<typeof runtime.supervisor.stop>>
+        try {
+          stopped = await runtime.supervisor.stop(server.id)
+        }
+        catch (error) {
+          stopped = { ok: false, error: errorMessage(error) }
+        }
+        // Anything a failed stop left running (a pid, a container) is findable only through the state
+        // under `workspaceDir(id)`; deleting that would orphan it, so any failed stop refuses.
+        if (!stopped.ok && stopped[UNKNOWN_SERVER] !== true)
+          throw new WorkspaceError(`cannot remove "${id}": ${server.id} did not stop (${stopped.error ?? 'the stop failed'}) — stop it first; removing the workspace now would delete the only record that can find what is still running`)
       }
 
       // The registry first: a refusal there leaves the runtime, its watchers and its files intact.

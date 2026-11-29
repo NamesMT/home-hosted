@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
-import type { ActionReason } from '#src/helpers/action-result'
+import type { ActionReason, UNKNOWN_SERVER } from '#src/helpers/action-result'
 import type { ComposeTarget } from '#src/providers/docker'
 import type { SpawnInfo } from '#src/providers/identity'
 import type { ControlEndpoint } from '#src/services/control-server'
@@ -55,6 +55,8 @@ export interface StartResult {
   error?: string
   /** Why it was refused, when the API names the reason; `action-result.ts` maps it to the wire `code`. */
   reason?: ActionReason
+  /** "No such entry" rather than a refusal; see `missingServer()`. */
+  [UNKNOWN_SERVER]?: true
 }
 
 export interface SiblingServer {
