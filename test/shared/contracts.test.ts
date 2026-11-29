@@ -312,6 +312,9 @@ describe('view contracts', () => {
     expect(view).not.toHaveProperty('restartRequired')
     expect(serverViewSchema({ ...view, restartRequired: true }) instanceof type.errors, 'true is valid').toBe(false)
     expect(serverViewSchema({ ...view, restartRequired: 'yes' }) instanceof type.errors, 'a non-boolean is not').toBe(true)
+    expect(view).not.toHaveProperty('lastStderr')
+    expect(serverViewSchema({ ...view, lastStderr: ['boom'] }) instanceof type.errors, 'a crash\'s stderr lines are valid').toBe(false)
+    expect(serverViewSchema({ ...view, lastStderr: 'boom' }) instanceof type.errors, 'a bare string is not').toBe(true)
 
     const workspace = {
       id: 'default',

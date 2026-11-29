@@ -65,9 +65,14 @@ const connectionLabel = computed(() => ({
       brings in the search button. A German or Russian title was ellipsised to "Globale Einst…" while the
       English one read in full.
     -->
-    <h1 class="min-w-0 flex-1 basis-auto truncate text-sm font-semibold tracking-tight text-ink">
+    <!--
+      A `<p>`, not an `<h1>`: every page draws its own `<h1>`, and two per page left a screen reader
+      with no single heading to land on. `shrink-[20]`: a long breadcrumb ("Servers / a-long-id")
+      gives way before the action cluster does, so the workspace switcher is never the part clipped.
+    -->
+    <p class="min-w-0 flex-1 shrink-[20] basis-auto truncate text-sm font-semibold tracking-tight text-ink" :title="title" data-route-title>
       {{ title }}
-    </h1>
+    </p>
 
     <!--
       The action cluster may shrink below its content width. `shrink-0` here made the row's

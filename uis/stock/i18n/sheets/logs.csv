@@ -26,7 +26,6 @@ logs.paused,paused,đã tạm dừng,已暂停,一時停止中,en pausa,일시 �
 logs.snapshot,snapshot,ảnh chụp,快照,スナップショット,instantánea,스냅숏,снимок,instantané,Momentaufnahme
 logs.linesOf,{count} of {total} lines,{count} trong {total} dòng,{total} 行中的 {count} 行,{total} 行中 {count} 行,{count} de {total} líneas,{total}줄 중 {count}줄,{count} из {total} строк,{count} lignes sur {total},{count} von {total} Zeilen
 logs.matches,{count} matches,{count} kết quả,{count} 个匹配,{count} 件の一致,{count} coincidencias,{count}건 일치,{count} совпадений,{count} correspondances,{count} Treffer
-logs.rowHeight,row height {height}px · windowed,chiều cao dòng {height}px · dạng cửa sổ,行高 {height}px · 窗口化,行の高さ {height}px · ウィンドウ表示,altura de fila {height}px · virtualizada,행 높이 {height}px · 윈도 처리,высота строки {height}px · окно,hauteur de ligne {height}px · virtualisée,Zeilenhöhe {height}px · gefenstert
 logs.streamAll,All,Tất cả,全部,すべて,Todo,전체,Все,Tout,Alle
 logs.streamOut,out,out,out,out,sal,out,out,sortie,out
 logs.streamErr,err,err,err,err,err,err,err,err,err

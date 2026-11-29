@@ -3,10 +3,12 @@ import type { Bind, LogLine, ServerStatus, ServerView } from '@shared/contracts'
 import type { Outcome } from '@/composables/useControlPlane'
 import { parseBind } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
+import { crashExcerpt } from '@shared/crash-cause'
+import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
 import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import HealthChip from '@/components/HealthChip.vue'
@@ -62,6 +64,45 @@ const uptime = computed(() => (props.server.startedAt === null || props.server.s
 const retryIn = computed(() => (props.server.nextRetryAt === null ? null : relativeFrom(props.server.nextRetryAt, props.now)))
 
 const history = computed(() => [...props.server.history.events].reverse().slice(0, 24))
+
+/** Start is refused for a running entry; offering it there only produced a refusal flash. */
+const canStart = computed(() => config.value.enabled && !['running', 'starting', 'stopping'].includes(props.server.status))
+
+/** `none` and `listening` are this UI's words for an entry without a port and for its own listener. */
+const portWord = computed(() => {
+  const reading = portReading(props.server)
+  return reading === 'none' ? 'no port' : reading
+})
+
+/** The failed run's own last words: `lastError` says *that* it crashed, these usually say why. */
+const crashLines = computed(() => crashExcerpt(props.server.lastStderr))
+const outputPane = ref<HTMLElement | null>(null)
+
+async function jumpToOutput(): Promise<void> {
+  await nextTick()
+  outputPane.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
+/** Frees the port a blocked entry wants; the panel refuses anything it supervises itself. */
+async function freePort(): Promise<void> {
+  busy.value = true
+  try {
+    const outcome = await control.freePort(props.workspaceId, props.server.id)
+    if (!outcome.ok)
+      flash(outcome.error, 'error')
+    else
+      flash(outcome.value.free ? `port ${outcome.value.port} is free` : `port ${outcome.value.port} is still held`, outcome.value.free ? 'info' : 'error')
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function enable(): Promise<void> {
+  const outcome = await control.setEnabled(props.workspaceId, props.server.id, true)
+  if (!outcome.ok)
+    flash(outcome.error, 'error')
+}
 
 const bindOptions = computed(() => {
   const options = [
@@ -206,6 +247,7 @@ function ledClass(status: ServerStatus): string {
         <span class="mono" style="color: var(--text-hi); font-size: 14px">{{ label }}</span>
         <span class="faint mono">{{ server.id }}</span>
         <StatusChip :status="server.status" />
+        <span v-if="!config.enabled" class="chip chip--neutral">disabled</span>
         <!--
           The config on disk is not what this process is running: a save writes config only. The
           restart button below is the fix, so this is a signpost rather than a second control.
@@ -220,10 +262,10 @@ function ledClass(status: ServerStatus): string {
       </div>
 
       <div class="row actions--start">
-        <button type="button" class="btn btn--sm btn--primary" :disabled="busy || !config.enabled" @click="act('start')">
+        <button type="button" class="btn btn--sm btn--primary" :disabled="busy || !canStart" @click="act('start')">
           start <kbd class="kbd">s</kbd>
         </button>
-        <button type="button" class="btn btn--sm" :disabled="busy" @click="act('stop')">
+        <button type="button" class="btn btn--sm" :disabled="busy || server.status === 'stopped'" @click="act('stop')">
           stop <kbd class="kbd">x</kbd>
         </button>
         <button type="button" class="btn btn--sm" :disabled="busy || !config.enabled" @click="act('restart')">
@@ -287,9 +329,26 @@ function ledClass(status: ServerStatus): string {
       <p v-if="jobError" class="note note--error">
         {{ jobError }}
       </p>
-      <p v-if="server.lastError" class="note note--error">
-        {{ server.lastError }}
-      </p>
+      <div v-if="server.lastError" class="note note--error">
+        <div class="row">
+          <span>{{ server.lastError }}</span>
+          <span class="view__spacer" />
+          <button v-if="crashLines.length > 0" type="button" class="btn btn--xs btn--ghost" @click="jumpToOutput">
+            jump to output
+          </button>
+          <ConfirmButton
+            v-if="server.status === 'conflict' && config.port !== null"
+            :label="`free port ${config.port}`"
+            confirm-label="free the port"
+            tone="danger"
+            :title="`Free port ${config.port}?`"
+            hint="Ends whatever process holds the port. The panel refuses if it is one of its own servers."
+            :disabled="busy"
+            @confirm="freePort"
+          />
+        </div>
+        <pre v-if="crashLines.length > 0" class="crash-lines">{{ crashLines.join('\n') }}</pre>
+      </div>
       <p v-if="server.health === 'unhealthy'" class="note note--warn">
         health probe not answering
         <template v-if="server.unhealthySince !== null">
@@ -303,9 +362,13 @@ function ledClass(status: ServerStatus): string {
           waiting for the next probe
         </template>
       </p>
-      <p v-if="!config.enabled" class="note">
-        disabled — start/restart are refused until it is enabled again
-      </p>
+      <div v-if="!config.enabled" class="note row">
+        <span>disabled — start/restart are refused until it is enabled again</span>
+        <span class="view__spacer" />
+        <button type="button" class="btn btn--xs btn--primary" :disabled="busy" @click="enable">
+          enable
+        </button>
+      </div>
     </div>
 
     <div class="metrics">
@@ -338,7 +401,7 @@ function ledClass(status: ServerStatus): string {
           port
         </div>
         <div class="metric__v metric__v--dim">
-          {{ config.port ?? '—' }} <span class="metric__sub">{{ server.portState }}</span>
+          {{ config.port ?? '—' }} <span class="metric__sub">{{ portWord }}</span>
         </div>
       </div>
       <div class="metric">
@@ -546,7 +609,7 @@ function ledClass(status: ServerStatus): string {
       </div>
     </div>
 
-    <div class="pane" style="flex: 1; min-height: 150px">
+    <div ref="outputPane" class="pane" style="flex: 1; min-height: 150px">
       <div class="pane__head">
         <span class="pane__title">live output</span>
         <span class="faint mono">{{ server.status === 'running' ? 'streaming' : 'buffered' }}</span>

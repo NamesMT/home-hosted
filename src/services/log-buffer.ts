@@ -8,17 +8,27 @@ const MAX_PENDING_CHARS = 64 * 1024
 /** How many *characters* the ring may hold, on top of its line count, so long lines cannot bloat the heap. */
 const MAX_TOTAL_CHARS = 4 * 1024 * 1024
 
+/** How many stderr lines are kept for a crash's summary: a short trace, not the whole log. */
+const RECENT_STDERR = 32
+
 /** Fixed-capacity line buffer; oldest lines are dropped first. */
 export class LogBuffer {
   private lines: LogLine[] = []
   /** Characters held, so the byte ceiling never needs a rescan. */
   private chars = 0
+  /** The newest stderr lines, kept past the ring's own eviction: they are a crash's most likely cause. */
+  private stderr: LogLine[] = []
 
   constructor(private capacity: number) {}
 
   push(line: LogLine): void {
     this.lines.push(line)
     this.chars += line.text.length
+    if (line.stream === 'stderr') {
+      this.stderr.push(line)
+      if (this.stderr.length > RECENT_STDERR)
+        this.stderr.shift()
+    }
     if (this.lines.length > this.capacity)
       this.dropOldest(this.lines.length - this.capacity)
     // Drop past the ceiling too, keeping at least one line so a single oversized line is still
@@ -45,6 +55,12 @@ export class LogBuffer {
   clear(): void {
     this.lines = []
     this.chars = 0
+    this.stderr = []
+  }
+
+  /** Up to the last few stderr lines, oldest first. */
+  get recentStderr(): readonly LogLine[] {
+    return this.stderr
   }
 
   get size(): number {

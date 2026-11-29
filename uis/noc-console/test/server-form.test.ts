@@ -188,7 +188,7 @@ describe('the field catalogue', () => {
     expect(fieldSpec('page', 'args').control).toBe('textarea')
     expect(fieldSpec('sheet', 'bind').options?.map(option => option.value)).toEqual(['local', 'lan', 'custom'])
     expect(fieldSpec('page', 'bind').options?.map(option => option.value)).toEqual(['local', 'lan', 'custom'])
-    expect(fieldSpec('sheet', 'persistent').hint).toContain('`down` reports it instead of stopping it')
+    expect(fieldSpec('sheet', 'persistent').hint).toContain('stopping the panel only reports it')
     expect(fieldSpec('page', 'persistent').hint).toBe('keeps running when the panel stops; stop it explicitly to end it')
   })
 

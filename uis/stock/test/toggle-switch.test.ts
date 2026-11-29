@@ -20,6 +20,14 @@ describe('toggleSwitch', () => {
     wrapper.unmount()
   })
 
+  it('gives the 18 px track a hit area of at least 24 px', () => {
+    const wrapper = mount(ToggleSwitch, { props: { label: 'Enabled' } })
+    const classes = wrapper.find('[role="switch"]').classes()
+    expect(classes, 'the hit area is the drawn track alone').toContain('before:-inset-1')
+    expect(classes).toContain('before:absolute')
+    wrapper.unmount()
+  })
+
   it('still names it when the label is only for assistive tech', () => {
     const wrapper = mount(ToggleSwitch, { props: { label: 'Enabled', srOnly: true } })
 

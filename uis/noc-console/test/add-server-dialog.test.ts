@@ -121,7 +121,7 @@ describe('the add-server dialog', () => {
     const commandFields = wrapper.findAll('label').filter(node => node.text().includes('command'))
     await commandFields[1]!.find('input').setValue('./install.sh')
     // Scoped to the bootstrap group: the health pane also has a timeout box. The hook's is in seconds.
-    const bootstrap = wrapper.findAll('.group').find(node => node.text().includes('once per up session'))!
+    const bootstrap = wrapper.findAll('.group').find(node => node.text().includes('once per panel session'))!
     const timeout = bootstrap.findAll('label').find(node => node.find('.field__label').text() === 'timeout (s)')!
     await timeout.find('input').setValue('5')
     await wrapper.find('form').trigger('submit')

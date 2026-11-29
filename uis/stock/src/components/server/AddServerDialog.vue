@@ -68,6 +68,11 @@ function startFromScratch(): void {
   showPresets.value = false
 }
 
+/** An example in a placeholder must not read as a value already filled in. */
+function eg(value: string): string {
+  return t('serverForm.example', { value })
+}
+
 /** A catalog key: the check runs outside any component, so it is read through `t()` here. */
 const portError = computed(() => {
   const key = addServerPortError(form.port)
@@ -188,14 +193,23 @@ async function submit(): Promise<void> {
       form whose first sentence names a config file. Picking one fills the form below, which stays
       fully editable.
     -->
+    <!--
+      "Start from scratch" sits beside the question, not under the cards: on a phone the gallery is
+      seven cards tall, and the way out of it was below all of them.
+    -->
     <div v-if="showPresets" class="flex flex-col gap-3">
-      <div>
-        <p class="text-sm font-medium text-ink">
-          {{ t('presets.pickTitle') }}
-        </p>
-        <p class="mt-0.5 text-2xs text-muted">
-          {{ t('presets.pickDescription') }}
-        </p>
+      <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div class="min-w-0 basis-60 flex-1">
+          <p class="text-sm font-medium text-ink">
+            {{ t('presets.pickTitle') }}
+          </p>
+          <p class="mt-0.5 text-2xs text-muted">
+            {{ t('presets.pickDescription') }}
+          </p>
+        </div>
+        <AppButton size="sm" @click="startFromScratch">
+          {{ t('presets.startFromScratch') }}
+        </AppButton>
       </div>
       <ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <li v-for="preset in SERVER_PRESETS" :key="preset.id">
@@ -209,9 +223,6 @@ async function submit(): Promise<void> {
           </button>
         </li>
       </ul>
-      <AppButton variant="ghost" size="xs" class="self-start" @click="startFromScratch">
-        {{ t('presets.startFromScratch') }}
-      </AppButton>
     </div>
 
     <form v-show="!showPresets" id="add-server-form" ref="formEl" class="flex flex-col gap-3" @submit.prevent="submit">
@@ -220,13 +231,13 @@ async function submit(): Promise<void> {
           <TextField
             v-model="form.id"
             :label="t('addServer.id')"
-            placeholder="my-server"
+            :placeholder="eg('my-server')"
             :hint="t('addServer.idHint')"
             :error="errorField === 'id' ? formError : null"
             class="font-mono text-xs"
           />
         </div>
-        <TextField v-model="form.label" :label="t('common.label')" placeholder="My server" :hint="t('addServer.labelHint')" />
+        <TextField v-model="form.label" :label="t('common.label')" :placeholder="eg('My server')" :hint="t('addServer.labelHint')" />
       </FieldGroup>
 
       <FieldGroup :title="t('addServer.process')" :columns="2" dense>
@@ -234,7 +245,7 @@ async function submit(): Promise<void> {
           <TextField
             v-model="form.command"
             :label="t('common.command')"
-            placeholder="node"
+            :placeholder="eg('node')"
             :hint="t('addServer.commandHint')"
             :error="errorField === 'command' ? formError : null"
             class="font-mono text-xs"
@@ -243,7 +254,7 @@ async function submit(): Promise<void> {
         <TextField
           v-model="form.cwd"
           :label="t('serverForm.workingDirectory')"
-          placeholder="."
+          :placeholder="eg('./my-app')"
           :hint="t('serverForm.cwdHint')"
           class="font-mono text-xs"
         />
@@ -254,7 +265,7 @@ async function submit(): Promise<void> {
         :label="t('serverForm.arguments')"
         :rows="3"
         :hint="t('addServer.argumentsHint')"
-        placeholder="-p&#10;{port}"
+        :placeholder="eg('-p\n{port}')"
       />
 
       <FieldGroup :title="t('addServer.portLifecycle')" :columns="2" dense>
@@ -279,14 +290,14 @@ async function submit(): Promise<void> {
             :label="t('common.environment')"
             :rows="3"
             :hint="t('serverForm.envHint')"
-            placeholder="NODE_ENV=production"
+            :placeholder="eg('NODE_ENV=production')"
           />
           <TextAreaField
             v-model="form.dataEnvs"
             :label="t('serverForm.dataEnvs')"
             :rows="3"
             :hint="t('serverForm.dataEnvsHint')"
-            placeholder="DATA_DIR={home}/.app"
+            :placeholder="eg('DATA_DIR={home}/.app')"
           />
           <TextField
             v-model="form.envFile"
@@ -298,7 +309,7 @@ async function submit(): Promise<void> {
           <TextField
             v-model="form.dependsOn"
             :label="t('serverForm.dependsOn')"
-            placeholder="postgres, redis"
+            :placeholder="eg('postgres, redis')"
             :hint="t('serverForm.dependsOnHint')"
             class="font-mono text-xs"
           />
@@ -310,7 +321,7 @@ async function submit(): Promise<void> {
             :label="t('serverForm.backupPaths')"
             :rows="2"
             :hint="t('serverForm.backupPathsHint')"
-            placeholder="{home}/.app/uploads"
+            :placeholder="eg('{home}/.app/uploads')"
           />
           <ToggleSwitch
             v-model="form.backupIgnoreGenerated"
@@ -333,7 +344,7 @@ async function submit(): Promise<void> {
             <TextField
               v-model="form.bootstrapCommand"
               :label="t('common.command')"
-              placeholder="./scripts/install.sh"
+              :placeholder="eg('./scripts/install.sh')"
               class="font-mono text-xs"
             />
             <NumberField v-model="form.bootstrapTimeoutSeconds" :label="t('serverForm.timeoutSeconds')" nullable :min="1" />
@@ -396,6 +407,9 @@ async function submit(): Promise<void> {
     </form>
 
     <template #footer>
+      <AppButton v-if="!showPresets && warningsShown.length === 0" variant="ghost" class="mr-auto" @click="showPresets = true">
+        {{ t('presets.backToPresets') }}
+      </AppButton>
       <AppButton variant="ghost" @click="open = false">
         {{ t('common.cancel') }}
       </AppButton>

@@ -9,7 +9,7 @@ import Tip from '@/components/ui/Tip.vue'
 import { useTheme } from '@/composables/useTheme'
 import { t, tc } from '@/i18n'
 import { cn } from '@/lib/cn'
-import { inputClass } from '@/lib/ui'
+import { focusRing, inputClass } from '@/lib/ui'
 
 const props = withDefaults(defineProps<{
   lines: LogLine[]
@@ -21,6 +21,8 @@ const props = withDefaults(defineProps<{
   downloadUrl?: string
   downloadName?: string
   minHeight?: string
+  /** What the search box says it searches; the Logs page searches the file, not just these lines. */
+  searchPlaceholder?: string
 }>(), {
   version: 0,
   live: false,
@@ -30,6 +32,7 @@ const props = withDefaults(defineProps<{
   downloadUrl: undefined,
   downloadName: undefined,
   minHeight: '16rem',
+  searchPlaceholder: undefined,
 })
 
 const emit = defineEmits<{ clear: [] }>()
@@ -44,8 +47,12 @@ const scroller = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewport = ref(320)
 const follow = ref(true)
-const stream = ref('all')
-const query = ref('')
+/**
+ * The one stream filter and the one search box. Models, so a page that reads its lines from the
+ * server (the Logs page) can send the same choice with the request instead of drawing a second pair.
+ */
+const stream = defineModel<string>('stream', { default: 'all' })
+const query = defineModel<string>('query', { default: '' })
 const showTime = ref(true)
 const currentMatch = ref(0)
 
@@ -194,7 +201,7 @@ const streamOptions = computed(() => [
         <input
           v-model="query"
           type="search"
-          :placeholder="t('logs.searchPlaceholder')"
+          :placeholder="props.searchPlaceholder ?? t('logs.searchPlaceholder')"
           class="h-7 py-0 pl-7 text-xs" :class="[inputClass]"
           :aria-label="t('logs.searchLabel')"
           @keydown.enter.prevent="stepMatch($event.shiftKey ? -1 : 1)"
@@ -256,11 +263,15 @@ const streamOptions = computed(() => [
           </AppButton>
         </Tip>
 
+        <!-- The link itself is the control: a button inside it was a second, nameless tab stop. -->
         <Tip v-if="props.downloadUrl" :label="t('logs.downloadHint')">
-          <a :href="props.downloadUrl" :download="props.downloadName">
-            <AppButton size="icon-sm" variant="ghost" :aria-label="t('logs.downloadLabel')">
-              <ArrowDownToLine class="size-3.5" />
-            </AppButton>
+          <a
+            :href="props.downloadUrl"
+            :download="props.downloadName"
+            :aria-label="t('logs.downloadLabel')"
+            :class="cn('inline-flex size-8 items-center justify-center rounded-control text-muted transition-colors duration-150 hover:bg-hover hover:text-ink', focusRing)"
+          >
+            <ArrowDownToLine class="size-3.5" />
           </a>
         </Tip>
       </div>
@@ -322,7 +333,7 @@ const streamOptions = computed(() => [
           : t('logs.linesOf', { count: total, total: props.lines.length }) }}
       </span>
       <span v-if="query.trim().length > 0" class="font-mono tabular-nums">{{ t('logs.matches', { count: matches.length }) }}</span>
-      <span class="ml-auto hidden font-mono tabular-nums sm:inline">{{ t('logs.rowHeight', { height: ROW_H }) }}</span>
+      <slot name="footer" />
     </footer>
   </div>
 </template>

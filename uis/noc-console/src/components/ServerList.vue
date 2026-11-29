@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { HealthState, ServerStatus, ServerView } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
+import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
 import { liveReadings } from '@shared/server-readings'
 import Sparkline from '@/components/Sparkline.vue'
@@ -56,6 +57,11 @@ function ledFor(status: ServerStatus): string {
     crashed: 'led--crashed',
     conflict: 'led--crashed',
   }[status] ?? 'led--stopped'
+}
+
+/** The same gate as the detail pane: Start is for an entry that is enabled and not already up. */
+function canStart(server: ServerView): boolean {
+  return server.config.enabled && !['running', 'starting', 'stopping'].includes(server.status)
 }
 
 function healthLed(health: HealthState): string {
@@ -141,7 +147,7 @@ function cpuColor(server: ServerView): string {
             <td class="num">
               {{ server.pid ?? '—' }}
             </td>
-            <td class="num" :class="{ accent: server.portState === 'in-use' }">
+            <td class="num" :class="{ accent: server.portState === 'in-use' }" :title="portReading(server)">
               {{ server.config.port ?? '—' }}
             </td>
             <td class="dim" :title="server.bindHost">
@@ -173,10 +179,11 @@ function cpuColor(server: ServerView): string {
             </td>
             <td class="tbl__actions">
               <span class="rowbtns">
-                <button type="button" class="btn btn--xs btn--icon" title="start (s)" @click.stop="emit('act', server.id, 'start')">s</button>
-                <button type="button" class="btn btn--xs btn--icon" title="stop (x)" @click.stop="emit('act', server.id, 'stop')">x</button>
-                <button type="button" class="btn btn--xs btn--icon" title="restart (r)" @click.stop="emit('act', server.id, 'restart')">r</button>
-                <button type="button" class="btn btn--xs btn--icon" title="edit config (e)" @click.stop="emit('select', server.id); emit('edit', server.id)">e</button>
+                <!-- The letter is the keyboard shortcut; the name is what a screen reader says. -->
+                <button type="button" class="btn btn--xs btn--icon" title="start (s)" :aria-label="`start ${server.id}`" :disabled="!canStart(server)" @click.stop="emit('act', server.id, 'start')">s</button>
+                <button type="button" class="btn btn--xs btn--icon" title="stop (x)" :aria-label="`stop ${server.id}`" :disabled="server.status === 'stopped'" @click.stop="emit('act', server.id, 'stop')">x</button>
+                <button type="button" class="btn btn--xs btn--icon" title="restart (r)" :aria-label="`restart ${server.id}`" :disabled="!server.config.enabled" @click.stop="emit('act', server.id, 'restart')">r</button>
+                <button type="button" class="btn btn--xs btn--icon" title="edit config (e)" :aria-label="`edit ${server.id}`" @click.stop="emit('select', server.id); emit('edit', server.id)">e</button>
               </span>
             </td>
           </tr>

@@ -1065,6 +1065,8 @@ export const serverViewSchema = lazy(() => type({
   'restarts': 'number',
   'maxRetries': 'number',
   'lastError': 'string | null',
+  /** The failed run's last few stderr lines, oldest first, while the entry is crashed or backing off. */
+  'lastStderr?': 'string[]',
   'nextRetryAt': 'number | null',
   'unhealthySince': 'number | null',
   'bufferedLines': 'number',
