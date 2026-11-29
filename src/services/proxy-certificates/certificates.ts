@@ -1,5 +1,6 @@
 import type { GlobalSettingsStore } from '#src/config/settings'
 import type { ProxyCertificateState, ProxyCertificateView, ProxyConfig, ProxyRoute } from '#src/shared/contracts'
+import { Buffer } from 'node:buffer'
 import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,6 +12,21 @@ import { isPublicHost } from '#src/shared/proxy-form'
 /** The certificate desk: every uploaded pair, what it covers, and why the engine refused one. */
 
 const PROXY_ID = 'proxy'
+/** How much of the engine log a failure scan reads: its end, never the whole (up to 100 MB) file. */
+const LOG_TAIL_BYTES = 64 * 1024
+/** How long a certificate snapshot is trusted; a pair saved or cleared here drops it at once. */
+const CERT_SNAPSHOT_MS = 15_000
+
+interface CertSnapshot {
+  at: number
+  key: string
+  days: number | null
+  issued: Map<string, { notAfter: number, issuer: string }>
+  local: Map<string, { notAfter: number, lifetimeMs: number }>
+  views: ProxyCertificateView[]
+  /** The last thing the engine logged about obtaining a certificate, per name. */
+  failures: Map<string, string>
+}
 
 function namesOf(x509: X509Certificate): string[] {
   const names = new Set<string>()
@@ -62,7 +78,7 @@ export interface CertificateDeskDeps {
 }
 
 export class CertificateDesk {
-  private certCache: { at: number, key: string, days: number | null, issued: Map<string, { notAfter: number, issuer: string }>, local: Map<string, { notAfter: number, lifetimeMs: number }>, views: ProxyCertificateView[] } | null = null
+  private certCache: CertSnapshot | null = null
   /** The parsed failure map, keyed on the log's identity. */
   private failureCache: { stamp: string, failures: Map<string, string> } | null = null
 
@@ -114,32 +130,21 @@ export class CertificateDesk {
     return this.certSnapshot().views
   }
 
-  /** Keyed on the config and the pair files' stats, so an edit or a replaced pair shows on the next read. */
+  /**
+   * Keyed on the config alone, so an edit shows on the next read without touching the disk; a pair
+   * replaced by hand shows when the snapshot expires (one stat per pair per frame was the cost).
+   */
   private certKey(): string {
-    const config = [
+    return [
       ...this.config.certificates.map(entry => `${entry.id}:${entry.label}`),
       ...this.config.routes.map(route => `${route.id}:${route.host}:${route.tls}:${route.enabled}`),
     ].join('|')
-    const files = this.config.certificates.map((entry) => {
-      const store = this.pairStore(entry.id)
-      const stamp = (file: string): string => {
-        try {
-          const stats = fs.statSync(file)
-          return `${stats.mtimeMs}:${stats.size}`
-        }
-        catch {
-          return 'x'
-        }
-      }
-      return `${entry.id}:${stamp(store.certPath)}:${stamp(store.keyPath)}`
-    }).join('|')
-    return `${config}#${files}`
   }
 
-  /** The certificate store read once, so a per-second tick costs nothing. */
-  certSnapshot(): { at: number, key: string, days: number | null, issued: Map<string, { notAfter: number, issuer: string }>, local: Map<string, { notAfter: number, lifetimeMs: number }>, views: ProxyCertificateView[] } {
+  /** The certificate store and the engine log's failures, read once per `CERT_SNAPSHOT_MS`: the frame asks per route. */
+  certSnapshot(): CertSnapshot {
     const key = this.certKey()
-    if (this.certCache !== null && this.certCache.key === key && Date.now() - this.certCache.at < 15_000)
+    if (this.certCache !== null && this.certCache.key === key && Date.now() - this.certCache.at < CERT_SNAPSHOT_MS)
       return this.certCache
     const views = this.readCertificateViews()
     const issued = this.readIssuedCertificates()
@@ -153,6 +158,7 @@ export class CertificateDesk {
       issued,
       local,
       views,
+      failures: this.readObtainFailures(),
     }
     return this.certCache
   }
@@ -340,39 +346,48 @@ export class CertificateDesk {
     return found
   }
 
+  private obtainFailures(): Map<string, string> {
+    return this.certSnapshot().failures
+  }
+
   /**
    * The last thing the engine logged about obtaining a certificate, per name (Caddy has no admin endpoint
-   * for failures). Memoised on `ino` + mtime + size: this runs per route on every frame, and rotation
-   * can replace the file within the same millisecond.
+   * for failures), from the log's last `LOG_TAIL_BYTES`. Memoised on `ino` + mtime + size: rotation can
+   * replace the file within the same millisecond.
    */
-  private obtainFailures(): Map<string, string> {
+  private readObtainFailures(): Map<string, string> {
     const file = path.join(this.deps.logDir, `${PROXY_ID}.log`)
-
-    let stamp: string
+    let fd: number
     try {
-      const stats = fs.statSync(file)
-      stamp = `${stats.ino}:${stats.mtimeMs}:${stats.size}`
+      fd = fs.openSync(file, 'r')
     }
     catch {
       // Not cached: the engine may write the log a moment from now.
       this.failureCache = null
       return new Map()
     }
-
-    if (this.failureCache !== null && this.failureCache.stamp === stamp)
-      return this.failureCache.failures
-
-    let text: string
     try {
-      text = fs.readFileSync(file, 'utf8')
+      const stats = fs.fstatSync(fd)
+      const stamp = `${stats.ino}:${stats.mtimeMs}:${stats.size}`
+      if (this.failureCache !== null && this.failureCache.stamp === stamp)
+        return this.failureCache.failures
+      const start = Math.max(0, stats.size - LOG_TAIL_BYTES)
+      const buffer = Buffer.alloc(stats.size - start)
+      const read = fs.readSync(fd, buffer, 0, buffer.length, start)
+      let text = buffer.subarray(0, read).toString('utf8')
+      // Started mid-file: the first line is a fragment.
+      if (start > 0)
+        text = text.slice(text.indexOf('\n') + 1)
+      const failures = this.parseFailures(text, new Map())
+      this.failureCache = { stamp, failures }
+      return failures
     }
     catch {
       return new Map()
     }
-
-    const failures = this.parseFailures(text, new Map())
-    this.failureCache = { stamp, failures }
-    return failures
+    finally {
+      fs.closeSync(fd)
+    }
   }
 
   private parseFailures(text: string, failures: Map<string, string>): Map<string, string> {
