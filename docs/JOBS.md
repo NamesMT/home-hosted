@@ -38,8 +38,8 @@ Jobs are stored per workspace in `jobs.config.json`, beside `servers.config.json
 | `timeoutMs` | `3600000` | how long one run may take before the panel ends it (at least 1000) |
 | `description` | — | free text for your own notes |
 
-`{id}`, `{label}`, `{cwd}`, `{projectDir}` and `{home}` expand in `args` and `env`, as on a server.
-`{dataRoot}` does too, but only when `$HHOSTED_HOME` (or `--home`) is set — otherwise it is empty.
+`{id}`, `{label}`, `{cwd}`, `{projectDir}`, `{dataRoot}` and `{home}` expand in `args` and `env`, as on
+a server.
 
 ### A job's secret environment
 

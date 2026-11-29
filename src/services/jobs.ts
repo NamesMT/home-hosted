@@ -1,10 +1,11 @@
 import type { ResolvedSpawn } from '#src/services/supervisor/entry'
 import type { JobConfig, JobEntryView, LogLine, LogsConfig } from '#src/shared/contracts'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { JobStore } from '#src/config/jobs'
 import { logger } from '#src/helpers/logger'
-import { projectDir, workspaceJobsLogsDir, workspaceJobsPath } from '#src/helpers/paths'
+import { dataRoot, projectDir, workspaceJobsLogsDir, workspaceJobsPath } from '#src/helpers/paths'
 import { resolveRecord, resolveTemplates } from '#src/helpers/template'
 import { resolveCommand, resolveCwd } from '#src/providers/process'
 import { LogFiles } from '#src/services/log-files'
@@ -241,8 +242,8 @@ export class JobsService {
       label: job.label ?? job.id,
       cwd,
       projectDir,
-      dataRoot: process.env.HHOSTED_HOME ?? '',
-      home: process.env.HOME ?? '',
+      dataRoot,
+      home: os.homedir(),
     }
     const args = resolveTemplates(job.args, vars)
     const env: Record<string, string> = { ...process.env as Record<string, string>, ...resolveRecord(job.env, vars) }

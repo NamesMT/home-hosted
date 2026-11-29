@@ -61,6 +61,20 @@ describe('running a job', () => {
     service.dispose()
   })
 
+  it('expands {dataRoot} and {home} as a server does, even when the env says otherwise', async () => {
+    const { service, dir } = await workspace([{
+      id: 'vars',
+      command: process.execPath,
+      args: ['-e', 'console.log("V=" + process.argv.slice(1).join("|"))', '{dataRoot}', '{home}'],
+    }])
+    // The state root is fixed at import; a later env change must not reach the expansion.
+    process.env.HHOSTED_HOME = `${dir}${path.sep}elsewhere`
+    await service.run('vars')
+    const lines = await service.readLog('vars', 100)
+    expect(lines.map(line => line.text)).toContain(`V=${path.resolve(dir)}|${os.homedir()}`)
+    service.dispose()
+  })
+
   it('answers null for an unknown job, and for one already running', async () => {
     const { service } = await workspace([{ id: 'slow', command: process.execPath, args: ['-e', 'setTimeout(() => {}, 5000)'] }])
     expect(await service.run('ghost')).toBeNull()
