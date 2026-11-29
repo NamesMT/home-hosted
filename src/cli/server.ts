@@ -108,7 +108,8 @@ const POLL_MS = 250
 /** Past the entry's own readiness timeout, so the panel's verdict lands before this gives up. */
 const READY_SLACK_MS = 2000
 
-interface ServerView {
+/** Only the fields this command reads, loose because an older panel may answer. */
+interface LooseServerAnswer {
   status?: string
   lastError?: string | null
   restarts?: number
@@ -116,12 +117,12 @@ interface ServerView {
 }
 
 /** The entry's live view, or null when the panel cannot say (an old panel, a transient error). */
-async function readView(runtime: Runtime, id: string, workspace?: string): Promise<{ status: number, view: ServerView & ActionBody } | null> {
+async function readView(runtime: Runtime, id: string, workspace?: string): Promise<{ status: number, view: LooseServerAnswer & ActionBody } | null> {
   const { requestControl } = await import('#src/helpers/daemon')
   const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}${workspaceQuery(workspace)}`, 15_000, 'GET')
   if (answer === null)
     return null
-  return { status: answer.status, view: (answer.body ?? {}) as ServerView & ActionBody }
+  return { status: answer.status, view: (answer.body ?? {}) as LooseServerAnswer & ActionBody }
 }
 
 const ALREADY: Record<'start' | 'stop', readonly string[]> = {
@@ -169,7 +170,7 @@ async function confirmStarted(id: string, workspace?: string): Promise<void> {
 
   const started = Date.now()
   let deadline = started + START_SETTLE_MS
-  let view: ServerView | null = null
+  let view: LooseServerAnswer | null = null
   for (;;) {
     await delay(Math.max(0, Math.min(POLL_MS, deadline - Date.now())))
     const read = await readView(runtime, id, workspace)
