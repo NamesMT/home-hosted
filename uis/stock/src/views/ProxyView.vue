@@ -204,12 +204,20 @@ async function save(): Promise<void> {
   saveError.value = null
   saveMessage.value = null
   try {
-    fetched.value = await api.patchProxy(patch)
+    const saved = await api.patchProxy(patch)
+    fetched.value = saved
     // Re-read the frame before re-filling the form, so the copy comes from what
     // was saved rather than from the frame that was still in flight.
     await control.refresh()
     saveMessage.value = t('proxy.view.settingsSaved')
-    toasts.success(t('proxy.view.settingsSavedToast'))
+    // Saved, but the engine refused it: the settings stay, and the reason must not read as success.
+    if (saved.applyError !== undefined) {
+      saveError.value = t('proxy.view.savedNotApplied', { error: saved.applyError })
+      toasts.failure(t('proxy.view.savedNotAppliedToast'), saved.applyError)
+    }
+    else {
+      toasts.success(t('proxy.view.settingsSavedToast'))
+    }
     delete snapshots.listener
     delete snapshots.routes
     syncFromLive()

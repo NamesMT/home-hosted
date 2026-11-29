@@ -25,6 +25,11 @@ vi.mock('@/composables/useControlPlane', () => ({
   }),
 }))
 
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, patchProxy: async () => ({ ...VIEW, applyError: 'listen tcp :80: bind: permission denied' }) }
+})
+
 enableAutoUnmount(afterEach)
 
 async function mountPage() {
@@ -81,5 +86,16 @@ describe('leaving the proxy page with unsaved edits', () => {
     await router.push('/elsewhere')
     expect(router.currentRoute.value.path).toBe('/elsewhere')
     expect(document.body.textContent).not.toContain('Leave this page?')
+  })
+})
+
+describe('a save the engine did not apply', () => {
+  it('says it was saved and names why the engine refused it', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[role="switch"]').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(node => node.text() === 'Save settings')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Saved, but the engine did not apply it: listen tcp :80: bind: permission denied')
   })
 })

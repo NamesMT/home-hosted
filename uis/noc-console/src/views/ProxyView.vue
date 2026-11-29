@@ -237,11 +237,19 @@ async function save(): Promise<void> {
   saveError.value = null
   saveMessage.value = null
   try {
-    fetched.value = await api.patchProxy(patch)
+    const saved = await api.patchProxy(patch)
+    fetched.value = saved
     // Re-read the frame before re-filling, so the copy comes from what was saved.
     await control.refresh()
     saveMessage.value = 'settings saved'
-    flash('reverse proxy saved')
+    // Saved, but the engine refused it: the settings stay, and the reason must not read as success.
+    if (saved.applyError !== undefined) {
+      saveError.value = `saved, but the engine did not apply it — ${saved.applyError}`
+      flash(saveError.value, 'error')
+    }
+    else {
+      flash('reverse proxy saved')
+    }
     delete snapshots.listener
     delete snapshots.routes
     syncFromLive()
