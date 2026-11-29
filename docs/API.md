@@ -184,6 +184,7 @@ in the same envelope, never the UI's `index.html`.
 | `TELEGRAM_LIST_FAILED` | 400 | listing chats from Telegram failed |
 | `TELEGRAM_SEND_FAILED` | 400 | the test message could not be delivered through Telegram |
 | `WEBHOOK_SEND_FAILED` | 400 | the test webhook could not be delivered |
+| `UNKNOWN_DESTINATION` | 404 | no notification destination has that id in this workspace |
 | `INVALID_DDNS` | 400 | the DDNS configuration failed validation; `detail` lists the problems |
 | `INVALID_DDNS_CREDENTIALS` | 400 | the DDNS account credentials were rejected by their provider |
 | `UNKNOWN_DDNS_PROVIDER` | 400 | no DDNS provider has that id |

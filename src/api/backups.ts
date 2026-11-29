@@ -165,7 +165,18 @@ export function createBackupsRoute(deps: AppDeps) {
           }, 'body')
         }
         else {
-          request = parseOrThrow<RestoreRequest>(restoreRequestSchema, await c.req.json().catch(() => ({})), 'body')
+          // An empty body is "no name"; a body that is not JSON is a malformed request.
+          const text = await c.req.text()
+          let raw: unknown = {}
+          if (text.trim().length > 0) {
+            try {
+              raw = JSON.parse(text)
+            }
+            catch {
+              throw new DetailedError('the body is not valid JSON', { statusCode: 400, code: 'INVALID_INPUT' })
+            }
+          }
+          request = parseOrThrow<RestoreRequest>(restoreRequestSchema, raw, 'body')
           if (request.name === undefined)
             throw new DetailedError('expected a backup name or a file upload', { statusCode: 400, code: 'MISSING_ARCHIVE' })
           archive = deps.backups.resolve(request.name)

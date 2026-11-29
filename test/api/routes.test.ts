@@ -302,6 +302,22 @@ describe('servers route', () => {
     expect((await request(created.app, '/api/servers/web', 'DELETE')).status).toBe(404)
   })
 
+  it('404s a test to a destination that does not exist', async () => {
+    const created = await withServer()
+    const response = await request(created.app, '/api/notifications/destinations/ghost/test', 'POST', {})
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ code: 'UNKNOWN_DESTINATION' })
+  })
+
+  it('refuses a restore body that is not JSON, and asks for a name when it is empty', async () => {
+    const created = await withServer()
+    const malformed = await created.app.request('/api/backups/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
+    expect(malformed.status).toBe(400)
+    expect(await malformed.json()).toMatchObject({ code: 'INVALID_INPUT' })
+    const empty = await created.app.request('/api/backups/restore', { method: 'POST' })
+    expect(await empty.json()).toMatchObject({ code: 'MISSING_ARCHIVE' })
+  })
+
   it('keeps the entry when its stop fails, so no process is left unowned', async () => {
     const created = await withServer()
     created.supervisor.stop = async () => ({ ok: false, error: 'the process survived the stop', reason: 'busy' })
@@ -811,6 +827,7 @@ describe('notifications route', () => {
 
   it('reports a refused test message and a refused chat listing as 400s', async () => {
     const created = await fixture()
+    created.notifications.destinations = () => [{ id: 'tg', kind: 'telegram' }] as never
 
     created.notifications.sendTest = async () => ({ ok: false, error: 'no chat id configured' })
     const test = await request(created.app, '/api/notifications/destinations/tg/test', 'POST', {})

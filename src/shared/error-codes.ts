@@ -123,6 +123,7 @@ export const ERROR_CODES = {
   TELEGRAM_LIST_FAILED: { status: 400, meaning: 'listing chats from Telegram failed' },
   TELEGRAM_SEND_FAILED: { status: 400, meaning: 'the test message could not be delivered through Telegram' },
   WEBHOOK_SEND_FAILED: { status: 400, meaning: 'the test webhook could not be delivered' },
+  UNKNOWN_DESTINATION: { status: 404, meaning: 'no notification destination has that id in this workspace' },
   INVALID_DDNS: { status: 400, meaning: 'the DDNS configuration failed validation; `detail` lists the problems' },
   INVALID_DDNS_CREDENTIALS: { status: 400, meaning: 'the DDNS account credentials were rejected by their provider' },
   UNKNOWN_DDNS_PROVIDER: { status: 400, meaning: 'no DDNS provider has that id' },

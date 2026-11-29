@@ -63,7 +63,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['notifications'],
         summary: 'Send a test message to one destination',
-        responses: { 200: { description: 'Sent or refused', content: jsonBody(deliveryResultSchema) }, 400: ERROR_RESPONSES[400] },
+        responses: { 200: { description: 'Sent', content: jsonBody(deliveryResultSchema) }, 400: ERROR_RESPONSES[400], 404: { description: 'No destination has that id (`UNKNOWN_DESTINATION`)' } },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
@@ -71,9 +71,9 @@ export function createNotificationsRoute(deps: AppDeps) {
       async (c) => {
         const runtime = runtimeFor(c.req.valid('query').workspace)
         const id = c.req.valid('param').id
-        // The code names the transport (`WEBHOOK_SEND_FAILED` vs `TELEGRAM_SEND_FAILED`); an unknown id
-        // keeps the Telegram wording `sendTest` answers.
         const kind = runtime.notifications.destinations().find(destination => destination.id === id)?.kind
+        if (kind === undefined)
+          throw new DetailedError(`no notification destination has the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_DESTINATION' })
         const result = await runtime.notifications.sendTest(id, c.req.valid('json'))
         if (!result.ok) {
           throw new DetailedError(result.error ?? 'the test message failed', {
