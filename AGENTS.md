@@ -12,15 +12,15 @@ contract, and the two UIs in `uis/` are ordinary clients of it. pnpm; user docs 
 | Path | Owns |
 | --- | --- |
 | `src/cli.ts`, `src/cli/*` | the CLI; one lazy-loaded module per command. `--home`/`--project` are applied before any `#src` path module loads |
-| `src/index.ts` | `runControlPlane()`: all wiring, startup guards, `run.json`, signals. Wiring for the **panel** lives here only — `src/cli/backup-offline.ts` builds a second, deliberately smaller service graph because `backup list/create/restore` must work with no panel running |
+| `src/index.ts` | `runControlPlane()`: all wiring, startup guards, `run.json`, signals. The only wiring, except `src/cli/backup-offline.ts`'s smaller graph for `backup` with no panel running |
 | `src/app.ts` | the Hono root, one chained expression (that is what keeps `AppType` typed). Middleware order: host guard → `/_hh` + `/_acme` (own auth) → `/api/*` auth guard → routes |
 | `src/api/*` | one route factory per URL group |
 | `src/services/*` | stateful orchestration: `panel` (one `WorkspaceRuntime` per workspace), `supervisor`, `proxy`, `proxy-config`, `acme-challenge`, `backups`, `ddns`, `notifications`, `auth`, `exposure`, `ui`, `ui-update`, … |
 | `src/providers/*` | stateless leaves returning plain data: processes, ports, docker, host vitals, DDNS providers, archive, … |
 | `src/config/*` | settings/workspace stores, parsing, patches, migrations, secrets |
-| `src/helpers/*` | shared utilities every layer reaches for: `paths` (state/project dirs), `daemon` (run.json + loopback probe), `error`, `validator`, `atomic`, `template`, `env-file`, `config-text`, `logger`, `factory`, `openapi`, … It is the level below `services`/`api`/`cli`, so it may read `providers`, `config`, `middleware` and `shared` — but it **must not become a dumping ground**: this directory is why the same helper (a byte formatter, a path join, a duration render) starts appearing three times, so put a new utility here only when it is genuinely cross-layer, and look here before writing one |
+| `src/helpers/*` | cross-layer utilities: `paths`, `daemon` (run.json + loopback probe), `error`, `validator`, `atomic`, `template`, `env-file`, `config-text`, `logger`, `factory`, `openapi`, … Below `services`/`api`/`cli`; may read `providers`, `config`, `middleware`, `shared`. Look here before writing a utility, and add one only when it is genuinely cross-layer |
 | `src/middleware/*` | `host` (DNS-rebinding guard), `auth` (session/token, CSRF), `loopback` (what counts as "this machine") |
-| `src/shared/*` | code both the server and the UIs import, and the only place a module may be imported by both: `contracts.ts` (every ArkType schema), the API client, formatters, form logic. Directional rule: the panel and the UIs may import from here, never the reverse. Some members are server-only (`lazy`, `shape`, `generated`) and many are UI-only — the blanket "both import everything" reading is false. **No Vue, no `node:`** |
+| `src/shared/*` | the only code both the panel and the UIs may import: `contracts.ts` (every ArkType schema), the API client, formatters, form logic. Imports flow into it, never out. Not every member is used by both sides. **No Vue, no `node:`** |
 | `uis/<name>/` | Vite + Vue UIs: `stock` ships in the package, `noc-console` is a release asset |
 
 Depth on module rationale: [`.agentDocs/ARCHITECTURE.md`](.agentDocs/ARCHITECTURE.md). Traps already
@@ -36,7 +36,7 @@ Releasing: [`.agentDocs/RELEASING.md`](.agentDocs/RELEASING.md), with upgrade no
 | add/change an API route | `src/api/<group>.ts`, or `src/api/<group>/$.routes.ts` for `auth`, `servers`, `workspaces` (chained factory) → mounted in `src/app.ts` | request/response schemas in `src/shared/contracts.ts`; `describeRoute` + `jsonBody`; a test in `test/api/` (`test/api/fixture.ts` builds a full app) |
 | add a server field | `serverSchema` + its patch schema in `src/shared/contracts.ts` | merge keys in `src/config/patch.ts` if nested; the forms in `uis/stock/src/components/server/` **and** `uis/noc-console/src/lib/serverForm.ts`; `docs/SERVERS.md`; `test/shared/contracts.test.ts` |
 | add a panel/workspace setting | the schema + patch in `contracts.ts`, the store in `src/config/settings.ts` or `store.ts` | the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` (+ its section `.vue`) and `uis/noc-console/src/views/*SettingsView.vue` |
-| change process lifecycle | `src/services/supervisor.ts` (the state machine); one concern per module in `src/services/supervisor/` (`entry`, `spawn`, `port-preflight`, `health`, `persistent`, `compose`, `records`, `pending-load`, `view`) | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` + `src/providers/nanny.ts`; tests in `test/services/supervisor.test.ts` (real child processes) |
+| change process lifecycle | `src/services/supervisor.ts` (the state machine); one concern per module in `src/services/supervisor/` (`entry`, `spawn`, `port-preflight`, `health`, `persistent`, `compose`, `records`, `pending-load`, `job-run`, `output`, `restart-required`, `view`) | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` + `src/providers/nanny.ts`; tests in `test/services/supervisor.test.ts` (real child processes) |
 | add a DDNS provider | one file in `src/providers/ddns/` + a line in its `index.ts` | the settings form and validation follow from the provider's metadata; `docs/DDNS.md` |
 | add a notification channel | `src/services/notifications.ts`, `src/providers/telegram.ts` / `webhook.ts` | `docs/NOTIFICATIONS.md` |
 | touch backups/restore | `src/services/backups.ts`, `src/providers/archive.ts`, `src/helpers/copy-tree.ts` | `src/cli/backup.ts` (CLI), `docs/BACKUPS.md` |
@@ -45,11 +45,11 @@ Releasing: [`.agentDocs/RELEASING.md`](.agentDocs/RELEASING.md), with upgrade no
 | change the published client | `src/client.ts` (runtime, imports the server for types only) | `vite.client.config.ts` (bundle), `scripts/build-types.mjs` (declarations, `#src` rewritten); `test/api/client.test.ts`; `docs/API.md` |
 | add a UI string | a row in `uis/stock/i18n/sheets/<key-prefix>.csv` with **all 9 language columns** | `pnpm run build:locales`; noc-console is English-only and inline |
 | add a whole UI | `uis/<name>/` with a `vite.config.ts` from `uis/vite.shared.ts` and `public/ui.json` | `node scripts/build-uis.mjs <name> --zip`; contract in `docs/UI_CREATION.md` |
-| add or change a job | `src/services/jobs.ts` (the store and the run), `src/services/scheduler.ts` (the 1 Hz tick and the due-minute memo) | `src/shared/cron.ts` (the 5-field parser), `src/api/jobs.ts`; the Jobs page in both UIs; `docs/JOBS.md` |
-| touch accounts or scopes | `src/config/accounts.ts` (records, identity, hashing), `src/config/secrets.ts` (the 0600 store), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the workspace limit) | `src/shared/api-scopes.ts`, the `/api/auth/accounts` routes; `test/middleware/token-scopes.test.ts` |
-| touch secrets or the first-run password | `src/config/secrets.ts` (the 0600 store), `src/cli/secret.ts`, `src/shared/contracts.ts` (`secretEnv`) | `docs/SECURITY.md`; the secret-value block in both UIs' forms |
-| add a deploy step | `src/services/deploy.ts`, `src/cli/run-deploy.ts` | `deploy` on `serverSchema`; the config page in both UIs |
-| touch import (pm2 / compose) | `src/cli/import.ts`, `import-plan.ts` (read), `import-write.ts` (write) | `src/providers/docker.ts` (compose parse); `--confirm`, `--allow-js` |
+| add or change a job / the scheduler | `src/services/jobs.ts` (the run), `src/services/scheduler.ts` (the tick), `src/config/jobs.ts` (`jobs.config.json`) | `src/shared/cron.ts`, `src/api/jobs.ts`, `src/cli/job.ts`; the Jobs page in both UIs; `test/services/jobs.test.ts`, `scheduler.test.ts`, `test/shared/cron.test.ts`, `test/cli/job.test.ts`; `docs/JOBS.md` |
+| touch accounts or scopes | `src/config/accounts.ts` (records, hashing), `src/config/secrets.ts` (the 0600 store), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the workspace limit) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`, `src/cli/token.ts`; `test/middleware/token-scopes.test.ts`, `test/services/auth.test.ts`, `test/cli/account.test.ts`; `docs/SECURITY.md` |
+| touch a server's or job's secret env | `src/config/secrets.ts`, `secretEnv` on `serverSchema`, `src/cli/secret.ts` | the secret block in both UIs' server forms; `test/config/server-secret-env.test.ts`, `test/api/server-secrets.test.ts`, `test/cli/secret.test.ts`; `docs/SERVERS.md`, `docs/SECURITY.md` |
+| touch deploy | `src/services/deploy.ts`, `src/cli/run-deploy.ts` | `deploy` on `serverSchema`; both UIs' server forms; `test/services/deploy.test.ts`, `test/api/deploy-route.test.ts`, `test/cli/deploy.test.ts`; `docs/SERVERS.md`, `docs/CLI.md` |
+| touch import (pm2 / compose) | `src/cli/import.ts`, `src/cli/import-plan.ts` (read), `src/cli/import-write.ts` (write) | `src/providers/docker.ts` (compose parse); `test/cli/import.test.ts`, `import-plan.test.ts`; `docs/CLI.md` |
 
 A provider that is a **directory** needs its own `package.json#imports` entry (`#src/*` maps files,
 and Node refuses a directory import).
@@ -59,9 +59,9 @@ and Node refuses a directory import).
 Everything lives in `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`, mode `0700`). Panel-wide:
 `settings.json`, `workspaces.json`, `.control-secrets.json` (0600), `.tls/`, `.backups/`, `.ui/`,
 `.logs/`, `.proxy/`, `run.json` (0600). Per workspace, `.hh/<id>/`: `settings.json`,
-`servers.config.json`, `.secrets.json` (0600), `.logs/`, `.state/` (nanny state, `<id>.run.json`,
-`ddns.cache.json`). The package ships no servers:
-never commit a config, seed entry or path naming one.
+`servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/`, `.state/` (nanny state,
+`<id>.run.json`, `ddns.cache.json`). The package ships no servers: never commit a config, seed entry or
+path naming one.
 
 **`src/helpers/paths.ts` resolves `dataRoot` once, at module load**, so a test cannot redirect it by
 setting `HHOSTED_HOME` in its own body. `test/support/test-home.ts` (`setupFiles`) gives each test file
@@ -93,21 +93,15 @@ pnpm run audit:auth            # against a running panel: no write route is open
 pnpm audit --prod --audit-level=high   # shipped dependencies carry no high advisory (CI runs this)
 ```
 
-- **`pnpm run smoke` drives the built panel and both UIs in Chromium at two viewports
-  (`scripts/smoke.mjs`). Not part of `check`; CI runs it (`smoke.yml`). Run it after any change under
-  `uis/`.**
-- **`pnpm run verify:actions` walks the mutating half (`scripts/verify-actions.mjs`).** Smoke loads
-  routes; this creates, patches, reads back and deletes over the API against a real built panel, so a
-  save that reports success but does not persist is caught. It makes its own throwaway home and
-  account, and cleans up after itself. Run it after a request or response shape changes.
-- **Which gate when:** `check:fast` after each change while you work; `check` once before pushing.
-  CI on a push runs only the tests its changes reach since the last green run (`test.yml`); the
-  whole suite with coverage runs on a manual dispatch of `test.yml` and in every release. `check:fast` follows imports, so a change only a spawned CLI or a source scan
-  would see waits for `check`. Its first run in a fresh checkout is the whole suite.
-- Dev and test instances stay in the **6xxx** range; never assume 3999 is free — the user may have a
-  real panel there. Test ports come from the per-worker blocks in `test/support/ports.ts` (20000+,
-  under every OS's ephemeral floor), so two full suites on one machine do not collide; the 6xxx
-  advice is for a **dev** instance you start by hand.
+- **Which gate when:** `check:fast` after each change; `check` once before pushing. `check:fast`
+  follows imports, so a change only a spawned CLI or a source scan sees waits for `check`. CI on a
+  push runs only the tests its changes reach (`test.yml`); the whole suite runs on a manual dispatch
+  and in every release.
+- **`smoke`** (not part of `check`; CI runs it in `smoke.yml`) after any change under `uis/`;
+  **`verify:actions`** (own throwaway home, cleans up) after a request or response shape changes.
+  Both use the **built** panel: `pnpm run build` first.
+- A dev instance you start by hand stays in the **6xxx** range; never assume 3999 is free — the user
+  may have a real panel there. Tests take ports from the per-worker blocks in `test/support/ports.ts`.
 - `pnpm-workspace.yaml`'s `allowBuilds` is load-bearing: dropping an entry makes `pnpm install` exit 1.
 - Running the Caddy engine writes the host's trust store (a root CA per engine data dir). Use the
   stubs in tests; if you run it against a scratch home, remove the root it installed.
@@ -127,17 +121,12 @@ These are the ones that prevent real defects. Break one only with a reason in th
   are added centrally in `finishSpec` (`src/openapi.ts`).
 - Patch schemas carry no defaults; nested groups merge key by key and `null` clears a key. Lists in a
   patch are replaced whole, so a form sends a list only when *it* changed it.
-- **A patch is hand-written, and that is deliberate.** It cannot be `.partial()`ed from its config
-  schema — ArkType keeps a default through `.partial()`, so a derived patch injects the code defaults
-  into every PATCH body and overwrites stored values nobody sent (the bug `bootstrap`/`dump`/`load`
-  were fixed for). Deriving from the field literals was tried and rejected: it loses ArkType's
-  inference and still leaves two conventions in one file. `test/shared/patch-guard.test.ts` guards the
-  mirror instead; if you add a field to a base group, add it to the patch and let that test tell you.
-- **A merged query schema's strictness comes from the ARGUMENT of `merge`.** `merge` keeps the
-  argument's `onUndeclaredKey`, so a route adding its own query key writes
-  `extra.merge(workspaceQuerySchema)`; the reverse spelling silently loses the rejection and a
-  misspelt `?worspace=` runs against the default workspace. Same for any strict group merged into a
-  permissive one — put the strict schema last. (`src/helpers/workspace.ts`)
+- **A patch schema is hand-written, never `.partial()`ed from its config schema**: ArkType keeps
+  defaults through `.partial()`, so a derived patch overwrites stored values nobody sent. Add a field to
+  both; `test/shared/patch-guard.test.ts` catches a missed one.
+- **A merged schema's strictness comes from the ARGUMENT of `merge`**: write
+  `extra.merge(workspaceQuerySchema)` (strict schema last), or a misspelt `?worspace=` silently runs
+  against the default workspace. (`src/helpers/workspace.ts`)
 - `test/shared/contracts.test.ts` pins schema boundaries and patch/schema parity — update it with any
   schema change.
 
@@ -175,10 +164,9 @@ These are the ones that prevent real defects. Break one only with a reason in th
   `(workspaceId, serverId)`. Reach a workspace's services through `panel.requireWorkspace(id)`.
 - A core file never names a particular server. UIs are external clients: nothing in `src/` knows
   their markup, and UIs import `@shared/*` (and `@server` for types only).
-- `src/shared` has one declaration per member. `test/shared/ui-parity.test.ts` enforces it: every
-  exported `type`/`interface` name in `src/shared` is checked against a `type`/`interface`/`const` of the
-  same name anywhere in `src/` or either UI. A **function** name may repeat across layers (a provider's own
-  `request`, a Vue handler calling a composable); a *type* name may not.
+- `src/shared` has one declaration per member. `test/shared/ui-parity.test.ts` fails when an exported
+  `type`/`interface` name from `src/shared` is redeclared (as a type, interface or const) anywhere in
+  `src/` or either UI; a *function* name may repeat across layers.
 
 **Readings**
 - A metric or reading with no sample is **absent**, never `0`, on the scrape and in every UI. No
@@ -225,20 +213,16 @@ These are the ones that prevent real defects. Break one only with a reason in th
 - **Report risk with the change**, plus what you could not verify.
 - **Docs ship with the change**: a user-visible change updates `README.md`/`docs/` in the same commit.
   User docs are for a person: short first read, depth in `<details>` or a topic doc.
-- **Conventional commits.** changelogen derives the changelog; below 1.0 a **minor** is the breaking
-  channel (someone must act), a fix is a patch. Never hand-edit the version in `package.json`.
+- **Conventional commits.** changelogen derives the changelog and the version; the version rule is in
+  [RELEASING.md](.agentDocs/RELEASING.md#which-version-to-dispatch).
 - **Concise.** A comment explains non-obvious intent in a line or two; the argument for a change goes
   in the commit message, not the code.
 
 ## Decisions already paid for — do not revisit
 
-- **`contracts.ts` stays one file.** Its leaf clusters (frames, logs, ddns, proxy, backups, accounts)
-  moved out cleanly, but the entry groups are the substrate `serverSchema` is built from and the tail's
-  response shapes import it back through the barrel. Either extraction collapses the inferred types
-  into `{ [x: string]: any }`, which still compiles — measured both ways.
-- **A doc fact that also lives in code is compared by a test.** Four pairs: commands against
-  `SYNOPSIS`, dev ports against `dev.mjs`, README's entry keys against `serverSchema`, `docs/API.md`'s
-  error codes against source. **Read the value from the code, never restate it in the guard**, or the
-  guard just agrees with itself.
-- **`contracts.ts` splitting, `dsh-home-hosted`'s Windows layer, and `.agentDocs/BOOT-AUDIT.md`'s
-  removal are settled.** See [COMPATIBILITY.md](.agentDocs/COMPATIBILITY.md) and the commit history.
+- **`contracts.ts` keeps the entry groups and the response shapes built on them.** Leaf clusters live in
+  `src/shared/contracts/`; moving the rest collapses the inferred types to `{ [x: string]: any }`, which
+  still compiles.
+- **A doc fact that also lives in code is compared by a test** (commands against `SYNOPSIS`, dev ports
+  against `scripts/dev.mjs`, README's entry keys against `serverSchema`, `docs/API.md`'s error codes
+  against source). **The guard reads the value from the code, never restates it.**

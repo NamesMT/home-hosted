@@ -1,25 +1,22 @@
 # Gotchas — traps and their causes
 
-**Goal:** the non-obvious failures this codebase has already paid for, so they are not repeated.
-**Scope:** one line of trap and rule per entry. Rules already stated in `AGENTS.md` are not repeated
-here. The story behind an entry lives in the commit that fixed it: `git log -S'<identifier>'`.
-
-Format: `- **<trap>** — <rule>. (<file>; <test>)`
+Non-obvious failures already paid for. One entry each: trap — rule (file; test). Rules stated in
+`AGENTS.md` are not repeated here; the story behind an entry is in its commit (`git log -S'<identifier>'`).
 
 ## Process and platform
 
-- **A closed pipe reader is reported as a write `EPIPE`, and an unhandled stream error kills the CLI** (`status | head -1` exited 1 under `pipefail`) — `treatClosedReaderAsDone()` is installed once in `main()`, exits 0, and rethrows anything but `EPIPE`. (`src/cli/io.ts`; `test/cli/epipe.test.ts`)
+- **A closed pipe reader surfaces as a write `EPIPE` that kills the CLI** (`status | head -1`) — `treatClosedReaderAsDone()` in `main()` exits 0 on `EPIPE` only. (`src/cli/io.ts`; `test/cli/epipe.test.ts`)
 - **`node_modules/.bin/tsx` is a `#!/bin/sh` shim Windows cannot start** — tests spawn `process.execPath --import=tsx` through the one launcher. (`test/support/run-cli.ts`; `test/cli/cli-launcher.test.ts`)
 - **`node_modules/.bin` holds `foo`, `foo.cmd` and `foo.ps1`** — `resolveCommand` tries the extensioned shims first and never falls back to the bare POSIX script. (`src/providers/process.ts`)
 - **A text read that slices on `'\n'` bleeds into the next block on a CRLF checkout** — normalize line endings and throw when a boundary is missing.
-- **A Windows task needs elevation even for a logon trigger; `%APPDATA%\…\Startup` does not** — `--startup` is the only no-privilege autostart form on Windows; check what a mechanism buys before deleting it. (`src/cli/service.ts`)
-- **A Windows editor writes a BOM or UTF-16, and a `'utf8'` read has already destroyed the bytes that tell them apart** — every hand-editable file goes through `readStateFile`. (`src/helpers/config-text.ts`)
+- **A Windows scheduled task needs elevation even for a logon trigger; the `Startup` folder does not** — keep `--startup` as the no-privilege autostart. (`src/cli/service.ts`)
+- **A Windows editor writes a BOM or UTF-16, and a `'utf8'` read loses it** — read hand-editable files with `readStateFile`. (`src/helpers/config-text.ts`)
 - **A file capability makes a process non-dumpable**, so `lsof`/`fuser` see nothing — an empty holder list is not a free port. (`src/services/proxy.ts`)
 - **A basename is not an identity, and an empty argv word is a word** — the basename fallback applies only while one side is bare; `/proc/<pid>/cmdline` keeps `''` arguments. (`processArgv`, `sameWord`; `test/providers/identity.test.ts`)
 - **`spawn` reports a missing `cwd`, a missing program and a pasted command line as the same `ENOENT`** — `describeSpawnError` checks in that order. (`src/providers/nanny.ts`)
 - **`run.json` is the daemon's identity and `down`'s credential** — keep `runtimeSchema` in step with the `Runtime` written in `src/index.ts`.
 - **A Node child that calls `process.exit` loses its own unflushed pipe output** — a fixture whose output the test reads back sets `process.exitCode` and lets the process end instead. (`test/services/nanny.test.ts`)
-- **The WSL temperature helper is machine-wide, and a test that writes it breaks every home on the machine** — reach it only through `HHOSTED_TEST_PROGRAMDATA`. (`test/support/test-home.ts`; `test/support/real-home-guard.ts`)
+- **The WSL temperature helper is machine-wide** — a test reaches it only through `HHOSTED_TEST_PROGRAMDATA`. (`test/support/test-home.ts`)
 - **`pnpm run media` needs Playwright's Chromium, which `pnpm install` does not fetch** — run `pnpm exec playwright install chromium`. (`scripts/capture-media.mjs`)
 
 ## Supervision
@@ -36,7 +33,7 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 - **`HHOSTED_SERVER_ID` carries no workspace** — "is this pid ours?" is a panel-wide question; refusals name `workspace/server`. (`src/services/panel.ts`)
 - **A persistent entry has three lifetimes** — reattach needs liveness with start time, a fresh heartbeat and the marker or argv, never the heartbeat alone. (`src/services/nanny.ts`; `test/services/nanny.test.ts`)
 - **Whether the nanny forwarded a stop follows the configured signal, not the terminator's label** — signal the child when the signal is outside `NANNY_TRAPPED_SIGNALS`. (`src/providers/nanny-sweep.ts`)
-- **A hand-picked state signature publishes nothing for the field it forgot** — sign whole views; a transition test must publish the state before it. (`stateSignature`, `src/services/panel.ts`)
+- **A hand-picked state signature publishes nothing for the field it forgot** — `stateSignature` stays `JSON.stringify(state)`; a transition test publishes the state before it. (`src/services/panel.ts`)
 - **A host read on the frame path is paid per entry, per second** — cache it on its own clock, cache only a success (`windowsProgramData`, `lanAddress`), and expose a `forget*()` seam for tests.
 - **Startup is dominated by module load** — a "slow" start is the import graph, not a loop.
 - **A compose entry's containers outlive its wrapper** — a stop resolves `composeTarget` and decides from a fresh listing, never the signal or `docker stop`'s exit code. (`src/providers/docker.ts`)
@@ -46,10 +43,9 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 ## Metrics
 
 - **A hand-written mirror of a schema drifts the moment the schema grows** — read the parity from source rather than re-implementing the schema. (`isFrameShape`, `src/shared/live-frames.ts`; `test/shared/live-frames.test.ts`)
-- **A guard over a hand-written file list protects the files somebody remembered** — when a guard needs to cover "every X", discover the X.
-- **`stateSignature` is `JSON.stringify(state)`, and it must stay that way** — a hand-written list of "the fields that matter" is wrong the moment a field is added.
+- **A guard over a hand-written file list covers only the files somebody remembered, and a scan that reads one file by path stops covering what moves out of it** — discover the set (read the directory) and assert a count floor. (`contractsSource`, `test/support/uis.ts`)
 - **A size limit that only reads `content-length` has a door: `Transfer-Encoding: chunked`** — bound the body before it is parsed. (`src/middleware/body-limit.ts`)
-- **`hono/body-limit` cannot wrap an srvx request, and the unit suite cannot see it** — it re-wraps the body and the framework ignores the result.
+- **`hono/body-limit` cannot wrap an srvx request**, and the unit suite cannot see it — use `src/middleware/body-limit.ts`.
 - **A wall-clock budget cannot detect a per-frame file read** — assert on the call, not on elapsed time. (`test/services/frame-budget.test.ts`)
 - **Three CPU numbers are not interchangeable** — `loadAvg` is a task count, `cpuUsedPercent` a share; a threshold against the wrong one fires on an idle box.
 - **A reading's absence, band, scale and aggregate each have one home** — see [`READINGS.md`](READINGS.md).
@@ -102,7 +98,6 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 - **A UI cannot translate text the panel formatted** — the panel sends an optional catalog key beside the formatted value.
 - **`Intl` beats a catalog for numbers, durations and relative times — but not for dates** — a date is a calendar, not a format. (`uis/stock/test/format-locale.test.ts`)
 - **A plural rule is per language** — resolve the CLDR category through `Intl.PluralRules`. (`uis/stock/src/i18n/plural.ts`; `uis/stock/test/i18n-catalog.test.ts`)
-- **A lifecycle refusal is `{ ok: false, error }`, not the `DetailedError` envelope** — every failed lifecycle call answers in that shape. (`src/shared/api-client.ts`)
 - **A lazily loaded catalog must never block the mount** — `main.ts` mounts in `finally`; English is bundled.
 - **Chrome is not content, so it does not shrink** — a header row gets `flex: none`.
 - **A page title rendered as a `<span>` leaves the page with no heading and no landmark** — strip comments before scanning for a heading. (`uis/noc-console/test/mobile-layout.test.ts`)
@@ -134,8 +129,7 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 - **A restore matches an archived path only against its own workspace's declarations** — an unknown workspace is reported, not guessed. (`matchTarget`)
 - **The workspace registry travels in the archive**, and restore paths come from `BackupSources.dataRoot`, not the import-time path helpers.
 - **An archive's configs must be lifted, not just parsed** — `liftArchived` runs the `migrate` chain; build restore fixtures at an older schema too.
-- **A new workspace config file is a new backup leaf, and a new backup leaf is a new scope id** — capture, restore plan, selection tree and scope ids must learn it together, and the failure is invisible. (`workspace:<id>:jobs`; `test/services/backups.test.ts`)
-- **A leaf's capture and its restore are two separate edits, and either alone is silent** — watch each fail by reverting one at a time.
+- **A new workspace config file is a new backup leaf and scope id** — capture, restore plan, selection tree and scope ids learn it together; revert each half alone and watch it fail. (`workspace:<id>:jobs`; `test/services/backups.test.ts`)
 - **`reloadAll()` resets the watcher's baseline**, so it must start the autostart entries itself.
 - **A force restart resets health to `unknown`** — `pendingRestart` is what announces the outcome.
 - **The backup copy filter matches generated directories by exact path segment**; `.git` is kept.
@@ -149,7 +143,7 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 - **A state file is not proof a process is ours** — check `nannyIsAlive` before signalling a pid read from a file.
 - **Removing a workspace deletes its state dir**, which can hold the only record of a survivor — `remove()` refuses while a stop reports one.
 - **`serve({ tls })` throws synchronously on a mismatched pair** — `TlsStore.servable()` validates before serving and falls back to http. (`src/services/tls.ts`)
-- **A retention knob bounds the directory, and every writer lowers it** — derive the set from `readdir`, prune inside `rotate`, and call `pruneLogs` on every path that can lower `keep`. (`src/services/log-files.ts`; `test/services/log-files.test.ts`)
+- **A log retention knob bounds the directory** — derive the set from `readdir`, prune inside `rotate`, and call `pruneLogs` wherever `keep` can drop. (`src/services/log-files.ts`; `test/services/log-files.test.ts`)
 - **A served file is streamed** — a log download can be 100 MB per rotation. (`src/services/log-files.ts`)
 
 ## Schemas and types
@@ -157,7 +151,7 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 - **`jsonBody(x)` / `resolver()` builds `x`** — at module level it undoes lazy loading; use a getter (`ERROR_RESPONSES`). (`src/openapi.ts`)
 - **A long-lived connection re-checks its credential without sliding the session** (`{ slide: false }`), or an open tab keeps a revoked session alive.
 - **With `trustProxy: true`, srvx's `req.ip` is client-chosen** — never key a security limit on the address alone.
-- **A module-level schema is `lazy(() => type(…))`, and nothing at module level calls one** — building a schema at import materialises every `lazy()` it reaches. (`src/shared/lazy.ts`; `test/shared/lazy.test.ts`)
+- **A module-level schema is `lazy(() => type(…))`, and nothing at module level calls one** — building one at import materialises every `lazy()` it reaches (import cost). (`src/shared/lazy.ts`; `test/shared/lazy.test.ts`)
 - **ArkType errors are not `Error`s** — assert `expect(x).not.toBeInstanceOf(type.errors)`. (`test/shared/contracts.test.ts`)
 - **An optional property (`'x?'`) rejects an explicit `undefined`** — omit the key.
 - **`onUndeclaredKey('ignore')` does not reach a nested group** — declare it on the nested group too.
@@ -178,13 +172,12 @@ Format: `- **<trap>** — <rule>. (<file>; <test>)`
 
 ## Testing and building
 
+- **"A mount cannot check this" is a claim to verify** — check the component's props before writing a source scan. (`uis/noc-console/test/restart-required-chip.test.ts`)
+- **Time the route, not the fixture** — a slow scope test was one route downloading an engine; send a body the schema refuses so the guard runs and the work does not. (`test/middleware/token-scopes.test.ts`)
+- **`supervisor-health`, `supervisor` and `supervisor-persistent` are slow on purpose** — they spawn real children and time real probes; do not stub them. (`test/services/`)
+- **A bulk probe can log itself out** — sorted routes reach `POST /api/auth/logout` early and every later write answers `401`; when a loop and a single request disagree, believe the single request. (`scripts/audit-auth.mjs`)
+- **`Set-Cookie` is not a `cookie` value** — send back only the part before the first `;`; Node's `fetch` keeps no jar.
+- **A probe measures the last build, not `src/`** — `dist/cli.js` and `uis/stock/dist` are whatever bundled last; `pnpm run build` before believing a probe.
+- **The panel's floor is ~240 MB resident, and that is normal** — investigate only if boot passes 250 MB; a growing baseline is the leak signal.
+- **A literal `\n` in a pattern fails on a CRLF checkout; `^`/`$` with `m` do not** — anchor rather than normalise.
 
-- **A source scan that reads a file by path stops covering whatever moves out of it, and keeps passing** — read the directory instead, and assert a count floor so a split cannot shrink the scan silently. (`contractsSource`, `test/support/uis.ts`; `test/shared/contracts.test.ts`)
-- **"A mount cannot check this" is a claim to verify, not to trust** — a source scan's docblock named a live control plane the component no longer used, while its props already made the behaviour mountable. (`uis/noc-console/test/restart-required-chip.test.ts`)
-- **Time the route, not the fixture** — 29 s of `token-scopes.test.ts` was `POST /api/proxy/engine` (an engine download), not its `makeFixture` calls. Ask a route a body the schema refuses: the guard runs, the work does not. (`test/middleware/token-scopes.test.ts`)
-- **`supervisor-health` (53 s), `supervisor` (39 s) and `supervisor-persistent` (38 s) are slow for a reason to keep** — they spawn real children and time real probes and restarts, so no guard can skip that work. Do not "optimise" them into stubs. (`test/services/`)
-- **A bulk probe can destroy the credential it walks with** — sorted, its route list reaches `POST /api/auth/logout` early, so every later write answers `401`. When a probe and a single request disagree, believe the single request and find what the loop *does*. (`scripts/audit-auth.mjs`)
-- **`Set-Cookie` is a header, not a `cookie` value** — the whole line (`hh_session=<v>; Path=/; Max-Age=…; HttpOnly; SameSite=Strict`) is not what a browser sends back; split on `;` and send the first part. Node's `fetch` keeps no jar.
-- **`check` tests `src/`, but a probe measures the last build** — `dist/cli.js` and `uis/stock/dist` are whatever bundled last, so a change can "do nothing" or a fix can "not appear" while the source is right. Build first (`pnpm run build`); a stale `dist/` is the first thing to rule out.
-- **The panel's floor is ~200 MB of loaded code, and that is normal** — bare node 42 MB, a booted panel 239 MB, 303 MB after a spec generation (the 437 kB document becomes a cached JSON object). Re-measure only if boot passes 250 MB: a growing baseline is the leak signal, a steady one is not.
-- **`^`-anchored patterns are CRLF-safe; a literal `\n` in the pattern is not** — a fence-matching `/```json\n/` finds nothing on a `core.autocrlf` checkout; `/^\s{2}(\w+): (.*)$/gm` matches identically on LF and CRLF (`m` anchors after `\n`, `$` stops before `\r?\n`). Do not normalise everything.

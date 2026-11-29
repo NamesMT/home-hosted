@@ -1,85 +1,48 @@
 # Readings — one home per number
 
-**Goal:** why a reading's absence, band, scale and aggregate are each decided once.
-**Scope:** `src/shared/host-readings.ts`, `src/shared/server-readings.ts`, `src/shared/cpu-scale.ts`,
-`src/shared/probe-latency.ts` and the surfaces that render them. The rules are in `AGENTS.md`; this is the reasoning.
+Why a reading's absence, band, scale and aggregate are each decided once. Scope:
+`src/shared/host-readings.ts`, `server-readings.ts`, `cpu-scale.ts`, `probe-latency.ts` and the
+surfaces that render them. The rules are in [AGENTS.md](../AGENTS.md#rules) (Readings).
 
-## A reading's absence is decided where it is rendered, not on the wire
+## Absence is decided where a reading is rendered, not on the wire
 
-`emptyHostView()` is the frame a panel boots with and the one it keeps for ever with sampling off:
-`sampledAt: null` with every value `0`, because the wire type says `number`. `/api/metrics` refuses
-those zeros — a scrape has no page to qualify a number — and the pages printed them.
+`emptyHostView()` (the boot frame, and the frame with sampling off) has `sampledAt: null` and every
+value `0`, because the wire type is `number` and an overridden UI under `.hh/.ui` calls `.toFixed()`
+on it. `hostReadings()` turns that into `null` readings, and every surface renders those. It also
+returns `null` readings when:
 
-The wire fields stay `number`: an overridden UI under `.hh/.ui` calls `.toFixed()` on them, so a
-nullable field would crash it. `hostReadings()` therefore decides `sampled: false` → every reading
-`null`, and a surface renders that.
+- **`enabled: false`** — the kept sample is the last one, shown only with its age;
+- **the sample is stale** (older than three intervals) — `HostMonitor.view` publishes the empty frame;
+- **the platform could not measure it** — `host.unmeasured?: ('load' | 'memory' | 'swap')[]`
+  (Windows has no load average; `vm_stat` can fail). `hostBreaches()` never fires on it and the scrape
+  leaves it out.
 
-`cpus` and `uptimeMs` are **not** readings — they describe the machine, and the empty frame reports
-them truthfully.
+`cpus` and `uptimeMs` describe the machine, not a reading, and stay truthful in the empty frame.
 
-Two more things make a frame carry no reading, and both are decided in `hostReadings()` rather than
-per surface:
+## A band uses the threshold it was measured against
 
-- **`enabled: false`** — sampling was switched off, and the stamped sample the frame keeps is the
-  *last* reading, not the current one. `HostMonitor` keeps it so a page can say how old it is; every
-  reading is `null` regardless of the numbers still beside it.
-- **A stale sample** — a sample older than three sampling intervals (a sampler that stopped
-  returning) is published as the empty frame by `HostMonitor.view`, so readings stay absent until a
-  fresh one lands rather than being repainted as the machine's state for an hour.
+Each configurable threshold travels on the frame as `<x>Alert` (optional, for older panels).
 
-## A reading the platform could not take is named, not faked
+- `thresholdBand` — the one rule: `danger` at the threshold, `warn` at 70% of it, `ok` below. Load
+  (per-cpu, `loadAlertPerCpu`), memory, swap, temperature, and each disk (its own `band`).
+- `hostCpuBand` — host CPU share has no configurable alert, so a fixed constant.
+- `probeBand` — probe latency, fixed `300`/`1000` ms; an absent reading is `unknown`, never `ok`.
 
-`host.unmeasured?: ('load' | 'memory' | 'swap')[]` is how a sample says so. Windows has no load
-average (`os.loadavg()` is a constant zero — not an idle box, no reading at all), macOS' `vm_stat` can
-fail, and a swap read can come back empty. The wire value stays `0` for the older UI that calls
-`.toFixed()` on it; `hostReadings()` drops it to `null`, `hostBreaches()` never fires a threshold
-against it, and the scrape leaves it out. A surface that shows a number for a named-unmeasured reading
-is showing a `0` it invented — which is the same defect as inventing one for an unsampled frame.
-
-## A band names the threshold it was measured against
-
-`host.<x>` is configurable, so a hardcoded band disagrees with the panel's own notification the
-moment someone changes it. Each threshold travels on the frame as `<x>Alert` (optional, so a panel
-that predates the field still parses), and a band predicate reads it:
-
-- `thresholdBand` — **the one rule**: `danger` at the threshold, `warn` at 70% of it, `ok` under
-  that. It bands the per-cpu load, memory, swap, temperature and each disk. The load's threshold is a
-  per-cpu count (`loadAlertPerCpu`) and the rest are percentages, which is a difference in the *value*
-  handed in, not in the rule. Four surfaces deciding a band for themselves is the mistake it replaced.
-- `hostReadings` puts a `band` on **each disk**, not one beside the frame: the reading is per path.
-- `hostCpuBand` — the host's CPU share has no configurable alert, so the band is a fixed constant.
-  Two copies of a *fixed* number cannot be caught by raising a config.
-- `probeBand` — the same shape for a health probe's latency. `healthSchema` has no latency field, so
-  `300`/`1000` is fixed too. Painted three ways before it had one owner, so a `1500 ms` reading was
-  `danger` in the pane and `warn` in the row; an absent reading is its own `unknown` band, never `ok`.
-
-`0` disables an alert in `sampleHost`, so nothing can breach it and the band is `ok`. A panel that
-sends no threshold gets `HOST_ALERT_DEFAULTS`, which is what the older panel alerted on —
-`hostSchema` writes its own defaults from that constant so the two cannot drift.
-
-**A dial's scale is the same threshold.** There is no natural `100 °C`, so a temperature dial is drawn
-full at the alert (`tempDialPercent`/`tempScale`). A colour assertion cannot see a wrong arc, which is
-how one surface drew `113.10` where another drew `101.19`.
-
-## A component default is a copy you cannot see
-
-`Gauge`/`Meter` shipped `warnAt: 75, dangerAt: 90`, which read as "the component's business" rather
-than a restated rule — and the disk alert was configured at 80. Both now *require* a `tone`, so a
-call site cannot omit the verdict.
+An alert of `0` is disabled, so its band is `ok`. A panel that sends no threshold gets
+`HOST_ALERT_DEFAULTS`, which `hostSchema`'s defaults also read. A temperature dial is full at the alert
+(`tempDialPercent`/`tempScale`). `Gauge`/`Meter` *require* a `tone`, so no call site falls back to a
+component default.
 
 ## An aggregate is a reading of the set
 
-`sumReadings` answers `null` when any member has no reading. Summing with `?? 0` made a workspace
-whose only server had just started print `0.0% cpu now` — the fabricated idle process, in the one
-number that summarises every entry at once. An empty list is a genuine `0`, and so is a measured one.
+`sumReadings` answers `null` when any member has no reading (never `?? 0`); an empty list is a genuine
+`0`.
 
 ## The scans that enforce this
 
-- `test/shared/host-readings.test.ts`, `test/shared/ui-readings.test.ts` — host readings in every
-  render shape, followed into locals and their initializers (through `test/helpers/template-render.ts`).
-- `test/shared/probe-band.test.ts` — `probeBand`, and no probe latency compared against a literal;
-  the rendered half is `uis/noc-console/test/probe-tile-agrees.test.ts`.
-- `test/shared/cpu-scale.test.ts` — no CPU capacity written by hand (`cpus * 100` in any order, or a
-  `Math.max(100, ...)` floor).
+- `test/shared/host-readings.test.ts`, `test/shared/ui-readings.test.ts` (through
+  `test/helpers/template-render.ts`).
+- `test/shared/probe-band.test.ts`, `uis/noc-console/test/probe-tile-agrees.test.ts`.
+- `test/shared/cpu-scale.test.ts` — no hand-written CPU capacity (`cpus * 100`, `Math.max(100, ...)`).
 - `test/shared/server-readings.test.ts`, `uis/noc-console/test/cpu-tile-agrees.test.ts`,
   `uis/noc-console/test/host-vitals-unsampled.test.ts`, `uis/noc-console/test/host-band-thresholds.test.ts`.
