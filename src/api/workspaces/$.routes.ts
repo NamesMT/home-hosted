@@ -55,6 +55,7 @@ export function createWorkspacesRoute(deps: AppDeps) {
         responses: {
           201: { description: 'Created', content: jsonBody(workspaceResponse) },
           400: ERROR_RESPONSES[400],
+          409: { description: 'A workspace with that id already exists (`WORKSPACE_EXISTS`), or the registry was edited on disk (`CONFIG_CHANGED_ON_DISK`)' },
         },
       }),
       validate('json', workspaceCreateSchema),
@@ -77,6 +78,7 @@ export function createWorkspacesRoute(deps: AppDeps) {
           200: { description: 'Renamed', content: jsonBody(workspaceResponse) },
           400: ERROR_RESPONSES[400],
           404: ERROR_RESPONSES[404],
+          409: ERROR_RESPONSES[409],
         },
       }),
       validate('param', idParam),
@@ -100,6 +102,7 @@ export function createWorkspacesRoute(deps: AppDeps) {
           200: { description: 'Removed', content: jsonBody(removedResponse) },
           400: ERROR_RESPONSES[400],
           404: ERROR_RESPONSES[404],
+          409: ERROR_RESPONSES[409],
         },
       }),
       validate('param', idParam),

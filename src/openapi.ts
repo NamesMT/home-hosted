@@ -12,6 +12,9 @@ import { actionResultSchema, apiErrorSchema, appStateSchema, serverViewSchema, s
 
 const PREFIX = '/openapi'
 
+/** Every error body is the one envelope, by reference: `ErrorEnvelope` is rendered from `apiErrorSchema`. */
+const ERROR_BODY = { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
+
 /**
  * The shapes a client needs by name. Derived from the contracts, never re-declared:
  * `liftNamedSchemas` replaces each byte-identical inline occurrence with a `$ref`.
@@ -99,26 +102,11 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
       `${PREFIX}/spec.json`,
       async (c) => {
         spec ??= finishSpec(await generateSpecs(app, {
-        /**
-         * The `400` as this API's own envelope, replacing hono-openapi's injected
-         * `{ success, error, data }` default. A resolved JSON schema because this option takes an OpenAPI
-         * response object (`test/api/panel.test.ts` pins it to `apiErrorSchema`).
-         */
+        // The `400` as this API's own envelope (`ErrorEnvelope`, rendered from `apiErrorSchema`),
+        // replacing hono-openapi's injected `{ success, error, data }` default.
           defaultValidationErrorResponse: {
             description: ERROR_RESPONSES[400].description,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  properties: {
-                    message: { type: 'string' },
-                    code: { type: 'string' },
-                    detail: {},
-                  },
-                  required: ['message', 'code'],
-                },
-              },
-            },
+            content: ERROR_BODY,
           },
           documentation: {
             info: {
@@ -178,16 +166,6 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
 /** Routes answered without any credential: the guard's own list, plus the liveness probe. */
 const PUBLIC_OPERATIONS = new Set(['/healthz', ...PUBLIC_API_PATHS])
 
-const ERROR_BODY = {
-  'application/json': {
-    schema: {
-      type: 'object',
-      properties: { message: { type: 'string' }, code: { type: 'string' }, detail: {} },
-      required: ['message', 'code'],
-    },
-  },
-}
-
 /**
  * Marks every closed string enum in a response as `x-extensible-enum`: response fields are additive
  * by contract, so a generated client must not refuse a value a newer panel sends.
@@ -204,9 +182,9 @@ function markExtensibleEnums(node: unknown, insideRequest = false): void {
   if (!insideRequest && Array.isArray(record.enum) && record.enum.every(value => typeof value === 'string'))
     record['x-extensible-enum'] = record.enum
   for (const [key, child] of Object.entries(record)) {
-    // In a request body the enum is genuinely closed.
-    const requestBody = key === 'requestBody'
-    markExtensibleEnums(child, insideRequest || requestBody)
+    // In a request body or a parameter the enum is genuinely closed.
+    const request = key === 'requestBody' || key === 'parameters'
+    markExtensibleEnums(child, insideRequest || request)
   }
 }
 
@@ -214,7 +192,7 @@ function markExtensibleEnums(node: unknown, insideRequest = false): void {
  * What the route table cannot say for itself: each group's credential, the guards' failures, a body
  * on every documented error, and the named components in `rendered`.
  */
-export function finishSpec(spec: Record<string, unknown>, rendered?: Record<string, unknown>): Record<string, unknown> {
+export function finishSpec(spec: Record<string, unknown>, rendered: Record<string, unknown>): Record<string, unknown> {
   const paths = (spec.paths ?? {}) as Record<string, Record<string, Record<string, unknown>>>
   for (const route of Object.keys(paths)) {
     // The engine's DNS-01 channel is internal plumbing, not part of the API.
@@ -233,6 +211,19 @@ export function finishSpec(spec: Record<string, unknown>, rendered?: Record<stri
         responses['403'] ??= { description: 'A cross-origin write, or an operation this credential may not perform' }
       }
       responses['421'] ??= { description: 'The `Host` header names a host this panel does not answer to (`HOST_NOT_ALLOWED`)' }
+      // `createBodyLimitGuard` and every `createBodyCeiling` refuse before the body is read.
+      if (route.startsWith('/api') && operation.requestBody !== undefined) {
+        responses['411'] ??= { description: 'A chunked body without a `Content-Length` (`LENGTH_REQUIRED`)' }
+        responses['413'] ??= { description: 'The body is larger than this route accepts (`PAYLOAD_TOO_LARGE`, or `UPLOAD_TOO_LARGE` for an upload)' }
+      }
+      const parameters = (operation.parameters ?? []) as Array<{ name?: string, in?: string }>
+      if (parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace')) {
+        const existing = responses['404']
+        if (existing === undefined)
+          responses['404'] = { description: '`?workspace=` names no workspace (`UNKNOWN_WORKSPACE`)' }
+        else if (typeof existing.description === 'string' && !existing.description.includes('UNKNOWN_WORKSPACE'))
+          existing.description = `${existing.description}; or \`?workspace=\` names no workspace (\`UNKNOWN_WORKSPACE\`)`
+      }
       for (const [status, response] of Object.entries(responses)) {
         if (Number(status) >= 400 && response.content === undefined)
           response.content = ERROR_BODY

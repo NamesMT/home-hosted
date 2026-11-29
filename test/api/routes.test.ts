@@ -1212,11 +1212,11 @@ describe('backups route: archives', () => {
     }
 
     const response = await request(created.app, '/api/backups', 'POST', {})
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     expect(await response.json()).toMatchObject({ file: { name: 'x.zip' } })
 
     const selected = await request(created.app, '/api/backups', 'POST', { include: ['config', 'data:/srv/a'] })
-    expect(selected.status).toBe(200)
+    expect(selected.status).toBe(201)
     expect(seen.at(-1)).toMatchObject({ include: ['config', 'data:/srv/a'] })
   })
 
@@ -1225,7 +1225,7 @@ describe('backups route: archives', () => {
     const created = await fixture()
 
     const response = await request(created.app, '/api/backups', 'POST', { exclude: ['workspace:default:servers'] })
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     const body = await response.json() as { file: { name: string } }
 
     const names = (await listZip(path.join(created.backups.directory, body.file.name))).map(entry => entry.name)
@@ -1241,7 +1241,7 @@ describe('backups route: archives', () => {
       include: ['global:settings', 'global:secrets'],
       exclude: ['global:secrets'],
     })
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(201)
     const body = await response.json() as { file: { name: string } }
 
     const names = (await listZip(path.join(created.backups.directory, body.file.name))).map(entry => entry.name)

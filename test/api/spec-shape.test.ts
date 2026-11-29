@@ -278,3 +278,40 @@ describe('the spec publishes each route\'s token scope', () => {
     }
   })
 })
+
+describe('what finishSpec and the routes document', () => {
+  interface Operation { parameters?: Array<{ name: string, in: string, schema?: unknown }>, responses?: Record<string, { description?: string, content?: Record<string, { schema?: unknown }> }> }
+  const operation = (doc: Spec, route: string, method: string): Operation =>
+    (doc.paths[route] as Record<string, Operation> | undefined)?.[method] ?? {}
+
+  it('documents the body ceilings on every operation that takes a body', async () => {
+    const doc = await spec()
+    for (const [route, method] of [['/api/servers', 'post'], ['/api/settings', 'patch'], ['/api/proxy', 'patch']] as const) {
+      const responses = operation(doc, route, method).responses ?? {}
+      expect(responses['413'], `${method} ${route}`).toBeDefined()
+      expect(responses['411'], `${method} ${route}`).toBeDefined()
+    }
+  })
+
+  it('documents 404 UNKNOWN_WORKSPACE where ?workspace= is taken', async () => {
+    const doc = await spec()
+    expect(operation(doc, '/api/servers', 'get').responses?.['404']?.description).toContain('UNKNOWN_WORKSPACE')
+    expect(operation(doc, '/api/state', 'get').responses?.['404']).toBeUndefined()
+  })
+
+  it('leaves a query parameter enum closed', async () => {
+    const doc = await spec()
+    const stream = operation(doc, '/api/logs/{id}', 'get').parameters?.find(parameter => parameter.name === 'stream')
+    expect(JSON.stringify(stream)).toContain('stderr')
+    expect(JSON.stringify(stream)).not.toContain('x-extensible-enum')
+  })
+
+  it('documents what the routes really take and answer', async () => {
+    const doc = await spec()
+    expect(operation(doc, '/api/proxy/routes/{id}/retry-certificate', 'post').parameters?.some(parameter => parameter.in === 'path' && parameter.name === 'id')).toBe(true)
+    expect(JSON.stringify(operation(doc, '/api/notifications/destinations/{id}/token', 'put').responses?.['200'])).toContain('username')
+    for (const [route, method] of [['/api/workspaces', 'post'], ['/api/workspaces/{id}', 'patch'], ['/api/workspaces/{id}', 'delete']] as const)
+      expect(operation(doc, route, method).responses?.['409'], `${method} ${route}`).toBeDefined()
+    expect(operation(doc, '/api/backups', 'post').responses?.['201']).toBeDefined()
+  })
+})

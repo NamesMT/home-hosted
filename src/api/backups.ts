@@ -51,7 +51,7 @@ export function createBackupsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['backups'],
         summary: 'Create a backup (optionally password-protected)',
-        responses: { 200: { description: 'Created', content: jsonBody(backupCreatedResponseSchema) }, 400: ERROR_RESPONSES[400] },
+        responses: { 201: { description: 'Created', content: jsonBody(backupCreatedResponseSchema) }, 400: ERROR_RESPONSES[400] },
       }),
       validate('json', backupCreateSchema),
       async (c) => {
@@ -60,7 +60,7 @@ export function createBackupsRoute(deps: AppDeps) {
         const result = await deps.backups.create({ password: body.password, include: body.include, exclude: body.exclude })
         if (!result.ok)
           throw backupFailed(result.error)
-        return c.json({ file: result.file, files: deps.backups.list(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }) })
+        return c.json({ file: result.file, files: deps.backups.list(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }, 201)
       },
     )
 

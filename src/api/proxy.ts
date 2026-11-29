@@ -224,8 +224,9 @@ export function createProxyRoute(deps: AppDeps) {
           404: ERROR_RESPONSES[404],
         },
       }),
+      validate('param', certificateParam),
       async (c) => {
-        await proxy().retryCertificate(c.req.param('id'))
+        await proxy().retryCertificate(c.req.valid('param').id)
         return answer(c)
       },
     )

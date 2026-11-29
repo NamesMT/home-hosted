@@ -164,7 +164,7 @@ async function main() {
     const backup = await api('/api/backups', { method: 'POST', body: JSON.stringify({}) })
     record(
       'a backup is taken and named in the list',
-      backup.status === 200 && typeof backup.body.file?.name === 'string' && backup.body.file.sizeBytes > 0,
+      backup.status === 201 && typeof backup.body.file?.name === 'string' && backup.body.file.sizeBytes > 0,
       `status ${backup.status}, file ${backup.body.file?.name ?? 'none'} (${backup.body.file?.sizeBytes ?? 0} B)`,
     )
 

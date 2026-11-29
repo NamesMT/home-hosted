@@ -1,5 +1,6 @@
 import type { AppDeps } from '#src/app'
 import { DetailedError } from '@namesmt/utils'
+import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
@@ -7,6 +8,9 @@ import { validate } from '#src/helpers/validator'
 import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
 import { forgetBots } from '#src/providers/telegram'
 import { deliveryResultSchema, destinationIdParamSchema, destinationTestSchema, notificationActionSchema, okResponseSchema, telegramChatsSchema, telegramTokenSchema } from '#src/shared/contracts'
+import { lazy } from '#src/shared/lazy'
+
+const tokenStoredSchema = lazy(() => type({ ok: 'boolean', username: 'string | null' }))
 
 /**
  * Notifications belong to a workspace. A destination's credential goes to the workspace's secrets
@@ -22,7 +26,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['notifications'],
         summary: 'Store a Telegram destination\'s bot token (verified first)',
-        responses: { 200: { description: 'Stored', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400] },
+        responses: { 200: { description: 'Stored; `username` is the bot\'s, when Telegram names it', content: jsonBody(tokenStoredSchema) }, 400: ERROR_RESPONSES[400] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
