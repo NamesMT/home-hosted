@@ -631,13 +631,6 @@ export class Supervisor {
       killDeployStep(entry)
     }
 
-    // A job run in flight is ended here for the same reason, and *marked* first so the exit it causes
-    // is recorded as `cancelled` rather than as a failed run — a stop is not a job's own failure.
-    const runningJob = entry.job
-    if (runningJob !== null) {
-      runningJob.cancelled = true
-      this.log(entry, 'system', 'stopping the run in flight')
-    }
     await entry.startTask?.catch(() => undefined)
 
     // A persistent entry this panel never attached to (`--no-autostart`, a hand edit) has no handle;
@@ -646,16 +639,6 @@ export class Supervisor {
       await this.persistent.resume(entry).catch((error: unknown) => {
         logger.error(`could not reattach the persistent server ${entry.config.id} to stop it`, error)
       })
-    }
-
-    if (runningJob !== null) {
-      const { stopJobRun } = await import('#src/services/supervisor/job-run')
-      await stopJobRun(runningJob)
-        .catch((error: unknown) => logger.warn(`could not stop the run of ${entry.config.id} in flight`, error))
-      // The exit handler already recorded the run; nothing below applies to a job.
-      entry.stopping = false
-      this.publishServer(entry)
-      return { ok: true }
     }
 
     if (entry.child === null && entry.pid === null) {

@@ -1,116 +1,113 @@
-import type { ResolvedSpawn } from '#src/services/supervisor/entry'
-import type { JobConfig, JobEntryView, LogLine, LogsConfig } from '#src/shared/contracts'
+import type { JobEntry } from '#src/config/jobs'
+import type { JobRunHandle } from '#src/services/supervisor/job-run'
+import type { JobConfig, JobCreate, JobEntryView, JobRun, JobRunDetail, JobTrigger, LogLine, LogsConfig } from '#src/shared/contracts'
+import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { type } from 'arktype'
 import { JobStore } from '#src/config/jobs'
+import { ConfigError } from '#src/config/settings'
 import { logger } from '#src/helpers/logger'
-import { dataRoot, projectDir, workspaceJobsLogsDir, workspaceJobsPath } from '#src/helpers/paths'
+import { dataRoot, projectDir, workspaceJobsLogsDir, workspaceJobsPath, workspaceStateDir } from '#src/helpers/paths'
 import { resolveRecord, resolveTemplates } from '#src/helpers/template'
 import { resolveCommand, resolveCwd } from '#src/providers/process'
+import { ConfigWatch } from '#src/services/config-watch'
+import { JobRunLedger } from '#src/services/job-ledger'
 import { LogFiles } from '#src/services/log-files'
 import { JobScheduler } from '#src/services/scheduler'
 import { spawnJobRun, stopJobRun } from '#src/services/supervisor/job-run'
+import { jobSchema } from '#src/shared/contracts'
 import { nextCronRun, parseCron } from '#src/shared/cron'
+import { errorMessage } from '#src/shared/error-message'
+import { formatClock, formatDuration } from '#src/shared/ui-format'
 
 /**
  * A workspace's **jobs**: short-lived commands on cron schedules, whose exit code is the outcome. No
  * readiness wait, health probe, restart policy or nanny — a job has none of the service lifecycle.
+ * Every change to a job goes through here, so the state frame and the scheduler see it at once.
  */
 
 /** The `logs` defaults, spelled here so a service can be built with no settings store. */
 const DEFAULT_JOB_LOGS: LogsConfig = { persist: true, maxBytes: 2_000_000, keep: 3 }
+/** How long a removal or a panel stop waits for a run to end before going ahead. */
+const STOP_DEADLINE_MS = 10_000
+/** Lines read back for one run's output; older lines of a very chatty run are left out. */
+const RUN_LINES = 5000
 
-export interface JobRunRecord {
-  startedAt: number
-  endedAt: number | null
-  exitCode: number | null
-  signal: string | null
-  cancelled: boolean
+const TRIGGER_WORDS: Record<JobTrigger, string> = {
+  'schedule': 'on schedule',
+  'manual': 'by hand',
+  'catch-up': 'catching up a run missed while the panel was down',
 }
 
-/** What the jobs service needs from the panel; nothing wider. */
 export interface JobsServiceOptions {
   workspaceId: string
   /** Where the jobs file is; passed rather than via `HHOSTED_HOME`, since `dataRoot` is fixed at import. */
   file?: string
-  /** The workspace's `logs` group; omitted, the contract's defaults. */
+  /** The workspace's `logs` group; omitted, the contract's defaults. `persist` is ignored: a job's output is always kept. */
   logs?: () => LogsConfig
   /** The log directory; omitted, the workspace's own job-log directory. */
   logDir?: string
+  /** Where each job's run history lives; omitted, `<workspace>/.state/jobs`. */
+  stateDir?: string
+  /** Watch the jobs file for hand edits (default `true`). */
+  watch?: boolean
   onStateChange?: () => void
-  /** A run finished: the caller records it in the workspace history and notifies on failure. */
-  onRunFinished?: (job: JobConfig, record: JobRunRecord) => void
-  /** Stored secret values for a job; only names in the job's `secretEnv` are ever passed (consent). */
-  serverEnv?: (jobId: string) => Record<string, string>
+  /** A run ended: the caller notifies on failure. */
+  onRunFinished?: (job: JobConfig, run: JobRun) => void
+  /** A job's stored secret values (only names in its `secretEnv` are ever used — consent), and their removal. */
+  secrets?: { read: (jobId: string) => Record<string, string>, forget: (jobId: string) => void }
 }
 
-/** Which of a job's declared names have a stored value — sorted, and **never** the values. */
-function secretEnvSetFor(reader: ((jobId: string) => Record<string, string>) | undefined, job: JobConfig): string[] {
-  if (reader === undefined || job.secretEnv.length === 0)
-    return []
-  const stored = reader(job.id)
-  return job.secretEnv.filter(name => stored[name] !== undefined).sort()
+export type StartResult
+  = | { ok: true, runId: string, finished: Promise<JobRun> }
+    | { ok: false, reason: 'unknown' | 'running' | 'stopped' }
+
+interface ActiveRun {
+  run: JobRun
+  job: JobConfig
+  handle: JobRunHandle | null
+  /** Why the run is being ended: a person's stop, or the panel shutting down. */
+  stopping: 'stop' | 'shutdown' | null
+  finished: Promise<JobRun>
 }
 
 export class JobsService {
   private readonly store: JobStore
+  private readonly ledger: JobRunLedger
   private readonly scheduler: JobScheduler
   /** One file per job id, in a directory of its own: job and server ids are separate namespaces. */
   private readonly logs: LogFiles
-  /** One run in flight per job id. `cancelled` is a flag because two runs can share a `startedAt`. */
-  private readonly running = new Map<string, { startedAt: number, cancelled: boolean, stop: () => Promise<void> }>()
-  private readonly history = new Map<string, JobRunRecord>()
+  private readonly watch: ConfigWatch | null
+  private readonly running = new Map<string, ActiveRun>()
+  /** `nextRunAt` per expression, recomputed when the minute changes: the view is built every second. */
+  private nextBySchedule = new Map<string, number | null>()
+  private nextMinute = -1
+  private reportedFileError: string | null = null
   private disposed = false
 
   constructor(private readonly options: JobsServiceOptions) {
     this.store = new JobStore(options.file ?? workspaceJobsPath(options.workspaceId))
-    this.logs = new LogFiles(options.logDir ?? workspaceJobsLogsDir(options.workspaceId), () => options.logs?.() ?? DEFAULT_JOB_LOGS)
+    this.ledger = new JobRunLedger(options.stateDir ?? path.join(workspaceStateDir(options.workspaceId), 'jobs'))
+    this.logs = new LogFiles(options.logDir ?? workspaceJobsLogsDir(options.workspaceId), () => ({ ...(options.logs?.() ?? DEFAULT_JOB_LOGS), persist: true }))
     this.scheduler = new JobScheduler({
-      // Every job, enabled or not: the scheduler skips a disabled one itself.
-      servers: () => this.store.listOrEmpty(),
+      jobs: () => this.store.list(),
       isRunning: id => this.running.has(id),
-      run: async (id) => {
-        const record = await this.run(id)
-        return { exitCode: record?.exitCode ?? null }
+      start: (id, trigger, occurrence) => {
+        this.start(id, trigger, occurrence)
       },
-      noteOverlap: (id, occurrence) => {
-        logger.warn(`job "${id}": skipped the run due at ${new Date(occurrence).toLocaleString()} — the previous one is still going`)
+      skipped: (id, occurrence) => {
+        const current = this.running.get(id)?.run.runId ?? 'the previous run'
+        this.log(id, 'system', `skipped the run due at ${formatClock(occurrence)}: ${current} is still going`)
       },
-      lastRunAt: id => this.history.get(id)?.endedAt ?? null,
-      onStateChange: () => this.options.onStateChange?.(),
+      lastStartedAt: id => this.ledger.latest(id)?.startedAt ?? null,
     })
-  }
-
-  list(): JobEntryView[] {
-    const now = Date.now()
-    return this.store.listOrEmpty().map((job) => {
-      const record = this.history.get(job.id)
-      const parsed = parseCron(job.schedule)
-      return {
-        id: job.id,
-        ...(job.label === undefined || job.label === null ? {} : { label: job.label }),
-        enabled: job.enabled,
-        command: job.command,
-        args: job.args,
-        schedule: job.schedule,
-        nextRunAt: parsed.ok ? nextCronRun(parsed.spec, new Date(now)) : null,
-        ...(record?.endedAt === undefined || record?.endedAt === null ? {} : { lastRunAt: record.endedAt }),
-        ...(record === undefined ? {} : { lastExitCode: record.exitCode }),
-        running: this.running.has(job.id),
-        // Names and which have a stored value; never the values.
-        secretEnv: job.secretEnv,
-        secretEnvSet: secretEnvSetFor(this.options.serverEnv, job),
-        ...(job.timeoutMs === undefined ? {} : { timeoutMs: job.timeoutMs }),
-        ...(job.cwd === undefined ? {} : { cwd: job.cwd }),
-        ...(job.env === undefined ? {} : { env: job.env }),
-        logPath: this.logPath(job.id),
-      }
-    })
-  }
-
-  get jobs(): JobStore {
-    return this.store
+    this.reportFileError()
+    this.watch = options.watch === false
+      ? null
+      : new ConfigWatch({ file: this.store.path, onChange: () => this.reload(), onError: error => logger.warn(`cannot watch ${path.basename(this.store.path)}: ${errorMessage(error)}`) })
+    this.watch?.start()
   }
 
   /** The jobs file actually in use — a backup captures this, not a path re-derived from the id. */
@@ -118,161 +115,142 @@ export class JobsService {
     return this.store.path
   }
 
+  /** Why the jobs file cannot be read as a whole; `null` when it can. */
+  get fileError(): string | null {
+    return this.store.read().fileError
+  }
+
+  /** Every entry, broken ones included, from memory: the state frame calls this every second. */
+  list(now = Date.now()): JobEntryView[] {
+    return this.store.read().entries.map(entry => this.view(entry, now))
+  }
+
+  viewOf(id: string): JobEntryView | null {
+    const entry = this.store.read().entries.find(candidate => (candidate.ok ? candidate.job.id : candidate.id) === id)
+    return entry === undefined ? null : this.view(entry, Date.now())
+  }
+
+  /** A runnable job, or `null` (unknown or broken). */
   get(id: string): JobConfig | null {
-    return this.store.listOrEmpty().find(job => job.id === id) ?? null
+    return this.store.get(id)
+  }
+
+  /** Whether the file has an entry with this id, runnable or not. */
+  has(id: string): boolean {
+    return this.viewOf(id) !== null
+  }
+
+  /** Re-reads the jobs file if it changed on disk (a hand edit, a restore). */
+  reload(): void {
+    if (this.disposed)
+      return
+    if (this.store.refresh()) {
+      this.reportFileError()
+      this.changed()
+    }
+  }
+
+  create(input: JobCreate): JobEntryView {
+    // The schema's defaults fill what the caller omitted, so the stored entry is complete.
+    const entry = jobSchema(input)
+    if (entry instanceof type.errors)
+      throw new ConfigError(entry.summary, 'INVALID_JOB')
+    this.store.add(entry)
+    this.changed()
+    return this.viewOf(entry.id)!
+  }
+
+  /** `null` when no job has the id. */
+  update(id: string, patch: Record<string, unknown>): JobEntryView | null {
+    if (this.store.update(id, patch) === null)
+      return null
+    this.changed()
+    return this.viewOf(id)
   }
 
   /**
-   * Runs a job now and resolves when it has ended. Never throws for a failed run (the exit code is the
-   * outcome); `null` when the job is already running or does not exist.
+   * Removes a job and everything kept under its id: a run in flight is stopped first (bounded), then
+   * the entry, its run history, its log and its stored secrets go, so a re-declared id starts clean.
    */
-  async run(id: string): Promise<JobRunRecord | null> {
-    if (this.disposed || this.running.has(id))
-      return null
-    const job = this.get(id)
-    if (job === null)
-      return null
-
-    const startedAt = Date.now()
-    let markStarted: () => void = () => undefined
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve
-    })
-    const current = { startedAt, cancelled: false, stop: async () => {
-      // Wait for the child to exist, so a stop in the first milliseconds is not a no-op.
-      await started
-      const child = this.children.get(id)
-      if (child !== undefined)
-        await stopJobRun(child)
-    } }
-    this.running.set(id, current)
-
-    try {
-      const spawned = spawnJobRun(this.resolve(job), {
-        log: (stream, text) => this.log(id, stream, text),
-        cancelled: () => current.cancelled,
-        timeoutMs: job.timeoutMs,
-      })
-      this.children.set(id, spawned)
-      markStarted()
-      const outcome = await spawned.done
-      const cancelled = current.cancelled
-      const record: JobRunRecord = {
-        startedAt,
-        endedAt: Date.now(),
-        exitCode: outcome.exitCode,
-        signal: outcome.signal,
-        cancelled,
-      }
-      this.history.set(id, record)
-      this.options.onRunFinished?.(job, record)
-      const seconds = Math.round(((record.endedAt ?? Date.now()) - startedAt) / 1000)
-      this.log(id, 'system', cancelled
-        ? 'run stopped'
-        : outcome.exitCode === 0
-          ? `run finished in ${seconds}s`
-          : `run failed with exit code ${outcome.exitCode ?? outcome.signal ?? 'unknown'}`)
-      // `LogFiles` batches on a 250 ms timer; flush so a caller reading the log next sees this run.
-      this.logs.flush()
-      return record
-    }
-    catch (error) {
-      // A spawn that throws synchronously (an unusable command or cwd): a failed run, not a crash.
-      const record: JobRunRecord = { startedAt, endedAt: Date.now(), exitCode: null, signal: null, cancelled: false }
-      this.history.set(id, record)
-      this.log(id, 'system', `run could not start: ${error instanceof Error ? error.message : String(error)}`)
-      this.logs.flush()
-      this.options.onRunFinished?.(job, record)
-      return record
-    }
-    finally {
-      this.children.delete(id)
-      this.running.delete(id)
-      this.options.onStateChange?.()
-    }
-  }
-
-  private readonly children = new Map<string, { child: import('node:child_process').ChildProcess, done: Promise<unknown> }>()
-
-  /** `false` when nothing was running. */
-  async stop(id: string): Promise<boolean> {
-    const running = this.running.get(id)
-    if (running === undefined)
+  async remove(id: string): Promise<boolean> {
+    if (!this.has(id))
       return false
-    running.cancelled = true
-    await running.stop()
+    await this.stopWithin(id, 'stop', STOP_DEADLINE_MS)
+    if (!this.store.remove(id))
+      return false
+    this.ledger.forget(id)
+    this.logs.clear(id)
+    this.options.secrets?.forget(id)
+    this.changed()
     return true
   }
 
-  /** When an expression next comes due, for the servers view and the `ls` column. */
-  nextRunAt(schedule: string | undefined): number | null {
-    if (schedule === undefined)
-      return null
-    const parsed = parseCron(schedule)
-    return parsed.ok ? nextCronRun(parsed.spec, new Date()) : null
-  }
-
-  /** One scheduler pass — the panel's own 1 Hz tick. */
-  tick(now = Date.now()): void {
+  /** Starts a run now and answers at once; `finished` resolves (never rejects) when it ends. */
+  start(id: string, trigger: JobTrigger = 'manual', scheduledFor?: number): StartResult {
     if (this.disposed)
-      return
-    try {
-      this.scheduler.tick(now)
+      return { ok: false, reason: 'stopped' }
+    const job = this.get(id)
+    if (job === null)
+      return { ok: false, reason: 'unknown' }
+    if (this.running.has(id))
+      return { ok: false, reason: 'running' }
+
+    const startedAt = Date.now()
+    const run: JobRun = {
+      runId: `${startedAt.toString(36)}${randomBytes(2).toString('hex')}`,
+      trigger,
+      ...(scheduledFor === undefined ? {} : { scheduledFor }),
+      startedAt,
+      endedAt: null,
+      outcome: 'running',
+      exitCode: null,
+      signal: null,
     }
-    catch (error) {
-      // A broken jobs file must not take the tick loop (and every other workspace) down with it.
-      logger.error(`workspace "${this.options.workspaceId}": the jobs file could not be read`, error)
-    }
+    const active: ActiveRun = { run, job, handle: null, stopping: null, finished: Promise.resolve(run) }
+    this.running.set(id, active)
+    this.ledger.record(id, run)
+    this.log(id, 'system', `run ${run.runId} started (${TRIGGER_WORDS[trigger]})`, startedAt)
+    active.finished = this.execute(active)
+    this.changed()
+    return { ok: true, runId: run.runId, finished: active.finished }
   }
 
-  dispose(): void {
-    this.disposed = true
-    this.scheduler.dispose()
-    // Write the still-buffered lines of a run that just ended.
-    this.logs.dispose()
-    for (const running of this.running.values())
-      void running.stop().catch(() => undefined)
+  /** Starts a run and waits for it; `null` when it could not start. For tests and the CLI's wait. */
+  async run(id: string, trigger: JobTrigger = 'manual'): Promise<JobRun | null> {
+    const started = this.start(id, trigger)
+    return started.ok ? await started.finished : null
   }
 
-  /** A job's own env and argv: no `port`, `bind` or `envFile`, so only the template vars it can have. */
-  private resolve(job: JobConfig): ResolvedSpawn {
-    const cwd = resolveCwd(job.cwd)
-    const vars = {
-      id: job.id,
-      label: job.label ?? job.id,
-      cwd,
-      projectDir,
-      dataRoot,
-      home: os.homedir(),
-    }
-    const args = resolveTemplates(job.args, vars)
-    const env: Record<string, string> = { ...process.env as Record<string, string>, ...resolveRecord(job.env, vars) }
-    // The declared secrets and nothing else from the store — the same consent rule as a server's spawn.
-    if (job.secretEnv.length > 0 && this.options.serverEnv !== undefined) {
-      const stored = this.options.serverEnv(job.id)
-      for (const name of job.secretEnv) {
-        if (stored[name] !== undefined)
-          env[name] = stored[name]
-      }
-    }
-    return {
-      command: resolveCommand(job.command, cwd, projectDir),
-      args,
-      cwd,
-      env,
-      loggedArgs: resolveTemplates(job.args, vars),
-    }
+  /** Ends the run in flight; `false` when nothing was running. */
+  async stop(id: string): Promise<boolean> {
+    return await this.stopWithin(id, 'stop', null)
   }
 
-  /** Output goes to the job's own file; only the system lines also go to the panel log. */
-  private log(id: string, stream: 'stdout' | 'stderr' | 'system', text: string): void {
-    this.logs.append(id, { ts: Date.now(), stream, text })
-    if (stream === 'system')
-      logger.info(`job "${id}": ${text}`)
+  isRunning(id: string): boolean {
+    return this.running.has(id)
+  }
+
+  /** A job's runs, newest first. */
+  runs(id: string): JobRun[] {
+    return this.ledger.runs(id)
+  }
+
+  /** One run and the lines it wrote, found by its time window: one run at a time per job. */
+  async runDetail(id: string, runId: string): Promise<JobRunDetail | null> {
+    const run = this.ledger.run(id, runId)
+    if (run === null)
+      return null
+    this.logs.flush()
+    const tail = await this.logs.readTail(id, RUN_LINES)
+    const end = run.endedAt ?? Number.POSITIVE_INFINITY
+    const lines = tail.filter(line => line.ts >= run.startedAt && line.ts <= end)
+    const truncated = tail.length === RUN_LINES && (tail[0]?.ts ?? 0) > run.startedAt
+    return { run, lines, ...(truncated ? { truncated } : {}) }
   }
 
   /** A job's own log, newest last. */
   async readLog(id: string, tail: number): Promise<LogLine[]> {
+    this.logs.flush()
     return await this.logs.readTail(id, tail)
   }
 
@@ -285,7 +263,251 @@ export class JobsService {
     return path.join(this.logs.directory, `${id}.log`)
   }
 
-  clearLog(id: string): void {
-    this.logs.clear(id)
+  /** One scheduler pass — the panel's own 1 Hz tick. */
+  tick(now = Date.now()): void {
+    if (this.disposed)
+      return
+    try {
+      this.scheduler.tick(now)
+    }
+    catch (error) {
+      // A job must never take the tick loop (and every other workspace) down with it.
+      logger.error(`workspace "${this.options.workspaceId}": the job scheduler failed`, error)
+    }
+  }
+
+  /** Stops every run (bounded), then closes the logs: a run's last lines are written before they close. */
+  async shutdown(deadlineMs = STOP_DEADLINE_MS): Promise<void> {
+    if (this.disposed)
+      return
+    this.disposed = true
+    this.scheduler.dispose()
+    this.watch?.dispose()
+    await Promise.all([...this.running.keys()].map(id => this.stopWithin(id, 'shutdown', deadlineMs)))
+    this.logs.dispose()
+  }
+
+  /** The synchronous fallback when `shutdown` was not awaited: runs are signalled, not waited for. */
+  dispose(): void {
+    if (this.disposed)
+      return
+    void this.shutdown(0).catch(() => undefined)
+  }
+
+  private async stopWithin(id: string, why: 'stop' | 'shutdown', deadlineMs: number | null): Promise<boolean> {
+    const active = this.running.get(id)
+    if (active === undefined)
+      return false
+    active.stopping ??= why
+    const stopping = (async () => {
+      if (active.handle !== null)
+        await stopJobRun(active.handle).catch(() => undefined)
+      await active.finished
+    })()
+    if (deadlineMs === null) {
+      await stopping
+    }
+    else {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([stopping, new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, deadlineMs)
+        timer.unref()
+      })])
+      clearTimeout(timer)
+    }
+    return true
+  }
+
+  private async execute(active: ActiveRun): Promise<JobRun> {
+    const { job, run } = active
+    let exit: { exitCode: number | null, signal: string | null, spawnError?: string }
+    try {
+      active.handle = spawnJobRun(this.resolve(job), {
+        log: (stream, text) => this.log(job.id, stream, text),
+        timeoutMs: job.timeoutSeconds * 1000,
+      })
+      exit = await active.handle.done
+    }
+    catch (error) {
+      // A spawn that throws synchronously (an unusable command or cwd): a failed run, not a crash.
+      exit = { exitCode: null, signal: null, spawnError: errorMessage(error) }
+    }
+
+    const endedAt = Math.max(Date.now(), run.startedAt)
+    const outcome: JobRun['outcome'] = exit.spawnError !== undefined
+      ? 'spawn-error'
+      : active.stopping === 'shutdown'
+        ? 'interrupted'
+        : active.stopping === 'stop'
+          ? 'cancelled'
+          : active.handle?.timedOut() === true
+            ? 'timeout'
+            : exit.exitCode === 0 ? 'ok' : 'failed'
+    const finished: JobRun = {
+      ...run,
+      endedAt,
+      outcome,
+      exitCode: exit.exitCode,
+      signal: exit.signal,
+      ...(exit.spawnError === undefined ? {} : { error: exit.spawnError }),
+    }
+    this.log(job.id, 'system', endLine(finished, job), endedAt)
+    // `LogFiles` batches on a timer; flush so a reader of this run sees all of it.
+    this.logs.flush()
+    this.ledger.record(job.id, finished)
+    this.running.delete(job.id)
+    try {
+      this.options.onRunFinished?.(job, finished)
+    }
+    catch (error) {
+      logger.error(`job "${job.id}": reporting the finished run failed`, error)
+    }
+    this.changed()
+    return finished
+  }
+
+  private view(entry: JobEntry, now: number): JobEntryView {
+    if (!entry.ok) {
+      const raw = entry.raw
+      return {
+        id: entry.id,
+        enabled: raw.enabled !== false,
+        command: typeof raw.command === 'string' ? raw.command : '',
+        args: Array.isArray(raw.args) ? raw.args.filter((arg): arg is string => typeof arg === 'string') : [],
+        schedule: typeof raw.schedule === 'string' ? raw.schedule : '',
+        nextRunAt: null,
+        running: this.running.has(entry.id),
+        problem: entry.problem,
+        ...this.history(entry.id),
+      }
+    }
+    const job = entry.job
+    const active = this.running.get(job.id)
+    return {
+      id: job.id,
+      ...(job.label === undefined || job.label === null ? {} : { label: job.label }),
+      ...(job.description === undefined ? {} : { description: job.description }),
+      enabled: job.enabled,
+      command: job.command,
+      args: job.args,
+      schedule: job.schedule,
+      nextRunAt: job.enabled ? this.nextRunAt(job.schedule, now) : null,
+      running: active !== undefined,
+      ...(active === undefined ? {} : { current: { runId: active.run.runId, startedAt: active.run.startedAt, trigger: active.run.trigger } }),
+      ...this.history(job.id),
+      // Names and which have a stored value; never the values.
+      secretEnv: job.secretEnv,
+      secretEnvSet: this.secretEnvSet(job),
+      timeoutSeconds: job.timeoutSeconds,
+      catchUp: job.catchUp,
+      cwd: job.cwd,
+      env: job.env,
+      logPath: this.logPath(job.id),
+    }
+  }
+
+  private history(id: string): Pick<JobEntryView, 'last' | 'lastRunAt' | 'lastExitCode'> {
+    const last = this.ledger.latestFinished(id)
+    if (last === null || last.endedAt === null)
+      return {}
+    return {
+      last: {
+        runId: last.runId,
+        outcome: last.outcome,
+        exitCode: last.exitCode,
+        signal: last.signal,
+        startedAt: last.startedAt,
+        endedAt: last.endedAt,
+        durationMs: last.endedAt - last.startedAt,
+      },
+      lastRunAt: last.endedAt,
+      lastExitCode: last.exitCode,
+    }
+  }
+
+  private nextRunAt(schedule: string, now: number): number | null {
+    const minute = Math.floor(now / 60_000)
+    if (minute !== this.nextMinute) {
+      this.nextMinute = minute
+      this.nextBySchedule = new Map()
+    }
+    if (!this.nextBySchedule.has(schedule)) {
+      const parsed = parseCron(schedule)
+      this.nextBySchedule.set(schedule, parsed.ok ? nextCronRun(parsed.spec, new Date(now)) : null)
+    }
+    return this.nextBySchedule.get(schedule)!
+  }
+
+  /** Which of a job's declared names have a stored value — sorted, and **never** the values. */
+  private secretEnvSet(job: JobConfig): string[] {
+    if (this.options.secrets === undefined || job.secretEnv.length === 0)
+      return []
+    const stored = this.options.secrets.read(job.id)
+    return job.secretEnv.filter(name => stored[name] !== undefined).sort()
+  }
+
+  /** A job's own env and argv: no `port`, `bind` or `envFile`, so only the template vars it can have. */
+  private resolve(job: JobConfig): { command: string, args: string[], cwd: string, env: Record<string, string> } {
+    const cwd = resolveCwd(job.cwd)
+    const vars = {
+      id: job.id,
+      label: job.label ?? job.id,
+      cwd,
+      projectDir,
+      dataRoot,
+      home: os.homedir(),
+    }
+    const env: Record<string, string> = { ...process.env as Record<string, string>, ...resolveRecord(job.env, vars) }
+    // The declared secrets and nothing else from the store — the same consent rule as a server's spawn.
+    if (job.secretEnv.length > 0 && this.options.secrets !== undefined) {
+      const stored = this.options.secrets.read(job.id)
+      for (const name of job.secretEnv) {
+        if (stored[name] !== undefined)
+          env[name] = stored[name]
+      }
+    }
+    return { command: resolveCommand(job.command, cwd, projectDir), args: resolveTemplates(job.args, vars), cwd, env }
+  }
+
+  /** Output goes to the job's own file; only the system lines also go to the panel log. */
+  private log(id: string, stream: 'stdout' | 'stderr' | 'system', text: string, ts = Date.now()): void {
+    this.logs.append(id, { ts, stream, text })
+    if (stream === 'system')
+      logger.info(`job "${id}": ${text}`)
+  }
+
+  /** A file that cannot be read is logged when it breaks and when its reason changes, not every tick. */
+  private reportFileError(): void {
+    const error = this.store.read().fileError
+    if (error !== null && error !== this.reportedFileError)
+      logger.error(`workspace "${this.options.workspaceId}": ${error} — no job in it runs until it is fixed`)
+    this.reportedFileError = error
+  }
+
+  /** Something the view shows changed outside this service (a job's stored secrets). */
+  notifyChanged(): void {
+    this.changed()
+  }
+
+  private changed(): void {
+    this.options.onStateChange?.()
+  }
+}
+
+function endLine(run: JobRun, job: JobConfig): string {
+  const took = formatDuration((run.endedAt ?? run.startedAt) - run.startedAt)
+  switch (run.outcome) {
+    case 'ok':
+      return `run ${run.runId} finished in ${took}`
+    case 'timeout':
+      return `run ${run.runId} timed out: it was still going after ${formatDuration(job.timeoutSeconds * 1000)}`
+    case 'cancelled':
+      return `run ${run.runId} stopped after ${took}`
+    case 'interrupted':
+      return `run ${run.runId} ended after ${took}: the panel stopped`
+    case 'spawn-error':
+      return `run ${run.runId} could not start: ${run.error ?? 'unknown error'}`
+    default:
+      return `run ${run.runId} failed after ${took}: ${run.signal === null ? `exit code ${run.exitCode ?? 'unknown'}` : `killed by ${run.signal}`}`
   }
 }

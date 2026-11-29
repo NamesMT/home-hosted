@@ -58,8 +58,6 @@ const EVENT_ICONS = {
   // A deploy's icon matches the button that triggers it, so a person scanning history sees the
   // same shape they pressed.
   'deploy': Download,
-  // A run's icon is the Run now button's, for the same reason a deploy's is.
-  'job-run': Play,
 } as const
 
 const control = useControlPlane()

@@ -8,7 +8,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
-import { jobProblems } from '#src/config/jobs'
+import { jobProblems, liftJobsDocument } from '#src/config/jobs'
 import { applyConfigMigrations, CONFIG_SCHEMA, planConfigMigrations } from '#src/config/migrations'
 import { parseGlobalSettings, parseServersFile, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
 import { KNOWN_SECRET_KEYS, mergeSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts, withoutInitialPassword } from '#src/config/secret-parts'
@@ -1783,14 +1783,16 @@ function readableJobsFile(text: string): Record<string, unknown> | null {
     const lifted = liftArchived(JSON.parse(text))
     if (lifted === null)
       return null
-    const parsed = jobsFileSchema(lifted)
+    // An archive from before 0.20 says `timeoutMs`; the store would lift it on read, so lift it here.
+    const document = liftJobsDocument(lifted).document
+    const parsed = jobsFileSchema(document)
     if (parsed instanceof type.errors)
       return null
     for (const job of parsed.jobs) {
       if (jobProblems(job).length > 0)
         return null
     }
-    return lifted
+    return document
   }
   catch {
     return null

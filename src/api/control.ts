@@ -5,7 +5,9 @@ import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { readJobLog, startJobRun, unknownJob, writeJobSecrets } from '#src/api/jobs'
 import { deployFailure, writeServerSecrets } from '#src/api/server-ops'
+import { ConfigError } from '#src/config/settings'
 import { actionAnswer, statusForAction, unknownServerError } from '#src/helpers/action-result'
 import { afterResponse } from '#src/helpers/deferred'
 import { appFactory } from '#src/helpers/factory'
@@ -14,11 +16,11 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { secretEqual } from '#src/helpers/secret-compare'
 import { addServerEntry } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { isLoopbackRequest } from '#src/middleware/loopback'
 
 import { selectionOf } from '#src/shared/backup-scope'
-import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobLogViewSchema, jobRunResultSchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
+import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
@@ -44,6 +46,11 @@ const serversListResponse = lazy(() => type({ servers: serverViewSchema.array() 
 const storedServerResponse = lazy(() => type({ server: serverSchema }).onDeepUndeclaredKey('ignore'))
 const controlSecretsSchema = lazy(() => serverSecretsSchema)
 const idParam = lazy(() => type({ id: 'string >= 1' }))
+const controlJobResponse = lazy(() => type({ job: jobEntryViewSchema }))
+const controlJobPatch = lazy(() => type({ enabled: 'boolean' }).onUndeclaredKey('reject'))
+const controlStopResponse = lazy(() => type({ ok: 'boolean', stopped: 'boolean' }))
+const controlRunQuery = lazy(() => type({ 'detach?': booleanParam }).merge(workspaceQuerySchema))
+const controlJobLogQuery = lazy(() => type({ 'run?': 'string >= 1' }).merge(logPageQuerySchema).merge(workspaceQuerySchema))
 const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string' }).onUndeclaredKey('reject'))
 
 export function createControlRoute(deps: AppDeps) {
@@ -121,76 +128,135 @@ export function createControlRoute(deps: AppDeps) {
       },
     )
 
-    /** A workspace's jobs — `home-hosted job ls` while the panel runs. */
+    /** A workspace's jobs — `home-hosted job ls` while the panel runs; the same views as `GET /api/jobs`. */
     .get(
       '/jobs',
       describeRoute({
         tags: ['panel'],
         summary: 'Every job in one workspace, with what each is doing (local token required)',
-        responses: { 200: { description: 'The jobs', content: jsonBody(type({ jobs: 'unknown[]' })) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The jobs', content: jsonBody(jobsListSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
         assertLocalCall(c, 'list jobs')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        return c.json({ jobs: runtime.jobs.list() })
+        const { jobs } = workspaceOf(c, deps)
+        const fileError = jobs.fileError
+        return c.json({ jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) })
       },
     )
 
-    /** A job's own log — `home-hosted job log <id>`; the same reader as `GET /api/jobs/:id/log`. */
+    /** Switch a job on or off — `home-hosted job enable|disable`. */
+    .post(
+      '/jobs/:id/enabled',
+      describeRoute({
+        tags: ['panel'],
+        summary: 'Enable or disable a job (local token required)',
+        responses: { 200: { description: 'The job', content: jsonBody(controlJobResponse) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+      }),
+      requireLocalCall('change a job'),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      validate('json', controlJobPatch),
+      (c) => {
+        const { jobs } = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        let job
+        try {
+          job = jobs.update(id, c.req.valid('json'))
+        }
+        catch (error) {
+          throw error instanceof ConfigError ? new DetailedError(error.message, { statusCode: 400, code: error.code ?? 'INVALID_JOB' }) : error
+        }
+        if (job === null)
+          throw unknownJob(id)
+        return c.json({ job })
+      },
+    )
+
+    /** A job's own log — `home-hosted job log <id>`; `run` narrows it to one run, `after` follows it. */
     .get(
       '/jobs/:id/log',
       describeRoute({
         tags: ['panel'],
-        summary: 'A job\'s own log lines (local token required)',
+        summary: 'A job\'s own log lines, or one run\'s, with cursors (local token required)',
         responses: { 200: { description: 'Lines', content: jsonBody(jobLogViewSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', controlJobLogQuery),
       validate('param', idParam),
       async (c) => {
         assertLocalCall(c, 'read a job log')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const query = c.req.valid('query')
+        const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        if (runtime.jobs.get(id) === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-        const info = runtime.jobs.logInfo(id)
-        return c.json({
-          jobId: id,
-          enabled: info.enabled,
-          sizeBytes: info.sizeBytes,
-          files: info.files.map(file => file.name),
-          lines: await runtime.jobs.readLog(id, 500),
-        })
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        const info = jobs.logInfo(id)
+        const lines = await readJobLog(jobs, id, query)
+        return c.json({ jobId: id, enabled: info.enabled, sizeBytes: info.sizeBytes, files: info.files.map(file => file.name), lines })
       },
     )
 
-    /** Run one job now and wait for its exit code: `job run` exits 1 on failure. */
+    /** A job's recent runs — `home-hosted job runs <id>`. */
+    .get(
+      '/jobs/:id/runs',
+      describeRoute({
+        tags: ['panel'],
+        summary: 'A job\'s recent runs, newest first (local token required)',
+        responses: { 200: { description: 'The runs', content: jsonBody(jobRunsListSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        assertLocalCall(c, 'list a job\'s runs')
+        const { jobs } = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        return c.json({ runs: jobs.runs(id) })
+      },
+    )
+
+    /**
+     * Run one job now — `home-hosted job run`. Waits for the end (the run's own timeout bounds it) and
+     * answers `200` with the run; `?detach=true` answers `202` once it started.
+     */
     .post(
       '/jobs/:id/run',
       describeRoute({
         tags: ['panel'],
-        summary: 'Run a job now and wait for its exit code (local token required)',
-        responses: { 200: { description: 'Ran', content: jsonBody(jobRunResultSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+        summary: 'Run a job now, and wait for it unless detached (local token required)',
+        responses: { 200: { description: 'Ran', content: jsonBody(jobRunStartedSchema) }, 202: { description: 'Started, with `?detach=true`', content: jsonBody(jobRunStartedSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+      }),
+      validate('query', controlRunQuery),
+      validate('param', idParam),
+      async (c) => {
+        assertLocalCall(c, 'run a job')
+        const query = c.req.valid('query')
+        const { jobs } = workspaceOf(c, deps)
+        const { runId, finished } = startJobRun(jobs, c.req.valid('param').id)
+        if (query.detach === true)
+          return c.json({ runId }, 202)
+        return c.json({ runId, run: await finished }, 200)
+      },
+    )
+
+    /** Stop a job's run in flight — `home-hosted job stop`. */
+    .post(
+      '/jobs/:id/stop',
+      describeRoute({
+        tags: ['panel'],
+        summary: 'Stop a job\'s run in flight (local token required)',
+        responses: { 200: { description: 'Stopped, or nothing was running', content: jsonBody(controlStopResponse) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        assertLocalCall(c, 'run a job')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        assertLocalCall(c, 'stop a job')
+        const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        if (runtime.jobs.get(id) === null)
-          throw new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-        const record = await runtime.jobs.run(id)
-        if (record === null)
-          throw new DetailedError(`job "${id}" is already running`, { statusCode: 409, code: 'JOB_RUNNING' })
-        const durationMs = record.endedAt === null ? 0 : record.endedAt - record.startedAt
-        return c.json({
-          ok: record.exitCode === 0 && !record.cancelled,
-          exitCode: record.exitCode,
-          signal: record.signal,
-          durationMs,
-          cancelled: record.cancelled,
-        })
+        if (!jobs.has(id))
+          throw unknownJob(id)
+        return c.json({ ok: true, stopped: await jobs.stop(id) })
       },
     )
 
@@ -249,32 +315,8 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', controlSecretsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
-        const { id } = c.req.valid('param')
-        const job = runtime.jobs.get(id)
-        if (job === null)
-          throw new DetailedError(`unknown job "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
-
-        const body = c.req.valid('json')
-        const declared = new Set(job.secretEnv)
-        const writing = Object.keys(body.set ?? {})
-        const undeclared = writing.filter(name => !declared.has(name))
-        if (undeclared.length > 0) {
-          throw new DetailedError(
-            `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this job's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the job first`,
-            { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-          )
-        }
-
-        if ((body.unset ?? []).length > 0)
-          runtime.secrets.unsetJobEnv(id, body.unset ?? [])
-        if (writing.length > 0) {
-          // The **job** map, never `serverEnv`: an id is unique only within its own domain.
-          const next = { ...runtime.secrets.jobEnv(id) }
-          for (const [name, value] of Object.entries(body.set ?? {}))
-            next[name] = value
-          runtime.secrets.setJobEnv(id, next)
-        }
+        const runtime = workspaceOf(c, deps)
+        writeJobSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
         return c.json({ ok: true })
       },
     )

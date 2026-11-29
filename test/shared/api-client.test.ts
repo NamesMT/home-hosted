@@ -277,10 +277,10 @@ describe('auth and backups', () => {
 
   it('asks for a job log with only the filters it was given', async () => {
     const mock = stub({ jobId: 'backup', enabled: true, sizeBytes: 0, files: [], lines: [] })
-    await fetchJobLog('backup')
+    await fetchJobLog('backup', {}, null)
     expect(lastCall(mock)[0]).toBe('/api/jobs/backup/log')
 
-    await fetchJobLog('a b', { tail: 100, stream: 'stderr', search: 'boom' })
+    await fetchJobLog('a b', { tail: 100, stream: 'stderr', search: 'boom' }, null)
     const url = lastCall(mock)[0]
     expect(url).toContain('/api/jobs/a%20b/log?')
     expect(url).toContain('tail=100')
@@ -288,14 +288,14 @@ describe('auth and backups', () => {
     expect(url).toContain('search=boom')
 
     // An empty string is not a filter: the route reads it as one matching nothing, so it is omitted.
-    await fetchJobLog('backup', { search: '', stream: '' })
+    await fetchJobLog('backup', { search: '', stream: '' }, null)
     expect(lastCall(mock)[0]).toBe('/api/jobs/backup/log')
   })
 
   /** Both stores are one file, so a call on the wrong route would seem to work and write a key nothing reads. */
   it('writes a job\'s secret values through its own route', async () => {
     const mock = stub({ ok: true })
-    await setJobSecrets('a/b', { set: { TOKEN: 'x' }, unset: ['OLD'] })
+    await setJobSecrets('a/b', { set: { TOKEN: 'x' }, unset: ['OLD'] }, null)
     expect(lastCall(mock)[0]).toBe('/api/jobs/a%2Fb/secrets')
     expect(lastCall(mock)[1]?.method).toBe('PUT')
     expect(JSON.parse(lastCall(mock)[1]?.body as string)).toEqual({ set: { TOKEN: 'x' }, unset: ['OLD'] })

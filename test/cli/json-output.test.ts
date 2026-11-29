@@ -61,11 +61,10 @@ describe('the CLI\'s machine-readable output', () => {
     }
   })
 
-  it('writes JSON to stdout only through printJson, except the --follow stream', () => {
+  it('writes JSON to stdout only through printJson, except the --follow streams', () => {
     const dir = path.join(process.cwd(), 'src', 'cli')
-    // TODO(job.ts): convert its four one-line documents to printJson and drop this exclusion.
-    const offenders = fs.readdirSync(dir).filter(name => name.endsWith('.ts') && name !== 'io.ts' && name !== 'job.ts').flatMap(name =>
-      fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(line => /process\.stdout\.write\(`\$\{JSON\.stringify/.test(line) && !line.includes('path: logPath, line')).map(line => `${name}: ${line.trim()}`))
+    const offenders = fs.readdirSync(dir).filter(name => name.endsWith('.ts') && name !== 'io.ts').flatMap(name =>
+      fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(line => /process\.stdout\.write\(`\$\{JSON\.stringify/.test(line) && !line.includes('path: logPath, line') && !line.includes('{ job: id, line }')).map(line => `${name}: ${line.trim()}`))
     expect(offenders).toEqual([])
   })
 

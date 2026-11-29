@@ -274,6 +274,20 @@ export function nextCronRun(spec: CronSpec, from: Date = new Date()): number | n
   return null
 }
 
+/** The next `count` occurrences after `from`, fewer when the expression runs out within the search limit. */
+export function nextCronRuns(spec: CronSpec, from: Date, count: number): number[] {
+  const runs: number[] = []
+  let cursor = from
+  while (runs.length < count) {
+    const next = nextCronRun(spec, cursor)
+    if (next === null)
+      break
+    runs.push(next)
+    cursor = new Date(next)
+  }
+  return runs
+}
+
 /** The last minute at or before `at` that the expression selects, or `null`: "which occurrence is due now". */
 export function previousCronRun(spec: CronSpec, at: Date = new Date()): number | null {
   const floor = at.getTime() - LOOK_BACK_MS

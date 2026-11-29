@@ -29,27 +29,6 @@ export interface SupervisorOptions {
   forgetServerEnv?: (serverId: string) => void
   /** The other workspaces' running servers, so a port they hold is recognised as the panel's own. */
   siblingServers?: () => Promise<SiblingServer[]>
-  /** When a schedule next comes due, asked of the scheduler; absent in a harness with no scheduler. */
-  nextRunAt?: (schedule: string | undefined) => number | null
-}
-
-/** One run of a job, in flight. */
-export interface JobRun {
-  child: ChildProcess
-  startedAt: number
-  pid: number | null
-  /** Set by `stop()`: the exit that follows is this run's end, not a failure. */
-  cancelled: boolean
-  done: Promise<JobOutcome>
-}
-
-export interface JobOutcome {
-  /** `null` when a signal killed it (or a stop interrupted it), which is not an exit status. */
-  exitCode: number | null
-  signal: string | null
-  durationMs: number
-  /** A stop ended this run, so its non-zero status is not a failure to report. */
-  cancelled: boolean
 }
 
 export interface StartResult {
@@ -128,11 +107,6 @@ export interface Entry {
   deployLastAt: number | null
   deployLastOutcome: 'ok' | 'failed' | null
   deployLastError: string | null
-  /** The job run in flight; kept apart from `child`/`pid` so no health or liveness path sees a finished run as a crash. */
-  job: JobRun | null
-  jobLastExitCode: number | null
-  jobLastRunAt: number | null
-  jobLastOverlapAt: number | null
   /** Who asked for the start in flight, recorded on its history event. */
   actor: HistoryActor
   /** Who asked for the stop in flight, or `null`; read and cleared by the exit it causes. */
@@ -211,10 +185,6 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     deployLastAt: null,
     deployLastOutcome: null,
     deployLastError: null,
-    job: null,
-    jobLastExitCode: null,
-    jobLastRunAt: null,
-    jobLastOverlapAt: null,
     startedFrom: null,
     removed: false,
     bootstrapDone: persisted?.bootstrapDone ?? !config.bootstrap,

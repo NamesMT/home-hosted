@@ -1,5 +1,5 @@
 import { logger } from '#src/helpers/logger'
-import { cronDueAt, nextCronRun, parseCron, previousCronRun } from '#src/shared/cron'
+import { nextCronRun, parseCron, previousCronRun } from '#src/shared/cron'
 
 /**
  * When a workspace's jobs run, driven by the panel's 1 Hz tick in the host's local timezone.
@@ -7,38 +7,39 @@ import { cronDueAt, nextCronRun, parseCron, previousCronRun } from '#src/shared/
  * - **One run per occurrence**, decided from the occurrence, not the tick; a stall across several
  *   occurrences runs only the one due when it resumes.
  * - **An overlapping run is skipped**, not queued.
- * - **A missed occurrence runs once, at boot**, for the most recent one only, judged against the
- *   durable last run. A panel restarted in a loop does not replay.
+ * - **Only the boot catch-up runs a past occurrence**: on the first tick, a `catchUp` job whose
+ *   durable last run predates its most recent occurrence runs that one, once. A job first seen later
+ *   — declared, re-enabled, or given a new schedule — waits for its next occurrence.
  */
 
-export interface JobSchedulerOptions {
-  servers: () => readonly ScheduledEntry[]
-  isRunning: (id: string) => boolean
-  /** Starts one run and resolves when it ends. */
-  run: (id: string, occurrence: number) => Promise<{ exitCode: number | null }>
-  noteOverlap: (id: string, occurrence: number) => void
-  /** When this job last ran, from **durable** history — the boot catch-up's only input. */
-  lastRunAt: (id: string) => number | null
-  onStateChange: () => void
+export interface ScheduledJob {
+  id: string
+  schedule: string
+  enabled: boolean
+  catchUp: boolean
 }
 
-export interface ScheduledEntry {
-  id: string
-  schedule?: string
-  enabled: boolean
+export interface JobSchedulerOptions {
+  /** The runnable jobs; a broken entry is not listed. */
+  jobs: () => readonly ScheduledJob[]
+  isRunning: (id: string) => boolean
+  /** Starts one run; it is not awaited. */
+  start: (id: string, trigger: 'schedule' | 'catch-up', occurrence: number) => void
+  /** An occurrence came due while the previous run was still going. */
+  skipped: (id: string, occurrence: number) => void
+  /** When this job last started, from its **durable** run history; `null` when it never ran. */
+  lastStartedAt: (id: string) => number | null
 }
 
 interface JobClock {
-  /** The occurrence (epoch ms, floored to the minute) this job was last started for. */
-  lastStartedFor: number | null
-  lastRunAt: number | null
-  lastExitCode: number | null
-  lastOverlapAt: number | null
-  /** Why this job's expression is unusable, so a standing typo is logged once, not every tick. */
+  /** The schedule this clock follows: a new one is a first sight. */
+  schedule: string
+  /** The occurrence (epoch ms) this job was last started for, or skipped, or found already covered. */
+  coveredUntil: number
+  /** Why this job's expression cannot come due, so a standing problem is logged once. */
   reportedProblem: string | null
-  due: number | null
-  /** Whether this job existed on the **first** tick: only such a job can have missed an occurrence. */
-  seenAtBoot: boolean
+  /** The minute the look-ahead last ran: it scans years, so at most once a minute. */
+  checkedMinute: number
 }
 
 export class JobScheduler {
@@ -51,124 +52,27 @@ export class JobScheduler {
 
   constructor(private readonly options: JobSchedulerOptions) {}
 
-  clock(id: string): Readonly<JobClock> | undefined {
-    return this.clocks.get(id)
-  }
-
-  /** One pass over every job: memory only, plus the history store once per job per boot. */
+  /** One pass over every job, from memory. */
   tick(now = Date.now()): void {
     if (this.disposed)
       return
-    const jobs = this.options.servers()
-    // Drop clocks of removed jobs, so a renamed entry cannot inherit an occurrence and skip its first run.
-    const known = new Set(jobs.map(job => job.id))
-    for (const id of [...this.clocks.keys()]) {
-      if (!known.has(id))
-        this.clocks.delete(id)
-    }
-
+    const booting = !this.booted
+    // Set first: a job that throws below must not make every later sight look like boot.
+    this.booted = true
+    const jobs = this.options.jobs()
+    const seen = new Set<string>()
     for (const job of jobs) {
+      // A disabled job has no clock, so enabling it again is a first sight.
       if (!job.enabled)
         continue
-      this.consider(job.id, job.schedule, now)
+      seen.add(job.id)
+      this.consider(job, now, booting)
     }
-    this.booted = true
-  }
-
-  private consider(id: string, schedule: string | undefined, now: number): void {
-    const clock = this.clockFor(id)
-    if (schedule === undefined) {
-      this.reportOnce(clock, id, 'a job has no `schedule`')
-      return
+    // A removed, broken or disabled job forgets its clock.
+    for (const id of [...this.clocks.keys()]) {
+      if (!seen.has(id))
+        this.clocks.delete(id)
     }
-    const parsed = parseCron(schedule)
-    if (!parsed.ok) {
-      this.reportOnce(clock, id, parsed.problem)
-      return
-    }
-
-    // The answer cannot change within a minute, and a rare expression's look-back scan is expensive.
-    const minute = Math.floor(now / 60_000)
-    if (this.dueMinute !== minute) {
-      this.dueMinute = minute
-      this.dueBySchedule.clear()
-    }
-    let due: number | null
-    if (this.dueBySchedule.has(schedule)) {
-      due = this.dueBySchedule.get(schedule)!
-    }
-    else {
-      due = previousCronRun(parsed.spec, new Date(now))
-      this.dueBySchedule.set(schedule, due)
-    }
-    clock.due = due
-    // No occurrence in the past year can still be valid (a leap day): a future one means nothing is due yet.
-    if (due === null && nextCronRun(parsed.spec, new Date(now)) !== null) {
-      clock.reportedProblem = null
-      return
-    }
-    if (due === null) {
-      // `null` is "not within the search limit", not proof of "never", so the message says what was checked.
-      this.reportOnce(clock, id, `the schedule has no occurrence in the past year and none within eight years (${schedule}) — check it is not an impossible date like 31 April`)
-      return
-    }
-
-    // Cleared only after both "nothing due" branches, or the un-runnable case re-logs every tick.
-    clock.reportedProblem = null
-
-    if (clock.lastStartedFor !== null && due <= clock.lastStartedFor)
-      return
-
-    // First sight of this job: one run is owed only if it existed at boot and the durable last run
-    // predates this occurrence. A job declared while the panel is up owes nothing.
-    if (clock.lastStartedFor === null) {
-      const lastRun = clock.lastRunAt ?? this.options.lastRunAt(id)
-      clock.lastRunAt = lastRun
-      if (!clock.seenAtBoot || (lastRun !== null && lastRun >= due)) {
-        clock.lastStartedFor = due
-        return
-      }
-    }
-
-    this.start(id, clock, due, now)
-  }
-
-  private start(id: string, clock: JobClock, occurrence: number, now: number): void {
-    if (this.options.isRunning(id)) {
-      clock.lastStartedFor = occurrence
-      clock.lastOverlapAt = now
-      this.options.noteOverlap(id, occurrence)
-      this.options.onStateChange()
-      logger.warn(`the scheduled run of job "${id}" was skipped: the previous run is still going`)
-      return
-    }
-
-    clock.lastStartedFor = occurrence
-    // Not awaited: the tick must return.
-    void this.options
-      .run(id, occurrence)
-      .then((outcome) => {
-        clock.lastRunAt = Date.now()
-        clock.lastExitCode = outcome.exitCode
-        this.options.onStateChange()
-      })
-      .catch((error: unknown) => {
-        // An unhandled rejection ends Node 24.
-        logger.error(`the scheduled run of job "${id}" failed unexpectedly`, error)
-      })
-  }
-
-  /** `null` for a job that cannot run (no schedule, a broken one, a day that never occurs). */
-  nextRunAt(schedule: string | undefined, from = Date.now()): number | null {
-    if (schedule === undefined)
-      return null
-    const parsed = parseCron(schedule)
-    return parsed.ok ? nextCronRun(parsed.spec, new Date(from)) : null
-  }
-
-  dueNow(schedule: string, now = Date.now()): boolean {
-    const parsed = parseCron(schedule)
-    return parsed.ok && cronDueAt(parsed.spec, new Date(now))
   }
 
   dispose(): void {
@@ -176,20 +80,79 @@ export class JobScheduler {
     this.clocks.clear()
   }
 
-  private clockFor(id: string): JobClock {
-    const existing = this.clocks.get(id)
-    if (existing !== undefined)
-      return existing
-    const clock: JobClock = { lastStartedFor: null, lastRunAt: null, lastExitCode: null, lastOverlapAt: null, reportedProblem: null, due: null, seenAtBoot: !this.booted }
-    this.clocks.set(id, clock)
-    return clock
+  private consider(job: ScheduledJob, now: number, booting: boolean): void {
+    let clock = this.clocks.get(job.id)
+    if (clock !== undefined && clock.schedule !== job.schedule)
+      clock = undefined
+
+    const due = this.dueAt(job.schedule, now)
+    if (due === 'invalid')
+      return
+    const firstSight = clock === undefined
+    if (clock === undefined) {
+      // Whatever is due at first sight is covered: only the boot catch-up below may run it.
+      clock = { schedule: job.schedule, coveredUntil: due ?? Number.NEGATIVE_INFINITY, reportedProblem: null, checkedMinute: -1 }
+      this.clocks.set(job.id, clock)
+    }
+
+    if (due === null) {
+      this.reportUnreachable(job, clock, now)
+      return
+    }
+    clock.reportedProblem = null
+    if (firstSight) {
+      // Never ran means nothing was missed: an upgrade or a fresh declaration does not fire at boot.
+      const last = booting && job.catchUp ? this.options.lastStartedAt(job.id) : null
+      if (last !== null && last < due)
+        this.fire(job.id, clock, 'catch-up', due)
+      return
+    }
+    if (due > clock.coveredUntil)
+      this.fire(job.id, clock, 'schedule', due)
   }
 
-  /** A standing problem is logged when it appears and when it changes, not on every tick. */
-  private reportOnce(clock: JobClock, id: string, problem: string): void {
+  /** The most recent occurrence at or before `now`; the answer cannot change within a minute. */
+  private dueAt(schedule: string, now: number): number | null | 'invalid' {
+    const minute = Math.floor(now / 60_000)
+    if (this.dueMinute !== minute) {
+      this.dueMinute = minute
+      this.dueBySchedule.clear()
+    }
+    if (this.dueBySchedule.has(schedule))
+      return this.dueBySchedule.get(schedule)!
+    const parsed = parseCron(schedule)
+    if (!parsed.ok)
+      return 'invalid'
+    const due = previousCronRun(parsed.spec, new Date(now))
+    this.dueBySchedule.set(schedule, due)
+    return due
+  }
+
+  private fire(id: string, clock: JobClock, trigger: 'schedule' | 'catch-up', occurrence: number): void {
+    clock.coveredUntil = occurrence
+    if (this.options.isRunning(id)) {
+      this.options.skipped(id, occurrence)
+      return
+    }
+    this.options.start(id, trigger, occurrence)
+  }
+
+  /** No occurrence in the past year: fine while one is ahead (a leap day), a problem when none is. */
+  private reportUnreachable(job: ScheduledJob, clock: JobClock, now: number): void {
+    const minute = Math.floor(now / 60_000)
+    if (clock.checkedMinute === minute)
+      return
+    clock.checkedMinute = minute
+    const parsed = parseCron(job.schedule)
+    if (!parsed.ok || nextCronRun(parsed.spec, new Date(now)) !== null) {
+      clock.reportedProblem = null
+      return
+    }
+    // `null` is "not within the search limit", not proof of "never", so the message says what was checked.
+    const problem = `the schedule has no occurrence in the past year and none within eight years (${job.schedule}) — check it is not an impossible date like 31 April`
     if (clock.reportedProblem === problem)
       return
     clock.reportedProblem = problem
-    logger.warn(`job "${id}": ${problem}`)
+    logger.warn(`job "${job.id}": ${problem}`)
   }
 }

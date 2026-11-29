@@ -1,66 +1,104 @@
-import type { JobRunResultBody } from '#src/shared/contracts'
+import type { JobEntryView, JobRun, LogLine } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { dim, fail, green, invocation, paint } from '#src/cli/io'
-import { formatClockIso } from '#src/shared/ui-format'
+import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
+import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**
- * `home-hosted job` — list a workspace's jobs, run one, read its log.
+ * `home-hosted job` — a workspace's jobs, through the running panel, which owns the processes, the
+ * run history and the notifications. Without a panel every subcommand is refused.
  *
- * `job run` waits and exits 1 on failure: a job's exit code is its outcome. It runs only through the
- * panel, which owns the process, history and notification; without one it is refused.
+ * `job run` waits and exits 1 unless the run succeeded: a job's exit code is its outcome.
  */
 
 const workspaceArg = { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the panel\'s default workspace)' } as const
+const idArg = { type: 'positional', required: false, description: 'the job id from the workspace\'s jobs.config.json' } as const
+const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
+
+/** How often `log --follow` asks for new lines. */
+const FOLLOW_POLL_MS = 1000
+
+interface Answer { status: number, body: Record<string, unknown> }
+
+/** One `/_hh` request; refuses when no panel answers, and fails with the panel's own sentence on a refusal. */
+async function control(path: string, options: { method?: 'GET' | 'POST', payload?: unknown, workspace?: string, query?: Record<string, string>, timeoutMs?: number, why: string, raw?: boolean }): Promise<Answer> {
+  const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
+  const runtime = readRuntime()
+  if (runtime === null || !await runtimeIsAlive(runtime))
+    fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
+  const params = new URLSearchParams(options.query)
+  if (options.workspace !== undefined && options.workspace.length > 0)
+    params.set('workspace', options.workspace)
+  const search = params.size === 0 ? '' : `?${params.toString()}`
+  const answer = await requestControl(runtime, `${path}${search}`, options.timeoutMs ?? 15_000, options.method ?? 'GET', options.payload)
+  if (answer === null)
+    fail(`the control panel is not answering on ${runtime.probeUrl}`)
+  const body = (answer.body ?? {}) as Record<string, unknown>
+  if (answer.status >= 300 && options.raw !== true)
+    fail(typeof body.message === 'string' ? body.message : `the panel answered ${answer.status}`)
+  return { status: answer.status, body }
+}
+
+function readId(raw: unknown, command: string): string {
+  const id = typeof raw === 'string' ? raw.trim() : ''
+  if (id.length === 0)
+    fail(`job ${command} needs a job id — see \`${invocation()} job ls\``)
+  return id
+}
+
+function readWorkspace(raw: unknown): string | undefined {
+  return typeof raw === 'string' ? raw.trim() : undefined
+}
+
+const jobPath = (id: string, tail = ''): string => `/_hh/jobs/${encodeURIComponent(id)}${tail}`
+
+const OUTCOME_WORDS: Record<JobRun['outcome'], string> = {
+  'running': 'running',
+  'ok': 'ok',
+  'failed': 'failed',
+  'timeout': 'timed out',
+  'cancelled': 'stopped',
+  'spawn-error': 'did not start',
+  'interrupted': 'interrupted',
+}
 
 export const jobListCommand = defineCommand({
   meta: { name: 'ls' },
-  args: {
-    workspace: workspaceArg,
-    json: { type: 'boolean', description: 'print one document on stdout' },
-  },
+  args: { workspace: workspaceArg, json: jsonArg },
   async run({ args }) {
-    const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-    // Through `/_hh`, like every other CLI read.
-    const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
-    const runtime = readRuntime()
-    if (runtime === null || !await runtimeIsAlive(runtime))
-      fail(`home-hosted is not running — jobs live in the panel, so start it with \`${invocation()} up\``)
-
-    const where = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
-    const answer = await requestControl(runtime, `/_hh/jobs${where}`, 15_000, 'GET')
-    if (answer === null)
-      fail(`the control panel is not answering on ${runtime.probeUrl}`)
-    if (answer.status !== 200) {
-      const body = (answer.body ?? {}) as { message?: string }
-      fail(body.message ?? `the panel answered ${answer.status}`)
-    }
-
-    const { jobs } = (answer.body ?? { jobs: [] }) as { jobs: Array<{ id: string, schedule: string, running: boolean, enabled: boolean, nextRunAt?: number | null }> }
+    const { body } = await control('/_hh/jobs', { workspace: readWorkspace(args.workspace), why: 'jobs live in the panel' })
+    const jobs = (body.jobs ?? []) as JobEntryView[]
     if (args.json === true) {
-      process.stdout.write(`${JSON.stringify({ jobs })}\n`)
+      printJson({ jobs, ...(typeof body.fileError === 'string' ? { fileError: body.fileError } : {}) })
       return
     }
+    if (typeof body.fileError === 'string')
+      process.stderr.write(`${paint('31', 'the jobs file cannot be read:')} ${body.fileError}\n`)
     if (jobs.length === 0) {
-      process.stdout.write(`${dim(`no jobs declared — declare one in jobs.config.json, or from the Jobs page`)}\n`)
+      process.stdout.write(`${dim('no jobs declared — declare one in jobs.config.json, or from the Jobs page')}\n`)
       return
     }
-    process.stdout.write(`${dim(`${'ID'.padEnd(20)} ${'SCHEDULE'.padEnd(16)} ${'NEXT'.padEnd(18)} STATE`)}
-`)
-    for (const job of jobs) {
-      const state = job.running ? 'running' : job.enabled ? 'scheduled' : 'disabled'
-      // `null` nextRunAt (can never come due) prints as `never`.
-      const next = job.enabled ? relativeToNow(job.nextRunAt) : '—'
-      process.stdout.write(`${job.id.padEnd(20)} ${job.schedule.padEnd(16)} ${next.padEnd(18)} ${state}\n`)
-    }
+    process.stdout.write(`${dim(`${'ID'.padEnd(20)} ${'SCHEDULE'.padEnd(16)} ${'NEXT'.padEnd(14)} ${'LAST'.padEnd(26)} STATE`)}\n`)
+    const now = Date.now()
+    for (const job of jobs)
+      process.stdout.write(`${jobLine(job, now)}\n`)
   },
 })
 
+/** One `ls` row. Exported for its test. */
+export function jobLine(job: JobEntryView, now: number): string {
+  const state = job.problem !== undefined ? 'broken' : job.running ? 'running' : job.enabled ? 'scheduled' : 'disabled'
+  const next = job.problem !== undefined || !job.enabled ? '—' : relativeToNow(job.nextRunAt, now)
+  const last = job.last === undefined ? '—' : `${OUTCOME_WORDS[job.last.outcome]} in ${formatDuration(job.last.durationMs)}`
+  const row = `${job.id.padEnd(20)} ${job.schedule.padEnd(16)} ${next.padEnd(14)} ${last.padEnd(26)} ${state}`
+  return job.problem === undefined ? row : `${row}\n  ${paint('31', job.problem)}`
+}
+
 /** `in 3 minutes` … `never`, worded by `Intl.RelativeTimeFormat`. */
-function relativeToNow(at: number | null | undefined): string {
+function relativeToNow(at: number | null | undefined, now: number): string {
   if (at === null || at === undefined)
     return 'never'
-  const minutes = Math.round((at - Date.now()) / 60_000)
+  const minutes = Math.round((at - now) / 60_000)
   const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
   if (Math.abs(minutes) < 60)
     return format.format(minutes, 'minute')
@@ -70,125 +108,203 @@ function relativeToNow(at: number | null | undefined): string {
   return format.format(Math.round(hours / 24), 'day')
 }
 
+/** How a run ended, in one line. Exported for its test. */
+export function runLine(run: JobRun): string {
+  const took = formatDuration((run.endedAt ?? Date.now()) - run.startedAt)
+  switch (run.outcome) {
+    case 'ok':
+      return `finished in ${took}`
+    case 'running':
+      return `still running after ${took}`
+    case 'timeout':
+      return `timed out after ${took}`
+    case 'cancelled':
+      return `stopped after ${took}`
+    case 'interrupted':
+      return `interrupted after ${took} — the panel stopped`
+    case 'spawn-error':
+      return `could not start: ${run.error ?? 'unknown error'}`
+    default:
+      return `failed after ${took} — ${run.signal === null ? `exit code ${run.exitCode ?? 'unknown'}` : `killed by ${run.signal}`}`
+  }
+}
+
 export const jobRunCommand = defineCommand({
   meta: { name: 'run' },
   args: {
-    id: { type: 'positional', required: false, description: 'the job id from the workspace\'s jobs.config.json' },
+    id: idArg,
     workspace: workspaceArg,
-    json: { type: 'boolean', description: 'print one document on stdout' },
+    detach: { type: 'boolean', description: 'start it and return at once' },
+    json: jsonArg,
   },
   async run({ args }) {
-    const id = typeof args.id === 'string' ? args.id.trim() : ''
-    if (id.length === 0)
-      fail(`job run needs a job id — see \`${invocation()} job ls\``)
-    const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
+    const id = readId(args.id, 'run')
     const json = args.json === true
-    const where = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
-
-    const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
-    const runtime = readRuntime()
-    if (runtime === null || !await runtimeIsAlive(runtime))
-      fail(`home-hosted is not running — a job is run by the panel, so start it with \`${invocation()} up\``)
-
-    // The transport's timeout, not the run's: the panel ends a hung run on its own.
-    const answer = await requestControl(runtime, `/_hh/jobs/${encodeURIComponent(id)}/run${where}`, 24 * 60 * 60_000, 'POST')
-    if (answer === null)
-      fail(`the control panel is not answering on ${runtime.probeUrl}`)
-
-    const body = (answer.body ?? {}) as Partial<JobRunResultBody> & { message?: string, code?: string }
-
-    if (answer.status !== 200) {
-      const reason = body.message ?? `the panel answered ${answer.status}`
-      if (json) {
-        process.stdout.write(`${JSON.stringify({ job: id, ok: false, code: body.code, exitCode: body.exitCode ?? null, durationMs: body.durationMs ?? null, cancelled: body.cancelled ?? false, error: reason })}\n`)
-        process.exitCode = 1
-        return
-      }
-      fail(reason)
-    }
-
-    if (json) {
-      process.stdout.write(`${JSON.stringify({ job: id, ok: body.exitCode === 0 && body.cancelled !== true, exitCode: body.exitCode ?? null, signal: body.signal ?? null, durationMs: body.durationMs ?? 0, cancelled: body.cancelled === true })}\n`)
-      // A job's exit code is its outcome.
-      if (body.exitCode !== 0 || body.cancelled === true)
-        process.exitCode = 1
+    const detach = args.detach === true
+    const { status, body } = await control(jobPath(id, '/run'), {
+      method: 'POST',
+      workspace: readWorkspace(args.workspace),
+      ...(detach ? { query: { detach: 'true' } } : {}),
+      // The transport's bound, not the run's: the panel ends a run at its own timeout (a day at most).
+      timeoutMs: detach ? 15_000 : 25 * 60 * 60_000,
+      why: 'a job is run by the panel',
+      raw: json,
+    })
+    if (status >= 300) {
+      // `--json` still prints one document for a refusal, and exits 1.
+      printJson({ job: id, ok: false, code: body.code, error: body.message ?? `the panel answered ${status}` })
+      process.exitCode = 1
       return
     }
-    process.stdout.write(`${green('ran')} ${id} — ${jobRunLine(body)}\n`)
-    // A run's output is in the job's own log; the panel log keeps only the summary.
-    process.stdout.write(`${dim(`its output is in the job's own log — \`${invocation()} job log ${id}\``)}\n`)
-    if (body.exitCode !== 0 || body.cancelled === true)
+    const runId = String(body.runId)
+    const run = body.run as JobRun | undefined
+    if (run === undefined) {
+      if (json)
+        printJson({ job: id, runId })
+      else
+        process.stdout.write(`${green('started')} ${id} — run ${runId}\n${dim(`follow it with \`${invocation()} job log ${id} --run ${runId} --follow\``)}\n`)
+      return
+    }
+    const ok = run.outcome === 'ok'
+    if (json) {
+      printJson({ job: id, ok, ...run })
+    }
+    else {
+      process.stdout.write(`${ok ? green('ran') : paint('31', 'ran')} ${id} — ${runLine(run)}\n`)
+      process.stdout.write(`${dim(`its output: \`${invocation()} job log ${id} --run ${runId}\``)}\n`)
+    }
+    if (!ok)
       process.exitCode = 1
   },
 })
 
-export function jobRunLine(outcome: { exitCode?: number | null, signal?: string | null, durationMs?: number, cancelled?: boolean }): string {
-  const took = `${Math.max(1, Math.round((outcome.durationMs ?? 0) / 1000))}s`
-  if (outcome.cancelled === true)
-    return `stopped after ${took}`
-  if (outcome.signal !== null && outcome.signal !== undefined)
-    return `killed by ${outcome.signal} after ${took}`
-  return `exit code ${outcome.exitCode ?? '?'} after ${took}`
+export const jobStopCommand = defineCommand({
+  meta: { name: 'stop' },
+  args: { id: idArg, workspace: workspaceArg, json: jsonArg },
+  async run({ args }) {
+    const id = readId(args.id, 'stop')
+    const { body } = await control(jobPath(id, '/stop'), { method: 'POST', workspace: readWorkspace(args.workspace), timeoutMs: 30_000, why: 'a job is run by the panel' })
+    const stopped = body.stopped === true
+    if (args.json === true)
+      printJson({ job: id, stopped })
+    else
+      process.stdout.write(stopped ? `${green('stopped')} ${id}\n` : `${dim(`${id} was not running`)}\n`)
+  },
+})
+
+function toggleCommand(enabled: boolean) {
+  const name = enabled ? 'enable' : 'disable'
+  return defineCommand({
+    meta: { name },
+    args: { id: idArg, workspace: workspaceArg, json: jsonArg },
+    async run({ args }) {
+      const id = readId(args.id, name)
+      const { body } = await control(jobPath(id, '/enabled'), { method: 'POST', payload: { enabled }, workspace: readWorkspace(args.workspace), why: 'jobs live in the panel' })
+      const job = body.job as JobEntryView
+      if (args.json === true) {
+        printJson({ job })
+        return
+      }
+      const next = enabled && typeof job.nextRunAt === 'number' ? ` — next run ${formatDateTimeIso(job.nextRunAt)}` : ''
+      process.stdout.write(`${green(enabled ? 'enabled' : 'disabled')} ${id}${next}\n`)
+    },
+  })
 }
+
+export const jobRunsCommand = defineCommand({
+  meta: { name: 'runs' },
+  args: { id: idArg, workspace: workspaceArg, json: jsonArg },
+  async run({ args }) {
+    const id = readId(args.id, 'runs')
+    const { body } = await control(jobPath(id, '/runs'), { workspace: readWorkspace(args.workspace), why: 'a job\'s runs are kept by the panel' })
+    const runs = (body.runs ?? []) as JobRun[]
+    if (args.json === true) {
+      printJson({ job: id, runs })
+      return
+    }
+    if (runs.length === 0) {
+      process.stdout.write(`${dim(`${id} has not run yet`)}\n`)
+      return
+    }
+    process.stdout.write(`${dim(`${'RUN'.padEnd(14)} ${'STARTED'.padEnd(20)} ${'TRIGGER'.padEnd(9)} OUTCOME`)}\n`)
+    for (const run of runs)
+      process.stdout.write(`${run.runId.padEnd(14)} ${formatDateTimeIso(run.startedAt).padEnd(20)} ${run.trigger.padEnd(9)} ${runLine(run)}\n`)
+  },
+})
 
 export const jobLogCommand = defineCommand({
   meta: { name: 'log' },
   args: {
-    id: { type: 'positional', required: false, description: 'the job id from the workspace\'s jobs.config.json' },
+    id: idArg,
     workspace: workspaceArg,
-    json: { type: 'boolean', description: 'print one document on stdout' },
+    run: { type: 'string', description: 'only this run\'s lines (an id from `job runs`)' },
+    follow: { type: 'boolean', alias: 'f', description: 'keep printing new lines until interrupted' },
+    json: jsonArg,
   },
   async run({ args }) {
-    const id = typeof args.id === 'string' ? args.id.trim() : ''
-    if (id.length === 0)
-      fail(`job log needs a job id — see \`${invocation()} job ls\``)
-    const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-
-    const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
-    const runtime = readRuntime()
-    if (runtime === null || !await runtimeIsAlive(runtime))
-      fail(`home-hosted is not running — a job's log is written by the panel, so start it with \`${invocation()} up\``)
-
-    const where = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
-    const answer = await requestControl(runtime, `/_hh/jobs/${encodeURIComponent(id)}/log${where}`, 15_000, 'GET')
-    if (answer === null)
-      fail(`the control panel is not answering on ${runtime.probeUrl}`)
-    if (answer.status !== 200) {
-      const body = (answer.body ?? {}) as { message?: string }
-      fail(body.message ?? `the panel answered ${answer.status}`)
+    const id = readId(args.id, 'log')
+    const workspace = readWorkspace(args.workspace)
+    const run = typeof args.run === 'string' && args.run.trim().length > 0 ? args.run.trim() : undefined
+    const json = args.json === true
+    const follow = args.follow === true
+    const read = async (after?: string): Promise<LogLine[]> => {
+      const query: Record<string, string> = {}
+      if (run !== undefined)
+        query.run = run
+      if (after !== undefined)
+        query.after = after
+      const { body } = await control(jobPath(id, '/log'), { workspace, query, why: 'a job\'s log is written by the panel' })
+      return (body.lines ?? []) as LogLine[]
+    }
+    const print = (lines: LogLine[]): void => {
+      for (const line of lines) {
+        // A stream has no document: one `{ job, line }` object per line, like `logs --follow --json`.
+        if (json && follow)
+          process.stdout.write(`${JSON.stringify({ job: id, line })}\n`)
+        else if (!json)
+          process.stdout.write(`${dim(formatClockIso(line.ts))} ${line.stream === 'stderr' ? paint('31', line.stream) : line.stream.padEnd(6)} ${line.text}\n`)
+      }
     }
 
-    const body = (answer.body ?? { lines: [] }) as { enabled?: boolean, lines: Array<{ ts: number, stream: string, text: string }> }
-    // One document or nothing: an empty log is `{ lines: [] }`.
-    if (args.json === true) {
-      process.stdout.write(`${JSON.stringify({ job: id, lines: body.lines ?? [] })}\n`)
+    const lines = await read()
+    if (json && !follow) {
+      printJson({ job: id, ...(run === undefined ? {} : { run }), lines })
       return
     }
-    if (body.enabled === false) {
-      process.stdout.write(`${dim('the panel keeps no job logs — enable "persist" in the workspace log settings')}\n`)
+    if (lines.length === 0 && !follow && !json)
+      process.stdout.write(`${dim(run === undefined ? `no output yet — ${id} has not run since it was declared` : `run ${run} wrote nothing`)}\n`)
+    print(lines)
+    if (!follow)
       return
-    }
-    const lines = body.lines ?? []
-    if (lines.length === 0) {
-      process.stdout.write(`${dim(`no output yet — this job has not run since it was declared`)}`)
-      process.stdout.write('\n')
-      return
-    }
-    for (const line of lines) {
-      const stamp = formatClockIso(line.ts)
-      process.stdout.write(`${dim(stamp)} ${line.stream === 'stderr' ? paint('31', line.stream) : line.stream.padEnd(6)} ${line.text}\n`)
+    // The panel's cursor names one line exactly, so a page after it neither repeats nor skips one.
+    let cursor = lines.at(-1)?.cursor
+    for (;;) {
+      await delay(FOLLOW_POLL_MS)
+      const fresh = await read(cursor)
+      print(fresh)
+      cursor = fresh.at(-1)?.cursor ?? cursor
     }
   },
 })
+
+const SUBCOMMANDS = {
+  ls: jobListCommand,
+  run: jobRunCommand,
+  stop: jobStopCommand,
+  enable: toggleCommand(true),
+  disable: toggleCommand(false),
+  runs: jobRunsCommand,
+  log: jobLogCommand,
+}
 
 export const jobCommand = defineCommand({
   meta: { name: 'job' },
   // Declared so `job` alone answers with this command's usage instead of citty's `No command specified.`
   args: { command: { type: 'positional', required: false } },
-  subCommands: { ls: jobListCommand, run: jobRunCommand, log: jobLogCommand },
+  subCommands: SUBCOMMANDS,
   run({ args }) {
     const command = String(args.command ?? '')
-    if (command !== 'ls' && command !== 'run' && command !== 'log')
-      fail(`use \`${invocation()} job ls|run|log <id>\``)
+    if (!(command in SUBCOMMANDS))
+      fail(`use \`${invocation()} job ${Object.keys(SUBCOMMANDS).join('|')} <id>\``)
   },
 })

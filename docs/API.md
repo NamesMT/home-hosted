@@ -102,6 +102,7 @@ in the same envelope, never the UI's `index.html`.
 | `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not an API token (this machine passes while authentication is off or has no account) |
 | `TOKEN_SCOPE` | 403 | the API token's scopes do not cover this route, or its workspace limit excludes it — `detail` names what it needed and what it holds |
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
+| `UNKNOWN_JOB_RUN` | 404 | that job has no run with this id; only its last 50 runs are kept |
 | `JOB_EXISTS` | 409 | a job with that id already exists |
 | `JOB_RUNNING` | 409 | that job is already running |
 | `INVALID_JOB` | 400 | the job would not be runnable |
@@ -136,7 +137,6 @@ in the same envelope, never the UI's `index.html`.
 | `PORT_IN_USE` | 409 | the entry's port is held and could not be freed |
 | `FREE_PORT_FAILED` | 409 | the port could not be freed: nothing holds it, or the holder is supervised by this panel |
 | `DEPENDENCY_FAILED` | 409 | an entry in `dependsOn` could not be started |
-| `JOB_FAILED` | 409 | the run happened and failed; its exit code is the outcome and its log says why |
 | `ACTION_FAILED` | 409 | a lifecycle refusal none of the more specific codes describes |
 | `UNKNOWN_ORPHAN` | 404 | no orphaned process is running under that id |
 | `ORPHAN_SURVIVED` | 409 | an orphaned process ignored the stop |

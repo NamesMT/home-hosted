@@ -39,7 +39,6 @@ const ICONS = {
   'unhealthy': TriangleAlert,
   'recovered': CircleCheck,
   'deploy': Download,
-  'job-run': Play,
 } as const
 
 interface Row extends HistoryEvent {

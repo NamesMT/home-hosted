@@ -156,3 +156,19 @@ describe('migrate, with a job still in the servers file', () => {
     expect(result.stderr).toContain('"nightly"')
   })
 })
+
+describe('migrate, with a jobs file from before 0.20', () => {
+  it('renames timeoutMs to timeoutSeconds, rounding up, and keeps a .bak', () => {
+    const { home, servers, jobs } = homeWithJob()
+    // Only the jobs file is old: the servers file is already moved.
+    fs.writeFileSync(servers, JSON.stringify({ meta: { writtenBy: 'test', schema: 2 }, servers: [] }))
+    fs.writeFileSync(jobs, JSON.stringify({ meta: { schema: 2 }, jobs: [{ id: 'nightly', command: 'true', schedule: '0 3 * * *', timeoutMs: 90_500 }] }))
+
+    const result = runCli(['migrate', '--yes'], { home, env: { HHOSTED_HOME: home } })
+    expect(result.output).toContain('timeoutSeconds')
+    const lifted = JSON.parse(fs.readFileSync(jobs, 'utf8')) as { jobs: Array<Record<string, unknown>> }
+    expect(lifted.jobs[0]).toMatchObject({ id: 'nightly', timeoutSeconds: 91 })
+    expect(lifted.jobs[0]).not.toHaveProperty('timeoutMs')
+    expect(fs.existsSync(`${jobs}.bak`)).toBe(true)
+  })
+})

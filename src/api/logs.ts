@@ -52,6 +52,71 @@ function compareCursor(cursor: LogCursor | { ts: number, n: number }, position: 
   return cursor.n - position.n
 }
 
+/**
+ * One page of a log: filters, the `after`/`before` cursors and the tail, over a tail reader. Shared by
+ * a server's log and a job's, so both page the same way. `further` names where older lines are.
+ */
+export async function pageLogLines(
+  readTail: (lines: number) => Promise<LogLine[]>,
+  query: { tail?: number, search?: string, stream?: string, after?: LogCursor, since?: LogCursor, before?: LogCursor },
+  further: string,
+): Promise<{ searched: number | null, lines: LogLine[] }> {
+  const tail = query.tail ?? DEFAULT_TAIL
+  const search = query.search?.trim() ?? ''
+  const stream = query.stream ?? ''
+  if (query.after !== undefined && query.since !== undefined)
+    throw new DetailedError('`since` is the older name for `after` — send one of them', { statusCode: 400, code: 'INVALID_INPUT' })
+  const after = query.after ?? query.since
+  const before = query.before
+  if (after !== undefined && before !== undefined && compareCursor(after, before) >= 0) {
+    throw new DetailedError('`after` must be an earlier cursor than `before` — they select opposite halves of one window', {
+      statusCode: 400,
+      code: 'INVALID_INPUT',
+    })
+  }
+
+  // A filter reads a wider window than the display tail, or "the last 500 stderr lines" would mean
+  // the stderr lines among the last 500; a cursor may name any line in the readable history.
+  const window = after !== undefined || before !== undefined || search.length > 0 || stream.length > 0 ? Math.max(tail, MAX_TAIL) : tail
+  // Positions come from the unfiltered window, so a line's cursor does not depend on the filter.
+  const read = withCursors(await readTail(window))
+
+  // A cursor older than everything read is refused, not answered short: lines on disk were not
+  // read, and `[]` would claim nothing was logged. Judged on the unfiltered window — a filter that
+  // matches nothing old must not make a reachable cursor look out of range.
+  const oldestTs = read[0]?.position.ts
+  if (read.length >= window && oldestTs !== undefined) {
+    // A window cut mid-millisecond numbers that millisecond from the cut, so a `<ts>:<n>` cursor
+    // inside it cannot be trusted either.
+    const tooOld = (cursor: LogCursor, inclusive: boolean): boolean =>
+      cursor.ts < oldestTs || (cursor.ts === oldestTs && (inclusive || cursor.n !== null))
+    if ((after !== undefined && tooOld(after, false)) || (before !== undefined && tooOld(before, true))) {
+      throw new DetailedError(`the cursor is older than the ${window} lines this route reads — read further back with \`${further}\`, or read the log file on disk`, {
+        statusCode: 400,
+        code: 'CURSOR_OUT_OF_RANGE',
+      })
+    }
+  }
+
+  let lines = stream.length > 0 ? read.filter(line => line.line.stream === stream) : read
+  // What the search actually looked at (the UI prints it), which a short log makes smaller.
+  const searched = search.length > 0 ? lines.length : null
+  if (search.length > 0) {
+    const needle = search.toLowerCase()
+    lines = lines.filter(line => line.line.text.toLowerCase().includes(needle))
+  }
+
+  // Exclusive cursors. Each keeps at most `tail` lines in its paging direction (`after` oldest
+  // first, `before` newest); a full page means "ask again from the new cursor".
+  if (after !== undefined)
+    lines = lines.filter(line => compareCursor(after, line.position) < 0)
+  if (before !== undefined)
+    lines = lines.filter(line => compareCursor(before, line.position) > 0)
+  const page = after !== undefined && before === undefined ? lines.slice(0, tail) : lines.slice(-tail)
+
+  return { searched, lines: page.map(entry => entry.line) }
+}
+
 export function createLogsRoute(deps: AppDeps) {
   return appFactory.createApp()
     .get(
@@ -91,60 +156,7 @@ export function createLogsRoute(deps: AppDeps) {
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
 
-        const query = c.req.valid('query')
-        const tail = query.tail ?? DEFAULT_TAIL
-        const search = query.search?.trim() ?? ''
-        const stream = query.stream ?? ''
-        if (query.after !== undefined && query.since !== undefined)
-          throw new DetailedError('`since` is the older name for `after` — send one of them', { statusCode: 400, code: 'INVALID_INPUT' })
-        const after = query.after ?? query.since
-        const before = query.before
-        if (after !== undefined && before !== undefined && compareCursor(after, before) >= 0) {
-          throw new DetailedError('`after` must be an earlier cursor than `before` — they select opposite halves of one window', {
-            statusCode: 400,
-            code: 'INVALID_INPUT',
-          })
-        }
-
-        // A filter reads a wider window than the display tail, or "the last 500 stderr lines" would mean
-        // the stderr lines among the last 500; a cursor may name any line in the readable history.
-        const window = after !== undefined || before !== undefined || search.length > 0 || stream.length > 0 ? Math.max(tail, MAX_TAIL) : tail
-        // Positions come from the unfiltered window, so a line's cursor does not depend on the filter.
-        const read = withCursors(await runtime.logFiles.readTail(id, window))
-
-        // A cursor older than everything read is refused, not answered short: lines on disk were not
-        // read, and `[]` would claim nothing was logged. Judged on the unfiltered window — a filter that
-        // matches nothing old must not make a reachable cursor look out of range.
-        const oldestTs = read[0]?.position.ts
-        if (read.length >= window && oldestTs !== undefined) {
-          // A window cut mid-millisecond numbers that millisecond from the cut, so a `<ts>:<n>` cursor
-          // inside it cannot be trusted either.
-          const tooOld = (cursor: LogCursor, inclusive: boolean): boolean =>
-            cursor.ts < oldestTs || (cursor.ts === oldestTs && (inclusive || cursor.n !== null))
-          if ((after !== undefined && tooOld(after, false)) || (before !== undefined && tooOld(before, true))) {
-            throw new DetailedError(`the cursor is older than the ${window} lines this route reads — read further back with \`GET /api/logs/${id}/download\`, or read the log file on disk`, {
-              statusCode: 400,
-              code: 'CURSOR_OUT_OF_RANGE',
-            })
-          }
-        }
-
-        let lines = stream.length > 0 ? read.filter(line => line.line.stream === stream) : read
-        // What the search actually looked at (the UI prints it), which a short log makes smaller.
-        const searched = search.length > 0 ? lines.length : null
-        if (search.length > 0) {
-          const needle = search.toLowerCase()
-          lines = lines.filter(line => line.line.text.toLowerCase().includes(needle))
-        }
-
-        // Exclusive cursors. Each keeps at most `tail` lines in its paging direction (`after` oldest
-        // first, `before` newest); a full page means "ask again from the new cursor".
-        if (after !== undefined)
-          lines = lines.filter(line => compareCursor(after, line.position) < 0)
-        if (before !== undefined)
-          lines = lines.filter(line => compareCursor(before, line.position) > 0)
-        const page = after !== undefined && before === undefined ? lines.slice(0, tail) : lines.slice(-tail)
-
+        const { searched, lines } = await pageLogLines(n => runtime.logFiles.readTail(id, n), c.req.valid('query'), `GET /api/logs/${id}/download`)
         const info = runtime.logFiles.info(id)
         return c.json({
           serverId: id,
@@ -152,7 +164,7 @@ export function createLogsRoute(deps: AppDeps) {
           sizeBytes: info.sizeBytes,
           files: info.files.map(file => file.name),
           searched,
-          lines: page.map(entry => entry.line),
+          lines,
         })
       },
     )
