@@ -11,13 +11,13 @@ import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength, WEAK_PASSWORD_LENGTH } fro
  */
 
 export const accountArgs = {
-  command: { type: 'positional', required: false, description: 'create, ls, secret, revoke, disable-auth or reset' },
+  command: { type: 'positional', required: false, description: 'create, ls, edit, secret, revoke, reset or disable-auth' },
   id: { type: 'positional', required: false, description: 'the account id' },
   scope: { type: 'string', description: `comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` },
   workspace: { type: 'string', alias: 'w', description: 'limit it to these workspaces (comma-separated)' },
   label: { type: 'string', description: 'a human label, defaults to the id' },
-  enable: { type: 'boolean', description: 're-enable a disabled account' },
-  disable: { type: 'boolean', description: 'refuse this account\'s credential without deleting it' },
+  enable: { type: 'boolean', description: 'edit: re-enable a disabled account' },
+  disable: { type: 'boolean', description: 'edit: refuse this account\'s credential without deleting it' },
   json: { type: 'boolean', description: 'print one document on stdout' },
 } as const
 
@@ -149,6 +149,36 @@ export const accountCommand = defineCommand({
       return
     }
 
+    if (command === 'edit') {
+      if (id.length === 0)
+        fail(`which account? \`${invocation()} account edit monitor --scope read\``)
+      if (args.enable === true && args.disable === true)
+        fail('--enable and --disable contradict each other')
+      const enabled = args.enable === true ? true : args.disable === true ? false : undefined
+      // `-w ""` clears the limit; an absent flag keeps it.
+      const workspaceLimit = typeof args.workspace === 'string' ? (workspaces ?? null) : undefined
+      const label = typeof args.label === 'string' ? args.label : undefined
+      if (enabled === undefined && workspaceLimit === undefined && scopes === null && label === undefined)
+        fail('nothing to change: pass --scope, -w/--workspace, --label, --enable or --disable')
+      if (store.account(id) === null)
+        fail(`no account with the id "${id}" — \`${invocation()} account ls\` lists them`)
+      if (enabled === false && !store.listAccounts().some(account => account.id !== id && account.enabled))
+        fail('that is the last account that can sign in — create another first, or the panel would have no way in')
+      try {
+        store.updateAccount(id, {
+          ...(enabled === undefined ? {} : { enabled }),
+          ...(workspaceLimit === undefined ? {} : { workspaces: workspaceLimit }),
+          ...(scopes === null ? {} : { scopes: scopes as never }),
+          ...(label === undefined ? {} : { label }),
+        })
+      }
+      catch (error) {
+        fail(error instanceof Error ? error.message : String(error))
+      }
+      process.stdout.write(`${green('updated')} ${id}${enabled === false ? ' — its credential is refused until --enable' : ''}\n`)
+      return
+    }
+
     if (command === 'reset') {
       const existing = store.listAccounts()
       const target = id.length > 0 ? id : (existing.find(account => account.enabled)?.id ?? 'default')
@@ -177,7 +207,7 @@ export const accountCommand = defineCommand({
       return
     }
 
-    fail(`use \`${invocation()} account create|ls|secret|revoke|reset|disable-auth\``)
+    fail(`use \`${invocation()} account create|ls|edit|secret|revoke|reset|disable-auth\``)
   },
 })
 

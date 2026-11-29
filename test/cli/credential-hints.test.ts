@@ -59,6 +59,36 @@ describe('account secret', () => {
       fs.rmSync(only, { recursive: true, force: true })
     }
   })
+
+  it('edits an account: disable, re-enable, rescope, and clear the workspace limit', () => {
+    runCli(['account', 'create', 'editable', '--scope', 'read', '-w', 'a,b'], { home })
+    const listed = () => JSON.parse(runCli(['account', 'ls', '--json'], { home }).stdout).accounts.find((account: { id: string }) => account.id === 'editable')
+
+    expect(runCli(['account', 'edit', 'editable', '--disable'], { home }).status).toBe(0)
+    expect(listed().enabled).toBe(false)
+    expect(runCli(['account', 'edit', 'editable', '--enable', '--scope', 'read,lifecycle', '-w', ''], { home }).status).toBe(0)
+    const after = listed()
+    expect(after.enabled).toBe(true)
+    expect(after.scopes).toEqual(['read', 'lifecycle'])
+    expect(after.workspaces).toBeUndefined()
+
+    const nothing = runCli(['account', 'edit', 'editable'], { home })
+    expect(nothing.status).toBe(1)
+    expect(nothing.stderr).toContain('nothing to change')
+  })
+
+  it('refuses to disable the last account that can sign in', () => {
+    const only = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-credential-only-'))
+    try {
+      runCli(['account', 'create', 'solo'], { home: only })
+      const result = runCli(['account', 'edit', 'solo', '--disable'], { home: only })
+      expect(result.status).toBe(1)
+      expect(result.output).toContain('last account')
+    }
+    finally {
+      fs.rmSync(only, { recursive: true, force: true })
+    }
+  })
 })
 
 /** Skipped on Windows: the failing package manager is a `#!/bin/sh` stub on PATH. */
