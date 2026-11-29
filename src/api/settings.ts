@@ -15,7 +15,7 @@ import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { requestIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
@@ -263,7 +263,7 @@ export function createSettingsRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json(buildWorkspaceSettings(runtime))
       },
     )
@@ -278,7 +278,7 @@ export function createSettingsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', workspaceSettingsPatchSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const patch = c.req.valid('json')
         try {
           if (patch.defaults !== undefined || patch.logs !== undefined || patch.notifications !== undefined)

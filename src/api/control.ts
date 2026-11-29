@@ -13,7 +13,7 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { secretEqual } from '#src/helpers/secret-compare'
 import { addServerEntry } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { requireWorkspace, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { isLoopbackRequest } from '#src/middleware/loopback'
 
 import { selectionOf } from '#src/shared/backup-scope'
@@ -88,7 +88,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         assertLocalCall(c, 'start or stop a server')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.start(c.req.param('id'), { actor: 'user' })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -105,7 +105,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         assertLocalCall(c, 'list servers')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json({ servers: runtime.supervisor.views() })
       },
     )
@@ -195,7 +195,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         assertLocalCall(c, 'deploy a server')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.deploy(c.req.valid('param').id)
         if (result.ok)
           return c.json({ ok: true })
@@ -220,7 +220,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', controlSecretsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const entry = runtime.store.getServer(id)
         if (!entry)
@@ -305,7 +305,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', serverCreateSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json({ server: addServerEntry(runtime.store, c.req.valid('json')) }, 201)
       },
     )
@@ -321,7 +321,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         assertLocalCall(c, 'read one server')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.param('id')
         const view = runtime.supervisor.views().find(entry => entry.id === id)
         if (view === undefined)
@@ -340,7 +340,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         assertLocalCall(c, 'start or stop a server')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.stop(c.req.param('id'))
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -356,7 +356,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         assertLocalCall(c, 'restart a server')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.restart(c.req.param('id'), { actor: 'user' })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -378,7 +378,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         assertLocalCall(c, 'free a server\'s port')
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.freePort(c.req.param('id'))
         return c.json(actionAnswer(result), statusForAction(result))
       },

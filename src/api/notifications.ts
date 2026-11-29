@@ -5,7 +5,7 @@ import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { forgetBots } from '#src/providers/telegram'
 import { deliveryResultSchema, destinationIdParamSchema, destinationTestSchema, notificationActionSchema, okResponseSchema, telegramChatsSchema, telegramTokenSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -17,9 +17,6 @@ const tokenStoredSchema = lazy(() => type({ ok: 'boolean', username: 'string | n
  * file, keyed by destination id, never into a config.
  */
 export function createNotificationsRoute(deps: AppDeps) {
-  const runtimeFor = (workspace: string | undefined) =>
-    requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), workspace)
-
   return appFactory.createApp()
     .put(
       '/notifications/destinations/:id/token',
@@ -32,7 +29,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('param', destinationIdParamSchema),
       validate('json', telegramTokenSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
         const { botToken } = c.req.valid('json')
         const verified = await runtime.notifications.verifyToken(botToken)
@@ -55,7 +52,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', destinationIdParamSchema),
       (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         runtime.secrets.setTelegramToken(c.req.valid('param').id, null)
         forgetBots()
         return c.json({ ok: true })
@@ -73,7 +70,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('param', destinationIdParamSchema),
       validate('json', notificationActionSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
         const kind = runtime.notifications.destinations().find(destination => destination.id === id)?.kind
         if (kind === undefined)
@@ -100,7 +97,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', destinationTestSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { target, id } = c.req.valid('json')
         const result = await runtime.notifications.testWebhook(target, id)
         if (!result.ok)
@@ -123,7 +120,7 @@ export function createNotificationsRoute(deps: AppDeps) {
       validate('param', destinationIdParamSchema),
       validate('json', notificationActionSchema),
       async (c) => {
-        const runtime = runtimeFor(c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.notifications.detectChats(c.req.valid('param').id, c.req.valid('json'))
         if (!result.ok)
           throw new DetailedError(result.error ?? 'could not list chats', { statusCode: 400, code: 'TELEGRAM_LIST_FAILED' })

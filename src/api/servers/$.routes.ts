@@ -13,7 +13,7 @@ import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { requestActor } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
@@ -54,7 +54,7 @@ export function createServersRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         return c.json({ servers: runtime.supervisor.views() })
       },
     )
@@ -73,7 +73,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('json', serverCreateSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const server = addServerEntry(runtime.store, c.req.valid('json'))
         return c.json(withWarnings({ server }), 201)
       },
@@ -99,7 +99,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverCreateSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const body = c.req.valid('json')
         // The path names the entry; a body naming a different one is a mistake, not a rename.
@@ -129,7 +129,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const id = c.req.valid('param').id
         const result = await runtime.supervisor.stopOrphan(id)
         if (!result.ok) {
@@ -150,7 +150,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({ tags: ['servers'], summary: 'Start every enabled server in a workspace', responses: { 200: { description: 'The servers', content: jsonBody(serversResponse) } } }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         // The caller's actor, never `boot`: history says who brought these up.
         await runtime.supervisor.startAll({ actor: requestActor(c, deps.auth) })
         return c.json({ servers: runtime.supervisor.views() })
@@ -166,7 +166,7 @@ export function createServersRoute(deps: AppDeps) {
       }),
       validate('query', stopAllQuery),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false })
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -178,7 +178,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const server = runtime.supervisor.views().find(entry => entry.id === id)
         if (!server)
@@ -193,7 +193,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', bufferedLogsQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -213,7 +213,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', streamQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -241,7 +241,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.start(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -253,7 +253,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.stop(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -265,7 +265,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.restart(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
@@ -277,7 +277,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         // An id that never existed must not answer `{"ok":true}`.
         if (!runtime.store.getServer(id))
@@ -305,7 +305,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const result = await runtime.supervisor.freePort(id)
         if (!result.ok) {
@@ -326,7 +326,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverPatchSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         try {
           return c.json({ server: runtime.store.updateServer(c.req.valid('param').id, c.req.valid('json')) })
         }
@@ -358,7 +358,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', deployQuery),
       validate('param', idParam),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id)
@@ -398,7 +398,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       validate('json', serverSecretsSchema),
       (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const entry = runtime.store.getServer(id)
         if (!entry)
@@ -444,7 +444,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        const runtime = requireWorkspace(deps.panel.requireWorkspace.bind(deps.panel), c.req.valid('query').workspace)
+        const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         const stopped = await runtime.supervisor.stop(id, { actor: requestActor(c, deps.auth) })
         // An entry the supervisor does not know (never synced) has nothing to stop; the store decides 404.
