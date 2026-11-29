@@ -7,42 +7,27 @@ import { normalizeHost } from '#src/providers/ddns/types'
 import { lazy } from '#src/shared/lazy'
 
 /**
- * The ACMEProxy protocol, which is what Caddy's `dns.providers.acmeproxy` module
- * speaks: it POSTs a name and a value to `present` and again to `cleanup`, and
- * checks that the reply echoes both. The DNS write itself is the panel's, through
- * a workspace account's stored credentials — so the engine never holds them.
- *
- * `libdns/acmeproxy` only ever handles TXT records, and sends the absolute name
- * (`_acme-challenge.git.example.com.`).
+ * The ACMEProxy protocol Caddy's `dns.providers.acmeproxy` speaks: `present`/`cleanup` POSTs of an
+ * absolute TXT name and value, echoed back. The panel writes the record, so the engine holds no credentials.
  */
 
-/** The request and the reply are the same two fields. */
 const proxyMessageSchema = lazy(() => type({
   fqdn: 'string >= 1',
   value: 'string >= 1',
 }).onUndeclaredKey('reject'))
 
 export interface ChallengeAccount {
-  /** The workspace that owns the account, so a write is attributable. */
   workspaceId: string
-  /** The account id inside that workspace. */
   accountId: string
-  /** The provider that knows how to write the record. */
   provider: string
   credentials: Record<string, string>
 }
 
 export interface AcmeChallengeOptions {
-  /**
-   * The Basic credentials the engine is configured with, read per request so a panel
-   * that has DNS-01 switched off writes no credentials file at all. `null` means the
-   * feature is off, and every request is refused.
-   */
+  /** Read per request; `null` means DNS-01 is off and every request is refused. */
   auth: () => { username: string, password: string } | null
-  /** Which account answers for a name, or null when no route claims it. */
   accountFor: (fqdn: string) => ChallengeAccount | null
   fetchImpl?: DdnsFetch
-  /** Called after every attempt, so a failure is reportable outside the engine's log. */
   onResult?: (result: { fqdn: string, action: string, ok: boolean, message: string, account: ChallengeAccount | null }) => void
 }
 
@@ -64,12 +49,7 @@ function failure(status: number, message: string): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/**
- * Serves `POST /present` and `POST /cleanup` for the engine. The caller mounts it
- * on a loopback-only path: a route pointing at a name is what decides the account,
- * so an unreachable endpoint is the only thing standing between a stranger and
- * somebody's DNS.
- */
+/** Serves `present`/`cleanup` for the engine; the caller mounts it on a loopback-only path. */
 export class AcmeChallengeService {
   constructor(private readonly options: AcmeChallengeOptions) {}
 
@@ -77,9 +57,7 @@ export class AcmeChallengeService {
     if (action !== 'present' && action !== 'cleanup')
       return failure(404, `unknown action "${action}"`)
 
-    // No credentials means DNS-01 is not switched on. Refusing is the whole point:
-    // an absent lock must never read as "no lock", because this endpoint writes
-    // records into somebody's zone.
+    // No credentials means DNS-01 is off: an absent lock must never read as no lock.
     const auth = this.options.auth()
     if (auth === null)
       return failure(403, 'DNS-01 is not switched on for this panel')
@@ -114,8 +92,7 @@ export class AcmeChallengeService {
     })
     this.options.onResult?.({ fqdn, action, ok: result.ok, message: result.message, account })
 
-    // A failed cleanup must not fail the issuance: the certificate is already in
-    // hand, and a leftover TXT record is harmless until it is swept.
+    // A failed cleanup must not fail the issuance: a leftover TXT record is harmless.
     if (!result.ok && action === 'cleanup')
       return reply({ fqdn: message.fqdn, value: message.value })
 
@@ -136,10 +113,7 @@ export class AcmeChallengeService {
         return false
       const user = decoded.slice(0, separator)
       const password = decoded.slice(separator + 1)
-      // Both compared, without short-circuiting: `&&` skips the password check when the username is
-      // wrong, so the two halves cost different work — the opposite of what this comment used to say.
-      // The difference is ~90 ns, below loopback jitter, and this endpoint is loopback-only with a
-      // generated credential, so it is not a demonstrated leak; computing both costs nothing.
+      // Both compared, without short-circuiting, so the two halves cost the same work.
       const userOk = secretEqual(user, auth.username)
       const passwordOk = secretEqual(password, auth.password)
       return userOk && passwordOk

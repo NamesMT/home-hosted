@@ -8,18 +8,7 @@ import { TlsStore } from '#src/services/tls'
 import { errorMessage } from '#src/shared/error-message'
 import { isPublicHost } from '#src/shared/proxy-form'
 
-/**
- * The certificate desk: every uploaded pair, what it covers, and why the engine refused one.
- *
- * Split out of `ProxyService`, which had grown to 2233 lines and carried this, the engine's
- * lifecycle, the route table and the admin transport in one class. The method bodies here are moved
- * **verbatim** — `test/services/proxy.test.ts` and `proxy-cover.test.ts` are the proof — and only the
- * dependencies are rewired: `this.options` became `this.deps`, and the two cache invalidations the
- * owning service watches became a callback.
- *
- * It owns three things the service must not: the parsed certificate snapshot, the engine-log failure
- * map, and the pair store. Nothing else moved.
- */
+/** The certificate desk: every uploaded pair, what it covers, and why the engine refused one. */
 
 const PROXY_ID = 'proxy'
 
@@ -41,13 +30,7 @@ function namesOf(x509: X509Certificate): string[] {
   return [...names]
 }
 
-/**
- * Does a route's certificate cover this host?
- *
- * A `*.example.com` entry covers exactly one label (`www.example.com`, not `a.b.example.com` and not
- * `example.com`), which is what a wildcard certificate means; anything else is an exact match, case
- * insensitive.
- */
+/** A `*.example.com` entry covers exactly one non-empty label; anything else is an exact, case-insensitive match. */
 export function coversHost(hosts: readonly string[], host: string): boolean {
   const name = host.toLowerCase()
   return hosts.some((entry) => {
@@ -57,30 +40,15 @@ export function coversHost(hosts: readonly string[], host: string): boolean {
       return false
     const suffix = entry.slice(1)
     const label = name.slice(0, -suffix.length)
-    /**
-     * The wildcard label must be **exactly one non-empty label**.
-     *
-     * Without the length check, `.example.com` was reported as covered by `*.example.com` — the label in
-     * front of the suffix was the empty string, which matches the "no dot in it" rule and is not a
-     * hostname. Not reachable from a route today (`proxyRouteSchema` refuses a leading dot) but
-     * `coversHost` is exported and `bestCover(host)` takes any string, so the guard belongs here rather
-     * than resting on a validation somewhere else.
-     */
     return name.endsWith(suffix) && label.length > 0 && !label.includes('.')
   })
 }
 
-/**
- * How long until the engine's internal CA should issue again, given the lifetime it used.
- *
- * Two thirds of the span, floored at a minute: renewing early is cheap, and a certificate that
- * lapses is not.
- */
+/** Two thirds of the internal CA's lifetime, floored at a minute: renewing early is cheap, lapsing is not. */
 function retryWindowMinutes(lifetimeMs: number): number {
   return Math.max(1, Math.round((lifetimeMs / 60_000) * (2 / 3)))
 }
 
-/** What the desk needs from the service that owns it. */
 export interface CertificateDeskDeps {
   tlsDir: string
   stateDir: string
@@ -94,19 +62,16 @@ export interface CertificateDeskDeps {
 }
 
 export class CertificateDesk {
-  /** Cached certificate verdicts, invalidated by `invalidate`. */
   private certCache: { at: number, key: string, days: number | null, issued: Map<string, { notAfter: number, issuer: string }>, local: Map<string, { notAfter: number, lifetimeMs: number }>, views: ProxyCertificateView[] } | null = null
-  /** The parsed failure map, keyed on the log's identity — see `obtainFailures`. */
+  /** The parsed failure map, keyed on the log's identity. */
   private failureCache: { stamp: string, failures: Map<string, string> } | null = null
 
   constructor(private readonly deps: CertificateDeskDeps) {}
 
-  /** The config lives on the service; read through the thunk rather than holding a stale copy. */
   private get config(): ProxyConfig {
     return this.deps.config()
   }
 
-  /** Drops the cached verdicts, so the next read sees a pair that just changed. */
   invalidate(): void {
     this.certCache = null
   }
@@ -115,10 +80,6 @@ export class CertificateDesk {
     return new TlsStore(this.deps.tlsDir, id)
   }
 
-  /**
-   * Stores a pair under `id` and records it in the config, so a route can be
-   * checked against what it actually covers.
-   */
   saveCertificate(id: string, label: string, certificate: string, privateKey: string): { ok: boolean, error?: string } {
     const saved = this.pairStore(id).save(certificate, privateKey)
     if (!saved.ok)
@@ -133,10 +94,7 @@ export class CertificateDesk {
     return { ok: true }
   }
 
-  /**
-   * Removes a pair — refused while a route still serves it, because deleting the
-   * files first would leave the engine on a certificate the panel has dropped.
-   */
+  /** Refused while a route still serves the pair, or the engine would keep a certificate the panel dropped. */
   clearCertificate(id: string): void {
     const pair = this.certificateViews().find(entry => entry.id === id)
     const holders = this.config.routes.filter(route => route.tls === 'manual' && pair !== undefined && coversHost(pair.hosts, route.host))
@@ -152,17 +110,11 @@ export class CertificateDesk {
     this.deps.onChanged()
   }
 
-  /** Every uploaded pair, described: what it is for, and what it covers. */
   certificateViews(): ProxyCertificateView[] {
     return this.certSnapshot().views
   }
 
-  /**
-   * What the certificate snapshot depends on: the config it resolves against, and the
-   * uploaded pair files themselves. Keying on both means a route edit, an upload, or a
-   * pair that expired (or was replaced) on disk is reflected on the next read, while a
-   * steady state still costs one read per 15 seconds.
-   */
+  /** Keyed on the config and the pair files' stats, so an edit or a replaced pair shows on the next read. */
   private certKey(): string {
     const config = [
       ...this.config.certificates.map(entry => `${entry.id}:${entry.label}`),
@@ -205,10 +157,7 @@ export class CertificateDesk {
     return this.certCache
   }
 
-  /**
-   * The pair that would actually serve this hostname: an exact SAN beats a wildcard,
-   * and an expired or unreadable pair is not a candidate at all.
-   */
+  /** The pair that would serve this hostname: an exact SAN beats a wildcard; an unusable pair is no candidate. */
   bestCover(host: string): ProxyCertificateView | null {
     const usable = this.certificateViews().filter(entry => entry.present && entry.error === null)
     const name = host.toLowerCase()
@@ -253,9 +202,7 @@ export class CertificateDesk {
       }
     })
 
-    // Two pairs can cover one name (a wildcard and an exact one, or two copies of the
-    // same thing); the engine serves one, so say which. A pair no route would get is
-    // reported as unused rather than healthy.
+    // Two pairs can cover one name and the engine serves one, so mark which; the rest read as unused.
     const wanted = new Set<string>()
     for (const route of this.config.routes.filter(entry => entry.tls === 'manual')) {
       const name = route.host.toLowerCase()
@@ -267,10 +214,6 @@ export class CertificateDesk {
     return views.map(entry => ({ ...entry, used: wanted.has(entry.id) }))
   }
 
-  /**
-   * What a route's certificate situation is: read from the engine's own store for a
-   * managed name, and from the last thing the engine said about it in its log.
-   */
   certificateFor(route: ProxyRoute): { state: ProxyCertificateState, message: string | null, retryInMinutes?: number } {
     if (route.tls === 'off')
       return { state: 'off', message: null }
@@ -280,8 +223,6 @@ export class CertificateDesk {
       if (best !== null)
         return { state: 'uploaded', message: best.label.length > 0 ? best.label : best.id }
 
-      // A pair that covers the name but cannot be used says why — an expired one is the
-      // case that would otherwise be served happily.
       const covering = this.certificateViews().find(entry => entry.present && coversHost(entry.hosts, route.host))
       return {
         state: 'failed',
@@ -292,12 +233,8 @@ export class CertificateDesk {
     }
 
     if (!isPublicHost(route.host)) {
-      // A local-only name is signed by the engine's own CA — but only once that CA has
-      // actually issued it. Saying "signed" from the hostname alone meant the page read
-      // `local` while the handshake failed (`tlsv1 alert internal error`) and the cleartext
-      // port redirected into it, because readiness is what decides between the redirect and
-      // the notice page. Until the leaf is there it is pending, and a refusal the engine
-      // logged is `failed` with the engine's own reason.
+      // Local only once the engine's CA has actually issued the leaf: readiness decides between the
+      // redirect and the notice page, so claiming it early redirects into a failing handshake.
       if (this.localCertificates().has(route.host.toLowerCase()))
         return { state: 'local', message: 'signed by the engine\'s own CA' }
       const refusal = this.obtainFailures().get(route.host.toLowerCase())
@@ -312,9 +249,7 @@ export class CertificateDesk {
 
     const failure = this.obtainFailures().get(route.host.toLowerCase())
 
-    // The engine fell back to its own CA: the name is served, but not by a trusted
-    // issuer. It is not `pending` — nothing is still coming unless the engine tries
-    // again — and not `failed`, because the name answers.
+    // The engine fell back to its own CA: served, but not by a trusted issuer.
     const local = this.localCertificates().get(route.host.toLowerCase())
     if (local !== undefined) {
       return {
@@ -329,23 +264,15 @@ export class CertificateDesk {
       : { state: 'failed', message: failure }
   }
 
-  /** Managed certificates the engine holds, by hostname. */
   private issuedCertificates(): Map<string, { notAfter: number, issuer: string }> {
     return this.certSnapshot().issued
   }
 
-  /** Certificates the engine's own CA issued, by hostname. */
   private localCertificates(): Map<string, { notAfter: number, lifetimeMs: number }> {
     return this.certSnapshot().local
   }
 
-  /**
-   * The engine's own certificates, which `readIssuedCertificates` skips on purpose.
-   *
-   * A public name in here means the CA would not issue and the engine fell back to
-   * its own CA — a state worth its own name, because the name is served but not by a
-   * trusted issuer, and it clears itself when the engine next tries the CA.
-   */
+  /** The engine's own CA certificates; a public name here means the CA refused and the engine fell back. */
   private readLocalCertificates(): Map<string, { notAfter: number, lifetimeMs: number }> {
     const found = new Map<string, { notAfter: number, lifetimeMs: number }>()
     const root = path.join(this.deps.engineDir, 'data', 'certificates', 'local')
@@ -414,17 +341,9 @@ export class CertificateDesk {
   }
 
   /**
-   * The last thing the engine said about obtaining a certificate, per name. Caddy
-   * has no admin endpoint that lists failures, so its own log is the source.
-   *
-   * Memoised on the file's identity and mtime, because this is called **per route** from
-   * `routeViews()` — which `view()` runs for every state frame and `sync()` runs every tick.
-   * Each call read the whole log (bounded at 2 MB by rotation), split every line and kept the
-   * last 400: ~1.3 ms each, so ~13 ms of blocking synchronous I/O per second at ten routes,
-   * for a file that only changes when the engine tries to obtain a certificate.
-   *
-   * The key is `ino` + `mtimeMs` + size, not mtime alone: rotation replaces the file, and a
-   * replacement can land in the same millisecond as the previous read.
+   * The last thing the engine logged about obtaining a certificate, per name (Caddy has no admin endpoint
+   * for failures). Memoised on `ino` + mtime + size: this runs per route on every frame, and rotation
+   * can replace the file within the same millisecond.
    */
   private obtainFailures(): Map<string, string> {
     const file = path.join(this.deps.logDir, `${PROXY_ID}.log`)
@@ -435,8 +354,7 @@ export class CertificateDesk {
       stamp = `${stats.ino}:${stats.mtimeMs}:${stats.size}`
     }
     catch {
-      // No log is a real answer, and it must not be cached as one: the engine may write it a
-      // moment from now.
+      // Not cached: the engine may write the log a moment from now.
       this.failureCache = null
       return new Map()
     }
@@ -472,9 +390,7 @@ export class CertificateDesk {
         continue
       if (inner.logger === 'tls.obtain' && typeof inner.error === 'string')
         failures.set(identifier, inner.error)
-      // A later success clears it, so a name that recovered is not reported failed —
-      // but only a CA issuance counts. The engine's own CA answering is the fallback
-      // itself, and letting that clear the reason would hide why the CA refused.
+      // Only a CA issuance clears a failure: the engine's own CA answering is the fallback itself.
       if (inner.msg === 'certificate obtained successfully' && inner.issuer !== 'local')
         failures.delete(identifier)
     }

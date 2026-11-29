@@ -2,12 +2,8 @@ import type { ProxyUpstreamRoute } from '#src/services/proxy-config'
 import { isPublicHost } from '#src/shared/proxy-form'
 
 /**
- * The engine policies DNS-01 needs: one per account, because a policy carries one
- * challenge provider. Names that no account answers are left out, and the caller
- * renders them on the port challenges as before.
- *
- * Pure so the grouping can be checked without an engine: getting it wrong means a
- * hostname is asked for through the wrong zone, which fails with nothing to read.
+ * The engine policies DNS-01 needs: one per account, since a policy carries one challenge provider.
+ * Names no account answers are left out and keep the port challenges.
  */
 export function groupDns01Policies(
   routes: readonly ProxyUpstreamRoute[],
@@ -15,8 +11,7 @@ export function groupDns01Policies(
 ): Array<{ account: string, provider: string, subjects: string[] }> {
   const byAccount = new Map<string, { provider: string, subjects: string[] }>()
   for (const route of routes) {
-    // Only names a CA could issue for: a loopback address or a `.lan` name belongs to
-    // the engine's own CA, and listing it here made Caddy try ACME for an IP.
+    // Only names a CA could issue for; the rest belong to the engine's own CA.
     if (route.tls !== 'auto' || !isPublicHost(route.host))
       continue
     const account = accountFor(route.host)

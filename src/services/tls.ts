@@ -8,20 +8,10 @@ import { logger } from '#src/helpers/logger'
 import { ensureStateDir } from '#src/helpers/paths'
 import { errorMessage } from '#src/shared/error-message'
 
-/**
- * How long a `status()` answer is reused. It is read for every state frame (once a second), and
- * building it parses the certificate and compares keys — about 1.6 ms, plus four filesystem calls.
- * `save()`/`clear()` drop it at once; a file replaced behind the panel's back shows within this.
- */
+/** How long a `status()` answer is reused: it is read every frame; `save()`/`clear()` drop it at once. */
 const STATUS_CACHE_MS = 5000
 
-/**
- * Stores an uploaded PEM pair and reports what it contains.
- *
- * The key is written 0600 and both files stay out of git. Nothing here binds a
- * socket — the control server reads the pair and hands it to srvx. The reverse
- * proxy keeps its own pair in its own directory through the same class.
- */
+/** Stores an uploaded PEM pair (key 0600) and reports what it contains; it binds nothing itself. */
 export class TlsStore {
   private cached: { cert: string, key: string } | null = null
   private cachedMtime = ''
@@ -45,7 +35,6 @@ export class TlsStore {
     return fs.existsSync(this.certPath) && fs.existsSync(this.keyPath)
   }
 
-  /** Returns the PEM pair, re-read when the files change on disk. */
   load(): { cert: string, key: string } | null {
     if (!this.present) {
       this.cached = null
@@ -93,13 +82,8 @@ export class TlsStore {
   }
 
   /**
-   * The pair to serve, or `null` when there is nothing servable.
-   *
-   * `load()` returns whatever is on disk, and `serve({ tls })` **throws synchronously** on a pair that
-   * does not match (`ERR_OSSL_X509_KEY_VALUES_MISMATCH`) — before `listen()`'s `ready()`/`error` race
-   * can catch it. A mismatched pair therefore fails the reboot: hand-copied files, a restore, or a
-   * crash between `save()`'s two writes all reach it, and the panel reports an OpenSSL code instead of
-   * booting on http or naming the problem. Validated here, where the answer is still recoverable.
+   * The pair to serve, or `null`. `serve({ tls })` throws synchronously on a mismatched pair, before
+   * `listen()` can catch it, so the pair is validated here where the answer is still recoverable.
    */
   servable(): { cert: string, key: string } | null {
     const pair = this.load()
@@ -161,9 +145,7 @@ export class TlsStore {
       const x509 = new X509Certificate(pair.cert)
       const validTo = new Date(x509.validTo)
       const daysRemaining = Math.floor((validTo.getTime() - Date.now()) / 86_400_000)
-      // The key verdict is computed once, and never by `validatePair`: that also fails a certificate
-      // outside its validity window, so a window problem would read as "the key does not match" and
-      // send the reader to the wrong file.
+      // Never via `validatePair`: a validity-window problem would read as a key mismatch.
       const keyMatches = publicKeysMatch(pair.cert, pair.key)
       return {
         ...base,
@@ -174,9 +156,7 @@ export class TlsStore {
         daysRemaining,
         fingerprint: x509.fingerprint256,
         keyMatches,
-        // The same guards the upload path and `servable()` use, so the page names the real reason — and
-        // a pair the server refuses is never shown as healthy while the panel quietly serves http. A
-        // `keyMatches: false` with a null `error` read as "enabled and fine".
+        // The same guards the upload path and `servable()` use, so a refused pair never reads as healthy.
         error: validityError(x509) ?? (keyMatches ? null : 'the private key does not match the certificate'),
       }
     }
@@ -186,7 +166,6 @@ export class TlsStore {
   }
 }
 
-/** Whether the certificate's validity window covers now. Both ends, from one place. */
 function validityError(x509: X509Certificate, now = Date.now()): string | null {
   if (new Date(x509.validFrom).getTime() > now)
     return `the certificate is not valid until ${x509.validFrom}`
@@ -195,14 +174,12 @@ function validityError(x509: X509Certificate, now = Date.now()): string | null {
   return null
 }
 
-/** Whether the private key is the one that certificate was issued for. */
 function publicKeysMatch(certificate: string, privateKey: string): boolean {
   const fromKey = createPublicKey(createPrivateKey(privateKey)).export({ type: 'spki', format: 'der' })
   const fromCert = new X509Certificate(certificate).publicKey.export({ type: 'spki', format: 'der' })
   return Buffer.from(fromKey).equals(Buffer.from(fromCert))
 }
 
-/** Checks the certificate parses, is time-valid, and matches the private key. */
 export function validatePair(certificate: string, privateKey: string): { ok: boolean, error?: string } {
   let x509: X509Certificate
   try {
@@ -220,9 +197,7 @@ export function validatePair(certificate: string, privateKey: string): { ok: boo
     return { ok: false, error: `private key is not a valid PEM: ${errorMessage(error)}` }
   }
 
-  // Both ends of the window. Checking only `validTo` accepted a certificate whose `notBefore` is in
-  // the future — browsers refuse one, so `POST /settings/tls` saved it and moved the panel to HTTPS
-  // answering with an untrusted certificate.
+  // Both ends of the window: browsers refuse a `notBefore` in the future too.
   const invalid = validityError(x509)
   if (invalid !== null)
     return { ok: false, error: invalid }

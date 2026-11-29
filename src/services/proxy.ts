@@ -68,20 +68,14 @@ const READY_TIMEOUT_MS = 20_000
 const READY_POLL_MS = 250
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000
 
-/** How long the binary gets to answer `version` or `list-modules` before it is killed. */
 const ENGINE_COMMAND_TIMEOUT_MS = 10_000
 
 /** The module the panel's DNS-01 configuration names; the engine must carry it. */
 const DNS01_MODULE = 'dns.providers.acmeproxy'
 
 /**
- * What the panel recorded when it installed the engine.
- *
- * `digest` is the downloaded binary's sha256, checked before every start, so a binary that changed
- * since the panel fetched it is not run under the panel's name. A custom build opts out by having no
- * record (delete `engine.json`); a record written before digests were kept has none and is not
- * checked. A file from ≤0.7.x carried a `sha256` key, which is undeclared here and rejects the record
- * wholesale — it reads as a custom build.
+ * What the panel recorded when it installed the engine. `digest` (sha256) is checked before every
+ * start; no record (no `engine.json`) means a custom build, which is not checked.
  */
 const engineRecordSchema = lazy(() => type({
   'engine': 'string',
@@ -94,18 +88,13 @@ const engineRecordSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type EngineRecord = typeof engineRecordSchema.infer
 
-/**
- * The Basic credentials the engine uses to reach the panel's DNS-01 endpoint.
- * Generated once and kept beside the engine's other state, 0600 — the endpoint is
- * loopback-only, and this is the second lock on a door that writes into DNS.
- */
+/** Basic credentials the engine uses to reach the panel's loopback-only DNS-01 endpoint; 0600. */
 const challengeAuthSchema = lazy(() => type({
   username: 'string >= 1',
   password: 'string >= 1',
 }).onUndeclaredKey('reject'))
 export type ChallengeAuth = typeof challengeAuthSchema.infer
 
-/** One route resolved far enough for the engine (and the UI) to use it. */
 interface ResolvedRoute {
   route: ProxyRoute
   status: ProxyRouteStatus
@@ -118,11 +107,8 @@ interface ResolvedRoute {
 }
 
 /**
- * The ports the engine actually bound, so a rejected reload cannot make the panel lie.
- *
- * `null` means the document did not listen there — a `tls: 'off'`-only route table binds no HTTPS
- * listener, and a route whose upstream is down binds nothing at all. Configured-but-unbound is not
- * the same as bound, and treating it as bound admits a stranger standing on that port.
+ * The ports the engine actually bound. `null` means the document did not listen there, which is not
+ * the same as configured: treating it as bound admits a stranger standing on that port.
  */
 const appliedRecordSchema = lazy(() => type({
   httpPort: '1 <= number.integer <= 65535 | null',
@@ -141,16 +127,12 @@ const adminRecordSchema = lazy(() => type({
 
 export interface ProxyServiceOptions {
   settings: GlobalSettingsStore
-  /** The engine binary and its record. */
   binDir: string
   /** Where the engine may write; also holds the generated configuration. */
   engineDir: string
-  /** Paths of the generated configuration and its previous revision. */
   configPath: string
   previousConfigPath: string
-  /** The nanny's spec and state for the engine process. */
   stateDir: string
-  /** Path of the admin record, so a panel that restarts can reach a running engine. */
   adminPath: string
   /** How long `version`/`list-modules` may take; overridden in tests. */
   engineCommandTimeoutMs?: number
@@ -162,45 +144,25 @@ export interface ProxyServiceOptions {
   tlsDir: string
   /** The live control listener, read lazily — it is created after this service. */
   control: () => ControlEndpoint
-  /**
-   * Resolves a supervised entry to the address the proxy should forward to.
-   * `null` means the pair is unknown; a null `url` means it exists but is not up.
-   */
+  /** `null`: the pair is unknown; a null `url`: it exists but is not up. */
   resolveServer: (workspaceId: string, serverId: string) => { url: string | null, message: string | null } | null
   /** Test seams: the lifecycle steps that wait on a real engine. */
   waitReady?: () => Promise<boolean>
   chooseAdmin?: () => Promise<ProxyAdminTransport>
   /** How long a stop waits for SIGTERM before escalating; shortened in tests. */
   stopGraceMs?: number
-  /**
-   * The DNS account a hostname's DNS-01 challenge is written through, by
-   * `<workspace>/<account>`. `null` means no account claims the name, so the
-   * challenge is refused rather than guessed at.
-   */
+  /** `null` means no account claims the name, so the challenge is refused rather than guessed at. */
   resolveDnsAccount?: (workspaceId: string, accountId: string) => { provider: string, credentials: Record<string, string> | null } | null
-  /**
-   * Every account a route may name, for the page's picker. Flattened here so the
-   * page reads one list instead of walking every workspace itself.
-   */
   listDnsAccounts?: () => ProxyDnsAccountView[]
-  /** The workspace a route belongs to, when it does not name one itself. */
   defaultWorkspaceId?: () => string
-  /**
-   * The exposure rule for a route that points at the panel. Injected because the
-   * rule lives in `exposure.ts` and must not have a second home here.
-   */
+  /** Injected so the exposure rule keeps its one home in `exposure.ts`. */
   exposureBlocked: () => string | null
-  /** Called when the panel-wide state would have changed. */
   onStateChange: () => void
 }
 
 /**
- * The reverse proxy as one panel-wide service: install the engine, keep its
- * generated configuration in step with the route table, and run it under a nanny
- * so a panel restart never drops the socket that faces the internet.
- *
- * The engine's admin API is applied to, never edited by hand: `POST /load` is
- * atomic, so a configuration that does not load leaves the running one in place.
+ * The panel-wide reverse proxy, run under a nanny so a panel restart never drops the public socket.
+ * Configuration goes through the atomic `POST /load`, so one that fails leaves the running one.
  */
 export class ProxyService {
   private nanny: ChildProcess | null = null
@@ -209,18 +171,10 @@ export class ProxyService {
 
   /** The installed binary's modules, read once per process; an install clears it. */
   private moduleCache: Set<string> | null = null
-  /** Why the engine's nanny could not be spawned, cleared on the next start. */
   private nannyError: string | null = null
   /** What the last apply was built from — certificates and upstreams — so a change re-applies once. */
   private certificateSignature: string | null = null
 
-  /**
-   * Certificates, what they cover, and why the engine refused one.
-   *
-   * Extracted verbatim from this class (2233 lines, and the four responsibilities in it were the
-   * reason a change to certificate expiry risked the engine lifecycle). The bodies are unchanged;
-   * `test/services/proxy.test.ts` and `proxy-cover.test.ts` are the proof.
-   */
   private readonly certificates: CertificateDesk
 
   constructor(private readonly options: ProxyServiceOptions) {
@@ -243,10 +197,6 @@ export class ProxyService {
     return this.options.settings.proxy
   }
 
-  // The certificate desk's surface, kept on this class because it is what the routes and the views
-  // call. Each one forwards; the logic lives in `proxy/certificates.ts`.
-
-  /** Stores a pair and records it in the config, so a route can be checked against what it covers. */
   saveCertificate(id: string, label: string, certificate: string, privateKey: string): { ok: boolean, error?: string } {
     const saved = this.certificates.saveCertificate(id, label, certificate, privateKey)
     // A saved pair can cover a route that could not get a certificate, so the apply is rebuilt.
@@ -261,17 +211,11 @@ export class ProxyService {
     this.certificateSignature = null
   }
 
-  /** Every pair on disk, with what it covers and when it expires. */
   certificateViews(): ProxyCertificateView[] {
     return this.certificates.certificateViews()
   }
 
-  /**
-   * The certificate verdict for one route, and why.
-   *
-   * A delegate like its neighbours, but kept on this class rather than called on the desk directly:
-   * it is the seam the sync tests stub to drive a certificate state without a real engine.
-   */
+  /** Kept on this class rather than called on the desk: it is the seam the sync tests stub. */
   certificateFor(route: ProxyRoute): { state: ProxyCertificateState, message: string | null, retryInMinutes?: number } {
     return this.certificates.certificateFor(route)
   }
@@ -287,16 +231,10 @@ export class ProxyService {
     return path.join(this.options.binDir, this.engine.binaryName(process.platform))
   }
 
-  /** The hostnames an enabled route serves the panel itself on. */
   panelHosts(): string[] {
     return this.config.routes.filter(route => route.enabled && route.target === 'panel').map(route => route.host)
   }
 
-  /**
-   * The Basic credentials the engine uses to reach the panel's DNS-01 endpoint.
-   * Generated on first use and kept 0600: the endpoint is loopback-only, and this
-   * is the second lock on a door that writes into somebody's DNS.
-   */
   challengeAuth(): ChallengeAuth {
     const file = this.options.challengeAuthPath ?? proxyChallengeAuthPath
     try {
@@ -316,26 +254,18 @@ export class ProxyService {
     return auth
   }
 
-  /**
-   * The DNS-01 half of the renderer's input, or undefined when it is switched off.
-   *
-   * One entry per account, because an engine policy carries one challenge provider:
-   * a name whose zone is at Cloudflare and one at deSEC need a policy each.
-   */
+  /** The DNS-01 renderer input: one policy per account, since an engine policy carries one provider. */
   private dns01Input(routes: readonly ProxyUpstreamRoute[]): ProxyConfigInput['dns01'] {
     if (!this.config.dns01.enabled)
       return undefined
     const endpoint = this.options.control()
     const auth = this.challengeAuth()
 
-    // The hostnames the engine would ask a challenge for, grouped by the account
-    // that answers each one.
     const policies = groupDns01Policies(routes, host => this.resolveAccount(host))
 
     return {
       resolvers: this.config.dns01.resolvers,
-      // The address the panel is actually bound to: loopback for `local`/`lan`, the address itself
-      // for a specific bind (where `127.0.0.1` refuses).
+      // The bound address: for a specific bind, `127.0.0.1` refuses.
       endpoint: `${endpoint.protocol}://${dialHost(endpoint.bindHost)}:${endpoint.port}/_acme`,
       username: auth.username,
       password: auth.password,
@@ -343,20 +273,13 @@ export class ProxyService {
     }
   }
 
-  /** The workspace a route's DNS account is looked up in. */
   private workspaceOf(route: ProxyRoute): string {
     if (route.workspace.length > 0)
       return route.workspace
     return this.options.defaultWorkspaceId?.() ?? ''
   }
 
-  /**
-   * The account a route names, or null when it names none.
-   *
-   * A bare id belongs to the route's own workspace; `<workspace>/<id>` crosses into
-   * another one, which is what lets one route table cover zones owned by different
-   * workspaces.
-   */
+  /** A bare id is the route's own workspace; `<workspace>/<id>` crosses into another one. */
   private dnsAccountRef(route: ProxyRoute | undefined): { owner: string, accountId: string, provider: string } | null {
     if (route === undefined)
       return null
@@ -373,35 +296,26 @@ export class ProxyService {
     return { owner: owner ?? '', accountId: accountId ?? '', provider: resolved.provider }
   }
 
-  /** The route that answers for a hostname, challenge prefix or not. */
   private routeForHost(host: string): ProxyRoute | undefined {
     return this.config.routes.find(route => route.enabled && routeHostKey(route.host) === host)
   }
 
   /**
-   * The account that answers a DNS-01 challenge for one hostname.
-   *
-   * The route is the authority. An explicit `dnsAccount` wins; an empty one falls back
-   * to the only account any route names, so a single-account setup needs no per-route
-   * choice — and never to a guess among several, because writing the wrong zone fails
-   * silently.
+   * An explicit `dnsAccount` wins; an empty one falls back to the only account any route names, never
+   * to a guess among several, because writing the wrong zone fails silently.
    */
   challengeAccount(fqdn: string): ChallengeAccount | null {
     const host = fqdn.startsWith('_acme-challenge.')
       ? fqdn.slice('_acme-challenge.'.length)
       : fqdn
-    // Normalized here too: `handle` already normalizes, but a caller that does not
-    // must not silently get "no account answers" for an upper-case or dotted name.
     return this.resolveAccount(normalizeHost(host))
   }
 
   private resolveAccount(host: string): ChallengeAccount | null {
-    // Nothing answers a challenge while the feature is off, whatever a route names:
-    // the account lookup is the last gate before a record is written.
+    // Off means nothing answers: this lookup is the last gate before a record is written.
     if (!this.config.dns01.enabled)
       return null
-    // A local-only name is signed by the engine's own CA and never challenged; a
-    // request for one must not reach a provider.
+    // A local-only name uses the engine's own CA and must never reach a provider.
     if (!isPublicHost(host))
       return null
     if (this.options.resolveDnsAccount === undefined)
@@ -414,10 +328,7 @@ export class ProxyService {
     if (named !== null)
       return this.accountOf(named.owner, named.accountId)
 
-    // Nothing named on this route. One account named anywhere answers for the names in its zones;
-    // more than one is ambiguous rather than a reason to guess. A name outside every zone the
-    // account is known to hold keeps HTTP-01, which can still work where a write to the wrong zone
-    // cannot.
+    // One account named anywhere answers for names in its zones; several is ambiguous.
     const declared = new Map<string, { owner: string, accountId: string }>()
     for (const entry of this.config.routes) {
       if (!entry.enabled)
@@ -433,9 +344,7 @@ export class ProxyService {
     if (declared.size > 1)
       return null
 
-    // No route names one at all — the usual single-account setup. The only account in
-    // the panel that can answer is the obvious reading of "Automatic"; without this
-    // the challenge block was never generated and the certificate stayed pending.
+    // No route names one: the panel's only usable account is what "Automatic" means.
     const usable = (this.options.listDnsAccounts?.() ?? []).filter(entry => entry.writesTxt && entry.hasCredentials)
     if (usable.length !== 1)
       return null
@@ -465,19 +374,12 @@ export class ProxyService {
     return { workspaceId, accountId, provider: found.provider, credentials: found.credentials }
   }
 
-  /**
-   * What a route's `dnsAccount` refers to, for the save-time check.
-   *
-   * A bare id belongs to the default workspace, which is what a person typing one
-   * account means; `<workspace>/<id>` crosses into another.
-   */
+  /** What a route's `dnsAccount` refers to, for the save-time check. */
   checkDnsAccount(reference: string, workspaceId = ''): DnsAccountCheck | null {
     const named = reference.trim()
     if (named.length === 0)
       return null
-    // A bare id belongs to the route's own workspace, exactly as the challenge path
-    // reads it — otherwise the same string could be checked in one workspace and
-    // used from another.
+    // Read exactly as the challenge path reads it, so a name is checked where it is used.
     const owner = named.includes('/') ? named.split('/', 2)[0] ?? '' : workspaceId.length > 0 ? workspaceId : this.options.defaultWorkspaceId?.() ?? ''
     const accountId = named.includes('/') ? named.split('/', 2)[1] ?? '' : named
     const found = this.options.resolveDnsAccount?.(owner, accountId)
@@ -512,13 +414,11 @@ export class ProxyService {
       })
       return
     }
-    // The route table is read for the exposure verdict, which has to judge hostnames by where they
-    // resolve — a boot must not declare the engine unsafe (or safe) on a cold cache.
+    // Resolve first: the exposure verdict judges hostnames by where they resolve.
     await primeUpstreamResolutions(this.config)
     const blocked = this.options.exposureBlocked()
     if (blocked !== null) {
-      // A hand-edited config can ask for something the settings write would have
-      // refused; the engine simply does not start, and the panel says why.
+      // A hand-edited config can ask for what a settings write would have refused.
       this.lastError = blocked
       logger.error(`proxy:    not starting — ${blocked}`)
       return
@@ -530,9 +430,8 @@ export class ProxyService {
 
     if (this.live()) {
       logger.info(`proxy:    reattached to the running ${this.config.engine} engine`)
-      // A reattached engine still holds the configuration from before this panel
-      // started — after an upgrade that is the old shape. Applying is a no-op when
-      // nothing changed.
+      // A reattached engine still holds the config from before this panel started (after an upgrade, the
+      // old shape); applying is a no-op when nothing changed.
       await this.apply().catch((error: unknown) => {
         logger.warn(`proxy:    could not apply the current configuration to the reattached engine: ${errorMessage(error)}`)
       })
@@ -547,10 +446,7 @@ export class ProxyService {
     }
   }
 
-  /**
-   * Stops a running engine when the proxy is switched off. `status()` reads a disabled proxy as
-   * "off" whatever is running, so this asks the nanny state instead. True when it stopped one.
-   */
+  /** `status()` reads a disabled proxy as off whatever runs, so this asks the nanny state. True when it stopped one. */
   async stopIfDisabled(): Promise<boolean> {
     if (this.config.enabled || !this.engineRunning())
       return false
@@ -559,11 +455,7 @@ export class ProxyService {
     return true
   }
 
-  /**
-   * True while a process from the installed binary is alive, however the panel's view
-   * reads. `live()` additionally requires a fresh heartbeat, so a nanny that died and
-   * left its child behind would look gone while the binary is still in use.
-   */
+  /** Any live process from the binary; unlike `live()` it ignores the heartbeat, so an orphaned child counts. */
   private engineRunning(): boolean {
     const state = this.engineState()
     if (state === null)
@@ -571,7 +463,6 @@ export class ProxyService {
     return [state.nannyPid, state.childPid].some(pid => pid !== null && pid > 0 && isProcessAlive(pid))
   }
 
-  /** The engine's nanny record, when there is one and it is the engine's. */
   private engineState(): ReturnType<typeof readNannyState> {
     const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
     return state !== null && state.serverId === PROXY_ID ? state : null
@@ -599,18 +490,12 @@ export class ProxyService {
     if (!config.enabled)
       return base
 
-    // The ports the engine bound, not the ones the settings now ask for: a reload the engine
-    // rejected leaves it serving on what it already had.
-    //
-    // Three states, and `??` conflated two of them: no record at all (fall back to what is
-    // configured, the engine has not said), and a record whose port is `null` — "the document did
-    // not bind it", which must advertise **no** URL rather than the configured one. The page links
-    // these, so a substituted port is a link that refuses.
+    // The ports the engine bound, not the configured ones. No record falls back to config; a `null` port
+    // advertises no URL, since the page links these.
     const applied = this.readApplied()
     const boundPortsNow = (port: number | null | undefined, configured: number): number | null =>
       port === undefined ? configured : port
-    // 127.0.0.1 rather than `localhost`: the engine listens on IPv4, and a resolver that answers
-    // ::1 first makes a working engine look dead.
+    // 127.0.0.1, not `localhost`: a resolver answering ::1 first makes a working engine look dead.
     const urls: string[] = []
     const httpPort = boundPortsNow(applied === null ? undefined : applied.httpPort, config.httpPort)
     if (httpPort !== null)
@@ -618,8 +503,7 @@ export class ProxyService {
     const httpsPort = boundPortsNow(applied === null ? undefined : applied.httpsPort, config.httpsPort)
     if (httpsPort !== null)
       urls.push(`https://127.0.0.1:${httpsPort}`)
-    // The engine's own CA is left out of the snapshot's soonest expiry: its leaves are always hours
-    // from expiry and would read as a problem.
+    // The engine's own CA is excluded: its leaves are always hours from expiry.
     const certExpiryDays = this.certificates.certSnapshot().days
     if (!this.installed())
       return { ...base, state: 'stopped', urls, certExpiryDays, lastError: 'the proxy engine is not installed' }
@@ -654,7 +538,6 @@ export class ProxyService {
   private syncFailures = 0
   private lastSyncError: string | null = null
 
-  /** Records why the last start or apply failed, for the frame the page reads. */
   recordError(message: string | null): void {
     this.lastError = message
     this.options.onStateChange()
@@ -667,17 +550,8 @@ export class ProxyService {
   }
 
   /**
-   * Makes the engine ask the CA again for one name, without restarting it.
-   *
-   * Caddy keeps the certificate it holds — in memory and on disk — until the name
-   * leaves its configuration, and the engine's own CA is the last issuer in the
-   * policy, so a name the CA refused is served that untrusted pair and never asks
-   * again until renewal. Reloading the configuration without the route is what makes
-   * the engine let go; the stored pair is dropped while it is out, so putting the
-   * route back leaves nothing to reuse and the engine asks the CA.
-   *
-   * Only this name is out of the configuration, and only for the two reloads: every
-   * other route keeps serving.
+   * Makes the engine ask the CA again for one name, without restarting it. Caddy keeps a pair until the
+   * name leaves its config, so the name is reloaded out (its stored pair dropped) and back in.
    */
   async retryCertificate(routeId: string): Promise<void> {
     const route = this.config.routes.find(entry => entry.id === routeId)
@@ -695,15 +569,8 @@ export class ProxyService {
       return
     }
 
-    // Loading a configuration with this route removed is what makes the engine let go of its
-    // certificate. With a single route that configuration has **no listeners at all** — the render
-    // drops every server when no route is left — and a `load` it accepts takes the site dark, so
-    // refuse before posting anything rather than rely on the apply behind it to put it back.
-    // Count what the staged config actually *serves*, not routes: a second route that is disabled
-    // or whose target is down renders no listener either, and a `load` the engine accepts would
-    // take the site dark.
-    // Every route on this hostname leaves, not just this one: the certificate belongs to the name,
-    // and a sibling path route left in kept the engine holding it.
+    // Every route on this hostname leaves: the certificate belongs to the name. Refuse when the staged
+    // config would serve nothing, since a `load` the engine accepts would take the site dark.
     const hostKey = routeHostKey(route.host)
     const staged = this.render(new Set(this.config.routes.filter(entry => routeHostKey(entry.host) === hostKey).map(entry => entry.id)))
     if (boundPorts(staged).length === 0) {
@@ -745,8 +612,7 @@ export class ProxyService {
     }
     for (const issuer of issuers) {
       const dir = path.join(root, issuer, host)
-      // The host comes from the route table and not from a request, so this is a
-      // second belt rather than the only one.
+      // A second belt: the host comes from the route table, not a request.
       if (!dir.startsWith(`${root}${path.sep}`))
         continue
       fs.rmSync(dir, { recursive: true, force: true })
@@ -757,13 +623,9 @@ export class ProxyService {
   async apply(options: { force?: boolean } = {}): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
-    // The exposure rule is synchronous and reads a cache, so the hostnames it may have to judge are
-    // resolved here — an `apply` has an `await` to spend, and publishing a route on a guess about
-    // where it dials is the failure this exists to prevent.
+    // Resolve first: publishing a route on a guess about where it dials is what the exposure rule prevents.
     await primeUpstreamResolutions(this.config)
-    // The same preflight `start()` makes: turning DNS-01 on against a running engine
-    // from an older release lands here, and the user deserves the reason rather than
-    // whatever Caddy says about an unknown module.
+    // Same preflight as `start()`, so DNS-01 on an older engine gets a reason, not Caddy's module error.
     await this.assertDns01Module()
     if (this.admin === null) {
       const stillThere = this.readAdmin()
@@ -773,9 +635,7 @@ export class ProxyService {
     }
 
     const signature = this.syncSignature()
-    // `start` and `initialize` refuse a config the exposure rule blocks, but a running engine was
-    // re-applied without asking — a restore, or a `sync` after one, served a panel route with no
-    // password behind it. The engine keeps every other route; the ones serving the panel wait.
+    // While the exposure rule blocks, routes serving the panel wait; every other route keeps serving.
     const blocked = this.options.exposureBlocked()
     const rendered = this.render(blocked === null ? undefined : this.panelServingRouteIds())
     const text = `${JSON.stringify(rendered, null, 2)}\n`
@@ -785,19 +645,16 @@ export class ProxyService {
       return
     }
 
-    // The engine cannot bind a port a stranger holds, and the raw error it answers
-    // with names no process. Ask first, so the answer names the pid to stop.
+    // Ask first, so a port a stranger holds names the pid to stop.
     await this.assertPortsFree(this.config.httpPort, this.config.httpsPort)
 
     await this.postConfiguration(rendered, options.force === true)
 
-    // Only now is this the configuration: the file the engine boots from must never
-    // hold a revision it refused.
+    // Only now is this the configuration: the boot file never holds a revision the engine refused.
     this.rememberConfig(text)
     this.recordApplied(rendered)
     this.certificateSignature = signature
-    // The reload is also what makes the engine forget a name it no longer serves, so
-    // this is the moment its stored certificate for that name is safe to drop.
+    // The reload made the engine forget unrouted names, so their stored pairs are safe to drop.
     const swept = this.sweepUnroutedCertificates()
     if (swept > 0)
       logger.info(`proxy:    dropped ${swept} certificate(s) for names no longer routed`)
@@ -816,17 +673,12 @@ export class ProxyService {
   }
 
   /**
-   * Certificates the engine holds for names it no longer serves.
-   *
-   * Caddy keeps a certificate until the name leaves its configuration, so a removed
-   * route would leave its pair behind and re-adding the route would serve that stale
-   * certificate instead of asking the CA. A *disabled* route keeps its pair: it is
-   * still configured, and a temporary switch-off should not cost a new issuance.
+   * Certificates the engine holds for names it no longer serves, so a re-added route asks the CA again.
+   * A disabled route keeps its pair.
    */
   private sweepUnroutedCertificates(): number {
     const managed = new Set(this.config.routes.filter(route => route.tls !== 'off').map(route => routeHostKey(route.host)))
-    // The name the engine answers a bare-IP visitor with is not a route, but its
-    // certificate is one the engine manages.
+    // The bare-IP fallback name is not a route, but the engine manages its certificate.
     managed.add(FALLBACK_NAME.toLowerCase())
 
     const root = path.join(this.options.engineDir, 'data', 'certificates')
@@ -858,14 +710,7 @@ export class ProxyService {
     return removed
   }
 
-  /**
-   * Posts one rendered configuration to the engine's admin endpoint and reports a refusal.
-   *
-   * The three call sites used to spell this out themselves, and one of them forgot to record
-   * `lastError` — which is what `status()` shows as the proxy's state, so a configuration the
-   * engine refused could leave the panel reporting the proxy as healthy. Keeping both the
-   * message and the state in one place is the point.
-   */
+  /** Posts one rendered configuration and records a refusal in `lastError`, which `status()` shows. */
   private async postConfiguration(rendered: unknown, force = false): Promise<void> {
     // Caddy skips a `/load` identical to what it runs unless told to revalidate, which is what a
     // forced apply is for.
@@ -901,12 +746,8 @@ export class ProxyService {
   }
 
   /**
-   * Records what the engine is now bound to, derived from the document it was given.
-   *
-   * One implementation for both write sites (`apply()` and `start()`): a `tls: 'off'`-only table
-   * binds no HTTPS listener, and a table with nothing servable binds neither, so a configured port
-   * the document did not bind is recorded as `null` rather than claimed. The preflight reads this
-   * record as its witness, so a wrong number here admits a stranger standing on that port.
+   * Records the ports the document actually binds; a configured port it does not bind is `null`. The
+   * port preflight trusts this record, so a wrong number admits a stranger.
    */
   private recordApplied(rendered: Record<string, unknown>): void {
     const bound = boundPorts(rendered)
@@ -931,30 +772,19 @@ export class ProxyService {
       .join('|')
   }
 
-  /**
-   * Re-applies the configuration when what it was built from moved — a name that just
-   * obtained its certificate, or a `server` route whose entry came up or went down (the
-   * boot apply runs before any entry has started). Cheap enough for the panel's tick:
-   * the store read is cached.
-   */
+  /** Re-applies when what the config was built from moved (a new certificate, an upstream up or down). */
   async sync(): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     if (this.status().state !== 'running')
       return
-    // `syncSignature()` embeds the exposure verdict, so a hostname's resolution has to be current
-    // before the signature is taken — otherwise a name that started resolving to the panel would
-    // not move the signature, and the route would keep being served.
+    // Resolve first: the signature embeds the exposure verdict.
     await primeUpstreamResolutions(this.config)
-    // `certificateSignature` is what the last *successful* apply was built from; `null` means none
-    // has succeeded in this process (a reattach whose apply failed, a pair just replaced), which is
-    // a reason to apply — not a baseline to adopt, or a failed boot apply is never retried.
+    // `null`: no apply has succeeded in this process, which is a reason to apply, not a baseline to adopt.
     const signature = this.syncSignature()
     if (signature === this.certificateSignature)
       return
-    // A failure must be retried — that is the difference between "transient" and "permanently
-    // stuck" — but the tick is one second, so retrying every tick posts to the engine 86k times a
-    // day and logs every one. Back off, and give up on a failure that has repeated.
+    // Back off: the tick is one second, and a stuck failure would otherwise post every tick.
     if (Date.now() < this.nextSyncAttemptAt)
       return
     try {
@@ -967,25 +797,20 @@ export class ProxyService {
       const message = errorMessage(error)
       this.syncFailures += 1
       this.nextSyncAttemptAt = Date.now() + Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_BASE_MS * 2 ** (this.syncFailures - 1))
-      // Logged on the first failure and then only when it changes, so a stuck route neither
-      // floods the log nor goes quiet.
+      // Logged when the message changes, so a stuck route neither floods the log nor goes quiet.
       if (message !== this.lastSyncError) {
         this.lastSyncError = message
         logger.warn(`proxy:    could not re-apply after a certificate or upstream change: ${message}`)
       }
       if (this.lastError !== message)
         this.recordError(message)
-      // After the cap, stop retrying this signature until it changes again: a re-apply that has
-      // failed this many times will not start working on its own.
+      // Past the cap, stop retrying until the signature changes.
       if (this.syncFailures >= SYNC_MAX_FAILURES)
         this.certificateSignature = signature
     }
   }
 
-  /**
-   * Puts the last configuration that applied back, and keeps the rejected one as
-   * the new "previous" — so a revert is itself revertible.
-   */
+  /** Puts back the last applied configuration and keeps the rejected one as previous, so a revert is revertible. */
   async revert(): Promise<void> {
     if (!fs.existsSync(this.options.previousConfigPath)) {
       throw new DetailedError('there is no earlier engine configuration to go back to', { statusCode: 400, code: 'PROXY_NO_PREVIOUS' })
@@ -1007,17 +832,11 @@ export class ProxyService {
     const restored = { ...(JSON.parse(previous) as Record<string, unknown>), admin: adminBlock(admin) }
     await this.assertPortsFree(...boundPorts(restored))
 
-    // Routed through the same helper as every other load: this path used to let a bare
-    // request failure escape without recording `lastError`, and without the one error shape
-    // the rest of the panel speaks.
     await this.postConfiguration(restored)
 
-    // 0600 here too: reverting must not hand back a world-readable configuration
-    // that carries the DNS-01 challenge password.
+    // 0600: the configuration carries the DNS-01 challenge password.
     writeFileAtomic(this.options.configPath, `${JSON.stringify(restored, null, 2)}\n`, { mode: 0o600 })
-    // The record follows the engine, not the file: a revert moves it to another revision, so
-    // leaving the old ports recorded makes `assertPortsFree` refuse this panel's own engine and
-    // admit a stranger standing on a port the reverted document no longer binds.
+    // The record follows the engine: stale ports would refuse our own engine and admit a stranger.
     this.recordApplied(restored)
     if (current === null)
       fs.rmSync(this.options.previousConfigPath, { force: true })
@@ -1027,9 +846,8 @@ export class ProxyService {
   }
 
   /**
-   * The engine configuration for the current route table. A route that cannot be built is left out
-   * like one with no upstream, and its route view says why: one expired pair or deleted server must
-   * not take every other hostname dark. A save is where a broken route is refused (`routeProblems`).
+   * The engine configuration for the route table. A route that cannot be built is left out (its view
+   * says why), so one broken route never takes every other hostname dark.
    */
   private render(exclude?: ReadonlySet<string>): Record<string, unknown> {
     const routes = this.engineRoutes(exclude)
@@ -1045,11 +863,8 @@ export class ProxyService {
   }
 
   /**
-   * The uploaded pairs, when any route actually asks for one.
-   *
-   * Each carries its content's fingerprint as a tag: the engine loads the pair by path, so a pair
-   * replaced in place rendered a byte-identical configuration, the apply was skipped, and the engine
-   * kept serving the old certificate.
+   * The uploaded pairs, tagged with a content fingerprint: the engine loads them by path, so a pair
+   * replaced in place must still change the configuration.
    */
   private manualPairs(): Array<{ certificate: string, key: string, tags: string[] }> {
     if (!this.config.routes.some(route => route.tls === 'manual'))
@@ -1075,11 +890,7 @@ export class ProxyService {
     }
   }
 
-  /**
-   * Why a candidate route table would leave a route out, for the save to refuse — only for a route
-   * the save adds or changes. A route that broke later (a pair expired, a server was deleted) is
-   * reported on its view and must not block an unrelated edit.
-   */
+  /** Why a candidate table would leave out a route the save adds or changes; a route that broke later must not block an unrelated edit. */
   routeProblems(candidate: ProxyConfig): string[] {
     const before = new Map(this.config.routes.map(route => [route.id, JSON.stringify(route)]))
     return this.resolveRoutes(undefined, candidate.routes)
@@ -1087,12 +898,10 @@ export class ProxyService {
       .map(view => view.message ?? `"${view.route.id}" cannot be routed`)
   }
 
-  /** Every route, resolved far enough to render. */
   private resolveRoutes(exclude?: ReadonlySet<string>, table: readonly ProxyRoute[] = this.config.routes): ResolvedRoute[] {
     const seen = new Map<string, string>()
     return table.filter(route => exclude?.has(route.id) !== true).map((route): ResolvedRoute => {
-      // `/app`, `/app/` and `/App` render overlapping matchers, so one would silently shadow
-      // the other; they are the same route for this check.
+      // `/app`, `/app/` and `/App` render overlapping matchers, so they are the same route here.
       const key = routeKey(route)
       const clash = seen.get(key)
       if (clash !== undefined)
@@ -1135,7 +944,6 @@ export class ProxyService {
     })
   }
 
-  /** Only the routes the engine can serve, in the shape the renderer wants. */
   private engineRoutes(exclude?: ReadonlySet<string>): ProxyUpstreamRoute[] {
     return this.resolveRoutes(exclude)
       .filter(resolved => resolved.status === 'ok' && resolved.upstream !== null)
@@ -1235,13 +1043,8 @@ export class ProxyService {
   }
 
   /**
-   * Downloads a release from the engine's own build service. Plugins are compiled
-   * in server-side, so no toolchain is involved. An empty `version` asks for the
-   * current release, which is how a security fix reaches the user by pressing Update.
-   *
-   * Refused while the engine is up: the binary is replaced on disk, and Windows
-   * will not replace a running executable at all. Stopping first is the caller's
-   * move, so the panel never drops a socket that faces the internet on its own.
+   * Downloads a release from the engine's build service; an empty `version` asks for the current one.
+   * Refused while the engine runs: Windows will not replace a running executable.
    */
   async install(version = ''): Promise<ProxyEngineStatus> {
     const engine = this.engine
@@ -1300,9 +1103,8 @@ export class ProxyService {
     if (process.platform !== 'win32')
       fs.chmodSync(target, 0o755)
 
-    // Probed before the swap: a build that cannot run must not replace one that can. And what
-    // the binary says it is, not what was asked for — the build service answers a request for
-    // a version (or plugins) it does not have with its current release.
+    // Probed before the swap. The version is what the binary reports: the build service answers an
+    // unknown version with its current release.
     const probed = await this.probeEngineVersion(target)
     if (probed === null) {
       fs.rmSync(target, { force: true })
@@ -1320,18 +1122,13 @@ export class ProxyService {
       digest: `sha256:${hash.digest('hex')}`,
     }
     writeFileAtomic(path.join(this.options.binDir, 'engine.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
-    // The binary changed, so what it carries has to be read again.
     this.moduleCache = null
     logger.info(`proxy:    installed ${engine.info.label} ${record.version} (${Math.round(bytes / 1024 / 1024)} MB)`)
     this.options.onStateChange()
     return this.engineStatus()
   }
 
-  /**
-   * Runs the binary for its stdout, with a deadline. The engine is operator-supplied
-   * — a replaced or wrapped binary that never exits must not hang `start()` or the
-   * request that triggered it, so a timeout kills it and reads as "no answer".
-   */
+  /** Runs the binary for its stdout with a deadline: an operator-supplied binary that never exits must not hang `start()`. */
   private runEngine(args: string[], timeoutMs: number, binary = this.enginePath): Promise<string | null> {
     if (binary === this.enginePath && !this.installed())
       return Promise.resolve(null)
@@ -1357,10 +1154,7 @@ export class ProxyService {
         resolve(value)
       }
       timer = setTimeout(() => {
-        // Polite first, then certain: a binary that ignores SIGTERM would otherwise
-        // stay alive after we have already given up on it. The escalation outlives
-        // this call on purpose — clearing it here cancelled the SIGKILL in the same
-        // tick and left the pathological engine running.
+        // SIGTERM, then SIGKILL; the escalation outlives `finish` on purpose.
         child.kill()
         killTimer = setTimeout(() => child.kill('SIGKILL'), 500)
         killTimer.unref()
@@ -1374,7 +1168,6 @@ export class ProxyService {
         finish(null)
       })
       child.on('exit', () => {
-        // It really is gone, so there is nothing left to escalate against.
         stopEscalation()
         finish(output)
       })
@@ -1387,14 +1180,7 @@ export class ProxyService {
     return output === null ? null : this.engine.parseVersion(output)
   }
 
-  /**
-   * The modules the installed binary carries, by module name.
-   *
-   * A build from an earlier release has no ACMEProxy module, and a configuration
-   * that names it fails inside the engine with something a person cannot act on.
-   * `list-modules` answers in a few milliseconds, so asking is cheaper than the
-   * support question it prevents.
-   */
+  /** The modules the installed binary carries; an older build lacks ACMEProxy and fails inside the engine. */
   async installedModules(): Promise<Set<string> | null> {
     if (!this.installed())
       return null
@@ -1409,10 +1195,7 @@ export class ProxyService {
     return modules
   }
 
-  /**
-   * Refuses to run a downloaded binary that is no longer the one the panel downloaded. Read on every
-   * start, never per frame: hashing a 40 MB binary is a start's cost, not a tick's.
-   */
+  /** Refuses a downloaded binary that changed since. Checked per start, never per frame: hashing is costly. */
   private async assertEngineIntegrity(): Promise<void> {
     const record = this.readEngineRecord()
     if (record === null || record.source !== 'downloaded' || record.digest === undefined)
@@ -1426,13 +1209,11 @@ export class ProxyService {
     )
   }
 
-  /** The module the panel's DNS-01 configuration needs the engine to carry. */
   private async assertDns01Module(): Promise<void> {
     if (!this.config.dns01.enabled)
       return
     const modules = await this.installedModules()
-    // An unreadable module list is not evidence of a missing module: the engine
-    // still gets its chance, and its own log carries the reason if it refuses.
+    // An unreadable list is not evidence: the engine still gets its chance.
     if (modules === null || modules.has(DNS01_MODULE))
       return
     throw new DetailedError(
@@ -1474,9 +1255,8 @@ export class ProxyService {
     const signature = this.syncSignature()
     const rendered = this.render()
     ensureStateDir(this.options.engineDir, 0o700)
-    // The engine boots from this file, so it is written now — but `previous.json` only advances
-    // once the engine accepted it, and a failed start puts back what was there: two failed starts
-    // used to rotate the last good revision out.
+    // The engine boots from this file; `previous.json` advances only once it is accepted, and a failed
+    // start puts back what was there.
     const text = `${JSON.stringify(rendered, null, 2)}\n`
     const servedBefore = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
     writeFileAtomic(this.options.configPath, text, { mode: 0o600 })
@@ -1510,15 +1290,12 @@ export class ProxyService {
     // A failure from an earlier attempt must not be read as this one's cause.
     this.nannyError = null
     this.nanny = nanny
-    // A spawn that never happens — EMFILE/ENFILE, EACCES, or an execPath that moved —
-    // emits 'error' and no 'exit' at all, and an unhandled 'error' event ends the whole
-    // panel. A failure and a short life clean up identically, once.
+    // A spawn that never happens emits 'error' and no 'exit'; an unhandled 'error' ends the panel.
     const nannyGone = (): void => {
       if (this.nanny !== nanny)
         return
       this.nanny = null
-      // The handle is gone, so nothing it owned is ours to talk to any more — a
-      // stale admin.json would have the next apply() reach for a dead socket.
+      // A stale admin.json would have the next apply() reach for a dead socket.
       this.admin = null
       fs.rmSync(this.options.adminPath, { force: true })
       this.options.onStateChange()
@@ -1551,24 +1328,14 @@ export class ProxyService {
     this.options.onStateChange()
   }
 
-  /**
-   * Stops the engine for real. The nanny holds its pipes, so the child is
-   * signalled by pid first — the arrangement a persistent entry uses, and the
-   * reason a stop cannot be a bare SIGKILL.
-   */
+  /** Stops the engine; the nanny holds its pipes, so the child is signalled by pid first. */
   async stop(): Promise<void> {
     const statePath = nannyStatePath(this.options.stateDir, PROXY_ID)
     const state = readNannyState(statePath)
 
     if (state !== null && state.serverId === PROXY_ID) {
-      // A state file is not proof the engine is running. Pids are recycled, and `PROXY_ID` is a
-      // constant, so an old record can name a stranger that this panel has no handle on —
-      // signalling it would kill an unrelated process. Ask the same identity question the
-      // supervisor, `down` and the install guard ask, and only then treat the pids as ours.
-      //
-      // The nanny's own liveness proves the whole record is live (so its `childPid` is trusted
-      // too, exactly as `resumePersistent` does after adoption); a child that outlived its nanny
-      // is still ours when it carries the marker the nanny gave it.
+      // A state file is not proof: pids are recycled and `PROXY_ID` is constant. A live nanny vouches for
+      // its `childPid`; an orphaned child is ours only when it carries the nanny's marker.
       const nanny = await nannyIsAlive(state, PROXY_ID)
       const child = state.childPid !== null && state.childPid > 0
         && await processCarriesServerId(state.childPid, PROXY_ID)
@@ -1590,11 +1357,7 @@ export class ProxyService {
       const deadline = Date.now() + (this.options.stopGraceMs ?? 10_000)
       while (Date.now() < deadline && pids.some(pid => isProcessAlive(pid)))
         await new Promise(resolve => setTimeout(resolve, 100))
-      // Every survivor, not just the first: a nanny and a child that both ignore
-      // SIGTERM left the second one holding :80/:443 while the state file, admin.json
-      // and applied.json were removed right after — a later boot had no record to
-      // stop it by, and the port preflight kept refusing on a pid the panel would
-      // not touch.
+      // Every survivor: one left holding :80/:443 after the records are gone could never be stopped.
       const survivors = pids.filter(isProcessAlive)
       for (const pid of survivors) {
         try {
@@ -1604,8 +1367,7 @@ export class ProxyService {
           // Already gone between the check and the signal.
         }
       }
-      // The state file is the only record that can find a process which outlived SIGKILL, so it
-      // is kept for one — the same exception `stopEntry` makes — rather than orphaning it.
+      // A process that outlived SIGKILL keeps its state file: the only record that can find it.
       if (survivors.some(isProcessAlive))
         logger.warn(`proxy:    pid ${survivors.join(', ')} ignored SIGKILL — keeping ${path.basename(statePath)} so a later boot can still stop it`)
       else
@@ -1616,8 +1378,7 @@ export class ProxyService {
     this.admin = null
     this.certificates.invalidate()
     this.certificateSignature = null
-    // The failure described the run that just ended; keeping it pinned the badge to
-    // "Error" with nothing left to stop, and blocked installing another build.
+    // The failure described the run that just ended.
     this.lastError = null
     fs.rmSync(nannySpecPath(this.options.stateDir, PROXY_ID), { force: true })
     fs.rmSync(this.options.adminPath, { force: true })
@@ -1633,28 +1394,14 @@ export class ProxyService {
   }
 
   /**
-   * "May we bind these ports" — a **start** question, asked before handing the engine a
-   * configuration it would fail to serve.
-   *
-   * A busy port is not automatically a problem: on a re-apply the engine is already bound to it,
-   * which is the normal case. Pid attribution cannot tell the difference — the engine carries
-   * `cap_net_bind_service`, which makes it non-dumpable, so `listPortHolders` returns an empty list
-   * for the very port it serves on, and the old code read that as "nothing there" and then threw.
-   *
-   * What makes a port ours is the engine being live *and this configuration binding it*, both
-   * answerable without inspecting anything: the nanny state's heartbeat, and the rendered config.
-   * Note the two are not `httpPort`/`httpsPort` — a `tls: 'off'`-only config binds no HTTPS
-   * listener, so claiming that port would admit a stranger standing on it.
-   *
-   * An attributable pid that is neither the nanny nor the engine is always foreign, whatever the
-   * records say.
+   * May the engine bind these ports? A capped engine is non-dumpable, so `listPortHolders` cannot see
+   * it: an unattributable holder is ours only when the engine is live and its applied record binds that
+   * port. An attributable pid that is not the engine is always foreign.
    */
   private async assertPortsFree(...ports: number[]): Promise<void> {
     const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
     const live = state !== null && await nannyIsAlive(state, PROXY_ID)
-    // What the engine is actually listening on, per the record written when it last applied. NOT
-    // `engineRoutes()`: that drops every route whose upstream is down, so a stopped supervised
-    // server would empty the set and freeze the config — the original bug in a narrower case.
+    // The applied record, not `engineRoutes()`: a stopped upstream would empty that set.
     const applied = this.readApplied()
     const binds = new Set([applied?.httpPort ?? null, applied?.httpsPort ?? null].filter((port): port is number => port !== null))
     const enginePids = state === null ? [] : [state.nannyPid, state.childPid].filter((pid): pid is number => pid !== null)
@@ -1682,20 +1429,12 @@ export class ProxyService {
     }
   }
 
-  /**
-   * Who holds a busy port, in the most specific terms available.
-   *
-   * An empty holder list is not "nothing is listening": for a capped engine it is the normal
-   * reading, and for a docker-published port it is a root-owned proxy this user may not inspect.
-   * Say which engine it is when it is our own, and say plainly that the socket is uninspectable
-   * rather than implying the port is idle.
-   */
+  /** Who holds a busy port. An empty holder list means uninspectable (a capped engine, a docker proxy), never idle. */
   private describeHolders(port: number, holders: number[]): string {
     if (holders.length > 0)
       return ` (pid ${holders.join(', ')})`
     const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
-    // The engine's own ports are accepted before this is reached, so a port landing here is *not*
-    // the engine — say only what is known: the socket cannot be inspected.
+    // The engine's own ports were accepted earlier, so this is not the engine.
     if (state !== null) {
       const applied = this.readApplied()
       const bound = [applied?.httpPort ?? null, applied?.httpsPort ?? null].filter((port): port is number => port !== null)
@@ -1714,8 +1453,7 @@ export class ProxyService {
 
   private async chooseAdmin(): Promise<ProxyAdminTransport> {
     const unix = this.unixAdmin()
-    // A unix socket path has a platform limit (about 104 bytes on macOS), and a long
-    // `$HHOSTED_HOME` can cross it.
+    // Unix socket paths are capped (about 104 bytes on macOS).
     if (process.platform !== 'win32' && Buffer.byteLength(unix.path) <= 100) {
       // A socket file left by a killed engine would stop it binding a new one.
       fs.rmSync(unix.path, { force: true })
@@ -1755,9 +1493,7 @@ export class ProxyService {
       return this.options.waitReady()
     const deadline = Date.now() + READY_TIMEOUT_MS
     while (Date.now() < deadline) {
-      // The nanny that was going to bring the engine up is gone — a spawn that
-      // failed, or one that died with its child. Nothing answers after that, so the
-      // rest of the deadline would only delay the failure that is already recorded.
+      // The nanny is gone, so nothing will answer: fail now.
       if (this.nanny === null)
         return false
       try {
@@ -1773,7 +1509,6 @@ export class ProxyService {
     return false
   }
 
-  /** The last few engine lines, for a start that failed. */
   private logTail(): string {
     try {
       const file = path.join(this.options.logDir, `${PROXY_ID}.log`)
@@ -1795,10 +1530,7 @@ export class ProxyService {
   }
 }
 
-/**
- * True when a download's final address is https on the host it was asked from (or a subdomain of
- * it). `fetch` follows redirects, so the address asked for says nothing about where the bytes came from.
- */
+/** The final address after redirects is https on the requested host or a subdomain of it. */
 function trustedDownload(finalUrl: string, requestedUrl: string): boolean {
   try {
     const final = new URL(finalUrl)

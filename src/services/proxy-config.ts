@@ -2,7 +2,6 @@ import type { ProxyAdminTransport } from '#src/providers/proxy'
 import type { ProxyConfig, ProxyTlsMode } from '#src/shared/contracts'
 import { canonicalRoutePath, isPublicHost, routeHostKey } from '#src/shared/proxy-form'
 
-/** One route, resolved to something the engine can actually dial. */
 export interface ProxyUpstreamRoute {
   host: string
   path: string
@@ -23,26 +22,11 @@ export interface ProxyConfigInput {
   /** Where certificates and other engine state live; never a home directory. */
   engineDir: string
   routes: ProxyUpstreamRoute[]
-  /**
-   * The PEM pairs `tls: "manual"` may serve, as paths on disk; the engine picks by SNI. `tags` carry
-   * the content's fingerprint, so a pair replaced in place changes the configuration.
-   */
+  /** PEM pairs `tls: "manual"` may serve; `tags` carry a content fingerprint, so a pair replaced in place changes the config. */
   manual: Array<{ certificate: string, key: string, tags?: string[] }>
-  /**
-   * The ACME account, and the names it may issue for. Without this the engine still
-   * gets certificates, but registers an account with no contact address and has no
-   * way to be pointed at the staging endpoint.
-   */
+  /** Without it the engine registers an account with no contact address and cannot use staging. */
   acme: { email: string, staging: boolean, subjects: string[] }
-  /**
-   * How the panel answers a DNS-01 challenge. Absent means the engine keeps using
-   * HTTP-01/TLS-ALPN-01 for every name.
-   *
-   * One entry per DNS account, because an engine policy carries one challenge
-   * provider: a name whose zone lives at Cloudflare and one at deSEC need one policy
-   * each. The caller groups them, so the renderer never guesses which account owns a
-   * hostname.
-   */
+  /** Absent: HTTP-01/TLS-ALPN-01 for every name. One policy per DNS account, grouped by the caller. */
   dns01?: {
     /** The panel's ACMEProxy endpoint, e.g. `http://127.0.0.1:3999/_acme`. */
     endpoint: string
@@ -51,9 +35,7 @@ export interface ProxyConfigInput {
     /** Nameservers the engine checks the record against; empty leaves it to Caddy. */
     resolvers: string[]
     policies: Array<{
-      /** `<workspace>/<account>`, for the panel's own record of who answers. */
       account: string
-      /** The DNS provider, for the engine log when a challenge fails. */
       provider: string
       subjects: string[]
     }>
@@ -63,18 +45,10 @@ export interface ProxyConfigInput {
 /** The ACME staging directory: untrusted certificates, and no rate limit burnt. */
 const ACME_STAGING = 'https://acme-staging-v02.api.letsencrypt.org/directory'
 
-/**
- * The name the engine answers with when a visitor reaches the port without an SNI
- * (a bare IP) — or with one it has no certificate for. Caddy issues it from its own
- * CA, which is why nothing here has to generate a certificate.
- */
+/** The name served to a visitor with no SNI (a bare IP) or an unknown one; Caddy's own CA issues it. */
 export const FALLBACK_NAME = 'hh-fallback.invalid'
 
-/**
- * The DNS-01 challenge block, which names the panel as the one that answers it. The
- * engine holds no DNS credentials: it asks the panel over the ACMEProxy protocol, and
- * the panel writes the record through the workspace account the route names.
- */
+/** The DNS-01 block: the engine holds no DNS credentials, it asks the panel over ACMEProxy. */
 function challengeBlock(dns01: NonNullable<ProxyConfigInput['dns01']>): Record<string, unknown> {
   return {
     challenges: {
@@ -93,16 +67,8 @@ function challengeBlock(dns01: NonNullable<ProxyConfigInput['dns01']>): Record<s
 }
 
 /**
- * The issuers for the public names: ACME with the account address, then the engine's
- * own CA as a last resort.
- *
- * The fallback is what keeps a missing certificate from being a dead connection: the
- * handshake completes with an untrusted certificate (the browser offers to continue),
- * instead of failing with a protocol error the visitor cannot read past. The engine
- * keeps trying ACME, and the panel reports which of the two is being served.
- *
- * ZeroSSL is deliberately absent: it needs an EAB key the panel does not collect, so
- * listing it only added a failing issuer and a second retry on every name.
+ * ACME, then the engine's own CA as a last resort, so a missing certificate is an untrusted handshake
+ * rather than a dead connection. No ZeroSSL: it needs an EAB key the panel does not collect.
  */
 function acmeIssuers(acme: ProxyConfigInput['acme'], challenge: Record<string, unknown> = {}): Array<Record<string, unknown>> {
   return [
@@ -116,13 +82,7 @@ function acmeIssuers(acme: ProxyConfigInput['acme'], challenge: Record<string, u
   ]
 }
 
-/**
- * HTML-escape a value interpolated into a page.
- *
- * The notice page interpolates a routed hostname — configuration, but a config file may be
- * hand-edited, so it is not trusted markup. Escaped here rather than left to the engine's
- * authority parser, so correct encoding does not depend on what sits in front of it.
- */
+/** The notice page interpolates a hostname from a possibly hand-edited config, so it is escaped. */
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -132,11 +92,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
-/**
- * The one page shell both visitor-facing pages use. They are the same document with
- * different words, and the stylesheet has to stay identical — a page the engine serves
- * on a port a person reaches by hand is a page that has to look like this panel.
- */
+/** The one page shell both visitor-facing pages use. */
 function htmlPage(title: string, heading: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
@@ -157,11 +113,7 @@ ${body}
 </main></body></html>`
 }
 
-/**
- * The page a visitor gets when the hostname they reached is not routed at all. It is
- * the answer on both ports, so a request never lands on a redirect into a handshake
- * that cannot finish.
- */
+/** The page for a hostname no route claims, on both ports. */
 function notConfiguredPage(): string {
   return htmlPage(
     'No route for this hostname',
@@ -207,35 +159,23 @@ function noticePage(host: string, httpPort: number, httpsPort: number): string {
   )
 }
 
-/**
- * The same match, minus the ACME challenge path: the CA has to be able to read it on
- * the cleartext port, so nothing this panel generates may answer for it. HTTP-01 is
- * always asked at the root of the host (RFC 8555 §8.3), which is why one pattern is
- * enough.
- */
+/** The same match minus the ACME HTTP-01 path, which is always at the host root (RFC 8555 §8.3). */
 function matchForWithoutChallenge(route: ProxyUpstreamRoute): Record<string, unknown> {
   return { ...matchFor(route), not: [{ path: ['/.well-known/acme-challenge/*'] }] }
 }
 
-/**
- * The whole host, for a name whose certificate is not there yet. The prefix is dropped
- * on purpose: readiness is a property of the hostname, so a visitor who lands outside
- * the route's prefix must get the page too, not a redirect into a handshake that
- * cannot finish.
- */
+/** The whole host: certificate readiness belongs to the hostname, not the route's prefix. */
 function noticeMatcher(route: ProxyUpstreamRoute): Record<string, unknown> {
   return { host: [route.host], not: [{ path: ['/.well-known/acme-challenge/*'] }] }
 }
 
-/** The length of a route's path prefix as matched; 0 for the whole host. */
 function prefixLength(route: ProxyUpstreamRoute): number {
   return canonicalRoutePath(route.path).length
 }
 
 function matchFor(route: ProxyUpstreamRoute): Record<string, unknown> {
   const match: Record<string, unknown> = { host: [routeHostKey(route.host)] }
-  // The one canonical form the clash check (`routeKey`) reads too: emitting `/app/` differently
-  // from `/app` made the pair clash-free and yet behave differently.
+  // The canonical form the clash check (`routeKey`) reads too.
   const base = canonicalRoutePath(route.path)
   if (base.length > 0)
     match.path = [base, `${base}/*`]
@@ -254,13 +194,7 @@ function proxyHandler(route: ProxyUpstreamRoute): Record<string, unknown> {
   }
 }
 
-/**
- * The ports a rendered configuration listens on.
- *
- * The one derivation: `httpPort`/`httpsPort` are what was *asked for*, not what is bound — a
- * `tls: 'off'`-only table binds no HTTPS listener, and a table with no servable route binds nothing.
- * Both the applied record and the port preflight read this, so they cannot disagree.
- */
+/** The ports a rendered configuration actually listens on; the applied record and the port preflight both read this. */
 export function boundPorts(rendered: Record<string, unknown>): number[] {
   const servers = (rendered.apps as { http?: { servers?: Record<string, { listen?: string[] }> } } | undefined)?.http?.servers
   if (servers === undefined)
@@ -284,18 +218,12 @@ export function adminBlock(admin: ProxyAdminTransport): Record<string, unknown> 
 }
 
 /**
- * The whole engine configuration, generated from the panel's route table.
- *
- * Two servers on purpose: one terminates TLS for the names that ask for it, the
- * other keeps the cleartext port for ACME HTTP-01 challenges, plaintext routes and
- * an explicit redirect. Caddy's own redirect insertion is off so the redirect
- * carries our `httpsPort`, which is not necessarily 443.
+ * The whole engine configuration. Two servers: TLS for the names that ask for it, and cleartext for
+ * HTTP-01, plaintext routes and our own redirect (which carries `httpsPort`, not necessarily 443).
  */
 export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unknown> {
   const { config, admin, engineDir } = input
-  // Caddy tries routes in order and stops at the first terminal match, so a bare-host route listed
-  // before `/api` on the same host swallowed it. Most specific prefix first, bare host last; stable,
-  // so equal prefixes keep the order they were configured in.
+  // Caddy stops at the first terminal match: most specific prefix first, stable for equal ones.
   const routes = [...input.routes].sort((left, right) => prefixLength(right) - prefixLength(left))
   const managed = routes.filter(route => route.tls !== 'off')
   const plain = routes.filter(route => route.tls === 'off')
@@ -324,9 +252,7 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
       automatic_https: { disable_redirects: true, skip: plain.map(route => route.host) },
       routes: [
         ...plain.map(route => ({ match: [matchFor(route)], handle: [proxyHandler(route)], terminal: true })),
-        // A name whose certificate is not there yet gets the reason as a page rather
-        // than a redirect into a handshake that cannot finish — once per host, since
-        // that is what the certificate belongs to.
+        // A name without a certificate yet gets a notice page (once per host), not a redirect into a failing handshake.
         ...managed.filter(route => route.certificateReady).map(route => ({
           match: [matchForWithoutChallenge(route)],
           handle: [{
@@ -370,13 +296,8 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
     if (rest.length > 0)
       policies.push({ subjects: rest, issuers: acmeIssuers(input.acme) })
   }
-  // Everything the engine's own CA signs: every local-only name, plus the one a bare-IP
-  // visitor falls back to. They get a policy of their own because the ACME one must never
-  // see them — and because **a name no policy names falls to Caddy's default automation,
-  // which is the public CA**. That is what a `.lan` route used to get: Let's Encrypt
-  // answered `rejectedIdentifier` (a `.lan` name has no public suffix), nothing was issued,
-  // and the HTTPS handshake failed with `tlsv1 alert internal error` while the page said
-  // "signed by the engine's own CA" and the cleartext port redirected into it.
+  // Everything the engine's own CA signs gets its own policy: a name no policy names falls to Caddy's
+  // default automation, which is the public CA.
   const localNames = [...new Set(
     managed.filter(route => route.tls === 'auto' && !isPublicHost(route.host)).map(route => route.host),
   )]
