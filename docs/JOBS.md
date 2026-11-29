@@ -1,33 +1,38 @@
 # Jobs
 
-A **job** is a short-lived command on a cron schedule. It starts, runs and exits, and **its exit code
-is the outcome** — `0` succeeded, anything else failed. Unlike a [server](./SERVERS.md) it has no
-port, health probe, restart policy or nanny: there is nothing to keep up.
+A **job** is a command that runs on a schedule, does its work and exits — a nightly backup, an
+hourly cleanup. **Its exit code is the outcome**: `0` succeeded, anything else failed. Unlike a
+[server](./SERVERS.md) there is nothing to keep up: no port, health probe or restart.
 
-Jobs are stored per workspace in `jobs.config.json`, beside `servers.config.json`.
+Create one from the **Jobs** page (cron presets, a live preview of the next three runs), or write it
+into the workspace's `jobs.config.json`:
 
 ```json
 {
-  "meta": { "writtenBy": "home-hosted", "schema": 1 },
   "jobs": [
     {
       "id": "nightly-backup",
       "schedule": "0 3 * * *",
       "command": "./scripts/backup.sh",
-      "args": ["--full"],
-      "cwd": ".",
-      "env": { "KEEP_DAYS": "14" }
+      "args": ["--full"]
     }
   ]
 }
 ```
 
+The Jobs page updates live: what is running now, when each job runs next, and how its last run ended
+(**ok**, **failed**, **timed out**, **stopped**, **did not start**). **Run now** starts a run at once;
+**Stop** ends one. **Runs** lists a job's last 50 runs and shows what the one you pick wrote.
+
+A failed, timed-out or unstartable run **notifies like a crash** ([NOTIFICATIONS.md](./NOTIFICATIONS.md)).
+
 ## The fields
 
 | field | default | what it is |
 | --- | --- | --- |
-| `id` | required | names the job, its log and its history. Lowercase, digits, `-` and `_` |
+| `id` | required | names the job, its log and its run history. Lowercase, digits, `-` and `_` |
 | `label` | the id | what a page shows beside the id |
+| `description` | — | free text for your own notes |
 | `enabled` | `true` | off means it does not run on its schedule; a run in flight still finishes |
 | `command` | required | resolved against the **panel's** `PATH`, like a server's |
 | `args` | `[]` | one array entry per argument — no shell parsing |
@@ -35,107 +40,90 @@ Jobs are stored per workspace in `jobs.config.json`, beside `servers.config.json
 | `env` | `{}` | extra environment for the run |
 | `secretEnv` | `[]` | the **names** of secrets to export; the values live in the workspace secrets file |
 | `schedule` | required | 5-field cron, host local time |
-| `timeoutMs` | `3600000` | how long one run may take before the panel ends it (at least 1000) |
-| `description` | — | free text for your own notes |
+| `timeoutSeconds` | `3600` | how long one run may take before the panel ends it: 1 second to a day |
+| `catchUp` | `true` | when the panel starts after missing an occurrence, run it once (see below) |
 
 `{id}`, `{label}`, `{cwd}`, `{projectDir}`, `{dataRoot}` and `{home}` expand in `args` and `env`, as on
 a server.
 
+A job the panel cannot read — a cron typo, an unknown field — is shown on the Jobs page with what is
+wrong and does not run; the other jobs in the file still do. A file that is not valid JSON stops every
+job in it until it is fixed, and the page says so.
+
+<details>
+<summary>The expression</summary>
+
+`minute hour day-of-month month day-of-week`, in the **host's local time**. Each field takes `*`, a
+number, a range `1-5`, a list `1,15`, a step `*/15` or `0-30/10`; month and weekday also take names
+(`jan`, `mon`). `0` and `7` are both Sunday. When both day fields are restricted, a day matching
+**either** runs (classic cron). No seconds field and no `@daily`-style macros.
+
+| expression | runs |
+| --- | --- |
+| `*/15 * * * *` | every 15 minutes |
+| `0 * * * *` | every hour |
+| `0 3 * * *` | every day at 03:00 |
+| `0 3 * * 1` | every Monday at 03:00 |
+| `0 3 1 * *` | on the 1st of every month at 03:00 |
+
+A wall-clock time that happens twice when the clocks go back runs once.
+
+</details>
+
+### When a run happens
+
+- **One run per occurrence.** A run still going when the next occurrence comes due makes that
+  occurrence **skip** (the job's log says so); runs never queue.
+- **A new or changed schedule waits for its next occurrence.** Creating a job, enabling it again, or
+  editing its schedule never runs a time that already passed.
+- **Catch-up at start only.** When the panel starts and a job's most recent occurrence passed while it
+  was down, a job with `catchUp` on runs that one occurrence once — not one per missed day. A job that
+  has never run is not caught up. Turn `catchUp` off for work that must only happen on time.
+
 ### A job's secret environment
 
 `secretEnv` names variables whose **values** are kept in the workspace secrets file (0600) instead of
-in `jobs.config.json`, where every backup and every `git diff` would show them.
-
-```json
-{ "id": "nightly-backup", "schedule": "0 3 * * *", "command": "./backup.sh", "secretEnv": ["BACKUP_TOKEN"] }
-```
-
-Declare the name first, then set the value — a value for an undeclared name is refused, and the run
-receives values only for names the job declares.
+in `jobs.config.json`, where every backup and every `git diff` would show them. Declare the name, save,
+then set the value on the Jobs page or with the CLI:
 
 ```bash
 home-hosted secret set nightly-backup BACKUP_TOKEN   # prompts without echo; --stdin reads a piped line
 home-hosted secret ls nightly-backup                 # the names, and which have a value
 ```
 
-The panel never sends a value back, only which names have one (`secretEnvSet`). A job's values are
-kept apart from a server's, so a job and a server may share an id — but `home-hosted secret` then acts
-on the **server**; set that job's values from the Jobs page. A changed `secretEnv` applies from the
-next run.
+A value for an undeclared name is refused, and a run receives values only for names the job declares.
 
-## Editing one
+## From the command line
 
-Both UIs create and edit a job in the same sheet. The **`id`** is read-only once created, because it
-names the job's log, its history and its stored secrets — to change it, remove the job and declare it
-again. The sheet sends `PATCH /api/jobs/:id` with every field it shows.
-
-Secret values are set in the block under the `secretEnv` names: one masked box per name, always empty
-(a stored value reads only as *set*). A value can be set only once the job exists.
-
-## Running one
-
-**Run now** on the Jobs page, `home-hosted job run <id>` and `POST /api/jobs/:id/run` are the same run
-— same log, history event and notification — and all three **wait for the exit code**
-(`?wait=false` answers `202` instead). A run already in flight is `409 JOB_RUNNING`, not a queue.
-`POST /api/jobs/:id/stop` ends a run in flight; it is recorded as **cancelled**, not as a failure.
-
-The CLI (`job ls`, `job run`, `job log`, and their `--json` shapes) is in
-[CLI.md](./CLI.md#jobs). It needs a running panel.
-
-## The expression
-
-Five fields — `minute hour day-of-month month day-of-week` — in the **host's local timezone**.
-
-```text
-0 3 * * *        every day at 03:00
-*/15 * * * *     every 15 minutes
-30 9 * * mon-fri weekdays at 09:30
-0 0 1 * *        the first of every month
+```bash
+home-hosted job ls                              # schedule, next run, last outcome
+home-hosted job run nightly-backup              # waits; exits 0 only when the run succeeded
+home-hosted job run nightly-backup --detach     # starts it and returns
+home-hosted job stop nightly-backup
+home-hosted job disable nightly-backup          # and `enable`
+home-hosted job runs nightly-backup             # the last runs, newest first
+home-hosted job log nightly-backup --run <runId> --follow
 ```
 
-Ranges (`1-5`), steps (`*/5`, `1-10/2`), lists (`1,3,5`) and names (`jan`, `mon`, case-insensitive)
-work. Sunday is `0` or `7`. When **both** day fields are restricted, a day matching *either* is due
-(`0 0 1 * mon` is the first of the month *and* every Monday), as in cron.
+Every `job` command talks to the running panel. More in [CLI.md](./CLI.md#jobs).
 
-**Six-field expressions and `@daily`-style macros are refused**, so a seconds field is never misread
-as minutes.
+<details>
+<summary>Where a run's output and history go</summary>
 
-## How a run is scheduled
+- **Output** goes to the job's own log, `<workspace>/.logs/jobs/<id>.log`, which rotates by the
+  workspace's log size settings and is kept even when `logs.persist` is off. Each run writes a line
+  when it starts and one when it ends, naming its run id.
+- **Run history** is `<workspace>/.state/jobs/<id>.runs.jsonl`, the last 50 runs. It survives a
+  restart: it is how the panel knows a job already ran. A run the panel was watching when it stopped
+  is recorded as **interrupted**.
+- **Removing a job** stops a run in flight, then deletes its run history, its log and its stored
+  secret values, so a job declared again under the same id starts clean.
+- Over the API: `GET /api/jobs/:id/runs` and `GET /api/jobs/:id/runs/:runId` ([API.md](./API.md)).
 
-- **One run per occurrence, never two.** A tick stalled across several occurrences runs only the one
-  due when it resumes (stalled 10:00–10:17 on `*/5 * * * *`: 10:00 and 10:15 run, 10:05 and 10:10 do
-  not).
-- **An overlap is skipped**, logged, and recorded with `overlap` in history.
-- **A missed occurrence runs once, at boot** — the most recent one, not one per missed day, and not
-  again if the panel restarts in a loop.
-- **Declaring a job does not run it.** It waits for its next occurrence; use **Run now** for one
-  immediately.
-- **A schedule that can never come due** (`0 0 31 4 *`) is logged once, and again only if it changes.
-- **Daylight-saving changes:** a wall-clock time that happens twice runs once (at the first); a time
-  that is skipped does not run that day.
+</details>
 
-## Where a run's result goes
+## Coming from earlier versions
 
-A run's stdout and stderr go to **the job's own log**, a JSONL file under the workspace's `.logs/jobs/`,
-with the same format, rotation and retention as a server's (`logs.persist`, `maxBytes`, `keep`). The
-panel log keeps only the summary lines (started, finished, stopped, failed).
-
-Read it with **log** on the Jobs page (with a stream filter), `home-hosted job log <id>`, or
-`GET /api/jobs/:id/log`, which takes a server log's `tail`/`search`/`stream`/`since`/`before`. A job
-that has not run answers an empty list; with `logs.persist` off it answers `enabled: false`. Removing a
-job deletes its log.
-
-Each run records a **`job-run`** history event with its exit code and duration, and a **failed run
-notifies like a crash** ([NOTIFICATIONS.md](./NOTIFICATIONS.md)). The Jobs page shows the expression,
-the next run, the last run and the last exit code.
-
-## Coming from 0.14
-
-A `servers.config.json` that still declares a job is **refused**, so its schedule cannot silently stop:
-
-```text
-nightly-backup: this entry is a `job`, which now lives in jobs.config.json — run `home-hosted migrate`
-to move it, then remove `kind`/`schedule` here
-```
-
-Run `home-hosted migrate` and the entries move.
+`home-hosted migrate` moves jobs that a `servers.config.json` still declares into `jobs.config.json`,
+and renames `timeoutMs` to `timeoutSeconds` (rounded up). The panel reads an old `timeoutMs` either
+way, and writes the new name the next time it saves the job.

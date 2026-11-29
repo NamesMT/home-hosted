@@ -11,6 +11,8 @@ release with nothing to act on has no section.
 
 **Re-check any cron job whose day-of-month or day-of-week field starts with `*`.** `0 0 */10 * *` had been firing daily and now fires on the 1st, 11th, 21st and 31st; a job in the autumn clock change no longer fires twice.
 
+**Jobs: `timeoutMs` is now `timeoutSeconds`, and running one no longer waits.** `migrate` renames the field (rounded up; an old file is also read as is). `POST /api/jobs/:id/run` answers `202 { runId }` at once (add `?wait=true` to wait up to 30 s); follow the run in the state frame's `jobs` slice or `GET /api/jobs/:id/runs/:runId`. A job that has never run is no longer caught up at start, so the first start of 0.20 does not fire every job.
+
 **Replace `set-password` with `home-hosted account secret <id>` and `set-token` with `account create`.** Existing credentials migrate on first read; send a token as `Authorization: Bearer <id>:<secret>`, and `POST /api/auth/login` takes `{ id, secret }`.
 
 **Set a secret of at least 12 characters if the panel is exposed**, including a password from an older release (`account secret <id>`), or it refuses to start.
