@@ -159,7 +159,7 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
 
   ensureStateDir(path.dirname(daemonLogPath))
   rotateLog(daemonLogPath)
-  // `0600`: on a first boot the daemon's stderr carries the generated password.
+  // `0600`: on a first boot the daemon's stderr carries the generated secret.
   const log = fs.openSync(daemonLogPath, 'a', 0o600)
 
   const child = spawn(process.execPath, [...runtimeArgs(), entry, ...buildDaemonArgv(flags)], {
@@ -187,10 +187,13 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
   process.stdout.write(`  ${dim(`state   ${runtime.dataRoot}`)}\n`)
   process.stdout.write(`  ${dim(`log     ${runtime.logFile}`)}\n`)
   const initial = await firstRunPasswordState()
-  if (initial?.kind === 'recorded')
-    process.stdout.write(`${paint('33', 'password')} ${bold(initial.password)} ${dim('— the first-run password; change it in Global settings → Authentication')}\n`)
-  else if (initial?.kind === 'unrecorded')
-    process.stdout.write(`${paint('33', 'password')} ${unrecordedFirstRunHint()}\n`)
+  if (initial?.kind === 'recorded') {
+    process.stdout.write(`${paint('33', 'sign in')} as ${bold(initial.account)} / ${bold(initial.password)}\n`)
+    process.stdout.write(`  ${dim('the first-run secret — set your own in Global settings → Accounts')}\n`)
+  }
+  else if (initial?.kind === 'unrecorded') {
+    process.stdout.write(`${paint('33', 'secret')} ${unrecordedFirstRunHint()}\n`)
+  }
   await warnIfWslTemperatureMissing()
 }
 

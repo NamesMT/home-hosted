@@ -82,6 +82,14 @@ export function refusal(message: string): void {
   process.stderr.write(`${paint('31', 'error')} ${message}\n`)
 }
 
+/**
+ * A `--json` answer: one pretty-printed document on stdout. Every command prints through this, so a
+ * script sees one shape everywhere.
+ */
+export function printJson(document: unknown): void {
+  process.stdout.write(`${JSON.stringify(document, null, 2)}\n`)
+}
+
 export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
@@ -127,17 +135,18 @@ export async function confirm(question: string, fallback: boolean): Promise<bool
  * `recorded` while the first-run password is in use and its text is in the secrets file; `unrecorded`
  * when it is in use but the text is gone (a restore may carry only the hash); `null` otherwise.
  */
-export type FirstRunPassword = { kind: 'recorded', password: string } | { kind: 'unrecorded' }
+export type FirstRunPassword = { kind: 'recorded', account: string, password: string } | { kind: 'unrecorded', account: string }
 
 export async function firstRunPasswordState(file?: string): Promise<FirstRunPassword | null> {
   const { SecretsStore } = await import('#src/config/secrets')
   const path = file ?? (await import('#src/helpers/paths')).globalSecretsPath
   try {
     const store = new SecretsStore(path, undefined, 'global')
-    if (!store.usingDefaultPassword)
+    const account = store.listAccounts().find(entry => entry.isDefault)?.id
+    if (account === undefined)
       return null
     const password = store.initialPassword
-    return password === null ? { kind: 'unrecorded' } : { kind: 'recorded', password }
+    return password === null ? { kind: 'unrecorded', account } : { kind: 'recorded', account, password }
   }
   catch {
     return null

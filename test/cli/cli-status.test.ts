@@ -27,11 +27,16 @@ describe('status with no running panel', () => {
 })
 
 describe('status against a running panel', () => {
+  let upOutput = ''
   const logsDir = path.join(home, '.hh', 'default', '.logs')
 
   beforeAll(async () => {
+    // One declared server, never started, so `status` has a server line to place.
+    const added = runCli(['add', 'web', '--home', home, '--', 'node', '-e', 'setInterval(()=>{},1000)'])
+    expect(added.status, added.stderr).toBe(0)
     const started = runCli(['up', '--home', home, '--port', String(await testPort()), '--no-autostart'])
     expect(started.status, started.stderr).toBe(0)
+    upOutput = started.stdout
   })
   afterAll(() => {
     runCli(['down', '--home', home])
@@ -52,6 +57,28 @@ describe('status against a running panel', () => {
       .filter((column): column is number => column !== undefined)
     expect(valueColumns.length, 'no label rows parsed from status').toBeGreaterThan(5)
     expect(new Set(valueColumns).size, `values start at columns ${[...new Set(valueColumns)].join(', ')}`).toBe(1)
+  })
+
+  it('lists the servers under `servers`, names the first-run login, and says the version once', () => {
+    const lines = runCli(['status', '--home', home]).stdout.split('\n')
+    const servers = lines.findIndex(line => /^ {2}servers +/.test(line))
+    expect(servers, 'a servers row').toBeGreaterThan(-1)
+    expect(lines[servers + 1], 'the server line follows its row').toMatch(/^ +web +stopped$/)
+    expect(lines.filter(line => line.includes('version')), 'the header already names the version').toEqual([])
+    expect(lines.some(line => /^ {2}internal /.test(line)), 'no unexplained internal row').toBe(false)
+    expect(lines.join('\n')).toMatch(/^ {2}login +default \/ \S+/m)
+  })
+
+  it('has `up` print the id and secret the sign-in form asks for', () => {
+    expect(upOutput).toMatch(/^sign in as default \/ \S+$/m)
+    expect(upOutput).toContain('Global settings → Accounts')
+    expect(upOutput).not.toMatch(/password|Authentication/)
+  })
+
+  it('sends no exitedCleanly while the panel runs', () => {
+    const parsed = JSON.parse(runCli(['status', '--home', home, '--json']).stdout) as { running: boolean, exitedCleanly?: boolean }
+    expect(parsed.running).toBe(true)
+    expect('exitedCleanly' in parsed, 'nothing has exited').toBe(false)
   })
 
   it('names the per-server log directory in text and in JSON', () => {

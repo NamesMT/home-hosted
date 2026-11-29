@@ -146,7 +146,9 @@ describe('free-port, and start --free-port', () => {
       if (req.method === 'GET') {
         res.statusCode = 200
         res.setHeader('content-type', 'application/json')
-        res.end(JSON.stringify({ id: 'web', status: 'running', lastError: null }))
+        // Stopped until the start lands: `start` asks first whether there is anything to do.
+        const started = seen.some(url => url.endsWith('/start'))
+        res.end(JSON.stringify({ id: 'web', status: started ? 'running' : 'stopped', lastError: null }))
         return
       }
       seen.push(req.url ?? '')

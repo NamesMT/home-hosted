@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { dim, fail, green, invocation, paint } from '#src/cli/io'
+import { delay, dim, fail, green, invocation, paint } from '#src/cli/io'
 
 /**
  * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
@@ -17,7 +17,25 @@ interface ActionBody {
   ok?: boolean
   error?: string
   message?: string
+  code?: string
   dependents?: string[]
+}
+
+type Runtime = import('#src/helpers/daemon').Runtime
+
+function workspaceQuery(workspace?: string): string {
+  return workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
+}
+
+/** `unknown server "x"`, with the nearest id this workspace declares and where to list them. */
+async function unknownServer(runtime: Runtime, reason: string, id: string, workspace?: string): Promise<never> {
+  const { requestControl } = await import('#src/helpers/daemon')
+  const { nearestWord } = await import('#src/cli/nearest')
+  const answer = await requestControl(runtime, `/_hh/servers${workspaceQuery(workspace)}`, 5000, 'GET')
+  const ids = answer?.status === 200 ? ((answer.body as { servers?: Array<{ id: string }> } | null)?.servers ?? []).map(entry => entry.id) : []
+  const nearest = nearestWord(id, ids)
+  const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
+  fail(`${reason}${nearest === null ? '' : ` — did you mean \`${nearest}\`?`} \`${invocation()} ls${flag}\` lists them`)
 }
 
 /** Asks the running panel to act on one entry and maps its answer to an exit code; a refusal never returns. */
@@ -34,8 +52,7 @@ async function callServerAction(action: string, id: string, workspace?: string, 
     fail(`home-hosted is not running — start it with \`${invocation()} up\``)
   }
 
-  const query = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
-  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}/${action}${query}`)
+  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}/${action}${workspaceQuery(workspace)}`)
   if (answer === null)
     fail(`the control panel is not answering on ${runtime.probeUrl}`)
 
@@ -45,6 +62,8 @@ async function callServerAction(action: string, id: string, workspace?: string, 
     // For `start --free-port` a free port is the goal; for `free-port` alone it is a refusal.
     if (options.tolerateFree === true && reason !== undefined && NOTHING_LISTENING.test(reason))
       return { ...body, ok: true }
+    if (body.code === 'UNKNOWN_SERVER')
+      await unknownServer(runtime, reason ?? `unknown server "${id}"`, id, workspace)
     if (reason !== undefined)
       fail(reason)
     // A panel from before this command answers a bare 404.
@@ -82,20 +101,54 @@ function label(id: string, workspace?: string): string {
   return workspace === undefined ? id : `${workspace}/${id}`
 }
 
-/** `start` answers on spawn, so it watches this long before reporting, to catch a crash on boot. */
+/** `start` answers on spawn; an entry without a port is watched this long, to catch a crash on boot. */
 const START_SETTLE_MS = 1000
+/** How often a start is read back while it comes up. */
+const POLL_MS = 250
+/** Past the entry's own readiness timeout, so the panel's verdict lands before this gives up. */
+const READY_SLACK_MS = 2000
 
-interface StartedView {
+interface ServerView {
   status?: string
   lastError?: string | null
   restarts?: number
+  config?: { port?: number | null, health?: { startTimeoutMs?: number } }
+}
+
+/** The entry's live view, or null when the panel cannot say (an old panel, a transient error). */
+async function readView(runtime: Runtime, id: string, workspace?: string): Promise<{ status: number, view: ServerView & ActionBody } | null> {
+  const { requestControl } = await import('#src/helpers/daemon')
+  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}${workspaceQuery(workspace)}`, 15_000, 'GET')
+  if (answer === null)
+    return null
+  return { status: answer.status, view: (answer.body ?? {}) as ServerView & ActionBody }
+}
+
+const ALREADY: Record<'start' | 'stop', readonly string[]> = {
+  start: ['running', 'starting'],
+  stop: ['stopped'],
 }
 
 export async function runServerAction(action: ServerAction, id: string, workspace?: string): Promise<void> {
+  // Asked first, so a start of a running entry says so instead of claiming it started it.
+  if (action === 'start' || action === 'stop') {
+    const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
+    const runtime = readRuntime()
+    if (runtime !== null && await runtimeIsAlive(runtime)) {
+      const before = await readView(runtime, id, workspace)
+      if (before?.status === 404 && before.view.code === 'UNKNOWN_SERVER')
+        await unknownServer(runtime, before.view.message ?? `unknown server "${id}"`, id, workspace)
+      if (before?.status === 200 && before.view.status !== undefined && ALREADY[action].includes(before.view.status)) {
+        process.stdout.write(`${green(action === 'start' ? 'already running' : 'already stopped')} ${label(id, workspace)}${before.view.status === 'starting' ? dim(' (still starting)') : ''}\n`)
+        return
+      }
+    }
+  }
+
   const body = await callServerAction(action, id, workspace)
 
   if (action === 'start' || action === 'restart')
-    await confirmStillRunning(id, workspace)
+    await confirmStarted(id, workspace)
 
   const verb = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'
   process.stdout.write(`${green(verb)} ${label(id, workspace)}\n`)
@@ -103,24 +156,40 @@ export async function runServerAction(action: ServerAction, id: string, workspac
     process.stdout.write(`${paint('33', 'note')} still running and depending on this: ${body.dependents!.join(', ')}\n`)
 }
 
-/** A just-started entry that is already gone is a refusal, so a deploy chain does not continue. */
-async function confirmStillRunning(id: string, workspace?: string): Promise<void> {
-  const { readRuntime, requestControl } = await import('#src/helpers/daemon')
+/**
+ * An entry with a port is waited for until it is `running` (its readiness probe passed), bounded by its
+ * own `health.startTimeoutMs`; one without is watched briefly. Either way, one that is already gone is a
+ * refusal, so `start web && curl …` and a deploy chain do not continue past it.
+ */
+async function confirmStarted(id: string, workspace?: string): Promise<void> {
+  const { readRuntime } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
   if (runtime === null)
     return
 
-  await new Promise(resolve => setTimeout(resolve, START_SETTLE_MS))
-
-  const query = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
-  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}${query}`, 15_000, 'GET')
-  if (answer === null || answer.status !== 200)
-    return
-
-  const view = (answer.body ?? {}) as StartedView
-  // `backoff` means it exited and is waiting to retry.
-  if (view.status === 'running' || view.status === 'starting')
-    return
+  const started = Date.now()
+  let deadline = started + START_SETTLE_MS
+  let view: ServerView | null = null
+  for (;;) {
+    await delay(Math.max(0, Math.min(POLL_MS, deadline - Date.now())))
+    const read = await readView(runtime, id, workspace)
+    if (read === null || read.status !== 200)
+      return
+    view = read.view
+    const port = view.config?.port
+    const hasPort = typeof port === 'number'
+    if (hasPort)
+      deadline = started + (view.config?.health?.startTimeoutMs ?? 20_000) + READY_SLACK_MS
+    if (view.status === 'running' && (hasPort || Date.now() >= deadline))
+      return
+    if (view.status !== 'running' && view.status !== 'starting')
+      break
+    if (Date.now() >= deadline) {
+      if (!hasPort)
+        return
+      fail(`server "${label(id, workspace)}" is not ready after ${Math.round((deadline - started) / 1000)}s — it is still starting; \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\` shows why`)
+    }
+  }
 
   const why = view.lastError === null || view.lastError === undefined || view.lastError.length === 0
     ? `status is ${view.status ?? 'unknown'}`
@@ -210,7 +279,7 @@ export async function runFreePort(id: string, workspace?: string, options: { tol
     return
   }
 
-  const detail = idle ? 'nothing was listening' : parts.join('; ')
+  const detail = parts.join('; ')
   if (body.free === true) {
     process.stdout.write(`${green('freed')} port ${port} for ${where} — ${detail}\n`)
     return
@@ -237,7 +306,7 @@ function serverCommand(action: ServerAction) {
     run: async ({ args }) => {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
       if (id.length === 0)
-        fail(`${action} needs a server id — see \`${invocation()} status\` or the workspace's servers.config.json`)
+        fail(`${action} needs a server id — \`${invocation()} ls\` lists them`)
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
       // A port that stays taken would fail the start anyway; stop here with the port's own reason.
       if (withFreePort && args['free-port'] === true)
@@ -256,7 +325,7 @@ export const freePortCommand = defineCommand({
   run: async ({ args }) => {
     const id = typeof args.id === 'string' ? args.id.trim() : ''
     if (id.length === 0)
-      fail(`free-port needs a server id — see \`${invocation()} status\` or the workspace's servers.config.json`)
+      fail(`free-port needs a server id — \`${invocation()} ls\` lists them`)
     const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
     await runFreePort(id, workspace)
   },

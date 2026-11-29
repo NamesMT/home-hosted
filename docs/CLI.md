@@ -21,7 +21,9 @@ the one you meant. Every command and flag on one screen: the README's
   on the exit code first, then the document. The one exception is a stream: `logs --follow --json`
   prints one `{ path, line }` object per line.
 - Piping into `head` or `grep -q` exits 0, not with a broken-pipe error, so `set -o pipefail` is safe.
-- `start` and `restart <id>` wait to confirm the process stayed up, so `start web && curl …` works.
+- `start` and `restart <id>` wait until a server with a `port` is **running** (its readiness probe
+  passed, bounded by its `health.startTimeoutMs`), so `start web && curl …` works; one without a port
+  is watched for a second. A crash on boot, or a probe that never passes, exits 1.
 - Anything that writes on your behalf without a terminal to ask at — `backup create`/`restore`,
   `import` — prints the plan and **exits 1** unless given `--confirm`, so a cron job without it fails
   loudly. `backup … --json` without `--confirm` is a plan request and exits 0.
@@ -38,9 +40,10 @@ the one you meant. Every command and flag on one screen: the README's
 - **`restart`** with no id is `down` then `up`, taking `up`'s flags; it checks them before stopping
   anything. To move the port or bind without stopping servers, use **Global settings → Listener**.
   **`restart <id>`** restarts one server and leaves the panel up; panel flags are refused there.
-- **`start <id>`** starts one server, bringing up what it `dependsOn` first. `--free-port` frees its
-  port before starting.
-- **`stop <id>`** stops only that server. With the panel down it still stops a **persistent** entry
+- **`start <id>`** starts one server, bringing up what it `dependsOn` first, and waits for it to be
+  ready. `--free-port` frees its port before starting. An entry already running says `already running`
+  and exits 0; an unknown id suggests the nearest one (`ls` lists them).
+- **`stop <id>`** stops only that server (`already stopped` if it was). With the panel down it still stops a **persistent** entry
   through its own supervisor.
 - **`free-port <id>`** asks whatever holds that server's port to stop, from a fresh lookup. A process
   the panel supervises is refused.
@@ -159,8 +162,8 @@ home-hosted <version>
              api     running
   pid        4242 · up 2h 14m
   url        http://127.0.0.1:3999 (http)
-  …          project, state, log and per-server log paths
-  secret     k7mq-x2pd-9fh  (only while the first-run secret is in use)
+  …          project, state (--home), panel log and per-server log paths, ui
+  login      default / k7mq-x2pd-9fh  (only while the first-run secret is in use)
 ```
 
 `status --json` always carries `running` and `liveness`:
@@ -173,7 +176,8 @@ home-hosted <version>
 | `recycled` | the OS gave the recorded pid to another process; nothing is signalled |
 
 - `running: true` with `"answering": false` means the process exists but does not respond.
-- `exitedCleanly: true` (with `lastStopAt`) means someone ran `down`; `false` means it died.
+- With the panel not running, `exitedCleanly: true` (with `lastStopAt`) means someone ran `down`;
+  `false` means it died. A running panel sends no `exitedCleanly`.
 - `answeringWithoutRecord`: `run.json` is missing but this home's panel answers on the configured port;
   `down` refuses rather than guess what to stop. `portTakenByOther`: something else holds the port;
   `down` has nothing to stop, and `up` needs another `--port`.

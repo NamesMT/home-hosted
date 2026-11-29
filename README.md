@@ -84,13 +84,13 @@ It ships with **no servers configured**: a server is a command, its arguments an
 ## ⚡ Quick start
 
 ```bash
-npx home-hosted            # start it (detached) and print the first-run password
-npx home-hosted status     # where it is, what is running, the first-run password until you change it
+npx home-hosted            # start it (detached) and print the first-run sign-in
+npx home-hosted status     # where it is, what is running, the first-run sign-in until you change it
 npx home-hosted down       # stop the panel *and* everything it started
 ```
 
-Open **<http://127.0.0.1:3999>**, sign in with the printed password, and change it under **Global
-settings → Authentication**. Then supervise something — **➕ Add server** in the panel, or:
+Open **<http://127.0.0.1:3999>** and sign in with what `up` printed — `sign in as default / <secret>`:
+account id `default`, that secret. Set your own under **Global settings → Accounts**. Then supervise something — **➕ Add server** in the panel, or:
 
 ```bash
 npx home-hosted add web --port 4000 -- node server.js   # declare it (panel up or not)

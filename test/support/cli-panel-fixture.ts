@@ -83,6 +83,13 @@ export async function cliPanelFixture() {
     const seen: Panel['seen'] = {}
     const server = http.createServer((req, res) => {
       seen.token = req.headers['x-home-hosted-token'] as string | undefined
+      // `start`/`stop` ask about the entry before acting; an answer with no status lets them go ahead.
+      if (req.method === 'GET' && req.url?.startsWith('/_hh/servers/') && seen.path === undefined) {
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ id: 'web' }))
+        return
+      }
       // `start` reads the entry back after the action, so answer that too; it is recorded apart from the action.
       if (req.method === 'GET' && req.url?.startsWith('/_hh/servers/')) {
         seen.readBack = req.url

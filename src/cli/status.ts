@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, firstRunPasswordState, green, invocation, paint, unrecordedFirstRunHint } from '#src/cli/io'
+import { bold, dim, firstRunPasswordState, green, invocation, paint, printJson, unrecordedFirstRunHint } from '#src/cli/io'
 import { needsAttention } from '#src/shared/server-attention'
 
 export const statusArgs = {
@@ -35,7 +35,7 @@ export async function runStatus(json: boolean): Promise<void> {
     const persistent = await livePersistents()
     if (json) {
       // `liveness` is always present; `answering` separates a stopped panel from one serving without a record.
-      process.stdout.write(`${JSON.stringify({
+      printJson({
         running: false,
         initialised,
         liveness: 'gone',
@@ -46,7 +46,7 @@ export async function runStatus(json: boolean): Promise<void> {
         ...(persistent.length === 0
           ? {}
           : { persistentRunning: persistent.map(handle => ({ workspaceId: handle.workspaceId, serverId: handle.serverId, nannyPid: handle.state.nannyPid, childPid: handle.state.childPid })) }),
-      }, null, 2)}\n`)
+      })
     }
     else if (answering !== null) {
       process.stdout.write(`home-hosted is not running, but this home's panel is answering on ${answering} — no run.json records which process owns it, so this cannot name or signal a pid; stop it yourself, or free that port, then run \`${invocation()} up\`\n`)
@@ -80,19 +80,19 @@ export async function runStatus(json: boolean): Promise<void> {
 
   if (json) {
     const { token: _token, ...safe } = runtime
-    process.stdout.write(`${JSON.stringify({
+    printJson({
       running,
       liveness,
       answering: probe.reachable,
       degraded: probe.degraded,
       // `null` rather than `0` when the panel did not report a count.
       servers: probe.servers,
-      // A record still here whose process is not: nobody stopped it, so it died.
-      exitedCleanly: false,
+      // Only a record whose process is gone has an exit to describe: nobody ran `down`, so it died.
+      ...(running ? {} : { exitedCleanly: false }),
       ...safe,
       logsDir: serverLogsDir,
       ui: { custom: ui.custom, name: uiLabel, version: uiMeta.version },
-    }, null, 2)}\n`)
+    })
     if (!running)
       process.exitCode = 1
     return
@@ -107,15 +107,16 @@ export async function runStatus(json: boolean): Promise<void> {
       ? paint('33', 'running — a server needs attention')
       : probe.reachable ? green('running') : paint('33', 'running, but not answering')
 
+  const table = running && probe.reachable ? await serverEntries(runtime) : []
   const rows: Array<[string, string]> = [
     ['status', state],
     ...(running ? [['servers', serversRow(probe.servers)] as [string, string]] : []),
+    // Under `servers`, one line each, with no label of their own.
+    ...serverLines(table).map(line => ['', line] as [string, string]),
     ['pid', running ? `${runtime.pid} · up ${uptime}` : String(runtime.pid)],
     ['url', `${runtime.url} ${dim(`(${runtime.protocol})`)}`],
-    ['version', runtime.version],
     ['project', runtime.projectDir],
-    ['state', runtime.dataRoot],
-    ['internal', runtime.configPath],
+    ['state', `${runtime.dataRoot} ${dim('(--home; config, secrets, logs and backups are under .hh/)')}`],
     ['log', runtime.logFile],
     // Shown only when the directory exists; the filename convention is part of the answer.
     ['serverlogs', fs.existsSync(serverLogsDir) ? `${serverLogsDir} (one file per server: <id>.log)` : serverLogsDir],
@@ -123,18 +124,14 @@ export async function runStatus(json: boolean): Promise<void> {
   ]
   const initial = await firstRunPasswordState()
   if (initial?.kind === 'recorded')
-    rows.push(['secret', `${paint('33', initial.password)} ${dim('(first-run secret — change it in Global settings → Accounts)')}`])
+    rows.push(['login', `${initial.account} / ${paint('33', initial.password)} ${dim('(the first-run secret — set your own in Global settings → Accounts)')}`])
   else if (initial?.kind === 'unrecorded')
     rows.push(['secret', paint('33', unrecordedFirstRunHint())])
-
-  const table = running && probe.reachable ? await serverEntries(runtime) : []
 
   process.stdout.write(`${bold(`home-hosted ${runtime.version}`)}\n`)
   const width = Math.max(...rows.map(([label]) => label.length))
   for (const [label, value] of rows)
     process.stdout.write(`  ${dim(label.padEnd(width))} ${value}\n`)
-  for (const line of serverLines(table))
-    process.stdout.write(`  ${' '.repeat(width)} ${line}\n`)
   if (!running)
     process.exitCode = 1
 }

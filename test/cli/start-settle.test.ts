@@ -45,10 +45,14 @@ afterEach(async () => {
   fs.rmSync(path.join(home, '.hh', 'run.json'), { force: true })
 })
 
-async function panel(action: { status: number, body: unknown }, readBack: { status: number, body: unknown }): Promise<string> {
+/** `before` answers a read made before the action — `start`/`stop` ask first whether there is anything to do. */
+async function panel(action: { status: number, body: unknown }, readBack: { status: number, body: unknown }, before: { status: number, body: unknown } = { status: 404, body: {} }): Promise<string> {
+  let acted = false
   const server = http.createServer((req, res) => {
     const isRead = req.method === 'GET'
-    const chosen = isRead ? readBack : action
+    const chosen = isRead ? (acted || req.url?.startsWith('/_hh/usage') === true ? readBack : before) : action
+    if (!isRead)
+      acted = true
     res.statusCode = chosen.status
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(chosen.body))
@@ -169,6 +173,88 @@ describe('start reports what actually happened', () => {
 
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('stopped web')
+  })
+})
+
+describe('start and stop say what was already so', () => {
+  it('says "already running" for a running entry and sends no start', async () => {
+    const running = { status: 200, body: { id: 'web', status: 'running', lastError: null } }
+    writeRuntime(await panel({ status: 500, body: { ok: false, error: 'start must not be sent' } }, running, running))
+    const result = await runCli(['start', 'web'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('already running web')
+    expect(result.stdout).not.toContain('started')
+  })
+
+  it('says "already stopped" for a stopped entry and sends no stop', async () => {
+    const stopped = { status: 200, body: { id: 'web', status: 'stopped', lastError: null } }
+    writeRuntime(await panel({ status: 500, body: { ok: false, error: 'stop must not be sent' } }, stopped, stopped))
+    const result = await runCli(['stop', 'web'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('already stopped web')
+  })
+
+  it('names the nearest id for an unknown one, and points at ls', async () => {
+    const server = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (req.url?.startsWith('/_hh/servers?') === true || req.url === '/_hh/servers') {
+        res.end(JSON.stringify({ servers: [{ id: 'web' }, { id: 'api' }] }))
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ message: 'unknown server "wev"', code: 'UNKNOWN_SERVER' }))
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    writeRuntime(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`)
+
+    const result = await runCli(['start', 'wev'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('unknown server "wev"')
+    expect(result.stderr).toContain('did you mean `web`?')
+    expect(result.stderr).toMatch(/`.+ ls` lists them/)
+  })
+
+  it('points at ls, not status, when the id is missing', async () => {
+    const result = await runCli(['start'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toMatch(/`.+ ls` lists them/)
+    const freePort = await runCli(['free-port'])
+    expect(freePort.stderr).toMatch(/`.+ ls` lists them/)
+  })
+})
+
+describe('start waits for an entry with a port to be ready', () => {
+  it('reports success only once the entry is running', async () => {
+    let reads = 0
+    const server = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (req.method !== 'GET') {
+        res.end(JSON.stringify({ ok: true }))
+        return
+      }
+      reads += 1
+      // The pre-check, then two reads still starting (past the 1 s settle), then running.
+      const status = reads === 1 ? 'stopped' : reads <= 6 ? 'starting' : 'running'
+      res.end(JSON.stringify({ id: 'web', status, lastError: null, config: { port: 4010, health: { startTimeoutMs: 20_000 } } }))
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    writeRuntime(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`)
+
+    const result = await runCli(['start', 'web'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('started web')
+    expect(reads, 'it kept reading until the entry was running').toBeGreaterThanOrEqual(7)
+  })
+
+  it('refuses one still starting when its readiness timeout runs out', async () => {
+    const starting = { status: 200, body: { id: 'web', status: 'starting', lastError: null, config: { port: 4010, health: { startTimeoutMs: 0 } } } }
+    writeRuntime(await panel({ status: 200, body: { ok: true } }, starting))
+    const result = await runCli(['start', 'web'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('is not ready after')
+    expect(result.stdout).not.toContain('started web')
   })
 })
 

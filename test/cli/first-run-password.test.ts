@@ -22,12 +22,12 @@ function secretsFile(password: unknown): string {
 describe('the first-run password as the CLI reports it', () => {
   it('is recorded while its text is in the secrets file', async () => {
     const file = secretsFile(hashPassword('abcd-efgh-jkmn', { isDefault: true, initial: true }))
-    expect(await firstRunPasswordState(file)).toEqual({ kind: 'recorded', password: 'abcd-efgh-jkmn' })
+    expect(await firstRunPasswordState(file)).toEqual({ kind: 'recorded', account: 'default', password: 'abcd-efgh-jkmn' })
   })
 
   it('is unrecorded when it is in use but its text is gone', async () => {
     const file = secretsFile(hashPassword('abcd-efgh-jkmn', { isDefault: true }))
-    expect(await firstRunPasswordState(file)).toEqual({ kind: 'unrecorded' })
+    expect(await firstRunPasswordState(file)).toEqual({ kind: 'unrecorded', account: 'default' })
     expect(unrecordedFirstRunHint()).toMatch(/^the first-run secret is in use but no longer recorded — run `.+ account reset`$/)
   })
 
