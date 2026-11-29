@@ -95,6 +95,7 @@ export class PanelService {
   private readonly removing = new Set<string>()
   private readonly timer: NodeJS.Timeout
   private disposed = false
+  private ticking = false
   private lastStateSignature = ''
   private stateScheduled = false
   private readonly settingsWatch: ConfigWatch
@@ -115,8 +116,16 @@ export class PanelService {
     this.settingsWatch.start()
     this.options.settings.onConflict(() => this.settingsWatch.check())
 
+    // One tick at a time: a slow proxy sync (DNS, a port lookup, the admin post) must not be overtaken.
     this.timer = setInterval(() => {
-      void this.tick().catch((error: unknown) => logger.error('the panel tick failed', error))
+      if (this.ticking)
+        return
+      this.ticking = true
+      void this.tick()
+        .catch((error: unknown) => logger.error('the panel tick failed', error))
+        .finally(() => {
+          this.ticking = false
+        })
     }, TICK_MS)
     this.timer.unref()
   }

@@ -1869,6 +1869,44 @@ describe('re-applying when a certificate arrives', () => {
   })
 })
 
+describe('engine work that overlaps', () => {
+  it('runs one apply at a time, so a second one sees what the first applied', async () => {
+    const { service, settings } = await harness()
+    settings.updateProxy({ enabled: true, routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    stubPortPreflight()
+    let inFlight = 0
+    let most = 0
+    const post = vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async () => {
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 50))
+        inFlight -= 1
+      })
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+
+    await Promise.all([service.apply(), service.apply(), service.revert().catch(() => undefined)])
+    expect(most).toBe(1)
+    expect(post, 'the second apply finds the configuration already in place').toHaveBeenCalledTimes(1)
+  })
+
+  it('joins a sync already in flight instead of counting its failure twice', async () => {
+    const { service } = await harness()
+    vi.spyOn(service, 'config', 'get').mockReturnValue(config({ enabled: true, routes: [{ id: 'a', host: 'a.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] }))
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    const apply = vi.spyOn(service, 'apply').mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      throw new Error('engine busy')
+    })
+
+    await Promise.all([service.sync(), service.sync()])
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect((service as unknown as { syncFailures: number }).syncFailures).toBe(1)
+  })
+})
+
 describe('applying while the exposure rule refuses the panel routes', () => {
   it('leaves the panel-serving routes out, says why, and serves them again once allowed', async () => {
     let blocked: string | null = 'no password is set'
@@ -1985,7 +2023,8 @@ describe('retrying a certificate when the re-apply fails', () => {
     const loads: unknown[] = []
     vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
       .mockImplementation(async (rendered) => { loads.push(rendered) })
-    vi.spyOn(service, 'apply').mockRejectedValue(new Error('port 443 is already in use'))
+    // The retry holds the engine queue, so it re-applies through the unqueued body.
+    vi.spyOn(service as unknown as { applyNow: () => Promise<void> }, 'applyNow').mockRejectedValue(new Error('port 443 is already in use'))
 
     await expect(service.retryCertificate('retry')).rejects.toThrow('port 443 is already in use')
     expect(loads).toHaveLength(2)

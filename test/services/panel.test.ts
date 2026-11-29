@@ -241,6 +241,25 @@ describe('panelService', () => {
     }
   })
 
+  it('never runs two panel ticks at once', async () => {
+    const { panel, dispose } = await makeHarness()
+    try {
+      let running = 0
+      let most = 0
+      vi.spyOn(panel as unknown as { tick: () => Promise<void> }, 'tick').mockImplementation(async () => {
+        running += 1
+        most = Math.max(most, running)
+        await new Promise(resolve => setTimeout(resolve, 2500))
+        running -= 1
+      })
+      await new Promise(resolve => setTimeout(resolve, 4000))
+      expect(most).toBe(1)
+    }
+    finally {
+      await dispose()
+    }
+  })
+
   it('resolves a server by its (workspace, server) pair, never by id alone', async () => {
     const { panel, dispose } = await makeHarness({
       workspaces: [{ id: 'default', label: 'Default' }, { id: 'staging', label: 'Staging' }],

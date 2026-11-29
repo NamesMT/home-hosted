@@ -537,6 +537,10 @@ export class ProxyService {
   private nextSyncAttemptAt = 0
   private syncFailures = 0
   private lastSyncError: string | null = null
+  /** The sync pass in flight; a second caller joins it rather than counting its failure twice. */
+  private syncing: Promise<void> | null = null
+  /** The tail of the engine work queue (see `exclusive`). */
+  private engineQueue: Promise<void> = Promise.resolve()
 
   recordError(message: string | null): void {
     this.lastError = message
@@ -553,7 +557,11 @@ export class ProxyService {
    * Makes the engine ask the CA again for one name, without restarting it. Caddy keeps a pair until the
    * name leaves its config, so the name is reloaded out (its stored pair dropped) and back in.
    */
-  async retryCertificate(routeId: string): Promise<void> {
+  retryCertificate(routeId: string): Promise<void> {
+    return this.exclusive(() => this.retryCertificateNow(routeId))
+  }
+
+  private async retryCertificateNow(routeId: string): Promise<void> {
     const route = this.config.routes.find(entry => entry.id === routeId)
     if (route === undefined)
       throw new DetailedError(`unknown route "${routeId}"`, { statusCode: 404, code: 'PROXY_ROUTE_UNKNOWN' })
@@ -565,7 +573,7 @@ export class ProxyService {
     if (this.status().state !== 'running') {
       // Nothing is serving the certificate, so there is nothing to make it let go of.
       this.forgetCertificates(route.host)
-      await this.apply({ force: true })
+      await this.applyNow({ force: true })
       return
     }
 
@@ -583,7 +591,7 @@ export class ProxyService {
     await this.postConfiguration(staged)
     this.forgetCertificates(route.host)
     try {
-      await this.apply({ force: true })
+      await this.applyNow({ force: true })
     }
     catch (error) {
       // The engine is still on the staged config, which leaves this name dark: put back what it
@@ -619,8 +627,22 @@ export class ProxyService {
     }
   }
 
+  /**
+   * Runs engine work one at a time: `apply`, `start`, `stop`, `revert` and a certificate retry each post
+   * to the engine or rewrite its files, and two interleaved would apply out of order.
+   */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.engineQueue.then(work)
+    this.engineQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   /** Renders the current route table and applies it; the engine keeps serving on failure. */
-  async apply(options: { force?: boolean } = {}): Promise<void> {
+  apply(options: { force?: boolean } = {}): Promise<void> {
+    return this.exclusive(() => this.applyNow(options))
+  }
+
+  private async applyNow(options: { force?: boolean } = {}): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     // Resolve first: publishing a route on a guess about where it dials is what the exposure rule prevents.
@@ -772,8 +794,17 @@ export class ProxyService {
       .join('|')
   }
 
-  /** Re-applies when what the config was built from moved (a new certificate, an upstream up or down). */
-  async sync(): Promise<void> {
+  /** Re-applies when what the config was built from moved (a new certificate, an upstream up or down). A call during a pass joins it. */
+  sync(): Promise<void> {
+    if (this.syncing === null) {
+      this.syncing = this.syncNow().finally(() => {
+        this.syncing = null
+      })
+    }
+    return this.syncing
+  }
+
+  private async syncNow(): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     if (this.status().state !== 'running')
@@ -811,7 +842,11 @@ export class ProxyService {
   }
 
   /** Puts back the last applied configuration and keeps the rejected one as previous, so a revert is revertible. */
-  async revert(): Promise<void> {
+  revert(): Promise<void> {
+    return this.exclusive(() => this.revertNow())
+  }
+
+  private async revertNow(): Promise<void> {
     if (!fs.existsSync(this.options.previousConfigPath)) {
       throw new DetailedError('there is no earlier engine configuration to go back to', { statusCode: 400, code: 'PROXY_NO_PREVIOUS' })
     }
@@ -1224,7 +1259,11 @@ export class ProxyService {
 
   // -------------------------------------------------------------------- start/stop
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    return this.exclusive(() => this.startNow())
+  }
+
+  private async startNow(): Promise<void> {
     const config = this.config
     if (!config.enabled)
       throw new DetailedError('the reverse proxy is switched off', { statusCode: 400, code: 'PROXY_DISABLED' })
@@ -1243,7 +1282,7 @@ export class ProxyService {
         throw new DetailedError('the engine is already running but its admin endpoint is unknown — stop it first', { statusCode: 409, code: 'ENGINE_ALREADY_RUNNING' })
       }
       this.admin = admin
-      await this.apply()
+      await this.applyNow()
       return
     }
 
@@ -1311,7 +1350,7 @@ export class ProxyService {
     if (!ready) {
       // The specific cause wins: a nanny that never spawned already recorded why.
       const failure = this.nannyError ?? `the engine did not answer on its admin endpoint within ${Math.round(READY_TIMEOUT_MS / 1000)}s: ${this.logTail()}`
-      await this.stop().catch(() => undefined)
+      await this.stopNow().catch(() => undefined)
       if (servedBefore === null)
         fs.rmSync(this.options.configPath, { force: true })
       else
@@ -1329,7 +1368,11 @@ export class ProxyService {
   }
 
   /** Stops the engine; the nanny holds its pipes, so the child is signalled by pid first. */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    return this.exclusive(() => this.stopNow())
+  }
+
+  private async stopNow(): Promise<void> {
     const statePath = nannyStatePath(this.options.stateDir, PROXY_ID)
     const state = readNannyState(statePath)
 
