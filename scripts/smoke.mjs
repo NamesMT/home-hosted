@@ -528,7 +528,8 @@ async function main() {
         fail(where, `landed on ${settled || '/'} — this UI does not declare that route, so the catch-all sent it elsewhere`)
 
       // Two existing routes rendering each other's page. Case-insensitive: noc-console uppercases in CSS.
-      const heading = await page.evaluate(() => (document.querySelector('h1')?.textContent ?? '').trim())
+      // The route's name: stock's top bar marks it (its page `<h1>` may be a workspace or server label).
+      const heading = await page.evaluate(() => (document.querySelector('[data-route-title]')?.textContent ?? document.querySelector('h1')?.textContent ?? '').trim())
       if (heading.toLowerCase() !== label.toLowerCase())
         fail(where, `rendered "${heading || '(no heading)'}" but this route is "${label}" — the route exists and shows another page`)
 

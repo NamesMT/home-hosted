@@ -70,7 +70,7 @@ const connectionLabel = computed(() => ({
       with no single heading to land on. `shrink-[20]`: a long breadcrumb ("Servers / a-long-id")
       gives way before the action cluster does, so the workspace switcher is never the part clipped.
     -->
-    <p class="min-w-0 flex-1 shrink-[20] basis-auto truncate text-sm font-semibold tracking-tight text-ink" :title="title">
+    <p class="min-w-0 flex-1 shrink-[20] basis-auto truncate text-sm font-semibold tracking-tight text-ink" :title="title" data-route-title>
       {{ title }}
     </p>
 
