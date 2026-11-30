@@ -1,6 +1,21 @@
 # Changelog
 
 
+## v0.20.2
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.1...v0.20.2)
+
+### 🩹 Fixes
+
+- **ui:** Polish found in a browser walk of the stock UI ([81920621](https://github.com/NamesMT/home-hosted/commit/81920621))
+- **ui:** What a browser walk with a live engine turned up ([e1e71e2b](https://github.com/NamesMT/home-hosted/commit/e1e71e2b))
+- **setup-temp:** Say a probe failure once ([d3140fa5](https://github.com/NamesMT/home-hosted/commit/d3140fa5))
+- **ui:** Name the hidden username field the change-secret form carries ([589ad82b](https://github.com/NamesMT/home-hosted/commit/589ad82b))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.20.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.0...v0.20.1)
