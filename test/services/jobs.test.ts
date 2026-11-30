@@ -187,6 +187,21 @@ describe('the run history', () => {
     expect(texts.join('\n')).not.toContain(second!.runId)
     expect(await service.runDetail('twice', 'nope')).toBeNull()
   })
+
+  it('keeps two runs apart even when one ends in the millisecond the next starts', async () => {
+    const { service } = await workspace([{ id: 'fast', args: ['-e', 'console.log("hi")'] }])
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    try {
+      const first = await service.run('fast')
+      const second = await service.run('fast')
+      const texts = (await service.runDetail('fast', first!.runId))!.lines.map(line => line.text)
+      expect(texts.at(-1)).toMatch(new RegExp(`run ${first!.runId} finished`))
+      expect(texts.join('\n')).not.toContain(second!.runId)
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
 })
 
 describe('the view', () => {

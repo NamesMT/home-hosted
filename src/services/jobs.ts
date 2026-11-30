@@ -242,9 +242,20 @@ export class JobsService {
       return null
     this.logs.flush()
     const tail = await this.logs.readTail(id, RUN_LINES)
-    const end = run.endedAt ?? Number.POSITIVE_INFINITY
-    const lines = tail.filter(line => line.ts >= run.startedAt && line.ts <= end)
-    const truncated = tail.length === RUN_LINES && (tail[0]?.ts ?? 0) > run.startedAt
+    // Cut at the run's own start and end lines, not by time: a run ending and the next one starting
+    // in the same millisecond would otherwise share lines. One run per job at a time, appended in order.
+    const marker = `run ${run.runId} `
+    const isStart = (line: LogLine): boolean => line.stream === 'system' && line.text.startsWith(`${marker}started`)
+    const isEnd = (line: LogLine): boolean => line.stream === 'system' && line.text.startsWith(marker) && !isStart(line)
+    let from = tail.findIndex(isStart)
+    // The start scrolled out of the tail: the run's lines begin at the tail's first line.
+    const truncated = from === -1 && tail.length === RUN_LINES && (tail[0]?.ts ?? 0) >= run.startedAt
+    if (from === -1 && !truncated)
+      return { run, lines: [] }
+    if (from === -1)
+      from = 0
+    const endAt = tail.findIndex((line, index) => index >= from && isEnd(line))
+    const lines = tail.slice(from, endAt === -1 ? tail.length : endAt + 1)
     return { run, lines, ...(truncated ? { truncated } : {}) }
   }
 
