@@ -6,7 +6,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
-import { logger } from '#src/helpers/logger'
 
 const execFileAsync = promisify(cp.execFile)
 
@@ -305,11 +304,9 @@ export async function probeWslTemperature(tempCommand: string, timeoutMs: number
   }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    if ((error as { code?: unknown } | null)?.code === 3) {
-      logger.warn(`the WSL temperature probe read 0 °C: ${PRIVILEGE_HINT}`)
+    // Every caller reports the error it is handed; logging it here too printed it twice.
+    if ((error as { code?: unknown } | null)?.code === 3)
       return { celsius: null, error: PRIVILEGE_HINT }
-    }
-    logger.warn(`the WSL temperature probe failed: ${message}`)
     return { celsius: null, error: message }
   }
 }
