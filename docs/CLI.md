@@ -225,7 +225,7 @@ looks idle.
 - **`backup`** — `list`, `create`, `restore`, all with the panel stopped too:
   [BACKUPS.md](./BACKUPS.md).
 - **`ui-switch`** installs a UI from a release asset (`--repo`, `--tag`, `--asset`, `--list`) or a zip
-  (`--file <path|url>`; a plain `http://` URL needs `--insecure`). **`ui-update`** follows the
+  (`--file <path|url>`). **`ui-update`** follows the
   installed UI's releases (`--check` only reports); **`ui-revert`** goes back to the stock UI. Both
   read `--token`, `GITHUB_TOKEN` or `GH_TOKEN` for GitHub. Building one:
   [UI_CREATION.md](./UI_CREATION.md).

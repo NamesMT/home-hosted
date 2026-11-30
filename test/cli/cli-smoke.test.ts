@@ -167,7 +167,6 @@ describe('cli smoke', () => {
   it('lists the flags each command really takes', () => {
     const wanted: Array<[string, string[]]> = [
       ['service', ['--startup']],
-      ['ui-switch', ['--insecure']],
       ['account', ['--label', '--json', 'enable-auth']],
       ['token', ['--json']],
       ['add', ['--secret-env']],

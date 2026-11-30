@@ -33,7 +33,7 @@ credential is refused `403 SESSION_REQUIRED`, because a UI is script on the pane
 success the panel adds `uploadedAt` and `files` (the count unpacked) to the installed `ui.json`.
 
 From the CLI, `home-hosted ui-switch` installs one from a GitHub release asset, a local zip
-(`--file ./ui.zip`) or an https URL (plain `http://` needs `--insecure`). A release asset is checked
+(`--file ./ui.zip`) or a URL. A release asset is checked
 against the sha256 digest GitHub publishes for it.
 
 **If it breaks:** `home-hosted ui-revert` (or *Revert to stock* in Global settings) brings the stock

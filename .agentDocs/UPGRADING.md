@@ -25,8 +25,6 @@ release with nothing to act on has no section.
 
 **Delete `engine.json` if you replaced the Caddy binary by hand.**
 
-**Add `--insecure` to `ui-switch --file http://…`.**
-
 **Pass `--yes` or `HHOSTED_MIGRATE=allow` to a non-interactive `migrate`.**
 
 **Move a script's `backup … --password <text>` to `HHOSTED_BACKUP_PASSWORD`.** `--password` still works but warns; it shows in shell history and `ps`.

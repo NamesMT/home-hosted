@@ -229,7 +229,6 @@ const UI_SWITCH_SECTION: OptionSection = {
     ['--tag <tag>', 'release tag (default: this release\'s tag, or latest for another repo)'],
     ['--asset <name>', 'asset to install (exact or unambiguous match)'],
     ['--file <path|url>', 'install a zip from a local path or an http(s) URL'],
-    ['--insecure', 'allow a plain http:// URL for --file'],
     ['--list', 'list the usable assets and install nothing'],
     ['--token <token>', 'GitHub token (or GITHUB_TOKEN / GH_TOKEN)'],
     ['-y, --yes', 'take the only asset instead of asking'],

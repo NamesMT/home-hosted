@@ -49,6 +49,7 @@ export async function uiSwitch(argv: string[], io: UiSwitchIo): Promise<void> {
       list: { type: 'boolean' },
       token: { type: 'string' },
       yes: { type: 'boolean', short: 'y' },
+      // Accepted and ignored: 0.20.0 required it for an http:// URL, and a script may still pass it.
       insecure: { type: 'boolean' },
     },
     allowPositionals: false,
@@ -64,11 +65,9 @@ export async function uiSwitch(argv: string[], io: UiSwitchIo): Promise<void> {
   if (values.file !== undefined) {
     if (values.repo !== undefined || values.tag !== undefined || values.asset !== undefined || values.list === true)
       throw new Error('--file installs a zip directly; it cannot be combined with --repo, --tag, --asset or --list')
-    await installFromFile(values.file, context, values.insecure === true)
+    await installFromFile(values.file, context)
     return
   }
-  if (values.insecure === true)
-    throw new Error('--insecure only applies to an http:// --file URL')
 
   const repo = parseRepoSlug(values.repo ?? DEFAULT_REPO)
   if (repo === null)
@@ -146,7 +145,7 @@ async function chooseAsset(assets: GithubAsset[], values: { asset?: string, yes?
   }
 }
 
-async function installFromFile(value: string, context: SwitchContext, insecure: boolean): Promise<void> {
+async function installFromFile(value: string, context: SwitchContext): Promise<void> {
   const source = parseFileSource(value)
   if (source.kind === 'path') {
     if (!fs.existsSync(source.path))
@@ -156,9 +155,9 @@ async function installFromFile(value: string, context: SwitchContext, insecure: 
     await installArchive(source.path, fallbackUiName(source.path), context)
     return
   }
-  // The archive becomes the page every admin session loads; over plain http anyone on the path can swap it.
-  if (new URL(source.url).protocol !== 'https:' && !insecure)
-    throw new Error(`refusing to install a UI over plain http (${source.url}) — use https, or pass --insecure if you trust every network in between`)
+  // The person chose this URL; plain http is their call, so it is named, not refused.
+  if (new URL(source.url).protocol !== 'https:')
+    context.io.write(`${context.io.style.dim(`note: ${source.url} is plain http — nothing checks the archive was not changed on the way`)}\n`)
   await installFromUrl(source.url, fallbackUiName(new URL(source.url).pathname), context)
 }
 

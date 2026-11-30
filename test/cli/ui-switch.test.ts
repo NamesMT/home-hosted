@@ -593,12 +593,18 @@ describe('uiSwitch installFromUrl', () => {
     return calls
   }
 
-  it('refuses a plain-http URL unless --insecure says so', async () => {
+  it('installs from a plain-http URL, naming it as plain http', async () => {
     const io = fakeIo()
-    const calls = await stubDownload()
+    await stubDownload()
 
-    await expect(runSwitch(['--file', 'http://example.com/ui.zip'], io.io)).rejects.toThrow(/plain http/)
-    expect(calls).toEqual([])
+    await runSwitch(['--file', 'http://example.com/ui.zip'], io.io)
+    expect(io.out).toContain('plain http')
+    expect(io.out).toContain('UI installed')
+  })
+
+  it('still accepts --insecure from a script written for 0.20.0', async () => {
+    const io = fakeIo()
+    await stubDownload()
 
     await runSwitch(['--file', 'http://example.com/ui.zip', '--insecure'], io.io)
     expect(io.out).toContain('UI installed')
