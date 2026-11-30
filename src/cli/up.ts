@@ -95,7 +95,7 @@ export function alreadyRunningConflict(flags: UpFlags, runtime: { url: string, p
 
 /**
  * Why the panel would refuse this bind, asked before `restart` takes anything down. A missing password
- * reads as the first-run one; a config the daemon would refuse anyway answers `null`.
+ * names the account to create; a config the daemon would refuse anyway answers `null`.
  */
 export async function exposureRefusal(host: string | undefined): Promise<string | null> {
   const { GlobalSettingsStore } = await import('#src/config/settings')
@@ -112,8 +112,7 @@ export async function exposureRefusal(host: string | undefined): Promise<string 
   const bind = host === undefined ? settings.control.host : parseBind(host)
   if (bind === null)
     return null
-  const firstRun = !secrets.passwordSet || secrets.usingDefaultPassword
-  return checkExposure({ ...settings.control, host: bind }, true, firstRun, secrets.passwordTooShort).blockedReason
+  return checkExposure({ ...settings.control, host: bind }, secrets.passwordSet, secrets.usingDefaultPassword, secrets.passwordTooShort).blockedReason
 }
 
 export async function runUp(flags: UpFlags, entry: string): Promise<void> {

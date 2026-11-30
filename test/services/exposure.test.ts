@@ -57,17 +57,17 @@ describe('control panel exposure', () => {
     expect(checkExposure(control('local'), true, true).blockedReason).toBeNull()
     const noPassword = checkExposure(control('lan', { enabled: true }), false, true).blockedReason
     expect(noPassword).not.toBeNull()
-    expect(noPassword!).toContain('no account can sign in')
+    expect(noPassword!).toContain('before an account exists')
   })
 
   it('names the missing piece in the reason', () => {
-    expect(checkExposure(control('lan', { enabled: true }), false).blockedReason).toContain('no account can sign in')
+    expect(checkExposure(control('lan', { enabled: true }), false).blockedReason).toContain('before an account exists')
     expect(checkExposure(control('lan', { enabled: false }), false).blockedReason).toContain('authentication is disabled')
   })
 
   it('tells the person a command that exists', () => {
     const reason = checkExposure(control('lan', { enabled: true }), false).blockedReason!
-    expect(reason).toMatch(/`home-hosted( --home \S+)? account secret <id>`/)
+    expect(reason).toMatch(/`home-hosted( --home \S+)? account create admin`/)
     expect(reason, 'a repository script is not a command a user has').not.toContain('pnpm run')
     expect(reason, 'set-password was removed with the password model').not.toContain('set-password')
   })
@@ -136,7 +136,7 @@ describe('reverse proxy exposure', () => {
     expect(checkProxyExposure(on, true, true, false)).toBeNull()
     expect(checkProxyExposure(on, false, false)).toContain('authentication is disabled and no account can sign in')
     expect(checkProxyExposure(on, false, true)).toContain('authentication is disabled')
-    expect(checkProxyExposure(on, true, false)).toContain('no account can sign in')
+    expect(checkProxyExposure(on, true, false)).toContain('before an account exists')
     expect(checkProxyExposure(on, true, true, true)).toContain('first-run secret')
     expect(checkProxyExposure(on, true, true, false, [], true)).toContain('shorter than 12 characters')
     expect(checkProxyExposure(on, true, false)).toContain('panel.example.com')
@@ -149,13 +149,13 @@ describe('reverse proxy exposure', () => {
     const plain = proxy({ enabled: true, routes: [{ ...panelRoute, tls: 'off' }] })
     expect(checkProxyExposure(plain, false, false)).toContain('authentication is disabled and no account can sign in')
     expect(checkProxyExposure(plain, true, true, false)).toBeNull()
-    expect(checkProxyExposure(plain, true, false)).toContain('no account can sign in')
+    expect(checkProxyExposure(plain, true, false)).toContain('before an account exists')
   })
 
   it('counts an external route dialing the panel listener as a panel route', () => {
     for (const url of ['http://127.0.0.1:6123', '127.0.0.1:6123', 'http://localhost:6123', 'http://[::1]:6123', 'http://0.0.0.0:6123', 'http://127.1:6123', 'https://localhost.:6123', 'http://[::ffff:127.0.0.1]:6123']) {
       const on = proxy({ enabled: true, routes: [{ id: 'sneaky', host: 'panel.lan', target: 'external', url }] })
-      expect(checkProxyExposure(on, true, false, false, [6123]), url).toContain('no account can sign in')
+      expect(checkProxyExposure(on, true, false, false, [6123]), url).toContain('before an account exists')
       expect(checkProxyExposure(on, true, true, false, [6123]), url).toBeNull()
     }
     expect(dialsPanel('http://127.0.0.1:6124', [6123])).toBe(false)
@@ -205,7 +205,7 @@ describe('an upstream named by a hostname, not spelled by an address', () => {
     })
     await primeUpstreamResolutions(on)
 
-    expect(checkProxyExposure(on, true, false, false, [6123])).toContain('no account can sign in')
+    expect(checkProxyExposure(on, true, false, false, [6123])).toContain('before an account exists')
     expect(checkProxyExposure(on, true, true, false, [6123])).toBeNull()
     for (const url of ['http://panel.attacker.example:6123', 'http://127.0.0.1.nip.io:6123', 'http://v6.example:6123', 'http://mixed.example:6123'])
       expect(dialsPanel(url, [6123]), url).toBe(true)
@@ -226,7 +226,7 @@ describe('an upstream named by a hostname, not spelled by an address', () => {
     await primeUpstreamResolutions(on)
 
     expect(dialsPanel('http://ghost.example.com:6123', [6123]), 'an unknown destination is treated as the panel').toBe(true)
-    expect(checkProxyExposure(on, true, false, false, [6123])).toContain('no account can sign in')
+    expect(checkProxyExposure(on, true, false, false, [6123])).toContain('before an account exists')
   })
 
   it('answers from a cache, and treats a name it has not resolved yet as the panel', async () => {

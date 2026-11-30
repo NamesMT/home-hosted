@@ -17,6 +17,11 @@ function setSecretCommand(): string {
   return `\`${invocation()} account secret <id>\``
 }
 
+/** With no account yet, the fix is to create one; `account secret` would name an id that does not exist. */
+function createAccountCommand(): string {
+  return `\`${invocation()} account create admin\` (a secret of at least ${EXPOSED_PASSWORD_MIN_LENGTH} characters)`
+}
+
 /**
  * Exposing the panel beyond loopback requires auth fully configured, including a long enough secret.
  * The one rule for startup, every settings write and the UI. `passwordTooShort` is flagged at hashing
@@ -39,7 +44,7 @@ export function checkExposure(control: ControlConfig, passwordSet: boolean, usin
   if (!passwordSet) {
     return {
       exposed,
-      blockedReason: `the control panel is bound to ${control.host} but no account can sign in (run ${setSecretCommand()})`,
+      blockedReason: `can't listen on ${control.host} before an account exists — create one with ${createAccountCommand()}`,
     }
   }
   if (usingDefaultPassword) {
@@ -82,7 +87,7 @@ export function checkProxyExposure(
   if (!authEnabled)
     return `the reverse proxy would serve the control panel at ${hosts} but authentication is disabled`
   if (!passwordSet)
-    return `the reverse proxy would serve the control panel at ${hosts} but no account can sign in (run ${setSecretCommand()})`
+    return `the reverse proxy can't serve the control panel at ${hosts} before an account exists — create one with ${createAccountCommand()}`
   if (usingDefaultPassword)
     return `the reverse proxy can't serve the control panel at ${hosts} while it still has its first-run secret — run ${setSecretCommand()} or change it in Global settings → Accounts`
   if (passwordTooShort)
