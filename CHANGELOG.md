@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.20.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.0...v0.20.1)
+
+### 🚀 Enhancements
+
+- **ui-switch:** Install from any URL the person gives, http included ([893f4537](https://github.com/NamesMT/home-hosted/commit/893f4537))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.20.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.13.1...v0.20.0)
