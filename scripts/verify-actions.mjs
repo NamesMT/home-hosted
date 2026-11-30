@@ -393,11 +393,20 @@ async function main() {
 
     // ---- jobs: run one, and read the run's outcome ----
     const ran = await api('/api/jobs/verifyjob/run', { method: 'POST', body: JSON.stringify({}) })
-    record('run a job', ran.status === 200, `status ${ran.status}`)
+    record('run a job', ran.status === 202 && typeof ran.body.runId === 'string', `status ${ran.status}, runId ${JSON.stringify(ran.body.runId)}`)
+    let finished = null
+    for (let attempt = 0; attempt < 60 && typeof ran.body.runId === 'string'; attempt++) {
+      const read = await api(`/api/jobs/verifyjob/runs/${encodeURIComponent(ran.body.runId)}`)
+      if (read.status === 200 && typeof read.body.run?.outcome === 'string' && read.body.run.endedAt != null) {
+        finished = read.body.run
+        break
+      }
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
     record(
-      'the run reports its exit code',
-      typeof ran.body.exitCode === 'number' || typeof ran.body.exitCode === 'object',
-      `exitCode ${JSON.stringify(ran.body.exitCode)}`,
+      'the run reports its outcome and exit code',
+      finished !== null && finished.outcome === 'ok' && finished.exitCode === 0,
+      `run ${JSON.stringify(finished)}`,
     )
 
     // Report how much of the published write surface this walk covers, and that every route it
