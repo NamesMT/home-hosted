@@ -8,7 +8,7 @@ import CopyButton from '@/components/ui/CopyButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import ToneBadge from '@/components/ui/ToneBadge.vue'
 import { t } from '@/i18n'
-import { formatBytes, RUN_STATE_META } from '@/lib/proxy'
+import { formatBytes, isPrivilegedPort, RUN_STATE_META } from '@/lib/proxy'
 
 /**
  * The engine binary and its live state: install, update and the lifecycle
@@ -29,6 +29,8 @@ const meta = computed(() => (status.value === null ? null : RUN_STATE_META[statu
 const installed = computed(() => engine.value?.installed === true)
 const binaryPath = computed(() => engine.value?.path ?? null)
 const setcap = computed(() => (binaryPath.value === null ? null : `sudo setcap 'cap_net_bind_service=+ep' ${binaryPath.value}`))
+// Only while a saved port needs it: 4480/4443 bind without it.
+const needsPrivilegedBind = computed(() => props.view !== null && (isPrivilegedPort(props.view.config.httpPort) || isPrivilegedPort(props.view.config.httpsPort)))
 
 const CAPABILITIES = [
   { key: 'acme', labelKey: 'proxy.engine.acme' },
@@ -159,7 +161,7 @@ const CAPABILITIES = [
         </Notice>
       </div>
 
-      <p v-if="installed && setcap" class="text-2xs leading-4 text-faint sm:col-span-2">
+      <p v-if="installed && setcap && needsPrivilegedBind" class="text-2xs leading-4 text-faint sm:col-span-2">
         {{ t('proxy.engine.setcapHint') }}
         <code class="rounded bg-black/10 px-1 py-0.5 font-mono dark:bg-white/10">{{ setcap }}</code>
         <CopyButton :value="setcap" :label="t('proxy.engine.copyCommand')" class="ml-1 align-middle" />

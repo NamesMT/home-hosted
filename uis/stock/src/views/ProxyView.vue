@@ -60,7 +60,8 @@ const enginePath = computed(() => view.value?.engine.path ?? null)
 const workspaces = computed<ProxyWorkspace[]>(() => control.workspaces.value.map(workspace => ({
   id: workspace.id,
   label: workspace.label,
-  servers: workspace.servers.map(server => ({ id: server.id })),
+  // A route reaches a server through its port; one without a port can never be an upstream.
+  servers: workspace.servers.filter(server => server.config.port !== null).map(server => ({ id: server.id })),
 })))
 
 const emailHost = computed(() => (requiresEmail(form.value, routes.value) ? firstPublicHost(routes.value) : null))

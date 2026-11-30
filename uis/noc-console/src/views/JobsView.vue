@@ -193,7 +193,7 @@ function next(job: JobRow): string {
             <td class="tbl__keep">
               <span class="mono">{{ job.id }}</span>
               <span v-if="job.label" class="faint label">{{ job.label }}</span>
-              <span class="chip label" :class="`chip--${state(job).tone}`">{{ state(job).text }}</span>
+              <span class="chip label" :class="`chip--${state(job).tone}`" style="margin-left: 6px">{{ state(job).text }}</span>
               <p v-if="job.problem" class="note note--error" style="font-size: 11px">
                 {{ job.problem }}
               </p>

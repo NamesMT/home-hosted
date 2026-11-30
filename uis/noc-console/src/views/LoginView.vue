@@ -90,7 +90,7 @@ async function submit(): Promise<void> {
             autocapitalize="none"
             spellcheck="false"
             autofocus
-            placeholder="admin"
+            placeholder="default"
             required
           >
         </label>

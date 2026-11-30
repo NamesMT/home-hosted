@@ -85,7 +85,8 @@ const setcap = computed(() => (enginePath.value === null ? null : `sudo setcap '
 const workspaces = computed<ProxyWorkspace[]>(() => control.workspaces.value.map(workspace => ({
   id: workspace.id,
   label: workspace.label,
-  servers: workspace.servers.map(server => ({ id: server.id })),
+  // A route reaches a server through its port; one without a port can never be an upstream.
+  servers: workspace.servers.filter(server => server.config.port !== null).map(server => ({ id: server.id })),
 })))
 
 const emailHost = computed(() => (requiresEmail(form.value, routes.value) ? firstPublicHost(routes.value) : null))
@@ -426,7 +427,7 @@ function removeCertificate(certificate: ProxyCertificateView): void {
               </div>
               <div class="detailbox__row">
                 <span class="detailbox__k">listens</span>
-                <span class="detailbox__v mono">
+                <span class="detailbox__v mono" style="display: flex; flex-wrap: wrap; gap: 0 12px">
                   <a
                     v-for="url in status?.urls ?? []"
                     :key="url"
@@ -460,7 +461,8 @@ function removeCertificate(certificate: ProxyCertificateView): void {
               {{ status.lastError }}
             </p>
 
-            <p v-if="setcap" class="note">
+            <!-- Only while a configured port needs it; 4480/4443 bind without it. -->
+            <p v-if="setcap && privileged" class="note">
               a privileged port needs this once on linux: <code>{{ setcap }}</code>
             </p>
 
