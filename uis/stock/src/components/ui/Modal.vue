@@ -30,7 +30,7 @@ const open = defineModel<boolean>('open', { default: false })
           props.width,
         )"
       >
-        <header class="flex shrink-0 items-start justify-between gap-4 border-b border-line px-4 py-3">
+        <header :class="cn('flex shrink-0 items-start justify-between gap-4 px-4 py-3', $slots.default && 'border-b border-line')">
           <div class="min-w-0">
             <DialogTitle class="text-sm font-semibold text-ink">
               {{ props.title }}
@@ -48,7 +48,7 @@ const open = defineModel<boolean>('open', { default: false })
         </header>
         <!-- The body scrolls, the footer keeps its height: a tall form must never
              push its own save button out of a clipped dialog. -->
-        <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
+        <div v-if="$slots.default" class="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
           <slot />
         </div>
         <footer v-if="$slots.footer" class="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-panel-2 px-4 py-3">

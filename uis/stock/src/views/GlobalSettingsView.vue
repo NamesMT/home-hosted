@@ -35,6 +35,7 @@ import SettingsSection from '@/components/settings/SettingsSection.vue'
 import SettingsShell from '@/components/settings/SettingsShell.vue'
 import TlsSection from '@/components/settings/TlsSection.vue'
 import LanguageSelect from '@/components/ui/LanguageSelect.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useToasts } from '@/composables/useToasts'
 import { t } from '@/i18n'
@@ -278,14 +279,7 @@ function resetTls(): void {
     @discard="discard"
   >
     <template #header>
-      <header class="mb-5">
-        <h1 class="text-xl font-semibold tracking-tight text-ink">
-          {{ t('views.globalSettings.title') }}
-        </h1>
-        <p class="mt-1 text-xs text-muted">
-          {{ t('views.globalSettings.description') }}
-        </p>
-      </header>
+      <PageHeader :title="t('views.globalSettings.title')" :description="t('views.globalSettings.description')" />
 
       <Notice v-if="configLoadError" tone="warn" :title="t('views.globalSettings.loadErrorTitle')" class="mb-4">
         {{ configLoadError }}

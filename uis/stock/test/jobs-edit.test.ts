@@ -163,7 +163,7 @@ describe('the Jobs page edits a job', () => {
     await create!.trigger('click')
     await wrapper.vm.$nextTick()
 
-    const submit = (): HTMLButtonElement | undefined => inBody<HTMLButtonElement>('button').find(node => node.textContent?.trim() === 'New job')
+    const submit = (): HTMLButtonElement | undefined => inBody<HTMLButtonElement>('button').find(node => node.textContent?.trim() === 'Create job')
     expect(submit()?.disabled, 'an empty create sheet must not submit').toBe(true)
 
     field('Job id').value = 'nightly-backup'
@@ -187,7 +187,8 @@ describe('the Jobs page edits a job', () => {
     expect(badge?.text()).toBe('failed')
     expect(badge?.classes().join(' '), 'a null exit code is not neutral').toMatch(/danger/)
     // Disabled: no next run, whatever the panel computed.
-    expect(cells[2]?.text()).toBe('—')
+    // The cell's own value, past the label a phone shows in place of the column header.
+    expect(cells[2]?.text().split('·').at(-1)?.trim()).toBe('—')
     wrapper.unmount()
   })
 

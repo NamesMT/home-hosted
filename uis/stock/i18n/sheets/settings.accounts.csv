@@ -18,9 +18,9 @@ settings.accounts.allWorkspaces,every workspace,mọi workspace,所有工作区,
 settings.accounts.neverUsed,never used,chưa dùng,从未使用,未使用,nunca usado,사용 안 됨,не использовался,jamais utilisé,nie genutzt
 settings.accounts.firstRun,first-run,lần đầu,首次运行,初回,primer arranque,첫 실행,первый запуск,premier démarrage,Erststart
 settings.accounts.disabled,disabled,đã tắt,已禁用,無効,deshabilitada,사용 안 함,отключён,désactivé,deaktiviert
-settings.accounts.disable,disable,tắt,禁用,無効化,deshabilitar,사용 안 함,отключить,désactiver,deaktivieren
-settings.accounts.enable,enable,bật,启用,有効化,habilitar,사용,включить,activer,aktivieren
-settings.accounts.revoke,revoke,thu hồi,撤销,失効,revocar,폐기,отозвать,révoquer,widerrufen
+settings.accounts.disable,Disable,Tắt,禁用,無効化,Deshabilitar,사용 안 함,Отключить,Désactiver,Deaktivieren
+settings.accounts.enable,Enable,Bật,启用,有効化,Habilitar,사용,Включить,Activer,Aktivieren
+settings.accounts.revoke,Revoke,Thu hồi,撤销,失効,Revocar,폐기,Отозвать,Révoquer,Widerrufen
 settings.accounts.revokeTitle,Revoke this account?,Thu hồi tài khoản này?,撤销此账户？,このアカウントを失効させますか？,¿Revocar esta cuenta?,이 계정을 폐기할까요?,Отозвать этот аккаунт?,Révoquer ce compte ?,Dieses Konto widerrufen?
 settings.accounts.revokeHint,Its sessions end immediately and the secret stops working. This cannot be undone.,Các phiên của nó kết thúc ngay và bí mật ngừng hoạt động. Không thể hoàn tác.,它的会话立即结束，机密随之失效。此操作无法撤销。,セッションは即座に終了し、シークレットも使えなくなります。元に戻せません。,Sus sesiones terminan al instante y el secreto deja de funcionar. No se puede deshacer.,세션이 즉시 종료되고 비밀이 작동하지 않습니다. 되돌릴 수 없습니다.,"Его сеансы сразу завершатся, а секрет перестанет работать. Отменить нельзя.",Ses sessions se terminent immédiatement et le secret cesse de fonctionner. Irréversible.,Seine Sitzungen enden sofort und das Geheimnis funktioniert nicht mehr. Nicht rückgängig zu machen.
 settings.accounts.workspaceLimit,Limit to workspaces,Giới hạn theo workspace,限制到工作区,ワークスペースを限定,Limitar a espacios,워크스페이스 제한,Ограничить рабочими областями,Limiter aux espaces,Auf Workspaces beschränken

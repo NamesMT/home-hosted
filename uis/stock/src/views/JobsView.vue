@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { JobRow } from '@shared/api-client'
 import type { JobForm } from '@/components/job/jobForm'
+import { CalendarClock, Plus } from '@lucide/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { blankForm, createBody, formOf, linesOf, outcomeText, outcomeTone, patchBody, SCHEDULE_PRESETS, schedulePreview, scheduleWords } from '@/components/job/jobForm'
@@ -8,9 +9,12 @@ import JobRunsModal from '@/components/job/JobRunsModal.vue'
 import JobSecretEnvBlock from '@/components/job/JobSecretEnvBlock.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import AppButton from '@/components/ui/AppButton.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import Modal from '@/components/ui/Modal.vue'
 import NumberField from '@/components/ui/NumberField.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
 import TextAreaField from '@/components/ui/TextAreaField.vue'
 import TextField from '@/components/ui/TextField.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
@@ -156,20 +160,14 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
 </script>
 
 <template>
-  <div class="mx-auto max-w-7xl space-y-4 p-4 sm:p-5">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <h1 class="text-sm font-semibold text-ink">
-          {{ t('jobs.title') }}
-        </h1>
-        <p class="mt-0.5 text-2xs text-muted">
-          {{ t('jobs.subtitle') }}
-        </p>
-      </div>
-      <AppButton size="xs" variant="secondary" @click="openSheet(blankForm(), null)">
-        {{ t('jobs.create') }}
-      </AppButton>
-    </div>
+  <div class="mx-auto max-w-7xl space-y-5 p-4 sm:p-5">
+    <PageHeader :title="t('jobs.title')" :description="t('jobs.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" @click="openSheet(blankForm(), null)">
+          <Plus class="size-3.5" />{{ t('jobs.create') }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
     <p v-if="fileError" class="text-2xs text-danger">
       {{ t('jobs.fileError', { error: fileError }) }}
@@ -181,33 +179,41 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
     <p v-if="loading" class="text-xs text-muted">
       {{ t('common.loading') }}
     </p>
-    <p v-else-if="jobs.length === 0" class="text-xs text-muted">
-      {{ t('jobs.empty') }}
-    </p>
-    <div v-else class="overflow-x-auto scroll-hint-x scroll-hint-page">
-      <table class="w-full text-left text-xs">
-        <thead>
-          <tr class="border-b border-line-soft text-2xs text-faint">
-            <th class="py-1.5 pr-2 font-medium">
+    <EmptyState v-else-if="jobs.length === 0" :title="t('jobs.empty')" :description="t('jobs.emptyDescription')">
+      <template #icon>
+        <CalendarClock class="size-4" />
+      </template>
+      <template #action>
+        <AppButton variant="primary" @click="openSheet(blankForm(), null)">
+          <Plus class="size-3.5" />{{ t('jobs.create') }}
+        </AppButton>
+      </template>
+    </EmptyState>
+    <Panel v-else :padded="false" class="overflow-x-auto scroll-hint-x scroll-hint-page">
+      <!-- Below `sm` each row stacks into a card: five columns do not fit 390 px. -->
+      <table class="w-full text-left text-xs max-sm:block">
+        <thead class="max-sm:hidden">
+          <tr class="border-b border-line-soft bg-panel-2 text-2xs text-faint">
+            <th class="py-2 pl-4 pr-2 font-medium">
               {{ t('jobs.id') }}
             </th>
-            <th class="py-1.5 pr-2 font-medium">
+            <th class="w-44 py-2 pr-2 font-medium">
               {{ t('jobs.schedule') }}
             </th>
-            <th class="py-1.5 pr-2 font-medium">
+            <th class="w-32 py-2 pr-2 font-medium">
               {{ t('jobs.next') }}
             </th>
-            <th class="py-1.5 pr-2 font-medium">
+            <th class="w-36 py-2 pr-2 font-medium">
               {{ t('jobs.last') }}
             </th>
-            <th class="py-1.5 font-medium">
+            <th class="py-2 pr-4 font-medium">
               <span class="sr-only">{{ t('jobs.actions') }}</span>
             </th>
           </tr>
         </thead>
-        <tbody>
-          <tr v-for="job in jobs" :key="job.id" class="border-b border-line-soft/60 align-top" :data-job="job.id">
-            <td class="py-1.5 pr-2">
+        <tbody class="max-sm:block">
+          <tr v-for="job in jobs" :key="job.id" class="border-b border-line-soft/60 align-top last:border-0 max-sm:block max-sm:py-2" :data-job="job.id">
+            <td class="py-2.5 pl-4 pr-2 max-sm:block max-sm:py-1">
               <span class="font-mono">{{ job.id }}</span>
               <span v-if="job.label !== undefined" class="ml-1.5 text-faint">{{ job.label }}</span>
               <ToneBadge v-if="job.current !== undefined" tone="info" class="ml-1.5">
@@ -216,7 +222,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
               <ToneBadge v-else-if="!job.enabled" class="ml-1.5">
                 {{ t('jobs.disabled') }}
               </ToneBadge>
-              <p class="font-mono text-2xs text-faint">
+              <p class="max-w-[32rem] truncate font-mono text-2xs text-faint" :title="[job.command, ...job.args].join(' ')">
                 {{ [job.command, ...job.args].join(' ') }}
               </p>
               <p v-if="job.problem !== undefined" class="text-2xs text-danger">
@@ -226,16 +232,17 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
                 {{ rowError.text }}
               </p>
             </td>
-            <td class="py-1.5 pr-2 text-2xs">
-              <span class="font-mono">{{ job.schedule }}</span>
+            <td class="py-2.5 pr-2 text-2xs max-sm:block max-sm:py-1 max-sm:pl-4">
+              <span class="whitespace-nowrap font-mono">{{ job.schedule }}</span>
               <p v-if="scheduleWords(job.schedule)" class="text-faint">
                 {{ scheduleWords(job.schedule) }}
               </p>
             </td>
-            <td class="py-1.5 pr-2 text-2xs" :title="job.nextRunAt ? formatDateTime(job.nextRunAt) : undefined">
-              {{ nextText(job) }}
+            <td class="py-2.5 pr-2 text-2xs max-sm:block max-sm:py-1 max-sm:pl-4" :title="job.nextRunAt ? formatDateTime(job.nextRunAt) : undefined">
+              <span class="text-faint sm:hidden">{{ t('jobs.next') }} · </span>{{ nextText(job) }}
             </td>
-            <td class="py-1.5 pr-2 text-2xs">
+            <td class="py-2.5 pr-2 text-2xs max-sm:block max-sm:py-1 max-sm:pl-4">
+              <span class="text-faint sm:hidden">{{ t('jobs.last') }} · </span>
               <span v-if="job.last === undefined" class="text-faint">{{ t('jobs.neverRan') }}</span>
               <span v-else class="inline-flex flex-wrap items-center gap-1" :title="formatDateTime(job.last.endedAt)">
                 <ToneBadge :tone="outcomeTone(job.last.outcome)">{{ outcomeText(job.last.outcome) }}</ToneBadge>
@@ -243,8 +250,8 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
                 <span v-if="job.last.outcome === 'failed' && job.last.exitCode !== null" class="text-faint">{{ t('jobs.exitCode', { code: job.last.exitCode }) }}</span>
               </span>
             </td>
-            <td class="py-1.5 text-right">
-              <div class="flex justify-end gap-1">
+            <td class="py-2.5 pr-4 text-right max-sm:block max-sm:py-1 max-sm:pl-4">
+              <div class="flex flex-wrap justify-end gap-1 max-sm:justify-start">
                 <AppButton v-if="job.current !== undefined" size="xs" variant="secondary" :loading="busy === job.id" @click="stop(job)">
                   {{ t('jobs.stop') }}
                 </AppButton>
@@ -284,22 +291,22 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
           </tr>
         </tbody>
       </table>
-    </div>
+    </Panel>
 
     <Modal v-model:open="sheetOpen" :title="sheetTitle">
       <div class="flex flex-col gap-2">
         <TextField
           v-model="form.id"
           :label="t('jobs.id')"
-          placeholder="nightly-backup"
+          :placeholder="t('serverForm.example', { value: 'nightly-backup' })"
           :hint="mode === 'edit' ? t('jobs.idImmutable') : t('jobs.idHint')"
           :disabled="mode === 'edit'"
         />
         <TextField v-model="form.label" :label="t('common.label')" />
         <TextField v-model="form.description" :label="t('jobs.description')" />
-        <TextField v-model="form.command" :label="t('common.command')" placeholder="node" />
+        <TextField v-model="form.command" :label="t('common.command')" :placeholder="t('serverForm.example', { value: 'node' })" />
         <TextAreaField v-model="form.args" :label="t('jobs.args')" placeholder="backup.js&#10;--full" :hint="t('jobs.argsHint')" :rows="3" mono />
-        <TextField v-model="form.schedule" :label="t('jobs.schedule')" placeholder="0 3 * * *" :hint="t('jobs.scheduleHint')" :error="preview.problem" />
+        <TextField v-model="form.schedule" :label="t('jobs.schedule')" :placeholder="t('serverForm.example', { value: '0 3 * * *' })" :hint="t('jobs.scheduleHint')" :error="preview.problem" />
         <div class="-mt-1 flex flex-wrap items-center gap-1" data-schedule-presets>
           <AppButton
             v-for="preset in SCHEDULE_PRESETS"
@@ -317,7 +324,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
           </p>
           <p>{{ t('jobs.nextRuns', { runs: preview.next.map(formatDateTime).join(' · ') }) }}</p>
         </div>
-        <TextField v-model="form.cwd" :label="t('jobs.cwd')" placeholder="." />
+        <TextField v-model="form.cwd" :label="t('jobs.cwd')" :placeholder="t('jobs.cwdPlaceholder')" />
         <NumberField v-model="form.timeoutSeconds" :label="t('jobs.timeout')" :min="1" :max="86400" :step="60" :hint="t('jobs.timeoutHint')" />
         <ToggleSwitch v-model="form.enabled" :label="t('common.enabled')" />
         <ToggleSwitch v-model="form.catchUp" :label="t('jobs.catchUp')" :hint="t('jobs.catchUpHint')" />
@@ -327,7 +334,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
             :label="t('jobs.secretEnv')"
             :hint="t('jobs.secretEnvHint')"
             :rows="2"
-            placeholder="BACKUP_TOKEN"
+            :placeholder="t('serverForm.example', { value: 'BACKUP_TOKEN' })"
             class="sm:col-span-2"
           />
           <JobSecretEnvBlock
@@ -348,7 +355,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
           {{ t('common.cancel') }}
         </AppButton>
         <AppButton size="sm" variant="primary" :loading="busy === 'sheet'" :disabled="!canSubmit" @click="submit">
-          {{ mode === 'create' ? t('jobs.create') : t('jobs.save') }}
+          {{ mode === 'create' ? t('jobs.createSubmit') : t('jobs.save') }}
         </AppButton>
       </template>
     </Modal>

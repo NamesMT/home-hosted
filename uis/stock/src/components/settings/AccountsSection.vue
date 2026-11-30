@@ -362,6 +362,10 @@ function when(ms: number | undefined): string {
       <p v-else class="text-xs text-muted">
         {{ t('settings.accounts.empty') }}
       </p>
+      <!-- The table marks those scopes too, so the note cannot live only in the form. -->
+      <p v-if="panelWide.size > 0 && accounts.length > 0 && !creating && editing === null" class="mt-1.5 text-2xs leading-4 text-faint">
+        {{ t('settings.accounts.panelWideNote') }}
+      </p>
 
       <div v-if="creating || editing !== null" class="mt-3 space-y-2 rounded-control border border-line-soft p-2.5">
         <p v-if="editing !== null" class="text-xs font-semibold text-ink">

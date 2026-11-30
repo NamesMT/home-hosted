@@ -269,7 +269,7 @@ onMounted(async () => {
         <div :class="cn('min-w-0', servers.length > 0 && 'max-md:sr-only')">
           <h1 class="truncate text-sm font-semibold text-ink">
             {{ current?.label ?? t('nav.logs') }}
-            <span v-if="current" class="ml-1.5 font-mono text-2xs font-normal text-faint">{{ current.serverId }}</span>
+            <span v-if="current && current.label !== current.serverId" class="ml-1.5 font-mono text-2xs font-normal text-faint">{{ current.serverId }}</span>
           </h1>
         </div>
 

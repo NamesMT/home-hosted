@@ -33,6 +33,7 @@ withDefaults(defineProps<{
       <p v-if="$props.description" class="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
         {{ $props.description }}
       </p>
+      <slot />
     </div>
     <!--
       `shrink-0` on a wrapping row made the row's min-content width the full width of

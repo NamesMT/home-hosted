@@ -20,9 +20,8 @@ const logBufferLines = numberModel(() => defaults.value.logBufferLines, value =>
 </script>
 
 <template>
-  <FieldGroup
-    :description="t('settings.defaults.description')"
-  >
+  <!-- The section heading above says what these are; the card only carries the reset. -->
+  <FieldGroup>
     <template #actions>
       <AppButton size="xs" variant="ghost" :disabled="!props.dirty" @click="emit('reset')">
         {{ t('common.reset') }}

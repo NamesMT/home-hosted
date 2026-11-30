@@ -371,7 +371,7 @@ const SECTIONS = [
         >
           <span class="rounded-full border border-line px-2 py-0.5 text-2xs text-muted">{{ t('views.serverDetail.persistent') }}</span>
         </Tip>
-        <span class="font-mono text-xs text-faint">{{ server.id }}</span>
+        <span v-if="label !== server.id" class="font-mono text-xs text-faint">{{ server.id }}</span>
         <a
           v-if="serverUrl"
           :href="serverUrl"
@@ -658,14 +658,14 @@ const SECTIONS = [
               { label: t('views.serverDetail.fieldEnv'), value: Object.keys(config?.env ?? {}).join(', ') || '—' },
               { label: t('views.serverDetail.fieldDataEnvs'), value: Object.entries(config?.dataEnvs ?? {}).map(([k, v]) => `${k}=${v}`).join(', ') || '—' },
               { label: t('views.serverDetail.fieldEnvFile'), value: config?.envFile || '—' },
-              { label: t('views.serverDetail.fieldPortBind'), value: `${config?.port ?? t('common.none')} · ${config?.bind}` },
+              { label: t('views.serverDetail.fieldPortBind'), value: `${config?.port ?? '—'} · ${config?.bind}` },
               { label: t('views.serverDetail.fieldOnPortConflict'), value: config?.onPortConflict },
               { label: t('views.serverDetail.fieldLogBuffer'), value: tc('logs.lines', config?.logBufferLines ?? 0) },
-              { label: t('views.serverDetail.fieldRssLimit'), value: config?.resources.maxRssBytes ? formatBytesShort(config.resources.maxRssBytes) : t('common.none') },
-              { label: t('views.serverDetail.fieldHealth'), value: config?.health.enabled ? `${config.health.mode} every ${config.health.intervalMs} ms` : t('common.disabled') },
-              { label: t('views.serverDetail.fieldRestart'), value: config?.restart.enabled ? `${config.restart.maxRetries} retries, ×${config.restart.factor}` : t('common.disabled') },
-              { label: t('views.serverDetail.fieldStop'), value: config ? `${config.stop.signal} after ${config.stop.graceMs} ms` : '—' },
-              { label: t('views.serverDetail.fieldBootstrap'), value: config?.bootstrap ? `${config.bootstrap.command} ${config.bootstrap.args.join(' ')}` : t('common.none') },
+              { label: t('views.serverDetail.fieldRssLimit'), value: config?.resources.maxRssBytes ? formatBytesShort(config.resources.maxRssBytes) : '—' },
+              { label: t('views.serverDetail.fieldHealth'), value: config?.health.enabled ? t('views.serverDetail.healthEvery', { mode: config.health.mode, seconds: config.health.intervalMs / 1000 }) : t('common.disabled') },
+              { label: t('views.serverDetail.fieldRestart'), value: config?.restart.enabled ? t('views.serverDetail.restartSummary', { retries: config.restart.maxRetries, factor: config.restart.factor }) : t('common.disabled') },
+              { label: t('views.serverDetail.fieldStop'), value: config ? t('views.serverDetail.stopAfter', { signal: config.stop.signal, seconds: config.stop.graceMs / 1000 }) : '—' },
+              { label: t('views.serverDetail.fieldBootstrap'), value: config?.bootstrap ? `${config.bootstrap.command} ${config.bootstrap.args.join(' ')}` : '—' },
               { label: t('views.serverDetail.fieldBackupPaths'), value: config?.backupPaths.join(', ') || '—' },
               { label: t('views.serverDetail.fieldDependsOn'), value: config?.dependsOn.join(', ') || '—' },
             ]" :key="row.label" class="min-w-0 border-b border-line-soft pb-1.5 last:border-0"

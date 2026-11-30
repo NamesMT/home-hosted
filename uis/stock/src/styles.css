@@ -256,6 +256,11 @@
     border-color: var(--line);
   }
 
+  /* Every search field draws its own clear button; the browser's would sit on top of it. */
+  input[type='search']::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
   }

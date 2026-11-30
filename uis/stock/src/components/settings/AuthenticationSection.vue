@@ -43,7 +43,7 @@ const enabledWithoutPassword = computed(() => auth.value.enabled && !passwordSet
 // The password is a secret with its own endpoints (`POST`/`DELETE /api/auth/password`)
 // rather than part of the settings patch, but it belongs to this section: the
 // policy and the credential are one decision.
-const { setMySecret, disableAuth } = useSession()
+const { session, setMySecret, disableAuth } = useSession()
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -165,6 +165,8 @@ async function clearPasswordValue(): Promise<void> {
   </div>
 
   <form class="mt-3" @submit.prevent="submitPassword">
+    <!-- A password manager files the new secret under this id; without it the form is anonymous. -->
+    <input type="text" name="username" autocomplete="username" :value="session?.accountId ?? ''" class="hidden" readonly tabindex="-1" aria-hidden="true">
     <FieldGroup
       :title="passwordSet ? t('settings.auth.changePassword') : t('settings.auth.setPassword')"
       :description="t('settings.auth.passwordDescription')"

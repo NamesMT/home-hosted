@@ -199,30 +199,6 @@ async function save(): Promise<void> {
 
     <div class="flex flex-col gap-3">
       <FieldGroup
-        :title="t('serverDeploy.title')"
-        :description="t('serverDeploy.description')"
-        :columns="2"
-      >
-        <!--
-          One step per line, `command arg arg` — the shape a person writes by hand, and the same one
-          the log prints. A structured editor for a two-field list would be more UI than the list is
-          worth; the panel parses it back into `{ command, args }` on save.
-        -->
-        <TextAreaField
-          v-model="form.deploySteps"
-          :label="t('serverDeploy.steps')"
-          :placeholder="t('serverDeploy.stepsPlaceholder')"
-          :hint="t('serverDeploy.stepsHint')"
-          class="font-mono text-xs"
-          :rows="3"
-        />
-        <label class="flex items-center gap-2 text-xs text-muted">
-          <input v-model="form.deployRestart" type="checkbox">
-          {{ t('serverDeploy.restart') }}
-        </label>
-      </FieldGroup>
-
-      <FieldGroup
         :title="t('editor.process')"
         :description="t('editor.processDescription')"
         :columns="2"
@@ -432,6 +408,27 @@ async function save(): Promise<void> {
             wide
           />
         </template>
+      </FieldGroup>
+
+      <FieldGroup
+        :title="t('serverDeploy.title')"
+        :description="t('serverDeploy.description')"
+        :columns="2"
+      >
+        <!--
+          One step per line, `command arg arg` — the shape a person writes by hand, and the same one
+          the log prints. A structured editor for a two-field list would be more UI than the list is
+          worth; the panel parses it back into `{ command, args }` on save.
+        -->
+        <TextAreaField
+          v-model="form.deploySteps"
+          :label="t('serverDeploy.steps')"
+          :placeholder="t('serverForm.example', { value: 'make build' })"
+          :hint="t('serverDeploy.stepsHint')"
+          class="font-mono text-xs"
+          :rows="3"
+        />
+        <ToggleSwitch v-model="form.deployRestart" :label="t('serverDeploy.restart')" />
       </FieldGroup>
     </div>
 

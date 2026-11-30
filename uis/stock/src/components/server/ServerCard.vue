@@ -249,7 +249,7 @@ function openDetail(): void {
         <div class="flex items-center gap-2">
           <RouterLink
             :to="detailPath"
-            class="truncate text-sm font-semibold tracking-tight text-ink hover:text-accent"
+            class="truncate text-sm font-semibold leading-[var(--hh-tap)] tracking-tight text-ink hover:text-accent"
             @click="openDetail"
           >
             {{ label }}
@@ -273,12 +273,15 @@ function openDetail(): void {
           </a>
         </div>
         <p class="mt-0.5 flex items-center gap-1.5 truncate font-mono text-2xs text-faint">
-          <span>{{ server.id }}</span>
-          <template v-if="config.port !== null">
+          <!-- The id only when a label stands in for it; otherwise the title already says it. -->
+          <template v-if="label !== server.id">
+            <span>{{ server.id }}</span>
             <span aria-hidden="true">·</span>
-            <span class="text-muted">:{{ config.port }}</span>
           </template>
-          <span aria-hidden="true">·</span>
+          <template v-if="config.port !== null">
+            <span class="text-muted">:{{ config.port }}</span>
+            <span aria-hidden="true">·</span>
+          </template>
           <span>{{ server.bindHost }}</span>
           <span v-if="!config.enabled" class="rounded bg-hover px-1 py-px text-muted">{{ t('serverCard.disabled') }}</span>
           <span v-if="config.autostart" class="rounded bg-accent-soft px-1 py-px text-accent">{{ t('serverCard.autostart') }}</span>

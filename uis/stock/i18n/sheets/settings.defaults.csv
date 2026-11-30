@@ -1,5 +1,4 @@
 KEY,en,vi,zh-CN,ja,es,ko,ru,fr,de
-settings.defaults.description,Applied to every entry that does not set its own value.,Áp dụng cho mọi mục không tự đặt giá trị riêng.,应用于每个未自行设置该值的条目。,独自の値を設定していないすべてのエントリに適用されます。,Se aplican a todas las entradas que no definan su propio valor.,자체 값을 설정하지 않은 모든 항목에 적용됩니다.,"Применяются к каждой записи, которая не задаёт собственное значение.",Appliquées à chaque entrée qui ne définit pas sa propre valeur.,"Gelten für jeden Eintrag, der keinen eigenen Wert setzt."
 settings.defaults.enabledHint,New entries start enabled.,Mục mới bắt đầu ở trạng thái bật.,新条目默认处于启用状态。,新しいエントリは有効な状態で始まります。,Las entradas nuevas empiezan activadas.,새 항목은 사용 상태로 시작합니다.,Новые записи создаются включёнными.,Les nouvelles entrées démarrent activées.,Neue Einträge starten aktiviert.
 settings.defaults.autostart,Autostart with the panel,Tự khởi động cùng bảng điều khiển,随面板一起自动启动,パネルとともに自動起動,Iniciar con el panel,제어판과 함께 자동 시작,Автозапуск вместе с панелью,Démarrer avec le panneau,Autostart mit dem Panel
 settings.defaults.bind,Bind,Lắng nghe trên,绑定,バインド,Enlace,바인드,Привязка,Liaison,Bindung

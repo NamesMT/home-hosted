@@ -12,6 +12,7 @@ import Notice from '@/components/settings/Notice.vue'
 import { isBlockEdited } from '@/components/settings/settingsForm'
 import AppButton from '@/components/ui/AppButton.vue'
 import Modal from '@/components/ui/Modal.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useToasts } from '@/composables/useToasts'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -294,17 +295,11 @@ async function applyCertificateView(next: ProxyView): Promise<void> {
 <template>
   <div class="min-h-full">
     <div class="mx-auto w-full max-w-5xl px-4 pb-6 pt-5 sm:px-6">
-      <header class="mb-5">
-        <h1 class="text-xl font-semibold tracking-tight text-ink">
-          {{ t('proxy.view.title') }}
-        </h1>
-        <p class="mt-1 text-xs text-muted">
-          {{ t('proxy.view.description') }}
-        </p>
-        <p class="mt-1 text-2xs leading-4 text-faint">
+      <PageHeader :title="t('proxy.view.title')" :description="t('proxy.view.description')" class="mb-5">
+        <p class="mt-1 max-w-2xl text-2xs leading-4 text-faint">
           {{ t('proxy.view.dnsNote') }}
         </p>
-      </header>
+      </PageHeader>
 
       <Notice v-if="loadError" tone="danger" :title="t('proxy.view.readFailed')" class="mb-4">
         {{ loadError }}

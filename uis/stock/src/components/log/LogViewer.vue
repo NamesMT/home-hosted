@@ -248,7 +248,9 @@ const streamOptions = computed(() => [
           </AppButton>
         </Tip>
 
+        <!-- Following only means something while lines arrive; a snapshot never grows. -->
         <AppButton
+          v-if="props.live"
           size="xs"
           :variant="follow ? 'secondary' : 'primary'"
           @click="follow ? (follow = false) : scrollToBottom()"

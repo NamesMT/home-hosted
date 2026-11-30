@@ -82,6 +82,8 @@ const bindHint = computed(() => {
           { value: 'lan', label: t('settings.listener.bindLan') },
           { value: 'custom', label: t('settings.listener.bindCustom') },
         ]"
+        :label="t('settings.listener.bind')"
+        class="self-start"
       />
       <p class="text-2xs leading-4 text-faint">
         {{ bindHint }}

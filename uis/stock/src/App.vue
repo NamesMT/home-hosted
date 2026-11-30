@@ -26,6 +26,14 @@ const authRequired = computed(() => session.value?.authRequired === true)
 const isLogin = computed(() => route.name === 'login')
 const isLogs = computed(() => route.name === 'logs')
 
+// The page scrolls inside <main>, not the window, so the router's own scroll handling never
+// reaches it: a new page would open at the previous page's offset. A query or hash change stays put.
+const mainEl = ref<HTMLElement | null>(null)
+watch(() => route.path, () => {
+  if (mainEl.value !== null)
+    mainEl.value.scrollTop = 0
+})
+
 const running = computed(() => workspace.runningCount.value)
 const total = computed(() => workspace.serverCount.value)
 const panelUrl = computed(() => control.control.value?.url ?? '—')
@@ -140,7 +148,7 @@ onScopeDispose(() => disconnect())
         <!-- `relative` contains absolutely-positioned descendants (an `sr-only` label, for
              one): a static scroller lets them resolve against the page, which puts a
              second, empty scrollbar on the document. -->
-        <main :class="cn('relative min-h-0 flex-1', isLogs ? 'overflow-hidden' : 'overflow-y-auto')">
+        <main ref="mainEl" :class="cn('relative min-h-0 flex-1', isLogs ? 'overflow-hidden' : 'overflow-y-auto')">
           <RouterView />
         </main>
       </div>
