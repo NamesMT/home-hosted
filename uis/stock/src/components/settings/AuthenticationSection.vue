@@ -166,7 +166,7 @@ async function clearPasswordValue(): Promise<void> {
 
   <form class="mt-3" @submit.prevent="submitPassword">
     <!-- A password manager files the new secret under this id; without it the form is anonymous. -->
-    <input type="text" name="username" autocomplete="username" :value="session?.accountId ?? ''" class="hidden" readonly tabindex="-1" aria-hidden="true">
+    <input type="text" name="username" autocomplete="username" :value="session?.accountId ?? ''" class="hidden" readonly tabindex="-1" :aria-label="t('settings.accounts.id')">
     <FieldGroup
       :title="passwordSet ? t('settings.auth.changePassword') : t('settings.auth.setPassword')"
       :description="t('settings.auth.passwordDescription')"
