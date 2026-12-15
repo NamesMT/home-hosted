@@ -14,7 +14,7 @@ watches them, restarts what dies, and shows you one page of what is going on. Sp
 [bring your own UI](#-bring-your-own-ui-byou) when you want one that fits you exactly.
 
 It is also the one place that knows your servers, so a script — or a coding agent in a fresh session
-— can look instead of guess: **[`hh skills`](#-agents-scripts-and-ai-agents)** teaches them to.
+— can look instead of guess: **[`hh skills`](#-ai-agents-scripts-and-tools)** teaches them to.
 
 [![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
 [![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
@@ -22,7 +22,7 @@ It is also the one place that knows your servers, so a script — or a coding ag
 [![License](https://img.shields.io/npm/l/home-hosted.svg)](./LICENSE)
 [![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
 
-[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-agents-scripts-and-ai-agents) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
+[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-ai-agents-scripts-and-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
 
 </div>
 
@@ -162,7 +162,7 @@ running when it stops. On Linux, a user service waits for a login after a reboot
 
 ---
 
-## 🤖 Agents, scripts and AI agents
+## 🤖 AI Agents, scripts and tools
 
 The panel is a good place for a coding agent to work from, because it already holds what an agent
 would otherwise have to guess: which servers exist, what they are called, which port each owns and
@@ -184,8 +184,8 @@ panel in their catalog and teaches the handful of commands that matter, with the
 (a `command` is a program not a shell line; a port already in `ls` is taken; `--scope read` cannot
 restart anything).
 
-`up` suggests it once if it is missing, and a later upgrade **refreshes an installed skill** to the
-new release. `--target claude` writes `~/.claude/skills/` instead; `hh skills uninstall` removes it.
+`up` suggests it while it is missing, and a later upgrade **refreshes an installed skill** to the new
+release. `--target claude` writes `~/.claude/skills/` instead; `hh skills uninstall` removes it.
 Where the skill lives: [CLI.md](./docs/CLI.md#teaching-the-agents-on-this-machine).
 
 </details>

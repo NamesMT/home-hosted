@@ -24,9 +24,10 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'set-password': new Set(['passwordLengthVerdict']),
   'set-token': new Set(),
   'setup-temp': new Set(['flagProblem', 'sourceFromFlags', 'clearTemperatureSource', 'setupTempArgs']),
-  // `skills` resolves the *home* directory, not the panel's state, and every exported helper takes
-  // that home as an argument (`runSkills(flags, home)`). `skillsCommand` is deliberately absent: it
-  // uses the real one, so a test calling it must still isolate itself.
+  // `skills` resolves the *home* directory, not the panel's state, and each helper below takes that
+  // home as an argument (`runSkills(flags, home)`, `skillsHintText(home)`), so none of them reads
+  // `os.homedir()` itself. `skillsCommand` and a bare `skillsHintText()` call are deliberately absent:
+  // those use the real home, so a test that reaches them must isolate itself.
   'skills': new Set(['runSkills', 'actionFromFlags', 'targetsFromFlags', 'skillsHintText']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),

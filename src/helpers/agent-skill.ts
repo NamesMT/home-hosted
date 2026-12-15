@@ -159,7 +159,9 @@ export function skillVersionOf(content: string): string | null {
   // Anchored with no overlapping quantifiers: `version:` is matched, then the value is unwrapped by
   // plain string operations. A single loose regex (`[ \t]*["']?(.+?)["']?[ \t]*$`) backtracks
   // super-linearly on a long run of spaces, and this parses a file the panel does not control.
-  const match = /^ {2}version:/m.exec(frontmatter)
+  // Any indentation: a hand-reformatted frontmatter (four spaces, a tab) is still ours, and reading
+  // it as "no version" would rewrite the skill on every `up` instead of only on a real upgrade.
+  const match = /^[ \t]+version:/m.exec(frontmatter)
   if (match === null)
     return null
   const rest = frontmatter.slice(match.index + match[0].length)

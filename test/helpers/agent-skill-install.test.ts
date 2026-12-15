@@ -57,10 +57,20 @@ describe('compareVersions', () => {
     expect(compareVersions('1.2.0', '1.1.9')).toBeGreaterThan(0)
   })
 
-  it('ignores a leading v and pre-release/build suffixes', () => {
+  it('puts a prerelease below its release, so a prerelease skill still updates', () => {
+    // Without this, a skill stamped by `0.20.2-rc.1` reads as "current" against `0.20.2` and is
+    // never refreshed — the release that follows the rc is exactly when a refresh is wanted.
+    expect(compareVersions('0.20.2-rc.1', '0.20.2')).toBeLessThan(0)
+    expect(compareVersions('0.20.2', '0.20.2-rc.1')).toBeGreaterThan(0)
+    expect(compareVersions('0.20.2-rc.1', '0.20.2-rc.2')).toBeLessThan(0)
+    expect(compareVersions('1.0.0-alpha', '1.0.0-alpha.1')).toBeLessThan(0)
+    expect(compareVersions('1.0.0-1', '1.0.0-alpha')).toBeLessThan(0)
+  })
+
+  it('ignores a leading v and build metadata, which semver does not order by', () => {
     expect(compareVersions('v1.2.0', '1.2.0')).toBe(0)
-    expect(compareVersions('1.2.0-rc.1', '1.2.0')).toBe(0)
     expect(compareVersions('1.2.0+9', '1.2.0')).toBe(0)
+    expect(compareVersions('1.2.0+9', '1.2.0+10')).toBe(0)
   })
 
   it('treats missing tail fields as zero', () => {
@@ -147,20 +157,43 @@ describe('removeSkill', () => {
     expect(removeSkill(path.join(home(), '.agents', 'skills'))).toBe(false)
   })
 
-  it('removes the skill a symlinked folder points at, not just the link', () => {
-    // A symlinked skill folder is explicitly supported by the specification. Deleting only the
-    // link would leave the skill live in its target while reporting that it was removed.
+  it('never deletes unrelated files through a symlinked skill folder', () => {
+    // The dangerous case: a symlinked folder is supported by clients, so the link is followed — but
+    // recursing into it would destroy whatever else lives in a directory this program was never
+    // told about. A symlink at `home-hosted` pointing at a project folder must take SKILL.md and the
+    // link, and nothing else.
     const root = home()
     const skillsRoot = path.join(root, '.agents', 'skills')
-    const shared = path.join(root, 'shared', 'home-hosted')
+    const shared = path.join(root, 'projects', 'servers')
     fs.mkdirSync(shared, { recursive: true })
     fs.writeFileSync(path.join(shared, 'SKILL.md'), agentSkill('1.0.0').content)
+    fs.writeFileSync(path.join(shared, 'main.rs'), 'fn main() {}')
+    fs.mkdirSync(path.join(shared, 'data'))
+    fs.writeFileSync(path.join(shared, 'data', 'db.sqlite'), 'rows')
     fs.mkdirSync(skillsRoot, { recursive: true })
     linkDir(shared, path.join(skillsRoot, 'home-hosted'))
 
     expect(removeSkill(skillsRoot)).toBe(true)
-    expect(fs.existsSync(path.join(shared, 'SKILL.md'))).toBe(false)
+
+    // The skill is gone from the agent's view...
     expect(fs.existsSync(path.join(skillsRoot, 'home-hosted'))).toBe(false)
+    expect(fs.existsSync(path.join(shared, 'SKILL.md'))).toBe(false)
+    // ...and the person's project is untouched.
+    expect(fs.readFileSync(path.join(shared, 'main.rs'), 'utf8')).toBe('fn main() {}')
+    expect(fs.readFileSync(path.join(shared, 'data', 'db.sqlite'), 'utf8')).toBe('rows')
+  })
+
+  it('unlinks a skill folder that is a symlink to a file, without touching that file', () => {
+    const root = home()
+    const skillsRoot = path.join(root, '.agents', 'skills')
+    const file = path.join(root, 'not-a-dir.txt')
+    fs.writeFileSync(file, 'the user\'s file')
+    fs.mkdirSync(skillsRoot, { recursive: true })
+    linkDir(file, path.join(skillsRoot, 'home-hosted'))
+
+    expect(removeSkill(skillsRoot)).toBe(true)
+    expect(fs.existsSync(path.join(skillsRoot, 'home-hosted'))).toBe(false)
+    expect(fs.readFileSync(file, 'utf8')).toBe('the user\'s file')
   })
 
   it('still unlinks a dangling symlink, which no longer resolves to anything', () => {

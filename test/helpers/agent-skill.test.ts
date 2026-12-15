@@ -84,6 +84,18 @@ describe('skillVersionOf', () => {
     expect(skillVersionOf('---\nname: x\n---\nmetadata:\n  version: 1.0.0\n')).toBeNull()
   })
 
+  it('reads the version at any indentation a hand edit leaves behind', () => {
+    // A reformatted frontmatter must not read as "no version", or `up` rewrites the skill every run.
+    for (const indent of ['  ', '    ', '\t']) {
+      const body = `---\nname: x\nmetadata:\n${indent}version: 1.2.3\n---\n`
+      expect(skillVersionOf(body), JSON.stringify(indent)).toBe('1.2.3')
+    }
+  })
+
+  it('still ignores a top-level version, which is not the metadata field', () => {
+    expect(skillVersionOf('---\nname: x\nversion: 1.2.3\n---\n')).toBeNull()
+  })
+
   it('returns null for an empty or quote-only value', () => {
     for (const body of ['---\nname: x\nmetadata:\n  version:\n---\n', '---\nname: x\nmetadata:\n  version: \n---\n', '---\nname: x\nmetadata:\n  version: ""\n---\n'])
       expect(skillVersionOf(body), JSON.stringify(body)).toBeNull()

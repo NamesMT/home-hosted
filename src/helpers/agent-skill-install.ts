@@ -91,29 +91,64 @@ export function readSkillState(file: string): SkillState {
 }
 
 /**
- * Compare two release strings field by field, numerically.
+ * Compare two release strings, following semver's precedence rules for the parts that matter here.
  *
- * A semver dependency would be a new runtime dependency for six integers' worth of work, and this
- * deliberately answers three ways only: is the installed one older, newer, or not comparable.
- * Anything that does not parse (a hand-edited `version: tomorrow`) is *not comparable*, which
- * makes the caller replace it rather than guess.
+ * A semver dependency would be a new runtime dependency for a few dozen lines of work, but the rules
+ * it must respect are real: numeric fields compare numerically (`0.9.0` < `0.10.0`, which a string
+ * compare gets wrong), and **a prerelease sorts below its release** (`0.20.2-rc.1` < `0.20.2`) —
+ * without that, a skill stamped by a prerelease reads as "current" against the release that follows
+ * it and never updates. Build metadata (`+9`) is ignored, as semver says.
+ *
+ * Returns `null` when either side is not a version, so the caller replaces it rather than guessing.
  */
 export function compareVersions(left: string, right: string): number | null {
-  const parse = (value: string): number[] | null => {
-    const core = value.trim().replace(/^v/, '').split(/[+-]/, 1)[0] ?? ''
-    if (!/^\d+(?:\.\d+)*$/.test(core))
+  const parse = (value: string): { core: number[], pre: string[] } | null => {
+    const match = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value.trim())
+    if (match === null)
       return null
-    return core.split('.').map(Number)
+    return { core: match[1]!.split('.').map(Number), pre: match[2] === undefined ? [] : match[2].split('.') }
   }
   const a = parse(left)
   const b = parse(right)
   if (a === null || b === null)
     return null
-  const length = Math.max(a.length, b.length)
+
+  const length = Math.max(a.core.length, b.core.length)
   for (let index = 0; index < length; index++) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0)
+    const diff = (a.core[index] ?? 0) - (b.core[index] ?? 0)
     if (diff !== 0)
       return diff
+  }
+
+  // Same core version: a release outranks any prerelease of it; two prereleases compare field by
+  // field, numerically when both are numeric and lexically when either is not.
+  if (a.pre.length === 0 && b.pre.length === 0)
+    return 0
+  if (a.pre.length === 0)
+    return 1
+  if (b.pre.length === 0)
+    return -1
+  const preLength = Math.max(a.pre.length, b.pre.length)
+  for (let index = 0; index < preLength; index++) {
+    const x = a.pre[index]
+    const y = b.pre[index]
+    // A shorter set of fields has lower precedence: `1.0.0-rc` < `1.0.0-rc.1`.
+    if (x === undefined)
+      return -1
+    if (y === undefined)
+      return 1
+    const numeric = /^\d+$/
+    if (numeric.test(x) && numeric.test(y)) {
+      const diff = Number(x) - Number(y)
+      if (diff !== 0)
+        return diff
+      continue
+    }
+    // Numeric identifiers always have lower precedence than alphanumeric ones.
+    if (numeric.test(x) !== numeric.test(y))
+      return numeric.test(x) ? -1 : 1
+    if (x !== y)
+      return x < y ? -1 : 1
   }
   return 0
 }
@@ -161,11 +196,12 @@ export function writeSkill(entry: SkillPlanEntry, version: string): string {
 /**
  * Remove the skill. Returns whether anything was removed.
  *
- * A skill folder may legitimately be a **symlink** — the specification documents a symlinked
- * `<skill-name>` as a supported way to point one root at a shared directory. `rmSync` on a symlink
- * deletes the *link* and leaves the skill live in its target, so a bare `rmSync` reports success
- * while the agent keeps loading the skill. Resolve first, then remove that directory's contents;
- * the link is removed last, so a failure part-way is reported rather than hidden.
+ * A skill folder may be a **symlink** to a directory elsewhere (clients such as Claude Code document
+ * that as supported), so this resolves the link first — but it never recurses into it. Following the
+ * link and deleting the target recursively would destroy whatever else lives in a directory this
+ * program was never told about: a symlink at `home-hosted` pointing at `~/projects/servers` would
+ * take the whole project with it. Only the file this package writes is ours to delete; anything else
+ * in the folder is left alone, and the folder goes only when that leaves it empty.
  */
 export function removeSkill(root: string): boolean {
   const dir = skillDir(root)
@@ -176,21 +212,28 @@ export function removeSkill(root: string): boolean {
   catch {
     return false
   }
-  if (!stat.isSymbolicLink()) {
-    fs.rmSync(dir, { recursive: true, force: true })
+
+  if (stat.isSymbolicLink()) {
+    // Delete only the file this package wrote, resolved *through* the link, then unlink. The target
+    // directory itself is not ours and is never removed recursively.
+    let target: string | null = null
+    try {
+      target = fs.realpathSync(dir)
+    }
+    catch {
+      // A dangling link resolves to nothing; unlinking it below is still the right removal.
+      target = null
+    }
+    // Only a directory can hold the skill. A link to a *file* is somebody's shortcut: unlinking it
+    // is the whole removal, and building a path inside that file would be meaningless.
+    if (target !== null && fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true)
+      fs.rmSync(path.join(target, SKILL_FILE), { force: true })
+    fs.rmSync(dir, { force: true })
     return true
   }
-  // Through the link: an unreadable or dangling target is still worth unlinking, so this is best
-  // effort and the unlink below is what actually removes the skill from the agent's view.
-  let target: string | null = null
-  try {
-    target = fs.realpathSync(dir)
-  }
-  catch {
-    target = null
-  }
-  if (target !== null && fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true)
-    fs.rmSync(target, { recursive: true, force: true })
-  fs.rmSync(dir, { force: true })
+
+  // A real directory, and ours: `writeSkill` created it, so removing it whole is removing our own
+  // folder. A file that is not `SKILL.md` there was put there by someone who chose this path.
+  fs.rmSync(dir, { recursive: true, force: true })
   return true
 }

@@ -242,10 +242,11 @@ looks idle.
   release. `skills uninstall` removes the folder — and nothing else in the skills root.
   - `--target agents` (default) writes `~/.agents/skills/home-hosted/`, the cross-client root.
     `--target claude` writes `~/.claude/skills/`; repeat the flag or comma-separate it to pick both.
-  - The skill records the release that wrote it in `metadata.version`, so `up` and `restart`
-    **refresh an already installed skill** when the panel is upgraded. They never install one: that
-    is your decision, made by running the command.
-  - `up` prints one `note` when no skill is installed; it is silent once there is one.
+  - The skill records the release that wrote it in `metadata.version`, so an upgrade **refreshes an
+    already installed skill**. That happens in `up`, and therefore in a bare `restart` (which runs
+    `down` then `up`) — `restart <id>` touches one server and refreshes nothing. Neither ever
+    installs a skill: that is your decision, made by running the command.
+  - `up` prints one `note` while no skill is installed, and is silent once one is.
   - `--json` prints the plan (or the removal) as one document.
 
 Why it matters: an agent asked to "restart the gateway" should find the panel that already
