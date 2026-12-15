@@ -6,12 +6,15 @@
 
 **The control panel for everything you self-host at home.**
 
-<sub>The harness for your servers.</sub>
+<sub>The harness for your servers — for you, and for the agents you work with.</sub>
 
 Point it at the things you run — a gateway, a media server, a bot, a database — and it starts them,
 watches them, restarts what dies, and shows you one page of what is going on. Split them into
 [workspaces](#-workspaces) when one panel holds more than one setup, and
 [bring your own UI](#-bring-your-own-ui-byou) when you want one that fits you exactly.
+
+It is also the one place that knows your servers, so a script — or a coding agent in a fresh session
+— can look instead of guess: **[`hh skills`](#-agents-scripts-and-ai-agents)** teaches them to.
 
 [![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
 [![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
@@ -19,7 +22,7 @@ watches them, restarts what dies, and shows you one page of what is going on. Sp
 [![License](https://img.shields.io/npm/l/home-hosted.svg)](./LICENSE)
 [![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
 
-[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-agents-scripts-and-your-own-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
+[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-agents-scripts-and-ai-agents) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
 
 </div>
 
@@ -71,6 +74,7 @@ stack.
 | ❌ **Silent deaths** | Restarted automatically, and you are told — in the panel, Telegram or a webhook |
 | ❌ **Fragile reboots** | `autostart` brings the stack back; one `down` stops it all cleanly |
 | ❌ **"Move it to the new box"** | One archive — config, secret environment values and declared data — restored on a blank host |
+| ❌ **"Which servers exist?"** | One list, in one place — instead of every session rediscovering your machine |
 | ✅ **home-hosted** | Declare it once, watch it forever |
 
 It ships with **no servers configured**: a server is a command, its arguments and its environment.
@@ -158,7 +162,33 @@ running when it stops. On Linux, a user service waits for a login after a reboot
 
 ---
 
-## 🤖 Agents, scripts and your own tools
+## 🤖 Agents, scripts and AI agents
+
+The panel is a good place for a coding agent to work from, because it already holds what an agent
+would otherwise have to guess: which servers exist, what they are called, which port each owns and
+whether it is actually running. An agent that asks the panel does not start a second copy of
+something already supervised, and does not leave a stray process behind when the session ends.
+
+It is still your panel — one page, for you — that happens to be reachable by a script or an agent.
+
+<details>
+<summary><b>🤖 Let the agents on this machine find it</b></summary>
+
+```bash
+home-hosted skills          # or: hh skills
+```
+
+That writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills/home-hosted/` —
+the format Claude Code, Codex, Cursor, Copilot, Gemini CLI, OpenCode and others read. It names the
+panel in their catalog and teaches the handful of commands that matter, with the traps spelled out
+(a `command` is a program not a shell line; a port already in `ls` is taken; `--scope read` cannot
+restart anything).
+
+`up` suggests it once if it is missing, and a later upgrade **refreshes an installed skill** to the
+new release. `--target claude` writes `~/.claude/skills/` instead; `hh skills uninstall` removes it.
+Where the skill lives: [CLI.md](./docs/CLI.md#teaching-the-agents-on-this-machine).
+
+</details>
 
 Everything the panel does goes through one HTTP API — the stock UI is just one client of it. Get a
 credential, then plain HTTP:
@@ -181,11 +211,11 @@ Every endpoint, SSE frame, error code and metric: **[API.md](./docs/API.md)**. A
 run commands as the panel's user, so give a script the least `--scope` it needs.
 
 <details>
-<summary><b>🧑‍💻 Pointing an AI agent at it</b></summary>
+<summary><b>🧑‍💻 Pointing an agent at it over HTTP, without the skill</b></summary>
 
-Give it an account (`home-hosted account create agent --scope read`),
-`/openapi/spec.json`, `home-hosted status --json`, and [SERVERS.md](./docs/SERVERS.md) /
-[JOBS.md](./docs/JOBS.md) for how entries are declared.
+Give it an account (`home-hosted account create agent --scope read`), `/openapi/spec.json` — MCP
+clients can be handed that spec directly — `home-hosted status --json`, and
+[SERVERS.md](./docs/SERVERS.md) / [JOBS.md](./docs/JOBS.md) for how entries are declared.
 
 </details>
 
@@ -222,6 +252,7 @@ Give it an account (`home-hosted account create agent --scope read`),
 | 🔐 **Per-server secrets** | Names in the entry, values in the workspace secrets file (0600) — never in the config, and a backup carries them |
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |
 | 🖥 **Cross-platform** | Linux, macOS and Windows — no shell utilities assumed |
+| 🤖 **Discoverable by agents** | `hh skills` teaches the coding agents on this machine what the panel knows, so they act through it instead of guessing |
 
 </details>
 
@@ -300,6 +331,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |
 | `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |
 | `home-hosted setup-temp` / `service` | CPU temperature on WSL2; start the panel at boot |
+| `home-hosted skills` | install, refresh or remove the agent skill for this machine (`--target`, `skills uninstall`) |
 
 Every command takes `--help` (`home-hosted add --help`) for its own flags, and `home-hosted --help`
 lists them all. `--json` prints one document; refusals go to stderr. Scripting rules and exit codes:

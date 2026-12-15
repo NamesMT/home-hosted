@@ -234,6 +234,24 @@ looks idle.
 - **`init`** scaffolds a project that keeps its state in the repo (`--dir`, `--name`, `--pm`,
   `--no-install`, `-y`).
 
+## Teaching the agents on this machine
+
+- **`skills`** writes the Agent Skills folder (`agentskills.io`, the format every major coding agent
+  reads) that tells an agent what `home-hosted` is and how to drive it. `skills` installs and
+  `skills update` refreshes; both plan first and write only what is missing or older than this
+  release. `skills uninstall` removes the folder — and nothing else in the skills root.
+  - `--target agents` (default) writes `~/.agents/skills/home-hosted/`, the cross-client root.
+    `--target claude` writes `~/.claude/skills/`; repeat the flag or comma-separate it to pick both.
+  - The skill records the release that wrote it in `metadata.version`, so `up` and `restart`
+    **refresh an already installed skill** when the panel is upgraded. They never install one: that
+    is your decision, made by running the command.
+  - `up` prints one `note` when no skill is installed; it is silent once there is one.
+  - `--json` prints the plan (or the removal) as one document.
+
+Why it matters: an agent asked to "restart the gateway" should find the panel that already
+supervises it instead of starting a second copy. The skill is only in the agent's catalog when a
+task matches its description, so it costs one line per session, not a context block.
+
 ## Starting at boot
 
 ```bash
