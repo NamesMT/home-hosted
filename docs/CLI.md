@@ -327,8 +327,9 @@ home-hosted mcp --print-config --scope read,lifecycle
 
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_logs`, `start_server` (with
   `freePort`), `stop_server`, `restart_server`, `free_port`, `deploy_server`, `add_server`,
-  `update_server`, `remove_server`, `list_jobs`, `run_job`, `job_log`. Each one runs the matching
-  `/api` route, so its validation, refusals and history are the API's.
+  `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`, `run_job`,
+  `job_log`. Each one runs the matching `/api` route, so its validation, refusals and history are the
+  API's. `update_server` and `update_job` merge `env` key by key (`null` removes a variable).
 - **Scopes.** On this machine it acts with every scope, like the rest of the CLI. `--scope` narrows
   it (`read`, `lifecycle`, `config`); `tools/list` then hides the rest and the API refuses them.
 - **The panel can be down.** The bridge forwards each message to the running panel and finds it again

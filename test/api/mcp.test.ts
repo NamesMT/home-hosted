@@ -85,6 +85,28 @@ describe('the remote endpoint, POST /api/mcp', () => {
   })
 })
 
+describe('job tools', () => {
+  it('declares, changes (keeping the other env) and removes a job through the API', async () => {
+    const created = await fixture()
+    const config = bearer(created, ['config'])
+    const tool = async (name: string, args: Record<string, unknown>): Promise<any> => (await rpc(created, config, 'tools/call', { name, arguments: args })).body.result
+
+    expect(await tool('add_job', { id: 'nightly', schedule: '0 3 * * *', command: 'node', env: { A: '1', B: '2' } })).toMatchObject({ isError: false })
+    expect(await tool('update_job', { id: 'nightly', changes: { env: { B: null, C: '3' }, schedule: '0 4 * * *' } })).toMatchObject({ isError: false })
+    const job = (await created.app.request('/api/jobs/nightly', { headers: config })).json()
+    expect(await job).toMatchObject({ job: { schedule: '0 4 * * *', env: { A: '1', C: '3' } } })
+    expect((await job as any).job.env).not.toHaveProperty('B')
+
+    // The refusal names the field, so the model can correct the call.
+    const refused = await tool('update_job', { id: 'nightly', changes: { schedule: 'often' } })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0].text).toMatch(/^validation failed: .*schedule.* \(INVALID_INPUT\)$/)
+
+    expect(await tool('remove_job', { id: 'nightly' })).toMatchObject({ isError: false })
+    expect((await created.app.request('/api/jobs/nightly', { headers: config })).status).toBe(404)
+  })
+})
+
 describe('the local channel, POST /_hh/mcp', () => {
   const local = { 'x-home-hosted-token': 'runtime-token', 'content-type': 'application/json' }
 

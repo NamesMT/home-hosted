@@ -59,6 +59,26 @@ const oneJob = lazy(() => type({ 'id': jobId, 'workspace?': workspace }).onUndec
 
 const enc = encodeURIComponent
 
+const changesInput = lazy(() => type('object').describe('only the fields to change; `env` merges key by key and a null value removes a variable; a list such as `args` is replaced whole'))
+
+/**
+ * A change's `env` merged into the entry's current variables, a null value removing one: the API
+ * replaces `env` whole, and a model that sets one variable must not wipe the others.
+ */
+async function withMergedEnv(changes: object, current: () => Promise<Record<string, string> | undefined>): Promise<object> {
+  const env = (changes as { env?: unknown }).env
+  if (env === null || typeof env !== 'object' || Array.isArray(env))
+    return changes
+  const merged: Record<string, unknown> = { ...await current() }
+  for (const [key, value] of Object.entries(env)) {
+    if (value === null)
+      delete merged[key]
+    else
+      merged[key] = value
+  }
+  return { ...changes, env: merged }
+}
+
 /** The answer as data plus compact JSON for the model: one line costs fewer tokens than pretty print. */
 function data(structured: Record<string, unknown>): ToolResult {
   return { text: JSON.stringify(structured), structured }
@@ -170,7 +190,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'start_server',
     title: 'Start a server',
-    description: 'Start a declared server and wait until it is ready. `freePort: true` first frees its port from a stale process the panel can identify.',
+    description: 'Start a declared server. It answers once the process is spawned: list_servers then shows `starting` until its port answers and `running` after, with `health: unhealthy` if it never did. `freePort: true` first frees its port from a stale process the panel can identify.',
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'freePort?': type('boolean').describe('free the port first when a stale process holds it') }).onUndeclaredKey('reject')),
@@ -247,11 +267,16 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'update_server',
     title: 'Change a server',
-    description: 'Change fields of a declared server (for example port, args, env, autostart). `changes` holds only the fields to change; a nested group merges key by key and null clears a key. Restart the server afterwards for a running process to pick it up.',
+    description: 'Change fields of a declared server (for example port, args, env, autostart). `changes` holds only the fields to change: `env` and a nested group (restart, health, stop) merge key by key and null clears a key. Restart the server afterwards for a running process to pick it up.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'changes': type('object').describe('the fields to change, as in add_server') }).onUndeclaredKey('reject')),
-    run: async (args, api) => data(await api.request('PATCH', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined }, body: args.changes }) as Record<string, unknown>),
+    input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const path = `/api/servers/${enc(args.id as string)}`
+      const query = { workspace: args.workspace as string | undefined }
+      const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { server: { config: { env?: Record<string, string> } } }).server.config.env)
+      return data(await api.request('PATCH', path, { query, body }) as Record<string, unknown>)
+    },
   },
   {
     name: 'remove_server',
@@ -276,6 +301,58 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const list = await api.request('GET', '/api/jobs', { query: { workspace: args.workspace as string | undefined } }) as { jobs: Array<Record<string, unknown>>, fileError?: string }
       const jobs = list.jobs.map(({ lastRunAt: _a, lastExitCode: _b, ...job }) => job)
       return data({ jobs, ...(list.fileError === undefined ? {} : { fileError: list.fileError }) })
+    },
+  },
+  {
+    name: 'add_job',
+    title: 'Declare a scheduled job',
+    description: 'Declare a short-lived command the panel runs on a cron schedule (a backup, a cleanup, a report). `command` is a program and `args` its arguments, as in add_server. It first runs at the next occurrence; run_job runs it now. Secret values never go in `env`: declare their names in `secretEnv` and ask the user to set them.',
+    scope: 'config',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    input: lazy(() => type({
+      'id': type('/^[a-z0-9][a-z0-9_-]*$/').describe('lowercase letters, digits, - and _'),
+      'workspace?': workspace,
+      'schedule': type('string >= 1').describe('a 5-field cron expression in the host\'s local time, e.g. "0 3 * * *"'),
+      'command': type('string >= 1').describe('the program to run'),
+      'args?': type('string[]').describe('its arguments, one per item'),
+      'cwd?': type('string').describe('absolute working directory'),
+      'env?': type('Record<string, string>').describe('non-secret environment variables'),
+      'secretEnv?': type('string[]').describe('names of secret variables the user sets separately'),
+      'timeoutSeconds?': type('1 <= number.integer <= 86400').describe('how long one run may take; default 3600'),
+      'catchUp?': type('boolean').describe('run a missed occurrence once when the panel starts; default true'),
+      'enabled?': type('boolean').describe('false declares it without scheduling it'),
+      'label?': type('string').describe('a display name'),
+      'description?': type('string').describe('what it is for'),
+    }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const { workspace: target, ...body } = args
+      return data(await api.request('POST', '/api/jobs', { query: { workspace: target as string | undefined }, body }) as Record<string, unknown>)
+    },
+  },
+  {
+    name: 'update_job',
+    title: 'Change a scheduled job',
+    description: 'Change fields of a declared job (for example schedule, args, env, enabled). `changes` holds only the fields to change: `env` merges key by key, null clears a variable, `label` or `description`. A new schedule waits for its next occurrence.',
+    scope: 'config',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    input: lazy(() => type({ 'id': jobId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const path = `/api/jobs/${enc(args.id as string)}`
+      const query = { workspace: args.workspace as string | undefined }
+      const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { job: { env?: Record<string, string> } }).job.env)
+      return data(await api.request('PATCH', path, { query, body }) as Record<string, unknown>)
+    },
+  },
+  {
+    name: 'remove_job',
+    title: 'Remove a scheduled job',
+    description: 'Delete a job with its run history, log and stored secrets; a run in flight is stopped first. Confirm with the user first.',
+    scope: 'config',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    input: oneJob,
+    run: async (args, api) => {
+      await api.request('DELETE', `/api/jobs/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } })
+      return { text: `${String(args.id)} removed`, structured: { ok: true } }
     },
   },
   {
@@ -307,5 +384,5 @@ export const MCP_TOOLS: readonly McpTool[] = [
 export const MCP_INSTRUCTIONS = [
   'home-hosted supervises the long-lived servers on this machine and already knows which exist, their ports and whether they run.',
   'Look before acting: list_servers first. Never start a second copy of a declared server from a shell, nohup, tmux or a hand-written unit, and never kill a supervised process by pid — use the lifecycle tools.',
-  'A new long-lived process is declared with add_server and started with start_server. Ask the user before choosing persistent, before removing a server, and for any secret value.',
+  'A new long-lived process is declared with add_server and started with start_server; a recurring command is a job (add_job), never a crontab line. Ask the user before choosing persistent, before removing a server or job, and for any secret value.',
 ].join(' ')

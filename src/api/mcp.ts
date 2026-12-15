@@ -81,8 +81,13 @@ function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
         body = { message: text }
       }
       if (!response.ok) {
-        const error = (body ?? {}) as { message?: string, code?: string }
-        throw new McpApiError(error.message ?? `HTTP ${response.status}`, response.status, error.code)
+        const error = (body ?? {}) as { message?: string, code?: string, detail?: unknown }
+        // A validation refusal names what failed only in `detail`; the model needs it to correct the call.
+        const issues = Array.isArray(error.detail)
+          ? error.detail.map(issue => (issue as { message?: unknown }).message).filter((text): text is string => typeof text === 'string').slice(0, 5)
+          : []
+        const message = error.message ?? `HTTP ${response.status}`
+        throw new McpApiError(issues.length === 0 ? message : `${message}: ${issues.join('; ')}`, response.status, error.code)
       }
       return body
     },

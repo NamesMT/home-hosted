@@ -121,6 +121,26 @@ describe('tools/call', () => {
     expect(result.isError).toBe(true)
   })
 
+  it('merges a change\'s env into the current variables, a null removing one, for a server and a job', async () => {
+    const sent: Array<{ method: string, path: string, body?: unknown }> = []
+    const api = { request: async (method: string, path: string, options?: { body?: unknown }) => {
+      sent.push({ method, path, body: options?.body })
+      if (method === 'GET')
+        return path.startsWith('/api/jobs') ? { job: { env: { KEEP: '1', DROP: 'x' } } } : { server: { config: { env: { KEEP: '1', DROP: 'x' } } } }
+      return {}
+    } }
+    for (const [name, path] of [['update_server', '/api/servers/web'], ['update_job', '/api/jobs/web']] as const) {
+      sent.length = 0
+      const { result } = await call('tools/call', { name, arguments: { id: 'web', changes: { env: { NEW: '2', DROP: null }, port: 1 } } }, context({ api }))
+      expect(result.isError).toBe(false)
+      expect(sent).toEqual([{ method: 'GET', path, body: undefined }, { method: 'PATCH', path, body: { env: { KEEP: '1', NEW: '2' }, port: 1 } }])
+    }
+
+    sent.length = 0
+    await call('tools/call', { name: 'update_server', arguments: { id: 'web', changes: { port: 2 } } }, context({ api }))
+    expect(sent.map(entry => entry.method)).toEqual(['PATCH'])
+  })
+
   it('refuses an unknown tool as a protocol error', async () => {
     expect((await call('tools/call', { name: 'rm_rf', arguments: {} })).error.code).toBe(JSONRPC.INVALID_PARAMS)
   })

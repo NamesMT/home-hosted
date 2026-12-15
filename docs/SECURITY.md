@@ -122,8 +122,8 @@ account `403 TOKEN_SCOPE`.
 `POST /api/mcp` runs each tool as its caller, through the matching `/api` route: the credential's
 scopes and workspace limit decide, and `tools/list` hides what they forbid. `home-hosted mcp` on this
 machine uses the `run.json` channel like the rest of the CLI, so it acts with every scope unless
-`--scope` narrows it. An MCP client asks before each tool call by default; `add_server` and
-`update_server` need `config`, which is command execution.
+`--scope` narrows it. An MCP client asks before each tool call by default; the tools that declare
+or change a server or job need `config`, which is command execution.
 
 ## Behind a proxy
 
