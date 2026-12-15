@@ -228,7 +228,7 @@ and `/healthz` operation with its body and responses.
 | `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
 | `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
 | `POST /api/auth/accounts/me/secret` | change **your own** secret: `{ currentSecret, newSecret }`, both required (a missing `currentSecret` is `400 INVALID_INPUT`, a wrong one `401 CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
-| `GET`/`POST /api/jobs`, `PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands on cron schedules | ✅ |
+| `GET`/`POST /api/jobs`, `GET`/`PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands on cron schedules | ✅ |
 | `POST /api/jobs/:id/run` | start a run now: `202 { runId }`. `?wait=true` holds up to 30 s for `200 { runId, run }`; a failed run is still a `200`, its `outcome` is the answer. A run already going is `409 JOB_RUNNING` | ✅ |
 | `POST /api/jobs/:id/stop` | end the run in flight and wait for it; `{ stopped: false }` when nothing ran | ✅ |
 | `GET /api/jobs/:id/runs`, `GET /api/jobs/:id/runs/:runId` | the last 50 runs, newest first; one run with the lines it wrote | ✅ |
@@ -267,6 +267,9 @@ TOKEN=$(node -e "process.stdout.write(require('$HH/run.json').token)")
 PORT=$(node -e "process.stdout.write(String(require('$HH/run.json').port))")
 curl -sS -H "x-home-hosted-token: $TOKEN" "http://127.0.0.1:$PORT/_hh/usage"
 ```
+
+`/_hh/api/*` forwards to the matching `/api` route, with every scope. `edit`, `rm`, `show`, `job
+add|edit|rm` and `workspace` use it, so the route's own validation and refusals apply to them.
 
 **Reach for `/api` unless you are the CLI**: an account does everything `/_hh` does, over a
 credential you can scope and revoke.

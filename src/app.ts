@@ -18,6 +18,7 @@ import { createDdnsRoute } from '#src/api/ddns'
 import { createEventsRoute } from '#src/api/events'
 import { createHealthRoute } from '#src/api/health'
 import { createJobsRoute } from '#src/api/jobs'
+import { createLocalApiRoute } from '#src/api/local-api'
 import { createLogsRoute } from '#src/api/logs'
 import { createMcpApiRoute, createMcpLocalRoute } from '#src/api/mcp'
 import { createMetricsRoute } from '#src/api/metrics'
@@ -88,6 +89,7 @@ export function createRootApp(deps: AppDeps) {
     // Outside `/api`: no session, but the `run.json` token and a loopback peer.
     .route('/_hh', createControlRoute(deps))
     .route('/_hh', createMcpLocalRoute(deps, self))
+    .route('/_hh', createLocalApiRoute(deps, self))
 
     // The engine's DNS-01 channel: loopback-only, behind credentials the panel generates.
     .route('/_acme', createAcmeChallengeRoute(deps))

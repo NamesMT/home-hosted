@@ -4,7 +4,8 @@ A **job** is a command that runs on a schedule, does its work and exits — a ni
 hourly cleanup. **Its exit code is the outcome**: `0` succeeded, anything else failed. Unlike a
 [server](./SERVERS.md) there is nothing to keep up: no port, health probe or restart.
 
-Create one from the **Jobs** page (cron presets, a live preview of the next three runs), or write it
+Create one from the **Jobs** page (cron presets, a live preview of the next three runs), with
+`home-hosted job add <id> --schedule "<cron>" -- <command>` ([CLI.md](./CLI.md#jobs)), or write it
 into the workspace's `jobs.config.json`:
 
 ```json

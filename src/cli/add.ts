@@ -1,6 +1,7 @@
 import process from 'node:process'
 import { defineCommand, parseArgs } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
+import { patchArgs, patchFlagsFrom } from '#src/cli/server-config'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -18,6 +19,7 @@ export const addArgs = {
   persistent: { type: 'boolean', description: 'keep it running when the panel stops' },
   autostart: { type: 'boolean', description: 'start it whenever the panel starts' },
   secretEnv: { type: 'string', description: 'declare a secret environment variable (repeatable, or comma-separated)' },
+  ...patchArgs,
 } as const
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
@@ -32,6 +34,8 @@ export interface AddInput {
   /** Every `--secret-env` value, each possibly a comma list. */
   secretEnv?: string[]
   command: string[]
+  /** `--set`/`--unset`/`--patch`: any other field, applied over the flags above. */
+  fields?: import('#src/cli/patch-args').PatchFlags
 }
 
 /** The create body for these flags, or the sentence that refuses them; the caller checks the schema. */
@@ -124,10 +128,16 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
     process.stderr.write(`${paint('33', 'note')} ${warning}\n`)
 
   const { serverCreateSchema } = await import('#src/shared/contracts')
-  const { type } = await import('arktype')
-  const checked = serverCreateSchema(entry)
-  if (checked instanceof type.errors)
-    fail(`invalid server: ${checked.summary}`)
+  const { buildPatch, validatePatch } = await import('#src/cli/patch-args')
+  const merged = buildPatch(input.fields ?? { set: [], unset: [] }, { base: entry })
+  if ('error' in merged)
+    fail(merged.error)
+  if (merged.patch.id !== entry.id)
+    fail('the id is the positional argument; --set cannot change it')
+  const checked = validatePatch(serverCreateSchema, merged)
+  if ('error' in checked)
+    fail(`invalid server: ${checked.error}`)
+  Object.assign(entry, checked.value)
 
   const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
@@ -161,31 +171,9 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
 }
 
 async function addOffline(entry: Record<string, unknown>, workspace?: string): Promise<string> {
-  const { readDefaultWorkspaceId, WorkspaceRegistry } = await import('#src/config/workspaces')
-  const { WorkspaceStore } = await import('#src/config/store')
   const { addServerEntry } = await import('#src/helpers/server-create')
-  const { workspaceServersPath, workspaceSettingsPath, workspacesPath } = await import('#src/helpers/paths')
-  const fs = await import('node:fs')
-
-  const id = workspace === undefined || workspace.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspace
-  if (fs.existsSync(workspacesPath)) {
-    const registry = new WorkspaceRegistry(workspacesPath)
-    registry.load({ write: false })
-    if (registry.configError !== null)
-      fail(`cannot read ${workspacesPath}: ${registry.configError}`)
-    if (!registry.all().some(known => known.id === id))
-      fail(`unknown workspace "${id}" — add it in the panel first (known: ${registry.all().map(known => known.id).join(', ')})`)
-  }
-  else if (id !== 'default') {
-    fail(`unknown workspace "${id}" — this home has only the default workspace`)
-  }
-
-  const store = new WorkspaceStore(id, workspaceSettingsPath(id), workspaceServersPath(id))
-  store.load()
-  if (store.pendingMigrations.length > 0)
-    fail(`${store.path} needs ${store.pendingMigrations.length} migration(s) first — \`${invocation()} migrate\``)
-  if (store.configError !== null)
-    fail(`refusing to write ${store.path}: ${store.configError}`)
+  const { openOfflineStore } = await import('#src/cli/offline-store')
+  const { id, store } = await openOfflineStore(workspace)
   try {
     addServerEntry(store, entry)
   }
@@ -211,6 +199,7 @@ export const addCommand = defineCommand({
       autostart: args.autostart,
       secretEnv: secretEnvFlags(declarationAfterDashes(rawArgs)),
       command: commandAfterDashes(rawArgs),
+      fields: patchFlagsFrom(declarationAfterDashes(rawArgs), args.patch),
     }, workspace)
   },
 })

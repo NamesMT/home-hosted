@@ -111,6 +111,24 @@ export function createJobsRoute(deps: AppDeps) {
       },
     )
 
+    .get(
+      '/jobs/:id',
+      describeRoute({
+        tags: ['jobs'],
+        summary: 'One job, with what it is doing',
+        responses: { 200: { description: 'The job', content: jsonBody(jobResponse) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        const { id } = c.req.valid('param')
+        const job = jobsOf(c).list().find(entry => entry.id === id)
+        if (job === undefined)
+          throw unknownJob(id)
+        return c.json({ job })
+      },
+    )
+
     .patch(
       '/jobs/:id',
       describeRoute({

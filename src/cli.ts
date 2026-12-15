@@ -44,13 +44,17 @@ const SYNOPSIS: Record<string, string> = {
   'ui-update': 'home-hosted ui-update [options]',
   'ui-revert': 'home-hosted ui-revert',
   'service': 'home-hosted service [install|uninstall|status] [--user|--system|--startup] [--print]',
-  'add': 'home-hosted add <id> [--port <n>] [--cwd <dir>] [--workspace <id>] [--persistent] [--autostart] [--secret-env <names>] -- <command> [args…]',
+  'add': 'home-hosted add <id> [--port <n>] [--cwd <dir>] [--workspace <id>] [--persistent] [--autostart] [--secret-env <names>] [--set <key=value>]… [--patch <file|->] -- <command> [args…]',
   'ls': 'home-hosted ls [--workspace <id>] [--json]',
+  'show': 'home-hosted show <id> [--workspace <id>] [--json]',
+  'edit': 'home-hosted edit <id> [--set <key=value>]… [--unset <key>]… [--patch <file|->] [--dry-run] [--workspace <id>] [--json]',
+  'rm': 'home-hosted rm <id> [--yes] [--workspace <id>] [--json]',
+  'workspace': 'home-hosted workspace ls|add|rename|rm [<id>] [--label <name>] [--yes] [--json]',
   'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--stdin] [--workspace <id>] [--json]',
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>] [--json]',
   'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
-  'job': 'home-hosted job ls|run|stop|enable|disable|runs|log [<id>] [--detach] [--run <runId>] [--follow] [--workspace <id>] [--json]',
+  'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--follow] [--workspace <id>] [--json]',
 }
 
 const SUMMARIES: Record<string, string> = {
@@ -75,6 +79,10 @@ const SUMMARIES: Record<string, string> = {
   'service': 'start the panel at boot with systemd, launchd or Task Scheduler',
   'add': 'declare a server, through the panel or straight into servers.config.json',
   'ls': 'list the servers a workspace declares, live when the panel is up',
+  'show': 'one server\'s whole declaration and its live state',
+  'edit': 'change any field of a server: --set key=value, --unset key, or a --patch file',
+  'rm': 'stop a server and remove its declaration',
+  'workspace': 'list, add, rename or remove workspaces',
   'secret': 'a server\'s secret environment — the names are listed, the values never printed',
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
   'token': 'named, scoped API tokens — create, list or revoke',
@@ -296,6 +304,32 @@ const ADD_SECTION: OptionSection = {
     ['--persistent', 'keep it running when the panel stops'],
     ['--autostart', 'start it whenever the panel starts (an add does not start it)'],
     ['--secret-env <names>', 'declare secret variable names (repeatable or comma-separated); then `secret set`'],
+    ['--set <key=value>', 'any other field, as for edit (repeatable): --set env.NODE_ENV=production --set health.http.path=/healthz'],
+    ['--patch <file|->', 'fields from a JSON file, or stdin'],
+  ],
+}
+
+const EDIT_SECTION: OptionSection = {
+  heading: 'Options for show, edit and rm',
+  lines: [
+    ['--set <key=value>', 'a dotted key into the entry (port=8081, env.NODE_ENV=production, restart.maxRetries=5); a JSON value is parsed, anything else is text; repeatable'],
+    ['--unset <key>', 'clear a field, or one key of a group (env.DEBUG, health.http.path); repeatable'],
+    ['--patch <file|->', 'a JSON object of fields; restart, health and stop merge key by key, anything else is replaced whole'],
+    ['--dry-run', 'with edit: print the validated change, write nothing'],
+    ['-y, --yes', 'with rm: remove without asking'],
+    ['-w, --workspace <id>', 'the workspace that owns it (default: the default workspace)'],
+    ['--json', 'print one document on stdout'],
+  ],
+}
+
+const WORKSPACE_SECTION: OptionSection = {
+  heading: 'Commands for workspace',
+  lines: [
+    ['ls', 'every workspace; live counts when the panel is up'],
+    ['add [<id>] [--label <name>]', 'create one (the panel must be running)'],
+    ['rename <id> <label>', 'change its display name'],
+    ['rm <id> [--yes]', 'stop its servers and delete its config, secrets and logs'],
+    ['--json', 'print one document on stdout'],
   ],
 }
 
@@ -356,6 +390,9 @@ const JOB_SECTION: OptionSection = {
   heading: 'Options for job',
   lines: [
     ['ls', 'what is scheduled: expression, next run, how the last run ended'],
+    ['add <id> --schedule "<cron>" -- <command> [args…]', 'declare a job; --set/--patch for any other field'],
+    ['edit <id> --set <key=value>', 'change any field (--unset, --patch and --dry-run as for edit)'],
+    ['rm <id> [--yes]', 'remove it, stopping a run in flight'],
     ['run <id>', 'run it now and wait for the outcome (anything but success exits 1)'],
     ['--detach', 'with run: start it and return at once'],
     ['stop <id>', 'end the run in flight'],
@@ -457,6 +494,10 @@ const SECTIONS: Record<string, OptionSection> = {
   'token': TOKEN_SECTION,
   'deploy': DEPLOY_SECTION,
   'job': JOB_SECTION,
+  'show': EDIT_SECTION,
+  'edit': EDIT_SECTION,
+  'rm': EDIT_SECTION,
+  'workspace': WORKSPACE_SECTION,
 }
 
 /** The full reference, built from `SECTIONS` so a command cannot be listed without its options. */
@@ -526,6 +567,10 @@ const COMMANDS = {
   'token': () => import('#src/cli/token').then(module => module.tokenCommand),
   'deploy': () => import('#src/cli/run-deploy').then(module => module.deployCommand),
   'job': () => import('#src/cli/job').then(module => module.jobCommand),
+  'show': () => import('#src/cli/server-config').then(module => module.showCommand),
+  'edit': () => import('#src/cli/server-config').then(module => module.editCommand),
+  'rm': () => import('#src/cli/server-config').then(module => module.rmCommand),
+  'workspace': () => import('#src/cli/workspace').then(module => module.workspaceCommand),
 } satisfies SubCommandsDef
 
 const rootCommand = defineCommand({

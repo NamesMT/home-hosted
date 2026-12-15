@@ -1,0 +1,186 @@
+/**
+ * `show`, `edit` and `rm` — one server's whole declaration, from the CLI.
+ *
+ * With a panel running each calls the API route that does the same (through `/_hh/api`), so its
+ * validation and refusals are the route's; with none, `show` and `edit` read and write the workspace's
+ * config with the same schema, as `add` does. `edit` takes every field the API's patch takes.
+ */
+import type { PatchFlags } from '#src/cli/patch-args'
+import process from 'node:process'
+import { defineCommand } from 'citty'
+import { bold, confirmed, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { answered, panelApi } from '#src/cli/panel-api'
+import { buildPatch, flattenFields, hasPatchFlags, repeatedFlag, validatePatch } from '#src/cli/patch-args'
+
+const idArg = { type: 'positional', required: false, description: 'the server id' } as const
+const workspaceArg = { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the default workspace)' } as const
+const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
+
+export const patchArgs = {
+  set: { type: 'string', description: 'key=value, a dotted key into the entry (port=8080, env.NODE_ENV=production, health.http.path=/healthz); repeatable' },
+  unset: { type: 'string', description: 'a dotted key to clear (env.DEBUG, health.http.path); repeatable' },
+  patch: { type: 'string', description: 'a JSON file of fields to change, or - for stdin' },
+} as const
+
+/** `--set`/`--unset`/`--patch` from raw argv: citty keeps only the last of a repeated flag. */
+export function patchFlagsFrom(rawArgs: readonly string[], patch: unknown): PatchFlags {
+  return {
+    set: repeatedFlag(rawArgs, 'set'),
+    unset: repeatedFlag(rawArgs, 'unset'),
+    ...(typeof patch === 'string' && patch.length > 0 ? { patch } : {}),
+  }
+}
+
+function requireId(id: unknown, usage: string): string {
+  const value = typeof id === 'string' ? id.trim() : ''
+  if (value.length === 0)
+    fail(`which server? \`${invocation()} ${usage}\``)
+  return value
+}
+
+const label = (id: string, workspace?: string): string => workspace === undefined || workspace.length === 0 ? id : `${workspace}/${id}`
+
+export async function runShow(id: string, options: { workspace?: string, json?: boolean }): Promise<void> {
+  const live = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
+  let config: Record<string, unknown>
+  let state: Record<string, unknown> | null = null
+  if (live !== null) {
+    const view = answered(live).server as Record<string, unknown>
+    config = view.config as Record<string, unknown>
+    state = view
+  }
+  else {
+    const { openOfflineStore } = await import('#src/cli/offline-store')
+    const { store } = await openOfflineStore(options.workspace, { write: false })
+    const found = store.getServer(id)
+    if (found === undefined)
+      fail(`unknown server "${id}" in ${store.path}`)
+    config = found as unknown as Record<string, unknown>
+  }
+  if (options.json === true) {
+    printJson(state === null ? { server: { id, config }, running: false } : { server: state })
+    return
+  }
+  const status = state === null ? dim('panel not running') : `${String(state.status)}${state.pid == null ? '' : ` · pid ${String(state.pid)}`}${state.url == null ? '' : ` · ${String(state.url)}`}`
+  process.stdout.write(`${bold(label(id, options.workspace))}  ${status}\n`)
+  if (state !== null && typeof state.lastError === 'string' && state.lastError.length > 0)
+    process.stdout.write(`${dim(`last error: ${state.lastError}`)}\n`)
+  const rows = flattenFields(config)
+  const width = Math.max(...rows.map(([key]) => key.length))
+  for (const [key, text] of rows)
+    process.stdout.write(`  ${dim(key.padEnd(width))}  ${text}\n`)
+}
+
+/** The entry as it stands: live from the panel, or from the config while it is down. */
+async function currentEntry(id: string, workspace?: string): Promise<Record<string, unknown>> {
+  const live = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace } })
+  if (live !== null)
+    return (answered(live).server as { config: Record<string, unknown> }).config
+  const { openOfflineStore } = await import('#src/cli/offline-store')
+  const { store } = await openOfflineStore(workspace, { write: false })
+  const found = store.getServer(id)
+  if (found === undefined)
+    fail(`unknown server "${id}" in ${store.path}`)
+  return found as unknown as Record<string, unknown>
+}
+
+export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean }): Promise<void> {
+  if (!hasPatchFlags(flags))
+    fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
+  const current = await currentEntry(id, options.workspace)
+  const { SERVER_MERGE_KEYS } = await import('#src/config/patch')
+  const built = buildPatch(flags, { current, mergeKeys: SERVER_MERGE_KEYS })
+  if ('error' in built)
+    fail(built.error)
+  if ('id' in built.patch)
+    fail('an id is the key, not a field: a server cannot be renamed by edit')
+  const { serverPatchSchema } = await import('#src/shared/contracts')
+  const checked = validatePatch(serverPatchSchema, built)
+  if ('error' in checked)
+    fail(`invalid change: ${checked.error}`)
+  const patch = checked.value as Record<string, unknown>
+  if (options.dryRun === true) {
+    printJson({ id, workspace: options.workspace ?? null, patch })
+    return
+  }
+
+  const live = await panelApi('PATCH', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace }, body: patch })
+  let server: Record<string, unknown>
+  if (live !== null) {
+    server = answered(live).server as Record<string, unknown>
+  }
+  else {
+    const { openOfflineStore } = await import('#src/cli/offline-store')
+    const { store } = await openOfflineStore(options.workspace)
+    try {
+      server = store.updateServer(id, patch as never) as unknown as Record<string, unknown>
+    }
+    catch (error) {
+      fail(error instanceof Error ? error.message : String(error))
+    }
+  }
+  if (options.json === true) {
+    printJson({ server })
+    return
+  }
+  process.stdout.write(`${green('updated')} ${label(id, options.workspace)}: ${Object.keys(patch).join(', ')}\n`)
+  const flag = options.workspace === undefined || options.workspace.length === 0 ? '' : ` -w ${options.workspace}`
+  process.stdout.write(`${dim(live === null
+    ? 'written to the config; the panel applies it when it starts'
+    : `a running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``)}\n`)
+}
+
+export async function runRm(id: string, options: { workspace?: string, yes?: boolean, json?: boolean }): Promise<void> {
+  if (!await confirmed(`remove server ${label(id, options.workspace)}, stopping it first`, options.yes === true))
+    fail('nothing removed')
+  const live = await panelApi('DELETE', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
+  if (live !== null) {
+    answered(live)
+  }
+  else {
+    const { openOfflineStore } = await import('#src/cli/offline-store')
+    const { store } = await openOfflineStore(options.workspace)
+    const entry = store.getServer(id)
+    if (entry === undefined)
+      fail(`unknown server "${id}" in ${store.path}`)
+    // A persistent entry runs under its own supervisor while the panel is down: removing its
+    // declaration would orphan a running process nothing then owns.
+    if (entry.persistent === true)
+      fail(`"${id}" is persistent and may still be running without the panel — \`${invocation()} up\`, then remove it`)
+    store.removeServer(id)
+  }
+  if (options.json === true) {
+    printJson({ ok: true, id })
+    return
+  }
+  process.stdout.write(`${green('removed')} ${label(id, options.workspace)}\n`)
+  process.stdout.write(`${dim('its log files stay on disk')}\n`)
+}
+
+export const showCommand = defineCommand({
+  meta: { name: 'show' },
+  args: { id: idArg, workspace: workspaceArg, json: jsonArg },
+  run: async ({ args }) => {
+    await runShow(requireId(args.id, 'show <id>'), { workspace: args.workspace?.trim(), json: args.json === true })
+  },
+})
+
+export const editCommand = defineCommand({
+  meta: { name: 'edit' },
+  args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
+  run: async ({ args, rawArgs }) => {
+    await runEdit(requireId(args.id, 'edit <id> --set key=value'), patchFlagsFrom(rawArgs, args.patch), {
+      workspace: args.workspace?.trim(),
+      json: args.json === true,
+      dryRun: args['dry-run'] === true,
+    })
+  },
+})
+
+export const rmCommand = defineCommand({
+  meta: { name: 'rm' },
+  args: { id: idArg, workspace: workspaceArg, yes: { type: 'boolean', alias: 'y', description: 'remove without asking' }, json: jsonArg },
+  run: async ({ args }) => {
+    await runRm(requireId(args.id, 'rm <id>'), { workspace: args.workspace?.trim(), yes: args.yes === true, json: args.json === true })
+  },
+})

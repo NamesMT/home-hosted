@@ -28,6 +28,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   // `refreshSkillsOnUp(context)`), so neither reads `os.homedir()` itself; `skillsCommand` does.
   'skills': new Set(['runSkills', 'parseSkillsFlags', 'refreshSkillsOnUp', 'SkillsFlags', 'SkillsAction', 'SkillsContext', 'ParsedSkillsFlags']),
   // `runBridge` takes its streams and its panel as arguments; `mcpCommand` reads run.json.
+  'patch-args': new Set(['buildPatch', 'parseValue', 'repeatedFlag', 'validatePatch', 'hasPatchFlags', 'flattenFields']),
   'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),

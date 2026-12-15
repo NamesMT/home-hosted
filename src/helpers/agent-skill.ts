@@ -41,10 +41,11 @@ prints one document when you read the result programmatically.
 | --- | --- |
 | is the panel up, at which address | \`${HH} status\` |
 | every server declared, and the state of each | \`${HH} ls\` |
+| one server's whole declaration and live state | \`${HH} show <id>\` |
 | what is actually running, and what it costs | \`${HH} usage\` |
 
 If \`status\` says the panel is not running, \`${HH} up\` starts it in the background. \`status\`, \`ls\`,
-\`add\` and \`secret\` work either way; starting, stopping and jobs need the panel up. Servers in
+\`show\`, \`add\`, \`edit\`, \`rm\` and \`secret\` work either way; starting, stopping and jobs need the panel up. Servers in
 another workspace: add \`--workspace <id>\`.
 
 ## Act through it
@@ -55,8 +56,10 @@ another workspace: add \`--workspace <id>\`.
 | its port is held by a stale process | \`${HH} free-port <id>\`, or \`${HH} start <id> --free-port\` |
 | why it died | \`${HH} logs <id> --lines 200\` (\`--follow\` to watch) |
 | declare a new server | \`${HH} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\` |
+| change any field of one | \`${HH} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` (then \`restart <id>\`) |
+| remove one | \`${HH} rm <id> --yes\` (stops it first; ask the user before you do) |
 | run its deploy steps | \`${HH} deploy <id>\` |
-| scheduled jobs | \`${HH} job ls\`, \`${HH} job run <id>\`, \`${HH} job log <id>\` |
+| scheduled jobs | \`${HH} job ls\`, \`${HH} job run <id>\`, \`${HH} job log <id>\`; \`job add <id> --schedule "<cron>" -- <program>\`, \`job edit <id> --set …\` |
 
 ## Get these right
 

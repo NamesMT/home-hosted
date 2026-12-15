@@ -1,0 +1,49 @@
+/**
+ * The running panel's `/api`, from the CLI, through `/_hh/api` (run.json token, loopback). A command
+ * that changes what an API route changes calls that route, so its rules are the route's own.
+ */
+import type { ControlMethod } from '#src/helpers/daemon'
+import { fail, invocation } from '#src/cli/io'
+
+export interface PanelAnswer {
+  status: number
+  body: Record<string, unknown>
+}
+
+/** The live panel's answer, or `null` when no panel is running (the caller decides what that means). */
+export async function panelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number } = {}): Promise<PanelAnswer | null> {
+  const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
+  const runtime = readRuntime()
+  if (runtime === null || !await runtimeIsAlive(runtime))
+    return null
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    if (value !== undefined && value.length > 0)
+      params.set(key, value)
+  }
+  const search = params.size === 0 ? '' : `?${params.toString()}`
+  const answer = await requestControl(runtime, `/_hh${path}${search}`, options.timeoutMs ?? 150_000, method, options.body)
+  if (answer === null)
+    fail(`the control panel is not answering on ${runtime.probeUrl}`)
+  const body = (answer.body ?? {}) as Record<string, unknown>
+  // A panel from before `/_hh/api` has no route for the channel itself; a current one forwarding to a
+  // missing `/api` route names that route instead.
+  if (answer.status === 404 && body.code === 'NOT_FOUND' && String(body.message ?? '').includes(' /_hh/api/'))
+    fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`)
+  return { status: answer.status, body }
+}
+
+/** Fail with the panel's own sentence for a refusal; return the body otherwise. */
+export function answered(answer: PanelAnswer): Record<string, unknown> {
+  if (answer.status >= 300)
+    fail(typeof answer.body.message === 'string' ? answer.body.message : typeof answer.body.error === 'string' ? answer.body.error : `the panel answered ${answer.status}`)
+  return answer.body
+}
+
+/** The live panel, required: refuse with how to start it. */
+export async function requirePanelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, why: string }): Promise<Record<string, unknown>> {
+  const answer = await panelApi(method, path, options)
+  if (answer === null)
+    fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
+  return answered(answer)
+}

@@ -104,6 +104,18 @@ export function prompt(question: string): Promise<string> {
   })
 }
 
+/**
+ * Whether a person agreed to a destructive step: `--yes` agrees outright; otherwise a terminal is
+ * asked (default no), and with no terminal there is no one to ask, so the command is refused.
+ */
+export async function confirmed(question: string, yes: boolean): Promise<boolean> {
+  if (yes)
+    return true
+  if (process.stdin.isTTY !== true)
+    fail(`${question} — pass --yes to confirm it without a terminal`)
+  return /^y(?:es)?$/i.test((await prompt(`${question} [y/N] `)).trim())
+}
+
 /** Reads a line with echo suppressed, so the password never lands in scrollback. */
 export function promptHidden(question: string): Promise<string> {
   return new Promise((resolve) => {

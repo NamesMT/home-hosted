@@ -22,6 +22,11 @@ describe('the jobs API', () => {
 
     const listed = await (await created.app.request('/api/jobs')).json() as { jobs: Array<{ id: string }> }
     expect(listed.jobs.map(entry => entry.id)).toEqual(['hello'])
+    const one = await created.app.request('/api/jobs/hello')
+    expect(await one.json()).toMatchObject({ job: { id: 'hello', schedule: '0 3 * * *' } })
+    const missing = await created.app.request('/api/jobs/nope')
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'UNKNOWN_JOB' })
 
     const ran = await created.app.request('/api/jobs/hello/run?wait=true', { method: 'POST' })
     expect(ran.status).toBe(200)

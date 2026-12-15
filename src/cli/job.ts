@@ -2,6 +2,7 @@ import type { JobEntryView, JobRun, LogLine } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
+import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**
@@ -289,6 +290,9 @@ export const jobLogCommand = defineCommand({
 
 const SUBCOMMANDS = {
   ls: jobListCommand,
+  add: jobAddCommand,
+  edit: jobEditCommand,
+  rm: jobRmCommand,
   run: jobRunCommand,
   stop: jobStopCommand,
   enable: toggleCommand(true),

@@ -74,8 +74,14 @@ home-hosted add web --port 4000 -- node server.js            # everything after 
 home-hosted add api --cwd ./api --autostart -- pnpm start    # --cwd relative to --project
 home-hosted add db -w media --persistent -- ./start-db.sh
 home-hosted add app --secret-env DATABASE_URL,API_KEY -- node app.js   # declares the names only
+home-hosted add web --set env.NODE_ENV=production --set health.mode=http -- node server.js
 home-hosted ls                                               # ID STATUS PORT COMMAND
 home-hosted ls -w media --json
+home-hosted show web                                         # the whole declaration, and its live state
+home-hosted edit web --set port=4001 --set env.LOG=debug     # any field; one key of env, the rest kept
+home-hosted edit web --unset env.LOG --set health.http.path=/healthz
+home-hosted edit web --patch changes.json                    # or --patch - for stdin; --dry-run to check
+home-hosted rm web                                           # stops it, then removes it (asks; --yes)
 ```
 
 With the panel up, `add` and `ls` go through it, with the same validation as **➕ Add server**. With it
@@ -85,6 +91,21 @@ is refused, and `add` never creates a workspace. An id is lowercase letters, dig
 starting with a letter or digit. The command is a program, not a shell line: `-- node server.js`, not
 `-- "node server.js"` (`add` warns about a space in it). `--secret-env NAME` (repeatable, or
 comma-separated) declares a secret's name, so `secret set` works straight after.
+
+`edit` reaches **every field** of an entry ([SERVERS.md](./SERVERS.md)) and checks the change against
+the same schema as `PATCH /api/servers/:id`:
+
+- `--set key=value` takes a dotted key. A value that reads as JSON (`8080`, `true`, `null`, `["a"]`,
+  `{"x":1}`) is parsed, and anything else is text. A field that wants text keeps what you typed, so
+  `env.PORT=8080` is the string `"8080"`.
+- `--set env.X=…` and `--unset env.X` change that one key and keep the rest. `restart`, `health` and
+  `stop` merge key by key. A list (`args`, `dependsOn`) is set whole: `--set 'args=["server.js"]'`.
+- `--patch` takes a JSON object of fields, the same body the API takes.
+- `add` takes `--set` and `--patch` too, over its own flags. The id cannot change.
+
+A running process keeps its old settings until `restart`. With the panel down, `show` and `edit` use
+the config file. `rm` also works with the panel down, except for a `persistent` entry, which may still
+be running without it. `rm` keeps the log files.
 
 ## Secret environment
 
@@ -123,6 +144,9 @@ With the panel down it runs the same steps and says nothing was restarted.
 What a job is and how its schedule behaves: [JOBS.md](./JOBS.md).
 
 ```bash
+home-hosted job add nightly-backup --schedule "0 3 * * *" -- ./backup.sh   # --set/--patch for any other field
+home-hosted job edit nightly-backup --set timeoutSeconds=1800 --set env.TARGET=s3
+home-hosted job rm nightly-backup               # stops a run in flight, then removes it (asks; --yes)
 home-hosted job ls                              # id, expression, NEXT run, LAST outcome and duration, state
 home-hosted job ls --json                       # { jobs: [...] } — the same rows as GET /api/jobs
 home-hosted job run nightly-backup              # waits; exits 0 only when the run's outcome is ok
@@ -139,6 +163,17 @@ home-hosted job log nightly-backup --run <id>   # one run's lines; --follow keep
 while a run is already in flight (`JOB_RUNNING`), and every `job` command needs a running panel. `NEXT`
 reads `never` for an expression that cannot come due, and `—` for a disabled or broken job. `log
 --follow --json` prints one `{ job, line }` object per line. `ls` lists services only.
+
+## Workspaces
+
+```bash
+home-hosted workspace ls                        # id, label, running/declared (the file only, with the panel down)
+home-hosted workspace add media --label "Media"
+home-hosted workspace rename media "Media box"
+home-hosted workspace rm media                  # stops its servers, deletes its config, secrets and logs (asks; --yes)
+```
+
+Everything but `ls` needs a running panel. Every other command picks a workspace with `-w <id>`.
 
 ## What `status` tells you
 

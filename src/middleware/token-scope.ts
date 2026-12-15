@@ -57,6 +57,7 @@ const RULES: Record<string, TokenScopeRule> = {
   'POST /api/servers/:id/deploy': { scope: 'lifecycle', workspaceScoped: true },
   'GET /api/jobs': { scope: 'read', workspaceScoped: true },
   'POST /api/jobs': { scope: 'config', workspaceScoped: true },
+  'GET /api/jobs/:id': { scope: 'read', workspaceScoped: true },
   'PATCH /api/jobs/:id': { scope: 'config', workspaceScoped: true },
   'DELETE /api/jobs/:id': { scope: 'config', workspaceScoped: true },
   'PUT /api/jobs/:id/secrets': { scope: 'config', workspaceScoped: true },
