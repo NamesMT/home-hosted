@@ -164,30 +164,21 @@ running when it stops. On Linux, a user service waits for a login after a reboot
 
 ## 🤖 AI Agents, scripts and tools
 
-The panel is a good place for a coding agent to work from, because it already holds what an agent
-would otherwise have to guess: which servers exist, what they are called, which port each owns and
-whether it is actually running. An agent that asks the panel does not start a second copy of
-something already supervised, and does not leave a stray process behind when the session ends.
-
-It is still your panel — one page, for you — that happens to be reachable by a script or an agent.
+Great for you, better still for AI agents: the panel already holds what an agent would otherwise
+guess, dig for and keep track of — which servers exist, their config, ports and status, and which
+process is a stray. It keeps servers alive across chat sessions and harness restarts, so a fresh
+session picks up where the last one left off.
 
 <details>
-<summary><b>🤖 Let the agents on this machine find it</b></summary>
+<summary><b>🤖 Teach the agents on this machine</b></summary>
 
 ```bash
 home-hosted skills          # or: hh skills
 ```
 
-That writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills/home-hosted/`
-(Codex, Cursor, Copilot, Gemini CLI, OpenCode, …) and `~/.claude/skills/home-hosted/` (Claude Code,
-which reads only its own folder). It names the panel in their catalog and teaches the handful of
-commands that matter, written with the exact command that reaches *this* panel, so an agent never
-runs an `hh` that is not on its PATH or looks in the wrong home.
-
-`up` keeps an installed skill current after an upgrade. `--target dsh` installs it for DeepSeek
-Harness only, `--dir <path>` into a directory of your own (kept current too), and `skills export -`
-prints it once; `skills status` shows where it is and `skills uninstall` removes it.
-Details: [CLI.md](./docs/CLI.md#skills).
+Writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills` (Codex, Cursor, Copilot,
+Gemini CLI, OpenCode, …) and `~/.claude/skills` (Claude Code), with the exact command that reaches
+*this* panel. `up` keeps it current; `skills uninstall` removes it. More: [CLI.md](./docs/CLI.md#skills).
 
 </details>
 
@@ -195,14 +186,12 @@ Details: [CLI.md](./docs/CLI.md#skills).
 <summary><b>🔌 Use it as an MCP server</b></summary>
 
 ```bash
-home-hosted mcp --print-config    # the {"mcpServers": …} entry for your AI tool, absolute paths included
+home-hosted mcp --print-config    # the {"mcpServers": …} entry for your AI tool
 ```
 
-`home-hosted mcp` serves tools over stdio — list servers, read logs, start, stop, restart, free a port,
-deploy, declare servers, run jobs — each one a call on the panel's own API. `--scope read,lifecycle`
-narrows what it may do. A client on another machine uses `POST /api/mcp` with an account's bearer
-credential instead, and sees only the tools that credential's scopes allow.
-Details: [CLI.md](./docs/CLI.md#mcp), [API.md](./docs/API.md#mcp).
+Tools for servers, logs, lifecycle and jobs, each a call on the panel's own API. Remote clients use
+`POST /api/mcp` with a bearer credential and see only what its scopes allow.
+More: [CLI.md](./docs/CLI.md#mcp), [API.md](./docs/API.md#mcp).
 
 </details>
 
@@ -225,15 +214,6 @@ curl -N -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/even
 
 Every endpoint, SSE frame, error code and metric: **[API.md](./docs/API.md)**. An `admin` credential can
 run commands as the panel's user, so give a script the least `--scope` it needs.
-
-<details>
-<summary><b>🧑‍💻 Pointing an agent at it over HTTP, without the skill</b></summary>
-
-Give it an account (`home-hosted account create agent --scope read`), `/openapi/spec.json` (or
-`POST /api/mcp` for an MCP client), `home-hosted status --json`, and
-[SERVERS.md](./docs/SERVERS.md) / [JOBS.md](./docs/JOBS.md) for how entries are declared.
-
-</details>
 
 ---
 
