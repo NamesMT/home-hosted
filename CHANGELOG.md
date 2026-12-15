@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.22.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.0...v0.22.1)
+
+### 🚀 Enhancements
+
+- **cli:** Edit any field of a server or job, and manage workspaces ([a5b5c3e5](https://github.com/NamesMT/home-hosted/commit/a5b5c3e5))
+
+### 🩹 Fixes
+
+- **cli:** What an independent review of edit/rm and /_hh/api found ([2a90d387](https://github.com/NamesMT/home-hosted/commit/2a90d387))
+
+### 📖 Documentation
+
+- **readme:** Say the agent story in four lines ([8231bcf4](https://github.com/NamesMT/home-hosted/commit/8231bcf4))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.22.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.21.0...v0.22.0)
