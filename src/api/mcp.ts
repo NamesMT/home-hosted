@@ -1,0 +1,177 @@
+/**
+ * The MCP server over HTTP (Streamable HTTP, answering with `application/json`, never a stream).
+ *
+ * - `POST /api/mcp`: for any MCP client with a panel credential. It sits behind the `/api` guards, so
+ *   the caller is who the credential says, and `tools/list` offers only what its scopes allow.
+ * - `POST /_hh/mcp`: for `home-hosted mcp`, the stdio bridge on this machine, authorised like every
+ *   other `/_hh` call by `run.json`'s token over loopback. `x-home-hosted-mcp-scope` narrows it.
+ *
+ * A tool call is answered by the panel's own `/api` route, called in-process with the caller's
+ * identity attached (`INTERNAL_IDENTITY`), so scopes, workspace limits, validation and history are
+ * the API's own and cannot drift from it.
+ */
+import type { Context } from 'hono'
+import type { AppDeps } from '#src/app'
+import type { McpApi } from '#src/mcp/tools'
+import type { AuthIdentity } from '#src/services/auth'
+import type { ApiTokenScope } from '#src/shared/api-scopes'
+import { DetailedError } from '@namesmt/utils'
+import { type } from 'arktype'
+import { describeRoute } from 'hono-openapi'
+import { appFactory } from '#src/helpers/factory'
+import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
+import { secretEqual } from '#src/helpers/secret-compare'
+import { appVersion } from '#src/helpers/version'
+import { handleMcpMessage, headerMismatch, httpStatusFor, MCP_SCOPE_HEADER, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
+import { McpApiError } from '#src/mcp/tools'
+import { INTERNAL_IDENTITY } from '#src/middleware/auth'
+import { isLoopbackRequest } from '#src/middleware/loopback'
+import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
+import { lazy } from '#src/shared/lazy'
+
+/** How a route reaches the finished app, which does not exist yet while the routes are built. */
+export interface AppSelf {
+  request?: (path: string, init: RequestInit, env: Record<symbol, unknown>) => Response | Promise<Response>
+}
+
+/** One JSON-RPC answer; `result` and `error` are open, as the protocol defines them per method. */
+const jsonRpcResponseSchema = lazy(() => type({
+  'jsonrpc': '"2.0"',
+  'id': 'string | number | null',
+  'result?': 'object',
+  'error?': type({ 'code': 'number', 'message': 'string', 'data?': 'unknown' }),
+}))
+
+const mcpDoc = {
+  tags: ['mcp'],
+  summary: 'Model Context Protocol (Streamable HTTP, JSON answers)',
+  description: 'One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs. `tools/list` shows only what the credential\'s scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`).',
+  responses: {
+    200: { description: 'A JSON-RPC response', get content() { return jsonBody(jsonRpcResponseSchema) } },
+    400: { description: 'A JSON-RPC error: an unsupported version (-32022), a header that disagrees with the body (-32020) or a malformed message' },
+  },
+}
+
+/** The `/api` calls a tool makes, run in-process as `identity`. */
+function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
+  return {
+    request: async (method, path, options = {}) => {
+      if (self.request === undefined)
+        throw new Error('the panel is still starting')
+      const query = new URLSearchParams()
+      for (const [key, value] of Object.entries(options.query ?? {})) {
+        if (value !== undefined)
+          query.set(key, String(value))
+      }
+      const search = query.size === 0 ? '' : `?${query.toString()}`
+      const headers: Record<string, string> = { host: c.req.header('host') ?? '127.0.0.1' }
+      if (options.body !== undefined)
+        headers['content-type'] = 'application/json'
+      const response = await self.request(`http://${headers.host}${path}${search}`, {
+        method,
+        headers,
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      }, { [INTERNAL_IDENTITY]: identity })
+      const text = await response.text()
+      let body: unknown = null
+      try {
+        body = text.length === 0 ? null : JSON.parse(text)
+      }
+      catch {
+        body = { message: text }
+      }
+      if (!response.ok) {
+        const error = (body ?? {}) as { message?: string, code?: string }
+        throw new McpApiError(error.message ?? `HTTP ${response.status}`, response.status, error.code)
+      }
+      return body
+    },
+  }
+}
+
+async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTokenScope[] | null, self: AppSelf): Promise<Response> {
+  let message: unknown
+  try {
+    message = await c.req.json()
+  }
+  catch {
+    return c.json(parseErrorResponse(), 400)
+  }
+  // One message per POST (2025-06-18 on); an older client's batch is answered item by item.
+  const batch = Array.isArray(message) ? message : null
+  const context = { version: appVersion(), scopes, api: selfApi(self, c, identity) }
+  if (batch !== null) {
+    const answers = (await Promise.all(batch.map(item => handleMcpMessage(item, context)))).filter(item => item !== null)
+    return answers.length === 0 ? c.body(null, 202) : c.json(answers)
+  }
+
+  const record = (message ?? {}) as Record<string, unknown>
+  const modern = requestedVersion(record) !== null
+  const mismatch = headerMismatch(record, name => c.req.header(name))
+  if (mismatch !== null)
+    return c.json(mismatchResponse(record, mismatch), 400)
+  const response = await handleMcpMessage(message, context)
+  const status = httpStatusFor(response, modern)
+  return response === null ? c.body(null, 202) : c.json(response, status as 200)
+}
+
+/** GET (a server stream) and DELETE (a session) do not exist on a stateless server. */
+function notAllowed(c: Context): never {
+  c.header('Allow', 'POST')
+  throw new DetailedError('this MCP server answers POST only: it keeps no session and opens no stream', { statusCode: 405, code: 'METHOD_NOT_ALLOWED' })
+}
+
+/** `POST /api/mcp`, behind the `/api` guards. */
+export function createMcpApiRoute(self: AppSelf) {
+  return appFactory.createApp()
+    .post('/mcp', describeRoute(mcpDoc), async (c) => {
+      const outer = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
+      // The guard let this caller through. One it let through without a credential (authentication
+      // off, on this machine) acts with every scope, exactly as it would on any other route.
+      const identity: AuthIdentity = outer?.authenticated === true ? outer : { authenticated: true, method: 'token', session: null }
+      return answer(c, identity, identity.account?.scopes ?? null, self)
+    })
+    .get('/mcp', describeRoute({ tags: ['mcp'], summary: 'Not offered: the MCP server opens no stream', responses: { 405: ERROR_RESPONSES[405] } }), c => notAllowed(c))
+    .delete('/mcp', describeRoute({ tags: ['mcp'], summary: 'Not offered: the MCP server keeps no session', responses: { 405: ERROR_RESPONSES[405] } }), c => notAllowed(c))
+}
+
+/** `POST /_hh/mcp`, for the stdio bridge on this machine. */
+export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: AppSelf) {
+  return appFactory.createApp()
+    .post('/mcp', describeRoute({ ...mcpDoc, summary: 'Model Context Protocol for the CLI\'s stdio bridge on this machine (run.json token, loopback)' }), async (c) => {
+      const token = c.req.header('x-home-hosted-token')
+      if (token === undefined || !secretEqual(token, deps.runtimeToken))
+        throw new DetailedError('invalid token', { statusCode: 403, code: 'INVALID_TOKEN' })
+      if (!isLoopbackRequest(c))
+        throw new DetailedError('only this machine may use the local MCP channel', { statusCode: 403, code: 'NOT_LOOPBACK' })
+      const scopes = localScopes(c.req.header(MCP_SCOPE_HEADER))
+      return answer(c, localIdentity(scopes), scopes, self)
+    })
+}
+
+/** The scopes the bridge asked for; absent means every scope, like any other local CLI call. */
+export function localScopes(header: string | undefined): ApiTokenScope[] | null {
+  if (header === undefined || header.trim().length === 0)
+    return null
+  const asked = header.split(',').map(scope => scope.trim()).filter(scope => scope.length > 0)
+  const unknown = asked.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
+  if (unknown.length > 0)
+    throw new DetailedError(`unknown scope ${unknown.join(', ')}`, { statusCode: 400, code: 'INVALID_INPUT' })
+  return asked as ApiTokenScope[]
+}
+
+/**
+ * The identity a bridge call runs as: a token-like caller (history records it as an agent), with an
+ * in-memory account only when the scopes are narrowed — the scope guard then enforces them.
+ */
+function localIdentity(scopes: ApiTokenScope[] | null): AuthIdentity {
+  if (scopes === null)
+    return { authenticated: true, method: 'token', session: null }
+  const now = Date.now()
+  return {
+    authenticated: true,
+    method: 'token',
+    session: null,
+    account: { id: 'local-mcp', label: 'home-hosted mcp', algo: 'sha256', hash: '', scopes, enabled: true, createdAt: now, updatedAt: now },
+  }
+}

@@ -24,11 +24,11 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'set-password': new Set(['passwordLengthVerdict']),
   'set-token': new Set(),
   'setup-temp': new Set(['flagProblem', 'sourceFromFlags', 'clearTemperatureSource', 'setupTempArgs']),
-  // `skills` resolves the *home* directory, not the panel's state, and each helper below takes that
-  // home as an argument (`runSkills(flags, home)`, `skillsHintText(home)`), so none of them reads
-  // `os.homedir()` itself. `skillsCommand` and a bare `skillsHintText()` call are deliberately absent:
-  // those use the real home, so a test that reaches them must isolate itself.
-  'skills': new Set(['runSkills', 'actionFromFlags', 'targetsFromFlags', 'skillsHintText']),
+  // `skills` takes the home directory and the skill to write as arguments (`runSkills(flags, context)`,
+  // `refreshSkillsOnUp(context)`), so neither reads `os.homedir()` itself; `skillsCommand` does.
+  'skills': new Set(['runSkills', 'parseSkillsFlags', 'refreshSkillsOnUp', 'SkillsFlags', 'SkillsAction', 'SkillsContext', 'ParsedSkillsFlags']),
+  // `runBridge` takes its streams and its panel as arguments; `mcpCommand` reads run.json.
+  'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),

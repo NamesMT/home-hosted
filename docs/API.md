@@ -124,6 +124,7 @@ in the same envelope, never the UI's `index.html`.
 | `HOST_NOT_ALLOWED` | 421 | the `Host` header names a host this panel does not answer to |
 | `INVALID_TOKEN` | 403 | the local `/_hh` token does not match `run.json` |
 | `NOT_LOOPBACK` | 403 | this local-only operation was called from another machine |
+| `METHOD_NOT_ALLOWED` | 405 | `/api/mcp` answers POST only: it opens no stream and keeps no session |
 | `INVALID_SETTINGS` | 400 | the settings patch was rejected by the store |
 | `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
 | `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
@@ -414,4 +415,36 @@ every 2xx a schema.
 ## For an AI agent
 
 Give it a scoped account, `/openapi/spec.json`, `home-hosted status --json` (where everything lives)
-and [SERVERS.md](./SERVERS.md) (how an entry is declared).
+and [SERVERS.md](./SERVERS.md) (how an entry is declared) — or the MCP server below, or the skill
+`home-hosted skills` installs ([CLI.md](./CLI.md#teaching-the-agents-on-this-machine)).
+
+### MCP
+
+`POST /api/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server (Streamable
+HTTP), for an MCP client that connects over HTTP. On this machine, `home-hosted mcp` serves the same
+tools over stdio ([CLI.md](./CLI.md#mcp)).
+
+```json
+{
+  "mcpServers": {
+    "home-hosted": {
+      "type": "http",
+      "url": "http://127.0.0.1:3999/api/mcp",
+      "headers": { "Authorization": "Bearer agent:hh_…" }
+    }
+  }
+}
+```
+
+- **The credential decides.** It sits behind the `/api` guards. `tools/list` offers only the tools its
+  scopes allow, and each call runs the matching `/api` route as that caller, so a workspace limit,
+  validation and history apply exactly as over plain HTTP. `read` reads; `lifecycle` starts, stops,
+  frees a port, deploys and runs jobs; `config` declares, changes and removes servers.
+- **One JSON-RPC message per POST, answered with `application/json`.** A notification is `202` with no
+  body. No stream and no session: `GET` and `DELETE` are `405 METHOD_NOT_ALLOWED`.
+- **Both protocol eras.** `2026-07-28`: send `_meta["io.modelcontextprotocol/protocolVersion"]`;
+  `server/discover` describes the server; `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, when
+  sent, must match the body (`400`, `-32020`); an unsupported version is `400`, `-32022`. `2024-11-05`
+  to `2025-11-25`: `initialize` negotiates the version and `ping` answers.
+- A tool's failure — bad arguments, a refusal, a missing scope — is a result with `isError: true`
+  and the API's message and code, so the model can read it and retry.

@@ -117,6 +117,14 @@ secrets and the panel's own `.control-secrets.json` in the clear, so downloading
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
 
+### The MCP server holds no power of its own
+
+`POST /api/mcp` runs each tool as its caller, through the matching `/api` route: the credential's
+scopes and workspace limit decide, and `tools/list` hides what they forbid. `home-hosted mcp` on this
+machine uses the `run.json` channel like the rest of the CLI, so it acts with every scope unless
+`--scope` narrows it. An MCP client asks before each tool call by default; `add_server` and
+`update_server` need `config`, which is command execution.
+
 ## Behind a proxy
 
 `control.auth.trustProxy` decides whose `X-Forwarded-For` names the client:

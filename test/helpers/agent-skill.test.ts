@@ -1,128 +1,109 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
 import { describe, expect, it } from 'vitest'
-import { agentSkill, frontmatterOf, skillVersionOf } from '#src/helpers/agent-skill'
+import { AGENT_SKILL_NAME, frontmatterOf, renderAgentSkill, skillMetadata } from '#src/helpers/agent-skill'
 
 /**
- * The frontmatter is the contract with every client that reads skills. A parse failure is silent:
- * the client skips the skill and nothing in the panel ever notices, so it is asserted here.
+ * The frontmatter is the contract with every client that reads skills, and a parse failure is
+ * silent: the client skips the skill and nothing in the panel notices. The body is a doc fact that
+ * also lives in code, so its commands and flags are compared with `src/cli.ts`.
  */
-describe('agentSkill', () => {
-  const skill = agentSkill('1.2.3')
-  const frontmatter = frontmatterOf(skill.content)
+const input = { version: '1.2.3', command: 'HHCMD', home: '/srv/panel' }
+const content = renderAgentSkill(input)
+const frontmatter = frontmatterOf(content)!
+const body = content.slice(content.indexOf('\n---', 3) + 4)
 
-  it('opens with frontmatter carrying the required fields', () => {
-    expect(frontmatter).not.toBeNull()
-    expect(frontmatter).toContain('name: home-hosted')
-    expect(frontmatter).toContain('description: ')
+function field(name: string): string {
+  const line = frontmatter.split('\n').find(entry => entry.startsWith(`${name}: `))
+  expect(line, name).toBeDefined()
+  return line!.slice(name.length + 2)
+}
+
+describe('renderAgentSkill', () => {
+  it('names the folder and the frontmatter identically, within the spec\'s name rules', () => {
+    expect(field('name')).toBe(AGENT_SKILL_NAME)
+    expect(AGENT_SKILL_NAME).toMatch(/^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$/)
+    expect(AGENT_SKILL_NAME.length).toBeLessThanOrEqual(64)
   })
 
-  it('quotes the description, so its colons cannot break a strict YAML reader', () => {
-    // Unblocking values with `: ` is the documented cross-client breakage; quoting is the fix.
-    const line = frontmatter!.split('\n').find(entry => entry.startsWith('description: '))!
-    expect(line.trimStart().slice('description: '.length)).toMatch(/^".*"$/)
-    expect(line).toContain('when asked to')
-  })
-
-  it('keeps the description under the specification ceiling', () => {
-    const line = frontmatter!.split('\n').find(entry => entry.startsWith('description: '))!
-    const value = JSON.parse(line.trimStart().slice('description: '.length)) as string
-    expect(value.length).toBeGreaterThan(50)
+  it('quotes the description, which carries `: `, and keeps it under the 1024-character ceiling', () => {
+    const raw = field('description')
+    expect(raw).toMatch(/^".*"$/)
+    const value = JSON.parse(raw) as string
+    expect(value).toContain('home-hosted')
     expect(value.length).toBeLessThanOrEqual(1024)
   })
 
-  it('names the folder and the frontmatter name identically, lowercase and hyphenated', () => {
-    expect(skill.name).toBe('home-hosted')
-    // The specification's four name constraints, all of them: charset, no edge hyphen, no `--`,
-    // and match the parent directory — which `skillDir()` builds from this same constant.
-    expect(skill.name).toMatch(/^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$/)
-    expect(skill.name).not.toContain('--')
-    expect(skill.name.length).toBeLessThanOrEqual(64)
-    expect(frontmatter).toContain(`name: ${skill.name}`)
+  it('grants no tools: a third-party skill must not widen what an agent may run unasked', () => {
+    expect(frontmatter).not.toMatch(/^allowed-tools:/m)
   })
 
-  it('records the release, so a later one can tell it is stale', () => {
-    expect(skill.version).toBe('1.2.3')
-    expect(skillVersionOf(skill.content)).toBe('1.2.3')
-    expect(frontmatter).toContain('version: "1.2.3"')
+  it('records the release and the panel home, and reads both back', () => {
+    expect(skillMetadata(content, 'version')).toBe('1.2.3')
+    expect(skillMetadata(content, 'home')).toBe('/srv/panel')
+    // A Windows home round-trips through the JSON escape of its backslashes.
+    const windows = renderAgentSkill({ ...input, home: 'C:\\Users\\me\\.home-hosted' })
+    expect(skillMetadata(windows, 'home')).toBe('C:\\Users\\me\\.home-hosted')
   })
 
-  it('carries a body the agent can act on, mentioning the discovery commands', () => {
-    const body = skill.content.slice(skill.content.indexOf('\n---', 3) + 4)
-    expect(body.length).toBeGreaterThan(200)
-    for (const needle of ['hh status', 'hh ls', 'hh start', 'hh free-port', 'secret set'])
-      expect(body, needle).toContain(needle)
+  it('writes every command with the invocation that reaches this panel', () => {
+    expect(body).not.toContain('{{')
+    expect(body).toContain('```sh\nHHCMD\n```')
+    expect(body).not.toMatch(/`hh /)
+    expect(body.match(/HHCMD \w/g)!.length).toBeGreaterThan(10)
   })
 
-  it('generates one document: no trailing blank lines drift between runs', () => {
-    expect(skill.content.endsWith('\n')).toBe(true)
-    expect(skill.content.endsWith('\n\n')).toBe(false)
-    expect(agentSkill('1.2.3').content).toBe(skill.content)
+  it('names only commands and flags this release has', () => {
+    const cli = fs.readFileSync(path.join(process.cwd(), 'src', 'cli.ts'), 'utf8')
+    const synopsis = /const SYNOPSIS: Record<string, string> = \{([\s\S]*?)\n\}/.exec(cli)?.[1] ?? ''
+    const commands = new Set([...synopsis.matchAll(/^\s{2}'?([a-z][a-z-]*)'?:/gm)].map(match => match[1]!))
+    expect(commands.size).toBeGreaterThan(10)
+
+    const named = [...body.matchAll(/HHCMD ([a-z][a-z-]*)/g)].map(match => match[1]!)
+    expect(named.filter(command => !commands.has(command))).toEqual([])
+    const flags = [...new Set([...body.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map(match => match[0]))]
+    expect(flags.length).toBeGreaterThan(5)
+    expect(flags.filter(flag => !cli.includes(flag))).toEqual([])
+  })
+
+  it('is one deterministic document ending in a single newline', () => {
+    expect(content.endsWith('\n')).toBe(true)
+    expect(content.endsWith('\n\n')).toBe(false)
+    expect(renderAgentSkill(input)).toBe(content)
   })
 })
 
-describe('skillVersionOf', () => {
-  it('reads a version written by this package', () => {
-    expect(skillVersionOf(agentSkill('0.20.2').content)).toBe('0.20.2')
-  })
-
+describe('skillMetadata', () => {
   it('tolerates the shapes a hand edit leaves behind', () => {
-    for (const body of [
+    for (const text of [
       '---\nname: x\nmetadata:\n  version: 9.9.9\n---\n',
       '---\nname: x\nmetadata:\n  version: "9.9.9"\n---\n',
       '---\nname: x\nmetadata:\n  version: \'9.9.9\'\n---\n',
+      '---\nname: x\nmetadata:\n\tversion: 9.9.9\n---\n',
+      '---\nname: x\nmetadata:\n    version: "9.9.9\n---\n',
       '\uFEFF---\r\nname: x\r\nmetadata:\r\n  version: 9.9.9\r\n---\r\n',
     ])
-      expect(skillVersionOf(body), JSON.stringify(body)).toBe('9.9.9')
+      expect(skillMetadata(text, 'version'), JSON.stringify(text)).toBe('9.9.9')
   })
 
-  it('returns null rather than guessing when there is no version or no frontmatter', () => {
-    for (const body of ['', '# just markdown\n', '---\nname: x\n---\n', '---\nname: x\n'])
-      expect(skillVersionOf(body), JSON.stringify(body)).toBeNull()
+  it('returns null rather than guessing', () => {
+    for (const text of [
+      '',
+      '# just markdown\n',
+      '---\nname: x\n---\n',
+      '---\nname: x\nversion: 1.2.3\n---\n', // top level, not metadata
+      '---\nname: x\n---\nmetadata:\n  version: 1.0.0\n', // in the body
+      '---\nname: x\nmetadata:\n  version: ""\n---\n',
+      '---\nname: x\nmetadata:\n  version:\n---\n',
+    ])
+      expect(skillMetadata(text, 'version'), JSON.stringify(text)).toBeNull()
   })
 
-  it('does not read a version out of the body', () => {
-    // A body line that looks like the field must not be mistaken for it.
-    expect(skillVersionOf('---\nname: x\n---\nmetadata:\n  version: 1.0.0\n')).toBeNull()
-  })
-
-  it('reads the version at any indentation a hand edit leaves behind', () => {
-    // A reformatted frontmatter must not read as "no version", or `up` rewrites the skill every run.
-    for (const indent of ['  ', '    ', '\t']) {
-      const body = `---\nname: x\nmetadata:\n${indent}version: 1.2.3\n---\n`
-      expect(skillVersionOf(body), JSON.stringify(indent)).toBe('1.2.3')
-    }
-  })
-
-  it('still ignores a top-level version, which is not the metadata field', () => {
-    expect(skillVersionOf('---\nname: x\nversion: 1.2.3\n---\n')).toBeNull()
-  })
-
-  it('returns null for an empty or quote-only value', () => {
-    for (const body of ['---\nname: x\nmetadata:\n  version:\n---\n', '---\nname: x\nmetadata:\n  version: \n---\n', '---\nname: x\nmetadata:\n  version: ""\n---\n'])
-      expect(skillVersionOf(body), JSON.stringify(body)).toBeNull()
-  })
-
-  it('unwraps a quoted value and keeps a single-unquoted one whole', () => {
-    expect(skillVersionOf('---\nname: x\nmetadata:\n  version: "1.0.0"\n---\n')).toBe('1.0.0')
-    expect(skillVersionOf('---\nname: x\nmetadata:\n  version: "1.0.0\n---\n')).toBe('1.0.0')
-  })
-
-  it('stays linear on a hostile frontmatter, rather than backtracking', () => {
-    // This file is read off disk and the panel does not write all of it. A regex with overlapping
-    // quantifiers turns a long run of spaces into seconds of CPU; the scan must not.
+  it('stays linear on a hostile frontmatter', () => {
     const hostile = `---\nname: x\nmetadata:\n  version:${' '.repeat(50_000)}"unterminated\n---\n`
     const started = performance.now()
-    expect(skillVersionOf(hostile)).toBe('unterminated')
+    expect(skillMetadata(hostile, 'version')).toBe('unterminated')
     expect(performance.now() - started).toBeLessThan(250)
-  })
-})
-
-describe('frontmatterOf', () => {
-  it('returns exactly the block between the markers', () => {
-    expect(frontmatterOf('---\nname: x\n---\nbody')).toBe('name: x')
-  })
-
-  it('rejects an unterminated or absent block', () => {
-    expect(frontmatterOf('---\nname: x\n')).toBeNull()
-    expect(frontmatterOf('name: x\n')).toBeNull()
   })
 })

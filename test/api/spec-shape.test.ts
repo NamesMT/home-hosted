@@ -30,8 +30,10 @@ describe('the spec covers the routes the app mounts', () => {
       const root = new URL('../../', import.meta.url)
       const read = (relative: string): string => readFileSync(new URL(relative, root), 'utf8')
       const app = read('src/app.ts')
+      // A module may export more than one factory (`mcp` mounts under `/api` and `/_hh`).
       const imports = new Map(
-        [...app.matchAll(/import \{ (\w+) \} from '#src\/api\/([\w/$.-]+)'/g)].map(match => [match[1]!, match[2]!]),
+        [...app.matchAll(/import \{ ([\w, ]+) \} from '#src\/api\/([\w/$.-]+)'/g)]
+          .flatMap(match => match[1]!.split(',').map(name => [name.trim(), match[2]!] as const)),
       )
       const mounts = new Map<string, string[]>()
       for (const match of app.matchAll(/\.route\('([^']+)',\s*(\w+)\(/g)) {

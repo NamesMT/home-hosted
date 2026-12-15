@@ -1,190 +1,160 @@
 /**
- * The agent skill `home-hosted` ships.
+ * The agent skill `home-hosted` ships: an Agent Skills folder (agentskills.io) whose catalog entry
+ * names the panel, so a coding agent asked to run or restart a server reaches for the panel that
+ * already supervises it instead of starting a second copy.
  *
- * A coding agent that is asked to run, restart or debug the servers on this machine should reach
- * for the panel before it reaches for `tmux`, a `nohup`, or a systemd unit written by hand. It will
- * only do that if the panel is in the list of things it knows about, so this module carries the
- * Agent Skills folder (`agentskills.io`) that names `home-hosted` in its catalog entry and teaches
- * the agent the handful of commands that matter.
- *
- * The body is written for a model, not for a person: every rule resolves a way an agent gets this
- * wrong (inventing a server that is already declared, killing a process behind the panel's back,
- * treating `--scope read` as enough to act). Nothing here is version-specific beyond the commands
- * in `SYNOPSIS`, so it stays true across releases except where a command is added.
- *
- * Progressive disclosure is the whole point: the catalog costs the agent one line until a task
- * matches it, so this file must stay small and its `description` must be the only thing earning
- * the load.
+ * The body is written for a model. Every command in it is rendered with the exact invocation that
+ * reaches *this* panel (`hh`, or an absolute `node …/home-hosted.mjs --home …`), because a skill that
+ * says `hh status` on a machine where `hh` is not on the agent's PATH, or where the panel lives in a
+ * non-default home, sends the agent to a command that fails or to a panel that is not there.
+ * `test/helpers/agent-skill.test.ts` checks every command and flag it names against `src/cli.ts`.
  */
 
-/** The skill's folder on disk, and its `name` in frontmatter: the two must agree. */
+/** The skill's folder name and its frontmatter `name`: the spec requires the two to agree. */
 export const AGENT_SKILL_NAME = 'home-hosted'
 
-/** Tools the skill tells an agent to use, offered to clients that read `allowed-tools`. */
-export const AGENT_SKILL_TOOLS = ['Bash']
-
 /**
- * The frontmatter `description`.
- *
- * This is the only text a client shows when it decides whether to load the skill, so it names the
- * situations an agent recognises (a server that died, a port in use, "start X", "why is Y not
- * responding") rather than the feature list. The spec caps it at 1024 characters; this sits well
- * under that, because a long description is a long catalog line in every session.
+ * The only text a client reads before deciding to load the skill, so it names the situations an agent
+ * recognises rather than features. The spec caps it at 1024 characters; every session pays for it.
  */
-export const AGENT_SKILL_DESCRIPTION = 'Run, restart and inspect the long-lived servers on this machine through the home-hosted panel, which already knows what is declared and what is actually running. Use when asked to start, stop, restart or free the port of a service, when a server, bot, gateway, database or web app is down or unreachable, when choosing a port for something new, when a process should survive this session or a reboot, or instead of leaving a server running from a shell or writing a systemd unit by hand.'
+export const AGENT_SKILL_DESCRIPTION = 'Run, restart and inspect the long-lived servers on this machine through the home-hosted panel, which already knows what is declared and what is running. Use when asked to start, stop, restart or debug a service, bot, gateway, database or web app; when one is down, unreachable or its port is taken; when choosing a port for something new; or before leaving a process running from a shell, nohup, tmux or a hand-written systemd unit.'
 
-/**
- * The instructions. Deliberately ordered by what an agent needs first (what exists) and kept to
- * the commands an agent actually types; the panel's UI, backups and the proxy are out of scope
- * here and are named once, at the end, as "not part of this".
- */
+/** Replaced in the body by the command that reaches this panel. */
+const HH = '{{hh}}'
+
 const AGENT_SKILL_BODY = `# home-hosted
 
-\`home-hosted\` (short name \`hh\`) is the control panel that supervises the long-lived processes on
-this machine. It already holds the declaration of every server, so **look before you start anything**.
-
-## The rule that matters most
-
-**Before you launch a server yourself, check whether the panel already has it.** Starting a second
-copy of a service the panel supervises steals its port and fights it for the process. The panel is
-the source of truth for what a server is called, which port it owns and whether it is up.
+home-hosted is the control panel that supervises the long-lived processes on this machine. It holds
+the declaration of every server (program, port, working directory) and knows which are running, so
+**look before you start anything**. On this machine it is run as:
 
 \`\`\`sh
-hh status              # is the panel running, on which port, and how many servers are up
-hh ls                  # every server this workspace declares
-hh usage               # what is actually running and eating the machine
+${HH}
 \`\`\`
 
-If the panel is not running, \`hh up\` starts it (detached) and prints the sign-in it generated.
-Every command below works while the panel is up; \`ls\`, \`add\`, \`secret\`, \`backup\` and \`status\`
-also work while it is down, because they read the config rather than the panel.
+Every command below is written out in full. \`<command> --help\` prints a command's flags; \`--json\`
+prints one document when you read the result programmatically.
 
-## Commands an agent needs
+## Look first
+
+| What | Command |
+| --- | --- |
+| is the panel up, at which address | \`${HH} status\` |
+| every server declared, and the state of each | \`${HH} ls\` |
+| what is actually running, and what it costs | \`${HH} usage\` |
+
+If \`status\` says the panel is not running, \`${HH} up\` starts it in the background. \`status\`, \`ls\`,
+\`add\` and \`secret\` work either way; starting, stopping and jobs need the panel up. Servers in
+another workspace: add \`--workspace <id>\`.
+
+## Act through it
 
 | Need | Command |
 | --- | --- |
-| what exists, and is it up | \`hh ls\`, \`hh status --json\` |
-| start / stop / restart one server, leaving the panel up | \`hh start <id>\`, \`hh stop <id>\`, \`hh restart <id>\` |
-| the port is taken by a stale process | \`hh free-port <id>\` |
-| declare a new server | \`hh add <id> --port <n> -- <command> [args…]\` |
-| its secret environment, prompted without echo | \`hh secret set <id> NAME\` (the value is never printed back) |
-| why it died | \`hh logs <id>\` (\`--follow\` to watch) |
-| run its deploy steps | \`hh deploy <id>\` |
-| scheduled jobs | \`hh job ls\`, \`hh job run <id>\`, \`hh job log <id>\` |
-| start it at boot | \`hh service install\` |
+| start, stop or restart one server | \`${HH} start <id>\`, \`${HH} stop <id>\`, \`${HH} restart <id>\` |
+| its port is held by a stale process | \`${HH} free-port <id>\`, or \`${HH} start <id> --free-port\` |
+| why it died | \`${HH} logs <id> --lines 200\` (\`--follow\` to watch) |
+| declare a new server | \`${HH} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\` |
+| run its deploy steps | \`${HH} deploy <id>\` |
+| scheduled jobs | \`${HH} job ls\`, \`${HH} job run <id>\`, \`${HH} job log <id>\` |
 
-\`hh <command> --help\` prints that command's own flags; \`--json\` prints one document. Use \`--json\`
-when you are reading the result programmatically.
+## Get these right
 
-## Things to get right
+- **Never start a second copy** of a declared server from a shell, \`nohup\`, \`tmux\` or a hand-written
+  unit: it steals the port and fights the panel. Something that should outlive your session is
+  declared with \`add\` and started with \`start\`.
+- **Never kill a supervised process by pid.** \`stop\` then \`start\`; \`free-port\` frees a port held by
+  something the panel can identify.
+- **\`restart <id>\` restarts one server.** \`${HH} down\`, and \`${HH} restart\` with no id, stop the panel and
+  everything it supervises.
+- **After \`--\` comes a program and its arguments, not a shell line**: \`-- node server.js\`, never
+  \`-- "node server.js"\`. For a pipeline, \`-- sh -c '…'\`.
+- **Pass \`--cwd\` as an absolute path**, and a \`--port\` no server in \`ls\` uses.
+- **\`--autostart\` or \`--persistent\`: ask which.** \`--autostart\` starts it with the panel;
+  \`--persistent\` keeps it running under its own supervisor even while the panel is down or upgrading.
+- **Secrets never go on a command line or in a config file.** Declare the name with
+  \`--secret-env NAME\`, then ask the user to run \`${HH} secret set <id> NAME\`, which prompts without
+  echo. \`--stdin\` reads the value from a pipe instead.
 
-- **\`command\` is a program, not a shell line.** \`hh add web -- node server.js\` — not
-  \`-- "node server.js"\`, which looks for a program with that whole name.
-- **Pick a free port and let the panel own it.** A server with a \`port\` gets the readiness wait,
-  the health probe and port-conflict handling. Do not pick a port already in \`hh ls\`.
-- **\`persistent\` vs \`autostart\`.** \`autostart\` brings a server back with the panel; \`persistent\`
-  keeps it alive *under its own supervisor* even when the panel stops or upgrades. Ask which the
-  user wants rather than assuming — they differ on what happens during a restart.
-- **Secrets go in the secret store, never in a command line or a config file.** Declare the name
-  with \`--secret-env NAME\` and set the value with \`hh secret set\`. Arguments end up in the
-  process table.
-- **Do not kill a panel-supervised process by pid.** If it is dead or wedged, \`hh stop <id>\` then
-  \`hh start <id>\`; a port held by something the panel no longer owns is \`hh free-port <id>\`.
-- **A \`read\`-scoped credential cannot start or stop anything.** For scripting over HTTP, mint one
-  with the scope the task needs: \`hh account create agent --scope read,lifecycle\`. Treat an
-  \`admin\` credential as a shell on this machine.
-- **Never \`--with-persistent\` (or \`hh down\`) as a shortcut for stopping one server.** \`down\` stops
-  the panel and everything it started.
+## Over HTTP
 
-## Reach it without the CLI
+A script can use the JSON API the CLI and the web UI use: \`GET /api/state\`,
+\`POST /api/servers/<id>/restart?workspace=<id>\`, live server-sent events at \`GET /api/events\`, and
+every route documented at \`GET /openapi/spec.json\`. It needs a credential, printed once by
+\`${HH} account create <name> --scope read,lifecycle\`: \`read\` alone cannot start or stop anything,
+and \`admin\` amounts to a shell on this machine. \`GET /healthz\` needs none and answers \`503\` while
+any server needs attention.
 
-The same operations are a JSON API and an MCP-style tool surface: \`GET /api/state\`,
-\`POST /api/servers/<id>/restart\`, \`GET /api/events\` for live SSE. Every route is documented at
-\`GET /openapi/spec.json\` (browse \`/openapi/ui\`), and \`import { createClient } from 'home-hosted/client'\`
-gives a typed client. \`GET /healthz\` needs no credential and answers \`503\` while any server needs
-attention — that is the cheap check before a deeper one.
-
-Backups, the reverse proxy, dynamic DNS and the web UI are not part of this skill; the README and
-\`docs/\` cover them.
+Backups, the reverse proxy, dynamic DNS and the web UI are out of scope here: see the project README.
 `
 
-/** How a skill marks itself as ours: an agent's own version field is free-form, so keep it plain. */
-export interface AgentSkill {
-  /** The published release that wrote it. */
+export interface AgentSkillInput {
+  /** The release writing it: a later release refreshes it, an earlier one leaves it alone. */
   version: string
-  /** Frontmatter `name`: the folder name and the catalog name. */
-  name: string
-  /** The whole `SKILL.md`, frontmatter included. */
-  content: string
+  /** The shell words that reach this panel, e.g. `hh` or `/usr/bin/node /opt/hh/bin/home-hosted.mjs`. */
+  command: string
+  /** The panel home it points at: `up` refreshes only the skill that names its own home. */
+  home: string
 }
 
-/**
- * The `SKILL.md` for a release.
- *
- * `version` is what makes the refresh possible: a skill written by an older release is recognised
- * and rewritten, and one written by a newer release (a second install this machine has) is left
- * alone rather than downgraded.
- */
-export function agentSkill(version: string): AgentSkill {
-  const content = [
+/** The whole `SKILL.md`. Deterministic, so "current" is a byte comparison. */
+export function renderAgentSkill(input: AgentSkillInput): string {
+  return [
     '---',
     `name: ${AGENT_SKILL_NAME}`,
-    // Quoted: the description carries `: ` in "when asked to", which a strict YAML reader rejects
-    // unquoted, and the spec's own guidance calls that out as the common cross-client breakage.
-    `description: "${AGENT_SKILL_DESCRIPTION.replaceAll('"', '\\"')}"`,
-    `license: MIT`,
-    `allowed-tools: ${AGENT_SKILL_TOOLS.join(' ')}`,
+    // Quoted (JSON strings are valid YAML double-quoted scalars): an unquoted `: ` is the documented
+    // cross-client breakage, and a Windows home carries backslashes.
+    `description: ${JSON.stringify(AGENT_SKILL_DESCRIPTION)}`,
+    'license: MIT',
     'metadata:',
     '  author: NamesMT',
-    `  version: "${version}"`,
+    `  version: ${JSON.stringify(input.version)}`,
+    `  home: ${JSON.stringify(input.home)}`,
     '  homepage: "https://github.com/NamesMT/home-hosted"',
     '---',
     '',
-    AGENT_SKILL_BODY.trimEnd(),
+    AGENT_SKILL_BODY.replaceAll(HH, input.command).trimEnd(),
     '',
   ].join('\n')
-  return { version, name: AGENT_SKILL_NAME, content }
 }
 
-/**
- * The `metadata.version` a `SKILL.md` on disk declares, or `null` when it carries none.
- *
- * Read with a targeted scan rather than a YAML parser: the only thing needed is one string in the
- * frontmatter, and a hand-edited skill that a strict parser rejects should still be replaced.
- */
-export function skillVersionOf(content: string): string | null {
-  const frontmatter = frontmatterOf(content)
-  if (frontmatter === null)
-    return null
-  // Anchored with no overlapping quantifiers: `version:` is matched, then the value is unwrapped by
-  // plain string operations. A single loose regex (`[ \t]*["']?(.+?)["']?[ \t]*$`) backtracks
-  // super-linearly on a long run of spaces, and this parses a file the panel does not control.
-  // Any indentation: a hand-reformatted frontmatter (four spaces, a tab) is still ours, and reading
-  // it as "no version" would rewrite the skill on every `up` instead of only on a real upgrade.
-  const match = /^[ \t]+version:/m.exec(frontmatter)
-  if (match === null)
-    return null
-  const rest = frontmatter.slice(match.index + match[0].length)
-  const line = rest.split('\n', 1)[0] ?? ''
-  const value = line.trim()
-  if (value.length === 0)
-    return null
-  const quote = value[0]
-  const unwrapped = quote === '"' || quote === '\''
-    ? (value.endsWith(quote) && value.length >= 2 ? value.slice(1, -1) : value.slice(1))
-    : value
-  const trimmed = unwrapped.trim()
-  return trimmed.length === 0 ? null : trimmed
-}
-
-/** The frontmatter block of a `SKILL.md`, or `null` when it has none. */
+/** The frontmatter block of a `SKILL.md`, or `null` when it has none. Tolerates a BOM and CRLF. */
 export function frontmatterOf(content: string): string | null {
-  // A BOM or CRLF breaks a naive `startsWith('---')`: editors on Windows add both.
   const normalised = content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
   if (!normalised.startsWith('---\n'))
     return null
   const end = normalised.indexOf('\n---', 3)
-  if (end === -1)
+  return end === -1 ? null : normalised.slice(4, end)
+}
+
+/**
+ * One indented `metadata.<key>` value from a `SKILL.md`, or `null` when it is absent or empty.
+ *
+ * A targeted scan rather than a YAML parser: one string is needed, and a hand-edited file a strict
+ * parser rejects should still be recognised and replaced. No overlapping quantifiers, because the
+ * file is not the panel's to trust.
+ */
+export function skillMetadata(content: string, key: 'version' | 'home'): string | null {
+  const frontmatter = frontmatterOf(content)
+  if (frontmatter === null)
     return null
-  return normalised.slice(4, end)
+  const match = new RegExp(`^[ \\t]+${key}:`, 'm').exec(frontmatter)
+  if (match === null)
+    return null
+  const value = (frontmatter.slice(match.index + match[0].length).split('\n', 1)[0] ?? '').trim()
+  return unquote(value) || null
+}
+
+function unquote(value: string): string {
+  if (value.startsWith('"')) {
+    try {
+      return String(JSON.parse(value))
+    }
+    catch {
+      return value.slice(1, value.endsWith('"') && value.length >= 2 ? -1 : undefined).trim()
+    }
+  }
+  if (value.startsWith('\''))
+    return value.slice(1, value.endsWith('\'') && value.length >= 2 ? -1 : undefined).trim()
+  return value
 }

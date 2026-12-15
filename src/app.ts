@@ -1,3 +1,4 @@
+import type { AppSelf } from '#src/api/mcp'
 import type { SecretsStore } from '#src/config/secrets'
 import type { AcmeChallengeService } from '#src/services/acme-challenge'
 import type { AuthService } from '#src/services/auth'
@@ -18,6 +19,7 @@ import { createEventsRoute } from '#src/api/events'
 import { createHealthRoute } from '#src/api/health'
 import { createJobsRoute } from '#src/api/jobs'
 import { createLogsRoute } from '#src/api/logs'
+import { createMcpApiRoute, createMcpLocalRoute } from '#src/api/mcp'
 import { createMetricsRoute } from '#src/api/metrics'
 import { createNotificationsRoute } from '#src/api/notifications'
 import { createProxyRoute } from '#src/api/proxy'
@@ -65,6 +67,8 @@ export interface AppDeps {
  * route map in the type `AppType` hands to `hc<AppType>` and `setupOpenAPI`.
  */
 export function createRootApp(deps: AppDeps) {
+  // The MCP routes call `/api` in-process; the app they call is the one built below.
+  const self: AppSelf = {}
   const app = appFactory.createApp()
     .use('*', async (c, next) => {
       const started = Date.now()
@@ -83,6 +87,7 @@ export function createRootApp(deps: AppDeps) {
 
     // Outside `/api`: no session, but the `run.json` token and a loopback peer.
     .route('/_hh', createControlRoute(deps))
+    .route('/_hh', createMcpLocalRoute(deps, self))
 
     // The engine's DNS-01 channel: loopback-only, behind credentials the panel generates.
     .route('/_acme', createAcmeChallengeRoute(deps))
@@ -109,12 +114,15 @@ export function createRootApp(deps: AppDeps) {
     .route('/api/servers', createServersRoute(deps))
     // Jobs are their own domain: their own file, their own routes.
     .route('/api', createJobsRoute(deps))
+    .route('/api', createMcpApiRoute(self))
 
     .route('/', createHealthRoute(deps))
 
   // Generated from the finished route table, and routed before the static catch-all.
   const documented = app.route('/', setupOpenAPI(app))
-  return documented.route('/', createStaticRoute({ dir: () => deps.ui.resolveDir() }))
+  const finished = documented.route('/', createStaticRoute({ dir: () => deps.ui.resolveDir() }))
+  self.request = (path, init, env) => finished.request(path, init, env)
+  return finished
 }
 
 /** What a typed client (`hc<AppType>`) and the OpenAPI document are built from. */

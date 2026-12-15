@@ -236,22 +236,71 @@ looks idle.
 
 ## Teaching the agents on this machine
 
-- **`skills`** writes the Agent Skills folder (`agentskills.io`, the format every major coding agent
-  reads) that tells an agent what `home-hosted` is and how to drive it. `skills` installs and
-  `skills update` refreshes; both plan first and write only what is missing or older than this
-  release. `skills uninstall` removes the folder — and nothing else in the skills root.
-  - `--target agents` (default) writes `~/.agents/skills/home-hosted/`, the cross-client root.
-    `--target claude` writes `~/.claude/skills/`; repeat the flag or comma-separate it to pick both.
-  - The skill records the release that wrote it in `metadata.version`, so an upgrade **refreshes an
-    already installed skill**. That happens in `up`, and therefore in a bare `restart` (which runs
-    `down` then `up`) — `restart <id>` touches one server and refreshes nothing. Neither ever
-    installs a skill: that is your decision, made by running the command.
-  - `up` prints one `note` while no skill is installed, and is silent once one is.
-  - `--json` prints the plan (or the removal) as one document.
+Two ways, and they combine: a **skill** that teaches an agent the CLI, and an **MCP server** that
+hands it tools.
+
+### `skills`
+
+`skills` writes the Agent Skills folder (`agentskills.io`) that tells a coding agent what
+`home-hosted` is and how to drive it. Each action plans first, so running it twice changes nothing.
+
+```bash
+home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
+home-hosted skills --target dsh             # DeepSeek Harness only ($DSH_HOME/skills)
+home-hosted skills --dir ~/my-harness/skills   # a directory of your own, kept current
+home-hosted skills export ./out             # one untracked copy: ./out/home-hosted/SKILL.md
+home-hosted skills export -                 # print it, e.g. into an agent's memory
+home-hosted skills status                   # every root, and whether it is current
+home-hosted skills uninstall                # every root that has it, --dir ones included
+```
+
+- **Roots.** `agents` is `~/.agents/skills` (Codex, Cursor, Copilot, Gemini CLI, OpenCode, …); `claude`
+  is `~/.claude/skills`, which Claude Code reads instead. A bare `skills` writes both — Claude's even
+  before Claude Code is set up, so installing it later finds the skill. `dsh` (`$DSH_HOME/skills`,
+  default `~/.dsh/skills`) is opt-in. `--target` picks roots; repeat it or comma-separate. A client
+  that reads two roots sees the same skill twice under one name.
+- **Your own directories.** `--dir <path>` writes `<path>/home-hosted/SKILL.md` and records the path
+  in this home's `.hh/agent-skills.json`, so `up` refreshes it and `uninstall` removes it. `export`
+  writes the same file once and records nothing.
+- `update` rewrites the skill only where it is installed; `status` writes nothing; `uninstall`
+  removes it from every root that has it (or the ones named). Only `SKILL.md` is removed: anything
+  else in the folder, and the target of a symlinked folder, stays. `--json` prints one document.
+- **Every command in the skill reaches this panel**: `hh` when the first `hh` on `PATH` is
+  home-hosted's, otherwise this Node and this package by absolute path, plus `--home` when the panel
+  lives outside `~/.home-hosted`. Run `skills` from the install and home the agents should use.
+- **`up` keeps it current.** The panel process refreshes an installed skill that is not what its
+  release writes (an upgrade, a moved install, a hand edit), whether `up` or a service started it.
+  It never installs one, never downgrades one a newer release wrote, and leaves alone a skill that
+  points at another home, so a second panel such as a dev checkout cannot take it over. `up` prints
+  one `note` while a default root has no skill.
 
 Why it matters: an agent asked to "restart the gateway" should find the panel that already
 supervises it instead of starting a second copy. The skill is only in the agent's catalog when a
 task matches its description, so it costs one line per session, not a context block.
+
+### `mcp`
+
+`mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio, for an AI tool
+that launches its servers as a subprocess. Register it with the entry `--print-config` prints:
+
+```bash
+home-hosted mcp --print-config              # {"mcpServers": {"home-hosted": {"command": …, "args": […]}}}
+home-hosted mcp --print-config --scope read,lifecycle
+```
+
+- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_logs`, `start_server` (with
+  `freePort`), `stop_server`, `restart_server`, `free_port`, `deploy_server`, `add_server`,
+  `update_server`, `remove_server`, `list_jobs`, `run_job`, `job_log`. Each one runs the matching
+  `/api` route, so its validation, refusals and history are the API's.
+- **Scopes.** On this machine it acts with every scope, like the rest of the CLI. `--scope` narrows
+  it (`read`, `lifecycle`, `config`); `tools/list` then hides the rest and the API refuses them.
+- **The panel can be down.** The bridge forwards each message to the running panel and finds it again
+  after a restart. While it is down the server still answers discovery and `tools/list`, and a tool
+  call says how to start it, so the client does not mark the server broken.
+- Both protocol eras: `2026-07-28` (`server/discover`, stateless) and `2024-11-05` … `2025-11-25`
+  (`initialize`).
+- **Another machine, or no subprocess:** point the client at `POST /api/mcp` with an account's bearer
+  credential ([API.md](./API.md#mcp)).
 
 ## Starting at boot
 

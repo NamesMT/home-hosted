@@ -118,6 +118,10 @@ export async function exposureRefusal(host: string | undefined): Promise<string 
 export async function runUp(flags: UpFlags, entry: string): Promise<void> {
   // `--print-config` never detaches: a daemon would be left with nothing to serve.
   if (flags.foreground || flags.printConfig) {
+    // The panel process itself (a service, or the child a detached `up` spawns) refreshes the skill,
+    // so an upgrade restarted by a service manager refreshes it too. The hint is the console's.
+    if (!flags.printConfig)
+      await refreshSkills(false)
     // Imported here: detaching does not need the daemon's graph, which is slow to load.
     const { runControlPlane } = await import('#src/index')
     await runControlPlane({
@@ -194,26 +198,18 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
     process.stdout.write(`${paint('33', 'secret')} ${unrecordedFirstRunHint()}\n`)
   }
   await warnIfWslTemperatureMissing()
-  await refreshAndHintSkill()
+  await refreshSkills(true)
 }
 
 /**
- * After an upgrade, refresh a skill the person already installed, and otherwise suggest installing
- * one. Both are one dim line at most, and nothing here may fail `up`: a skills directory is the
- * user's, and an unwritable one is not a reason to refuse to start a panel.
+ * Keep an installed agent skill current after an upgrade, and say where none is installed. One `note`
+ * line each at most, and nothing here may fail `up`: the skills directories are the user's.
  */
-async function refreshAndHintSkill(): Promise<void> {
+async function refreshSkills(hint: boolean): Promise<void> {
   try {
-    const { refreshInstalledSkill } = await import('#src/helpers/agent-skill-refresh')
-    const outcome = await refreshInstalledSkill()
-    for (const file of outcome.refreshed)
-      process.stdout.write(`${paint('33', 'note')} refreshed the agent skill for this release: ${dim(file)}\n`)
-    if (outcome.error === null) {
-      const { skillsHintText } = await import('#src/cli/skills')
-      const hint = await skillsHintText()
-      if (hint !== null)
-        process.stdout.write(`${paint('33', 'note')} ${hint}\n`)
-    }
+    const { realSkillsContext, refreshSkillsOnUp } = await import('#src/cli/skills')
+    for (const note of await refreshSkillsOnUp({ ...await realSkillsContext(), hint }))
+      process.stdout.write(`${paint('33', 'note')} ${note}\n`)
   }
   catch {
     // A broken skills module must not be the reason a panel fails to start.

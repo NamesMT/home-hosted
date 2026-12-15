@@ -69,6 +69,8 @@ export const globalSettingsPath = path.join(hhDir, 'settings.json')
 /** Password hash + API token hash; written with mode 0600. */
 export const globalSecretsPath = path.join(hhDir, '.control-secrets.json')
 export const workspacesPath = path.join(hhDir, 'workspaces.json')
+/** The `skills --dir` roots this home keeps current. */
+export const agentSkillsPath = path.join(hhDir, 'agent-skills.json')
 /** Uploaded TLS PEM pair (the key is written 0600). */
 export const tlsDir = path.join(hhDir, '.tls')
 export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')

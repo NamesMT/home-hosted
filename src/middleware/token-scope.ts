@@ -41,6 +41,10 @@ const RULES: Record<string, TokenScopeRule> = {
   'GET /api/backups/:name/download': { scope: 'config', workspaceScoped: 'all' },
   'GET /api/host/temperature': { scope: 'read', workspaceScoped: false },
   'GET /api/auth/session': { scope: 'read', workspaceScoped: false },
+  // MCP: each tool call re-enters the API as the caller, and that route's own rule applies there.
+  'POST /api/mcp': { scope: 'read', workspaceScoped: false },
+  'GET /api/mcp': { scope: 'read', workspaceScoped: false },
+  'DELETE /api/mcp': { scope: 'read', workspaceScoped: false },
   // Public routes: listed so the spec walk sees a declaration, skipped by the guard.
   'POST /api/auth/login': { scope: 'read', workspaceScoped: false },
   'POST /api/auth/logout': { scope: 'read', workspaceScoped: false },

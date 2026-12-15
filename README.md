@@ -178,15 +178,31 @@ It is still your panel — one page, for you — that happens to be reachable by
 home-hosted skills          # or: hh skills
 ```
 
-That writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills/home-hosted/` —
-the format Claude Code, Codex, Cursor, Copilot, Gemini CLI, OpenCode and others read. It names the
-panel in their catalog and teaches the handful of commands that matter, with the traps spelled out
-(a `command` is a program not a shell line; a port already in `ls` is taken; `--scope read` cannot
-restart anything).
+That writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills/home-hosted/`
+(Codex, Cursor, Copilot, Gemini CLI, OpenCode, …) and `~/.claude/skills/home-hosted/` (Claude Code,
+which reads only its own folder). It names the panel in their catalog and teaches the handful of
+commands that matter, written with the exact command that reaches *this* panel, so an agent never
+runs an `hh` that is not on its PATH or looks in the wrong home.
 
-`up` suggests it while it is missing, and a later upgrade **refreshes an installed skill** to the new
-release. `--target claude` writes `~/.claude/skills/` instead; `hh skills uninstall` removes it.
-Where the skill lives: [CLI.md](./docs/CLI.md#teaching-the-agents-on-this-machine).
+`up` keeps an installed skill current after an upgrade. `--target dsh` installs it for DeepSeek
+Harness only, `--dir <path>` into a directory of your own (kept current too), and `skills export -`
+prints it once; `skills status` shows where it is and `skills uninstall` removes it.
+Details: [CLI.md](./docs/CLI.md#skills).
+
+</details>
+
+<details>
+<summary><b>🔌 Use it as an MCP server</b></summary>
+
+```bash
+home-hosted mcp --print-config    # the {"mcpServers": …} entry for your AI tool, absolute paths included
+```
+
+`home-hosted mcp` serves tools over stdio — list servers, read logs, start, stop, restart, free a port,
+deploy, declare servers, run jobs — each one a call on the panel's own API. `--scope read,lifecycle`
+narrows what it may do. A client on another machine uses `POST /api/mcp` with an account's bearer
+credential instead, and sees only the tools that credential's scopes allow.
+Details: [CLI.md](./docs/CLI.md#mcp), [API.md](./docs/API.md#mcp).
 
 </details>
 
@@ -213,8 +229,8 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 <details>
 <summary><b>🧑‍💻 Pointing an agent at it over HTTP, without the skill</b></summary>
 
-Give it an account (`home-hosted account create agent --scope read`), `/openapi/spec.json` — MCP
-clients can be handed that spec directly — `home-hosted status --json`, and
+Give it an account (`home-hosted account create agent --scope read`), `/openapi/spec.json` (or
+`POST /api/mcp` for an MCP client), `home-hosted status --json`, and
 [SERVERS.md](./docs/SERVERS.md) / [JOBS.md](./docs/JOBS.md) for how entries are declared.
 
 </details>
@@ -253,6 +269,7 @@ clients can be handed that spec directly — `home-hosted status --json`, and
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |
 | 🖥 **Cross-platform** | Linux, macOS and Windows — no shell utilities assumed |
 | 🤖 **Discoverable by agents** | `hh skills` teaches the coding agents on this machine what the panel knows, so they act through it instead of guessing |
+| 🔌 **MCP server** | `hh mcp` (stdio) or `POST /api/mcp` (HTTP) hands an AI tool the panel's servers, logs and lifecycle as tools, limited by the credential's scopes |
 
 </details>
 
@@ -275,7 +292,7 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 
 | | |
 | --- | --- |
-| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600) |
+| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `agent-skills.json` (the `skills --dir` directories `up` keeps current) |
 | per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.state/` |
 
 </details>
@@ -331,7 +348,8 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |
 | `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |
 | `home-hosted setup-temp` / `service` | CPU temperature on WSL2; start the panel at boot |
-| `home-hosted skills` | install, refresh or remove the agent skill for this machine (`--target`, `skills uninstall`) |
+| `home-hosted skills` | install, refresh, export or remove the agent skill (`skills status`, `skills uninstall`, `--target`, `--dir`, `skills export`) |
+| `home-hosted mcp` | serve the panel to an AI tool as an MCP server over stdio (`--print-config`, `--scope`) |
 
 Every command takes `--help` (`home-hosted add --help`) for its own flags, and `home-hosted --help`
 lists them all. `--json` prints one document; refusals go to stderr. Scripting rules and exit codes:

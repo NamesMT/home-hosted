@@ -36,7 +36,8 @@ const SYNOPSIS: Record<string, string> = {
   'free-port': 'home-hosted free-port <id> [--workspace <id>]',
   'account': 'home-hosted account create|ls|edit|secret|revoke|reset|disable-auth|enable-auth [<id>] [options]',
   'setup-temp': 'home-hosted setup-temp [--wsl] [--download|--no-download] [--clear]',
-  'skills': 'home-hosted skills [install|update|uninstall] [--target agents|claude] [--json]',
+  'mcp': 'home-hosted mcp [--scope <scopes>] [--print-config]',
+  'skills': 'home-hosted skills [install|update|status|uninstall] [--target agents|claude|dsh] [--dir <path>] [--json] | skills export <dir|->',
   'migrate': 'home-hosted migrate [--dry-run] [--yes]',
   'init': 'home-hosted init [options]',
   'ui-switch': 'home-hosted ui-switch [options]',
@@ -64,6 +65,7 @@ const SUMMARIES: Record<string, string> = {
   'stop': 'stop one server, leaving the panel up',
   'free-port': 'free the port a server needs, so it can start',
   'setup-temp': 'teach the panel how to read this machine\'s CPU temperature',
+  'mcp': 'serve the panel to an AI tool as an MCP server over stdio',
   'skills': 'give the coding agents on this machine a skill that finds the panel',
   'migrate': 'bring the config up to this release\'s schema',
   'init': 'scaffold a project that keeps its state in the repo',
@@ -208,11 +210,22 @@ const SETUP_TEMP_SECTION: OptionSection = {
 const SKILLS_SECTION: OptionSection = {
   heading: 'Commands for skills',
   lines: [
-    ['install', 'write the skill (the default): plan first, write only what is missing or stale'],
-    ['update', 'refresh a skill installed by an older release'],
-    ['uninstall', 'remove the skill folder; nothing else in the skills root is touched'],
-    ['--target <name>', 'agents (~/.agents/skills, the cross-client root, default) or claude (~/.claude/skills); repeat or comma-separate'],
+    ['install', 'write the skill to ~/.agents/skills and ~/.claude/skills (the default action), or to what --target/--dir name'],
+    ['update', 'rewrite the skill only where it is already installed'],
+    ['status', 'every root, and whether its skill is current; writes nothing'],
+    ['uninstall', 'remove it from every root that has it, or from the ones named; nothing else is touched'],
+    ['export <dir|->', 'write one untracked copy to <dir>/home-hosted/, or print it with -'],
+    ['--target <name>', 'agents (~/.agents/skills), claude (~/.claude/skills) or dsh ($DSH_HOME/skills, DeepSeek Harness only); repeat or comma-separate'],
+    ['--dir <path>', 'a skills directory of your own: install records it so up keeps it current; repeat for more'],
     ['--json', 'print one document on stdout'],
+  ],
+}
+
+const MCP_SECTION: OptionSection = {
+  heading: 'Options for mcp',
+  lines: [
+    ['--scope <scopes>', 'what the tools may do: read, lifecycle, config (default: all); tools/list hides the rest'],
+    ['--print-config', 'print the {"mcpServers": …} entry an MCP client needs, with absolute paths'],
   ],
 }
 
@@ -430,6 +443,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'free-port': SERVER_SECTION,
   'account': ACCOUNT_SECTION,
   'setup-temp': SETUP_TEMP_SECTION,
+  'mcp': MCP_SECTION,
   'skills': SKILLS_SECTION,
   'migrate': MIGRATE_SECTION,
   'init': INIT_SECTION,
@@ -496,6 +510,7 @@ const COMMANDS = {
   'free-port': () => import('#src/cli/server').then(module => module.freePortCommand),
   'account': () => import('#src/cli/account').then(module => module.accountCommand),
   'setup-temp': () => import('#src/cli/setup-temp').then(module => module.setupTempCommand),
+  'mcp': () => import('#src/cli/mcp').then(module => module.mcpCommand),
   'skills': () => import('#src/cli/skills').then(module => module.skillsCommand),
   'migrate': () => import('#src/cli/migrate').then(module => module.migrateCommand),
   'init': () => import('#src/cli/init').then(module => module.initCommand),

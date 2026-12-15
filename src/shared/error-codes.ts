@@ -38,6 +38,7 @@ export const ERROR_CODES = {
   CROSS_ORIGIN: { status: 403, meaning: 'a cookie-authenticated write from another origin' },
   HOST_NOT_ALLOWED: { status: 421, meaning: 'the `Host` header names a host this panel does not answer to' },
   INVALID_TOKEN: { status: 403, meaning: 'the local `/_hh` token does not match `run.json`' },
+  METHOD_NOT_ALLOWED: { status: 405, meaning: '`/api/mcp` answers POST only: it opens no stream and keeps no session' },
   NOT_LOOPBACK: { status: 403, meaning: 'this local-only operation was called from another machine' },
 
   // ── Configuration ────────────────────────────────────────────────────────────────────────────────

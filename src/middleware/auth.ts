@@ -10,6 +10,13 @@ import { bearerToken, SESSION_COOKIE } from '#src/services/auth'
 /** Reachable before sign-in; logout too, so an expired browser can still clear its cookie. */
 export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout'])
 
+/**
+ * An identity a route hands to an in-process call of another route (the MCP server running a tool).
+ * It travels in the request's `env`, which only code in this process can set: the server adapter
+ * calls `app.fetch(request)` with none, so no network request can carry it.
+ */
+export const INTERNAL_IDENTITY: unique symbol = Symbol('home-hosted.internal-identity')
+
 /** 401s from the guard carry this code so the SPA can route to the login view. */
 export const AUTH_REQUIRED_CODE = 'AUTH_REQUIRED'
 const AUTH_DISABLED_CODE = 'AUTH_DISABLED_REMOTE'
@@ -19,6 +26,9 @@ const AUTH_DISABLED_CODE = 'AUTH_DISABLED_REMOTE'
  * caller is rate-limited per address, like a failed sign-in.
  */
 export function requestIdentity(c: Context, auth: AuthService, options: { slide?: boolean } = {}): AuthIdentity {
+  const injected = (c.env as Record<symbol, unknown> | undefined)?.[INTERNAL_IDENTITY]
+  if (injected !== undefined)
+    return injected as AuthIdentity
   return auth.authenticate({
     cookieToken: auth.tokenFromCookie(c.req.header('cookie')),
     bearerToken: bearerToken(c.req.header('authorization')),

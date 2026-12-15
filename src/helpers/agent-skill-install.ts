@@ -1,239 +1,333 @@
 /**
- * Installing, refreshing and removing the agent skill on disk.
+ * Installing, refreshing and removing the agent skill on disk: one `<root>/home-hosted/SKILL.md` per
+ * skills root, the unit every Agent Skills client scans.
  *
- * One folder per target (`<root>/home-hosted/SKILL.md`), because that is the unit every Agent Skills
- * client scans. The targets themselves are the *cross-client* convention (`~/.agents/skills`), not
- * one product's private directory: a skill written there is found by every client that follows the
- * spec, and writing into a product's own folder would make `home-hosted` an ad for that product.
+ * - `agents` (`~/.agents/skills`): the cross-client root — Codex, Cursor, Copilot, Gemini CLI,
+ *   OpenCode, …;
+ * - `claude` (`~/.claude/skills`): Claude Code reads only its own folder. Written even before Claude
+ *   Code is set up, so a later install finds the skill already there;
+ * - `dsh` (`$DSH_HOME/skills`, default `~/.dsh/skills`): DeepSeek Harness only. Opt-in, for a plugin
+ *   that wants the skill in one harness without touching every agent on the machine;
+ * - any directory a person names with `--dir`, recorded per panel home so `up` keeps it current.
  *
- * Every function here takes its paths as arguments, so a test never touches the real home.
+ * A client that reads two of these sees two identical entries under one name. Every function takes
+ * its paths as arguments, so a test never touches the real home.
  */
+import type { AgentSkillInput } from '#src/helpers/agent-skill'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AGENT_SKILL_NAME, agentSkill, skillVersionOf } from '#src/helpers/agent-skill'
+import process from 'node:process'
+import { type } from 'arktype'
+import { AGENT_SKILL_NAME, renderAgentSkill, skillMetadata } from '#src/helpers/agent-skill'
 import { writeFileAtomic } from '#src/helpers/atomic'
+import { readStateFile } from '#src/helpers/config-text'
+import { lazy } from '#src/shared/lazy'
 
-/** The folder name inside a skills root: the skill's own name, which the spec requires to match. */
 export const SKILL_FILE = 'SKILL.md'
 
-/**
- * One filesystem root that holds skills.
- *
- * Only the cross-client root is written by default. `~/.claude/skills` is *also* documented by the
- * spec as a location implementations scan for compatibility, and a machine that only runs Claude
- * Code reads it and not `.agents`, so both are offered — but a second copy costs a second catalog
- * line in every session that reads both, so the user chooses.
- */
+/** The named roots, in the order they are listed. One list, so a new root is reachable by construction. */
+const NAMED_TARGETS = [
+  { id: 'agents', label: 'Codex, Cursor, Copilot, Gemini CLI, OpenCode and other clients', byDefault: true, root: (home: string) => path.join(home, '.agents', 'skills') },
+  { id: 'claude', label: 'Claude Code', byDefault: true, root: (home: string) => path.join(home, '.claude', 'skills') },
+  { id: 'dsh', label: 'DeepSeek Harness only', byDefault: false, root: (home: string, env: SkillEnv) => path.join(env.DSH_HOME?.trim() || path.join(home, '.dsh'), 'skills') },
+] as const satisfies ReadonlyArray<{ id: string, label: string, byDefault: boolean, root: (home: string, env: SkillEnv) => string }>
+
+export const SKILL_TARGET_IDS = NAMED_TARGETS.map(target => target.id) as Array<(typeof NAMED_TARGETS)[number]['id']>
+export type SkillTargetId = (typeof NAMED_TARGETS)[number]['id']
+
+/** The environment a root may depend on, passed in so a test never reads the real one. */
+export interface SkillEnv {
+  DSH_HOME?: string
+}
+
 export interface SkillTarget {
-  /** Short name used on the command line (`agents`, `claude`). */
-  id: string
-  /** What this root is, for the person reading the output. */
+  /** A named root, or `dir` for a directory a person chose. */
+  id: SkillTargetId | 'dir'
+  /** Which clients read this root, for the person reading the output. */
   label: string
   /** Absolute path of the skills root. */
   root: string
-  /** Whether `install` writes here when no `--target` is given. */
+  /** Whether a bare `skills` writes here. */
   byDefault: boolean
 }
 
-/** The roots this machine offers, home first. `home` is injectable so a test never reads the real one. */
-export function skillTargets(home: string = os.homedir()): SkillTarget[] {
-  return [
-    { id: 'agents', label: 'cross-client skills (~/.agents/skills)', root: path.join(home, '.agents', 'skills'), byDefault: true },
-    { id: 'claude', label: 'Claude Code skills (~/.claude/skills)', root: path.join(home, '.claude', 'skills'), byDefault: false },
-  ]
+export function skillTargets(home: string, env: SkillEnv = {}): SkillTarget[] {
+  return NAMED_TARGETS.map(target => ({ id: target.id, label: target.label, byDefault: target.byDefault, root: target.root(home, env) }))
 }
 
-/** What is on disk now. */
-export interface SkillState {
-  /** Whether our folder exists at all. */
-  present: boolean
-  /** The version it declares, or `null` when it declares none or cannot be read. */
-  version: string | null
+/** A directory a person named with `--dir`: a skills root like the others. */
+export function dirTarget(root: string): SkillTarget {
+  return { id: 'dir', label: 'a directory you chose', root: path.resolve(root), byDefault: false }
 }
 
-export type SkillChange
-  = | { kind: 'install', from: null, to: string }
-    | { kind: 'update', from: string, to: string }
-    | { kind: 'downgrade', from: string, to: string }
-    | { kind: 'repair', from: null, to: string }
-    | { kind: 'current', from: string, to: string }
+const trackedSchema = lazy(() => type({ dirs: 'string[]' }).onUndeclaredKey('ignore'))
 
-/** Where one target stands, before anything is written. */
-export interface SkillPlanEntry extends SkillTarget {
-  /** `<root>/home-hosted` */
-  dir: string
-  /** `<root>/home-hosted/SKILL.md` */
-  file: string
-  state: SkillState
-  change: SkillChange
-}
-
-/** `home-hosted/SKILL.md` inside a root. */
-export function skillDir(root: string): string {
-  return path.join(root, AGENT_SKILL_NAME)
-}
-
-export function skillFile(root: string): string {
-  return path.join(skillDir(root), SKILL_FILE)
-}
-
-/** Read what a target holds. A file that is not ours is treated as absent: it is not our folder to keep. */
-export function readSkillState(file: string): SkillState {
-  let content: string
+/**
+ * The `--dir` roots this panel home keeps current (`.hh/agent-skills.json`). A missing or unreadable
+ * file is no directories: the list is a convenience, never a reason to fail.
+ */
+export function readTrackedDirs(file: string): string[] {
   try {
-    content = fs.readFileSync(file, 'utf8')
+    const parsed = trackedSchema(JSON.parse(readStateFile(file)))
+    return parsed instanceof type.errors ? [] : [...new Set(parsed.dirs.map(dir => path.resolve(dir)))]
   }
   catch {
-    return { present: false, version: null }
+    return []
   }
-  return { present: true, version: skillVersionOf(content) }
+}
+
+/** `ensureDir` creates the file's directory: `ensureStateDir` for a file under `.hh`. */
+export function writeTrackedDirs(file: string, dirs: readonly string[], ensureDir: (dir: string) => void): void {
+  const unique = [...new Set(dirs.map(dir => path.resolve(dir)))]
+  if (unique.length === 0) {
+    fs.rmSync(file, { force: true })
+    return
+  }
+  ensureDir(path.dirname(file))
+  writeFileAtomic(file, `${JSON.stringify({ dirs: unique }, null, 2)}\n`, { mode: 0o600 })
 }
 
 /**
- * Compare two release strings, following semver's precedence rules for the parts that matter here.
+ * - `install`: nothing there;
+ * - `update`: ours, and not what this release writes (older, edited, or pointing elsewhere);
+ * - `current`: byte-identical to what this release writes;
+ * - `newer`: written by a later release, which is left alone rather than downgraded.
+ */
+export type SkillChange = 'install' | 'update' | 'current' | 'newer'
+
+export interface SkillPlanEntry extends SkillTarget {
+  /** `<root>/home-hosted/SKILL.md` */
+  file: string
+  /** What is on disk, or `null` when there is no readable skill. */
+  installed: { version: string | null, home: string | null } | null
+  change: SkillChange
+}
+
+export function skillFile(root: string): string {
+  return path.join(root, AGENT_SKILL_NAME, SKILL_FILE)
+}
+
+/** Where each target stands against the skill this release would write. Reads, never writes. */
+export function planSkill(targets: readonly SkillTarget[], wanted: AgentSkillInput): SkillPlanEntry[] {
+  const content = renderAgentSkill(wanted)
+  return targets.map((target) => {
+    const file = skillFile(target.root)
+    let existing: string
+    try {
+      existing = fs.readFileSync(file, 'utf8')
+    }
+    catch {
+      return { ...target, file, installed: null, change: 'install' }
+    }
+    const installed = { version: skillMetadata(existing, 'version'), home: skillMetadata(existing, 'home') }
+    const change: SkillChange = existing === content
+      ? 'current'
+      : installed.version !== null && (compareVersions(installed.version, wanted.version) ?? 0) > 0 ? 'newer' : 'update'
+    return { ...target, file, installed, change }
+  })
+}
+
+export function writeSkill(file: string, wanted: AgentSkillInput): void {
+  writeFileAtomic(file, renderAgentSkill(wanted), { mode: 0o644 })
+}
+
+export interface RefreshOutcome {
+  /** Files rewritten for this release. */
+  refreshed: string[]
+  /** Default targets with no skill: what `up` suggests installing. */
+  missing: SkillTarget[]
+  /** The first failure, when one happened; a refresh never throws. */
+  error: string | null
+}
+
+/**
+ * Keep an installed skill current — what `up` does. It never installs (that is the person's
+ * decision), never downgrades, and rewrites only a skill that points at this panel's home: a second
+ * panel on the machine, such as a dev checkout, must not take the agents over. A skill naming no home
+ * (0.21.0 wrote none) meant the default one.
+ */
+export function refreshInstalledSkills(targets: readonly SkillTarget[], wanted: AgentSkillInput, defaultHome: string): RefreshOutcome {
+  const outcome: RefreshOutcome = { refreshed: [], missing: [], error: null }
+  try {
+    for (const entry of planSkill(targets, wanted)) {
+      if (entry.installed === null) {
+        if (entry.byDefault)
+          outcome.missing.push(entry)
+        continue
+      }
+      if (entry.change !== 'update' || !samePath(entry.installed.home ?? defaultHome, wanted.home))
+        continue
+      try {
+        writeSkill(entry.file, wanted)
+        outcome.refreshed.push(entry.file)
+      }
+      catch (error) {
+        outcome.error ??= error instanceof Error ? error.message : String(error)
+      }
+    }
+  }
+  catch (error) {
+    outcome.error ??= error instanceof Error ? error.message : String(error)
+  }
+  return outcome
+}
+
+/**
+ * Remove the skill from one root. Returns whether there was one.
  *
- * A semver dependency would be a new runtime dependency for a few dozen lines of work, but the rules
- * it must respect are real: numeric fields compare numerically (`0.9.0` < `0.10.0`, which a string
- * compare gets wrong), and **a prerelease sorts below its release** (`0.20.2-rc.1` < `0.20.2`) —
- * without that, a skill stamped by a prerelease reads as "current" against the release that follows
- * it and never updates. Build metadata (`+9`) is ignored, as semver says.
- *
- * Returns `null` when either side is not a version, so the caller replaces it rather than guessing.
+ * Only `SKILL.md` is this package's: it is deleted, and the folder goes only when that leaves it
+ * empty. A folder that is a symlink is unlinked, never followed into for a recursive delete — a link
+ * pointing at a project directory must not take the project with it.
+ */
+export function removeSkill(root: string): boolean {
+  const dir = path.join(root, AGENT_SKILL_NAME)
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false })
+  if (stat === undefined)
+    return false
+  if (stat.isSymbolicLink()) {
+    if (isDirectory(dir))
+      fs.rmSync(path.join(dir, SKILL_FILE), { force: true })
+    fs.rmSync(dir, { force: true })
+    return true
+  }
+  if (!stat.isDirectory())
+    return false
+  const file = path.join(dir, SKILL_FILE)
+  const had = fs.existsSync(file)
+  fs.rmSync(file, { force: true })
+  if (fs.readdirSync(dir).length === 0)
+    fs.rmdirSync(dir)
+  return had
+}
+
+export interface SkillCommandInput {
+  /** The panel home (`dataRoot`). */
+  home: string
+  /** `~/.home-hosted`: a home equal to it needs no `--home`. */
+  defaultHome: string
+  /** This package's directory, where `bin/home-hosted.mjs` lives. */
+  packageRoot: string
+  execPath: string
+  pathEnv: string
+  platform: NodeJS.Platform
+  /** `HHOSTED_INVOCATION`, which overrides the program, as it does for every printed hint. */
+  override?: string
+}
+
+/**
+ * The shell words an agent types to reach this panel. `hh` when the first `hh` on PATH is a
+ * home-hosted install (any release talks to the same panel through its home); otherwise this Node
+ * and this package's entry by absolute path, which works from any shell and any PATH. `--home` is
+ * added whenever the panel lives outside the default home.
+ */
+export function skillCommand(input: SkillCommandInput): string {
+  const quote = (value: string): string => wordQuote(value, input.platform)
+  const override = input.override?.trim()
+  const program = override !== undefined && override.length > 0
+    ? override
+    : hhOnPath(input.pathEnv, input.platform)
+      ? 'hh'
+      : `${quote(input.execPath)} ${quote(path.join(input.packageRoot, 'bin', 'home-hosted.mjs'))}`
+  return samePath(input.home, input.defaultHome) ? program : `${program} --home ${quote(input.home)}`
+}
+
+/** The first `hh` on PATH, if it is home-hosted's: a symlink to its entry, or a shim naming it. */
+export function hhOnPath(pathEnv: string, platform: NodeJS.Platform): boolean {
+  const names = platform === 'win32' ? ['hh.cmd', 'hh.exe', 'hh.ps1', 'hh'] : ['hh']
+  for (const dir of pathEnv.split(platform === 'win32' ? ';' : ':').filter(part => part.length > 0)) {
+    for (const name of names) {
+      const candidate = path.join(dir, name)
+      const stat = fs.statSync(candidate, { throwIfNoEntry: false })
+      if (stat === undefined || !stat.isFile())
+        continue
+      try {
+        if (/home-hosted\.mjs$/.test(fs.realpathSync(candidate)))
+          return true
+        // npm on Windows and pnpm everywhere write a small shim script that names the entry.
+        return stat.size < 16_384 && fs.readFileSync(candidate, 'utf8').includes('home-hosted.mjs')
+      }
+      catch {
+        return false
+      }
+    }
+  }
+  return false
+}
+
+/** Quote a word only when a shell would split or expand it, so the common case stays readable. */
+function wordQuote(value: string, platform: NodeJS.Platform): string {
+  if (platform === 'win32')
+    return /[\s"&|<>^%]/.test(value) ? `"${value}"` : value
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll('\'', `'\\''`)}'`
+}
+
+/**
+ * Semver precedence for the parts that matter here: numeric fields numerically (`0.9.0` < `0.10.0`),
+ * a prerelease below its release (`0.21.0-rc.1` < `0.21.0`), build metadata ignored. `null` when
+ * either side is not a version.
  */
 export function compareVersions(left: string, right: string): number | null {
   const parse = (value: string): { core: number[], pre: string[] } | null => {
-    const match = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value.trim())
-    if (match === null)
-      return null
-    return { core: match[1]!.split('.').map(Number), pre: match[2] === undefined ? [] : match[2].split('.') }
+    const match = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Z.-]+))?(?:\+[0-9A-Z.-]+)?$/i.exec(value.trim())
+    return match === null ? null : { core: match[1]!.split('.').map(Number), pre: match[2]?.split('.') ?? [] }
   }
   const a = parse(left)
   const b = parse(right)
   if (a === null || b === null)
     return null
-
-  const length = Math.max(a.core.length, b.core.length)
-  for (let index = 0; index < length; index++) {
+  for (let index = 0; index < Math.max(a.core.length, b.core.length); index++) {
     const diff = (a.core[index] ?? 0) - (b.core[index] ?? 0)
     if (diff !== 0)
       return diff
   }
-
-  // Same core version: a release outranks any prerelease of it; two prereleases compare field by
-  // field, numerically when both are numeric and lexically when either is not.
-  if (a.pre.length === 0 && b.pre.length === 0)
-    return 0
-  if (a.pre.length === 0)
-    return 1
-  if (b.pre.length === 0)
-    return -1
-  const preLength = Math.max(a.pre.length, b.pre.length)
-  for (let index = 0; index < preLength; index++) {
+  if (a.pre.length === 0 || b.pre.length === 0)
+    return b.pre.length - a.pre.length
+  const numeric = /^\d+$/
+  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index++) {
     const x = a.pre[index]
     const y = b.pre[index]
-    // A shorter set of fields has lower precedence: `1.0.0-rc` < `1.0.0-rc.1`.
-    if (x === undefined)
-      return -1
-    if (y === undefined)
-      return 1
-    const numeric = /^\d+$/
+    if (x === undefined || y === undefined)
+      return x === undefined ? -1 : 1
     if (numeric.test(x) && numeric.test(y)) {
-      const diff = Number(x) - Number(y)
-      if (diff !== 0)
-        return diff
-      continue
+      if (Number(x) !== Number(y))
+        return Number(x) - Number(y)
     }
-    // Numeric identifiers always have lower precedence than alphanumeric ones.
-    if (numeric.test(x) !== numeric.test(y))
+    else if (numeric.test(x) !== numeric.test(y)) {
       return numeric.test(x) ? -1 : 1
-    if (x !== y)
+    }
+    else if (x !== y) {
       return x < y ? -1 : 1
+    }
   }
   return 0
 }
 
-/**
- * What writing `version` into this state would do.
- *
- * A version that cannot be compared is replaced: the skill is *ours* (same folder), and leaving a
- * file nothing can order means the refresh below can never tell whether it is stale.
- */
-export function planChange(state: SkillState, version: string): SkillChange {
-  if (!state.present)
-    return { kind: 'install', from: null, to: version }
-  if (state.version === null)
-    return { kind: 'repair', from: null, to: version }
-  const order = compareVersions(state.version, version)
-  if (order === null)
-    return { kind: 'repair', from: null, to: version }
-  if (order === 0)
-    return { kind: 'current', from: state.version, to: version }
-  return order < 0
-    ? { kind: 'update', from: state.version, to: version }
-    : { kind: 'downgrade', from: state.version, to: version }
+function isDirectory(target: string): boolean {
+  return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true
 }
 
-/** Plan every target for a release, writing nothing. */
-export function planSkill(version: string, targets: readonly SkillTarget[]): SkillPlanEntry[] {
-  return targets.map((target) => {
-    const file = skillFile(target.root)
-    const state = readSkillState(file)
-    return { ...target, dir: skillDir(target.root), file, state, change: planChange(state, version) }
-  })
+function samePath(left: string, right: string): boolean {
+  const a = path.resolve(left)
+  const b = path.resolve(right)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
-/** Write the skill into one planned target. Returns the file written. */
-export function writeSkill(entry: SkillPlanEntry, version: string): string {
-  writeFileAtomic(entry.file, agentSkill(version).content, { mode: 0o644 })
-  return entry.file
-}
-
-/**
- * Remove our folder. Only ever called for a path `skillDir()` built, so a bad `--target` cannot
- * delete a skills root or anything beside it.
- */
-/**
- * Remove the skill. Returns whether anything was removed.
- *
- * A skill folder may be a **symlink** to a directory elsewhere (clients such as Claude Code document
- * that as supported), so this resolves the link first — but it never recurses into it. Following the
- * link and deleting the target recursively would destroy whatever else lives in a directory this
- * program was never told about: a symlink at `home-hosted` pointing at `~/projects/servers` would
- * take the whole project with it. Only the file this package writes is ours to delete; anything else
- * in the folder is left alone, and the folder goes only when that leaves it empty.
- */
-export function removeSkill(root: string): boolean {
-  const dir = skillDir(root)
-  let stat: fs.Stats
-  try {
-    stat = fs.lstatSync(dir)
+/** The skill this process would write: this release, this panel's home, the command that reaches it. */
+export async function currentAgentSkill(): Promise<AgentSkillInput> {
+  const { dataRoot } = await import('#src/helpers/paths')
+  const { appVersion, packageRoot } = await import('#src/helpers/version')
+  return {
+    version: appVersion(),
+    home: dataRoot,
+    command: skillCommand({
+      home: dataRoot,
+      defaultHome: path.join(os.homedir(), '.home-hosted'),
+      packageRoot: packageRoot(),
+      execPath: process.execPath,
+      pathEnv: process.env.PATH ?? '',
+      platform: process.platform,
+      override: process.env.HHOSTED_INVOCATION,
+    }),
   }
-  catch {
-    return false
-  }
-
-  if (stat.isSymbolicLink()) {
-    // Delete only the file this package wrote, resolved *through* the link, then unlink. The target
-    // directory itself is not ours and is never removed recursively.
-    let target: string | null = null
-    try {
-      target = fs.realpathSync(dir)
-    }
-    catch {
-      // A dangling link resolves to nothing; unlinking it below is still the right removal.
-      target = null
-    }
-    // Only a directory can hold the skill. A link to a *file* is somebody's shortcut: unlinking it
-    // is the whole removal, and building a path inside that file would be meaningless.
-    if (target !== null && fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true)
-      fs.rmSync(path.join(target, SKILL_FILE), { force: true })
-    fs.rmSync(dir, { force: true })
-    return true
-  }
-
-  // A real directory, and ours: `writeSkill` created it, so removing it whole is removing our own
-  // folder. A file that is not `SKILL.md` there was put there by someone who chose this path.
-  fs.rmSync(dir, { recursive: true, force: true })
-  return true
 }

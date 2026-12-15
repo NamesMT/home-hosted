@@ -20,6 +20,7 @@ contract, and the two UIs in `uis/` are ordinary clients of it. pnpm; user docs 
 | `src/config/*` | settings/workspace stores, parsing, patches, migrations, secrets |
 | `src/helpers/*` | cross-layer utilities: `paths`, `daemon` (run.json + loopback probe), `error`, `validator`, `atomic`, `template`, `env-file`, `config-text`, `logger`, `factory`, `openapi`, … Below `services`/`api`/`cli`; may read `providers`, `config`, `middleware`, `shared`. Look here before writing a utility, and add one only when it is genuinely cross-layer |
 | `src/middleware/*` | `host` (DNS-rebinding guard), `auth` (session/token, CSRF), `loopback` (what counts as "this machine") |
+| `src/mcp/*` | the MCP server: `protocol.ts` (JSON-RPC, both protocol eras, no transport) and `tools.ts` (each tool a call on `/api`). No Node imports: `src/cli/mcp.ts` (the stdio bridge) answers from it while the panel is down. `src/api/mcp.ts` is the HTTP transport |
 | `src/shared/*` | the only code both the panel and the UIs may import: `contracts.ts` (every ArkType schema), the API client, formatters, form logic. Imports flow into it, never out. Not every member is used by both sides. **No Vue, no `node:`** |
 | `uis/<name>/` | Vite + Vue UIs: `stock` ships in the package, `noc-console` is a release asset |
 
@@ -49,6 +50,8 @@ Releasing: [`.agentDocs/RELEASING.md`](.agentDocs/RELEASING.md), with upgrade no
 | touch accounts or scopes | `src/config/accounts.ts` (records, hashing), `src/config/secrets.ts` (the 0600 store), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the workspace limit) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`, `src/cli/token.ts`; `test/middleware/token-scopes.test.ts`, `test/services/auth.test.ts`, `test/cli/account.test.ts`; `docs/SECURITY.md` |
 | touch a server's or job's secret env | `src/config/secrets.ts`, `secretEnv` on `serverSchema`, `src/cli/secret.ts` | the secret block in both UIs' server forms; `test/config/server-secret-env.test.ts`, `test/api/server-secrets.test.ts`, `test/cli/secret.test.ts`; `docs/SERVERS.md`, `docs/SECURITY.md` |
 | touch deploy | `src/services/deploy.ts`, `src/cli/run-deploy.ts` | `deploy` on `serverSchema`; both UIs' server forms; `test/services/deploy.test.ts`, `test/api/deploy-route.test.ts`, `test/cli/deploy.test.ts`; `docs/SERVERS.md`, `docs/CLI.md` |
+| add or change an MCP tool | one entry in `MCP_TOOLS` (`src/mcp/tools.ts`): an ArkType input, the `/api` route it calls, a compact answer | `test/mcp/protocol.test.ts`, `test/api/mcp.test.ts`; the tool list in `docs/CLI.md#mcp` |
+| touch the agent skill | `src/helpers/agent-skill.ts` (the text), `src/helpers/agent-skill-install.ts` (roots, refresh), `src/cli/skills.ts` | `test/helpers/agent-skill*.test.ts` (the body is checked against `src/cli.ts`), `test/cli/skills.test.ts`; `docs/CLI.md#skills` |
 | touch import (pm2 / compose) | `src/cli/import.ts`, `src/cli/import-plan.ts` (read), `src/cli/import-write.ts` (write) | `src/providers/docker.ts` (compose parse); `test/cli/import.test.ts`, `import-plan.test.ts`; `docs/CLI.md` |
 
 A provider that is a **directory** needs its own `package.json#imports` entry (`#src/*` maps files,

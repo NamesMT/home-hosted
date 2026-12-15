@@ -1,178 +1,234 @@
 /**
- * `skills` — teach the coding agents on this machine that `home-hosted` exists.
+ * `skills` — give the coding agents on this machine a skill that finds the panel.
  *
- * An agent asked to "start the gateway" should find the panel that already supervises it, not
- * invent a second copy. The Agent Skills folder this command writes is how that discovery happens:
- * the agent's client lists the name and description at session start and loads the instructions
- * only when a task matches.
+ * - `install` (the default) writes the default roots, or the `--target`s and `--dir`s named; a
+ *   `--dir` is recorded so `up` keeps it current and `uninstall` removes it;
+ * - `update` rewrites the skill only where it is installed; `status` reports and writes nothing;
+ * - `uninstall` removes it from every root that has it, or from the ones named;
+ * - `export <dir>` writes one copy that nothing tracks, and `export -` prints it.
  *
- * Bare `skills` plans first and writes only when there is something to write, which is why the
- * `up`/`status` hint can suggest it: running it again on an unchanged machine changes nothing.
+ * Each plans first, so running one twice changes nothing.
  */
-
-import type { SkillPlanEntry, SkillTarget } from '#src/helpers/agent-skill-install'
+import type { AgentSkillInput } from '#src/helpers/agent-skill'
+import type { SkillEnv, SkillPlanEntry, SkillTarget, SkillTargetId } from '#src/helpers/agent-skill-install'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, green, invocation, paint, printJson } from '#src/cli/io'
-import { AGENT_SKILL_NAME } from '#src/helpers/agent-skill'
-import { appVersion } from '#src/helpers/version'
+import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { SKILL_TARGET_IDS } from '#src/helpers/agent-skill-install'
 
 export const skillsArgs = {
-  action: { type: 'positional', description: 'install (default), update or uninstall', required: false, default: 'install' },
-  target: { type: 'string', description: 'where: agents (~/.agents/skills, the cross-client root) or claude (~/.claude/skills); repeat to pick both' },
-  uninstall: { type: 'boolean', description: 'remove the skill instead of installing it', default: false },
+  action: { type: 'positional', description: 'install (default), update, status, uninstall or export', required: false },
+  path: { type: 'positional', description: 'export: the directory to write into, or - for stdout', required: false },
+  target: { type: 'string', description: `${SKILL_TARGET_IDS.join(', ')}; repeat or comma-separate` },
+  dir: { type: 'string', description: 'a skills directory of your own, kept current by `up`; repeat for more' },
   json: { type: 'boolean', description: 'print machine-readable JSON', default: false },
 } as const
 
-/** `install`, `update` and `uninstall` are the three things a person types; anything else is a mistake. */
-const ACTIONS = ['install', 'update', 'uninstall'] as const
-type SkillsAction = (typeof ACTIONS)[number]
+const ACTIONS = ['install', 'update', 'status', 'uninstall', 'export'] as const
+export type SkillsAction = (typeof ACTIONS)[number]
 
-interface SkillsFlags {
+export interface SkillsFlags {
   action?: string
+  path?: string
   target?: string | string[]
-  uninstall?: boolean
+  dir?: string | string[]
   json?: boolean
 }
 
-/**
- * `--target` accepts repeats (`--target agents --target claude`), a comma list, or one name. An empty
- * list means "the default", which is what a bare `skills` wants.
- */
-export function targetsFromFlags(target: string | string[] | undefined): { ids: string[] | null, error: string | null } {
-  const raw = target === undefined ? [] : Array.isArray(target) ? target : [target]
-  const ids = raw.flatMap(value => value.split(',')).map(value => value.trim()).filter(value => value.length > 0)
-  if (ids.length === 0)
-    return { ids: null, error: null }
-  const unknown = ids.filter(id => id !== 'agents' && id !== 'claude')
-  if (unknown.length > 0)
-    return { ids: null, error: `unknown --target ${unknown.map(id => `\`${id}\``).join(', ')} — the targets are \`agents\` and \`claude\`` }
-  return { ids: [...new Set(ids)], error: null }
+export interface ParsedSkillsFlags {
+  action: SkillsAction
+  /** Named roots asked for; `null` when none were. */
+  ids: SkillTargetId[] | null
+  /** `--dir` roots, resolved. */
+  dirs: string[]
+  /** `export`'s destination, or `-`. */
+  exportTo: string | null
 }
 
-/**
- * The action a flag set asks for: the subcommand, or `--uninstall`. `--uninstall` plus an explicit
- * `install` is contradictory, so it is refused rather than silently resolved.
- */
-export function actionFromFlags(flags: SkillsFlags): { action: SkillsAction | null, error: string | null } {
-  const positional = flags.action?.trim() ?? ''
-  const named = positional.length === 0 ? 'install' : positional
+function listOf(value: string | string[] | undefined): string[] {
+  return (value === undefined ? [] : [value].flat()).flatMap(item => item.split(',')).map(item => item.trim()).filter(item => item.length > 0)
+}
+
+/** The action and what it acts on, or a refusal. */
+export function parseSkillsFlags(flags: SkillsFlags): ParsedSkillsFlags | { error: string } {
+  const named = flags.action?.trim() || 'install'
   if (!(ACTIONS as readonly string[]).includes(named))
-    return { action: null, error: `\`skills ${positional}\` is not a thing to do — use \`skills\`, \`skills update\` or \`skills uninstall\`` }
-  if (flags.uninstall === true) {
-    if (named === 'uninstall')
-      return { action: 'uninstall', error: null }
-    if (named !== 'install')
-      return { action: null, error: `\`--uninstall\` and \`skills ${named}\` ask for opposite things` }
-    return { action: 'uninstall', error: null }
+    return { error: `unknown action \`${named}\` — use ${ACTIONS.map(action => `\`skills ${action}\``).join(', ')}` }
+  const action = named as SkillsAction
+  const ids = [...new Set(listOf(flags.target))]
+  const unknown = ids.filter(id => !(SKILL_TARGET_IDS as readonly string[]).includes(id))
+  if (unknown.length > 0)
+    return { error: `unknown --target ${unknown.map(id => `\`${id}\``).join(', ')} — the targets are ${SKILL_TARGET_IDS.map(id => `\`${id}\``).join(', ')}` }
+  // A directory name may hold a comma, so `--dir` is split only by repeating it.
+  const dirs = [...new Set((flags.dir === undefined ? [] : [flags.dir].flat()).map(dir => dir.trim()).filter(dir => dir.length > 0).map(dir => path.resolve(dir)))]
+  const exportTo = flags.path?.trim() || null
+
+  if (action === 'export') {
+    if (exportTo === null)
+      return { error: '`skills export` needs a directory, or `-` to print the skill' }
+    if (ids.length > 0 || dirs.length > 0)
+      return { error: '`skills export` writes one copy to the directory it is given; --target and --dir are for install' }
   }
-  return { action: named as SkillsAction, error: null }
+  else if (exportTo !== null) {
+    return { error: `\`skills ${action}\` takes no path — use --dir <path> for a directory of your own` }
+  }
+  return { action, ids: ids.length === 0 ? null : ids as SkillTargetId[], dirs, exportTo }
 }
 
-function describe(entry: SkillPlanEntry): string {
-  switch (entry.change.kind) {
-    case 'install':
-      return `install ${bold(AGENT_SKILL_NAME)} ${entry.change.to}`
-    case 'update':
-      return `update ${bold(AGENT_SKILL_NAME)} ${entry.change.from} → ${entry.change.to}`
-    case 'repair':
-      return `repair ${bold(AGENT_SKILL_NAME)} ${entry.change.to}`
-    case 'downgrade':
-      return `keep ${bold(AGENT_SKILL_NAME)} ${entry.change.from} (newer than this CLI's ${entry.change.to})`
-    case 'current':
-      return `${bold(AGENT_SKILL_NAME)} ${entry.change.to} is current`
-  }
+export interface SkillsContext {
+  /** Where the named roots hang off: the user's home directory. */
+  home: string
+  env: SkillEnv
+  /** The skill this release writes, for this panel. */
+  skill: AgentSkillInput
+  /** This panel home's list of `--dir` roots, and how to create its directory. */
+  trackedFile: string
+  ensureDir: (dir: string) => void
 }
 
-/**
- * `home` is the directory the skills roots hang off. It defaults to the real home and is injectable
- * so a test can never write into the machine it runs on — a skills directory is a real, shared part
- * of a developer's environment, and a test that quietly installed into it would be a live edit.
- */
-export async function runSkills(flags: SkillsFlags, home?: string): Promise<void> {
-  const { action, error: actionError } = actionFromFlags(flags)
-  const { ids, error: targetError } = targetsFromFlags(flags.target)
-  // A refusal exits non-zero: a `--json` caller must be able to tell that nothing was written.
-  if (actionError !== null) {
-    process.stderr.write(`${paint('31', 'error')} ${actionError}\n`)
-    process.exit(1)
-  }
-  if (targetError !== null) {
-    process.stderr.write(`${paint('31', 'error')} ${targetError}\n`)
-    process.exit(1)
-  }
-
+/** Everything is injected, so a test never writes into the machine's real skills directories. */
+export async function runSkills(flags: SkillsFlags, context: SkillsContext): Promise<void> {
+  const parsed = parseSkillsFlags(flags)
+  if ('error' in parsed)
+    fail(parsed.error)
+  const { action, ids, dirs } = parsed
   const install = await import('#src/helpers/agent-skill-install')
-  const all = install.skillTargets(home)
-  const chosen: SkillTarget[] = ids === null ? all.filter(target => target.byDefault) : all.filter(target => (ids as string[]).includes(target.id))
-  const version = appVersion()
   const json = flags.json === true
 
+  if (action === 'export')
+    return exportSkill(parsed.exportTo!, context, json)
+
+  const named = install.skillTargets(context.home, context.env)
+  const tracked = install.readTrackedDirs(context.trackedFile)
+  const explicit = ids !== null || dirs.length > 0
+  // `install` writes the defaults; the others look at every root this machine and home know about.
+  const chosen: SkillTarget[] = explicit
+    ? [...named.filter(target => ids?.includes(target.id as SkillTargetId) === true), ...dirs.map(install.dirTarget)]
+    : action === 'install'
+      ? named.filter(target => target.byDefault)
+      : [...named, ...tracked.map(install.dirTarget)]
+
   if (action === 'uninstall') {
-    const removed = chosen
-      .map(target => ({ target, removed: install.removeSkill(target.root) }))
-    if (json) {
-      printJson({ action, version, targets: removed.map(item => ({ id: item.target.id, root: item.target.root, removed: item.removed })) })
-      return
-    }
-    for (const item of removed) {
-      process.stdout.write(item.removed
-        ? `${green('removed')} ${AGENT_SKILL_NAME} from ${dim(item.target.root)}\n`
-        : `${dim(`nothing to remove in ${item.target.root}`)}\n`)
-    }
+    const results = chosen.map(target => ({ target, removed: install.removeSkill(target.root) }))
+    const untrack = new Set(chosen.filter(target => target.id === 'dir').map(target => target.root))
+    if (untrack.size > 0)
+      install.writeTrackedDirs(context.trackedFile, tracked.filter(dir => !untrack.has(dir)), context.ensureDir)
+    if (json)
+      return printJson({ action, targets: results.map(({ target, removed }) => ({ id: target.id, root: target.root, removed })) })
+    for (const { target, removed } of results)
+      process.stdout.write(removed ? `${green('removed')} ${dim(install.skillFile(target.root))}\n` : `${dim(`no skill in ${target.root}`)}\n`)
     return
   }
 
-  const plan = install.planSkill(version, chosen)
-  // `skills update` is the same write as `install`; the difference is that it says so when there is
-  // nothing newer, rather than looking like a no-op success.
-  const pending = plan.filter(entry => entry.change.kind === 'install' || entry.change.kind === 'update' || entry.change.kind === 'repair')
-  const written = pending.map(entry => ({ entry, file: install.writeSkill(entry, version) }))
+  const plan = install.planSkill(chosen, context.skill)
+  const writes = action === 'status'
+    ? []
+    : plan.filter(entry => entry.change === 'install' ? action === 'install' : entry.change === 'update')
+  for (const entry of writes)
+    install.writeSkill(entry.file, context.skill)
+  if (action === 'install' && dirs.length > 0)
+    install.writeTrackedDirs(context.trackedFile, [...tracked, ...dirs], context.ensureDir)
 
+  const { version, command, home } = context.skill
   if (json) {
-    printJson({
+    return printJson({
       action,
       version,
+      command,
       targets: plan.map(entry => ({
         id: entry.id,
-        root: entry.root,
         file: entry.file,
-        change: entry.change.kind,
-        from: entry.change.from,
-        to: entry.change.to,
+        change: entry.change,
+        installedVersion: entry.installed?.version ?? null,
+        installedHome: entry.installed?.home ?? null,
+        written: writes.includes(entry),
       })),
     })
-    return
   }
 
   for (const entry of plan)
-    process.stdout.write(`${describe(entry)}  ${dim(entry.file)}\n`)
+    process.stdout.write(`${describe(entry, writes.includes(entry), version, home)}  ${dim(`${entry.file} — ${entry.label}`)}\n`)
+  if (plan.length === 0)
+    process.stdout.write(`${dim('no skills root to look at')}\n`)
+  if (writes.length > 0) {
+    process.stdout.write(`\n${dim(`Agents reach the panel as: ${command}`)}\n`)
+    process.stdout.write(`${dim(`New agent sessions pick it up; \`${invocation()} up\` keeps it current after an upgrade.`)}\n`)
+  }
+  else if (action === 'status' && plan.some(entry => entry.change === 'install' || entry.change === 'update')) {
+    process.stdout.write(`\n${dim(`\`${invocation()} skills\` installs or refreshes it.`)}\n`)
+  }
+}
 
-  if (written.length === 0) {
-    process.stdout.write(`\n${dim('Every chosen target is already current. New agent sessions pick the skill up on their own.')}\n`)
+async function exportSkill(destination: string, context: SkillsContext, json: boolean): Promise<void> {
+  const { renderAgentSkill } = await import('#src/helpers/agent-skill')
+  const content = renderAgentSkill(context.skill)
+  if (destination === '-') {
+    if (json)
+      return printJson({ action: 'export', file: null, content })
+    process.stdout.write(content)
     return
   }
-  process.stdout.write(`\n${dim('Agent clients read this at session start: a new session can now find the panel and its servers.')}\n`)
-  process.stdout.write(`${dim(`Remove it with \`${invocation()} skills uninstall\`. Run this again after an upgrade to refresh it.`)}\n`)
+  const { skillFile, writeSkill } = await import('#src/helpers/agent-skill-install')
+  const file = skillFile(path.resolve(destination))
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  writeSkill(file, context.skill)
+  if (json)
+    return printJson({ action: 'export', file })
+  process.stdout.write(`${green('exported')} ${dim(file)}\n`)
+  process.stdout.write(`${dim(`Nothing keeps this copy current; \`${invocation()} skills install --dir <dir>\` does.`)}\n`)
+}
+
+function describe(entry: SkillPlanEntry, written: boolean, version: string, home: string): string {
+  const name = bold('home-hosted')
+  const from = entry.installed?.version ?? 'an unversioned copy'
+  // What differs, so a skill for another panel is not reported as merely old.
+  const why = entry.installed?.home != null && entry.installed.home !== home
+    ? `points at ${entry.installed.home}`
+    : from === version ? 'differs from what this release writes' : 'is out of date'
+  switch (entry.change) {
+    case 'install':
+      return written ? `${green('installed')} ${name} ${version}` : dim(`not installed`)
+    case 'update':
+      return written ? `${green('updated')} ${name} ${from} → ${version}` : `${name} ${from} ${why}`
+    case 'current':
+      return `${name} ${version} is current`
+    case 'newer':
+      return `kept ${name} ${from}, newer than this CLI's ${version}`
+  }
 }
 
 /**
- * The one-line hint `up` and `status` print: the skill is missing, or older than this release.
- *
- * Returns `null` when there is nothing to say, so a caller can print it unconditionally. It reads
- * the default targets only — a person who deliberately installed into one client's folder is not
- * nagged about the other. `home` is injectable for the same reason `runSkills` takes one.
+ * What `up` does: refresh the skill wherever it is installed — the named roots and this home's `--dir`
+ * roots — and, when `hint` is set, say which default roots have none.
  */
-export async function skillsHintText(home?: string): Promise<string | null> {
-  const { planSkill, skillTargets } = await import('#src/helpers/agent-skill-install')
-  const defaults = planSkill(appVersion(), skillTargets(home).filter(target => target.byDefault))
-  const missing = defaults.filter(entry => entry.change.kind === 'install')
-  const stale = defaults.filter(entry => entry.change.kind === 'update' || entry.change.kind === 'repair')
-  if (missing.length === 0 && stale.length === 0)
-    return null
-  if (stale.length > 0)
-    return `the agent skill is from an older release — \`${invocation()} skills\` refreshes it`
-  return `coding agents will not know about this panel — \`${invocation()} skills\` installs a skill for them`
+export async function refreshSkillsOnUp(context: Pick<SkillsContext, 'home' | 'env' | 'skill' | 'trackedFile'> & { hint: boolean }): Promise<string[]> {
+  const { dirTarget, readTrackedDirs, refreshInstalledSkills, skillTargets } = await import('#src/helpers/agent-skill-install')
+  const targets = [...skillTargets(context.home, context.env), ...readTrackedDirs(context.trackedFile).map(dirTarget)]
+  const outcome = refreshInstalledSkills(targets, context.skill, path.join(context.home, '.home-hosted'))
+  const notes = outcome.refreshed.map(file => `refreshed the agent skill for this release: ${dim(file)}`)
+  if (context.hint && outcome.error === null && outcome.missing.length > 0)
+    notes.push(`${missingLabel(outcome.missing)} will not find this panel — \`${invocation()} skills\` installs a skill for them`)
+  return notes
+}
+
+function missingLabel(missing: SkillTarget[]): string {
+  return missing.length === 1 && missing[0]!.id === 'claude' ? 'Claude Code' : 'coding agents'
+}
+
+/** The real machine: the user's home, this process's environment and this panel home's state. */
+export async function realSkillsContext(): Promise<SkillsContext> {
+  const { currentAgentSkill } = await import('#src/helpers/agent-skill-install')
+  const { agentSkillsPath, ensureStateDir } = await import('#src/helpers/paths')
+  return {
+    home: os.homedir(),
+    env: { DSH_HOME: process.env.DSH_HOME },
+    skill: await currentAgentSkill(),
+    trackedFile: agentSkillsPath,
+    ensureDir: dir => ensureStateDir(dir),
+  }
 }
 
 export const skillsCommand = defineCommand({
@@ -181,9 +237,10 @@ export const skillsCommand = defineCommand({
   run: async ({ args }) => {
     await runSkills({
       action: typeof args.action === 'string' ? args.action : undefined,
+      path: typeof args.path === 'string' ? args.path : undefined,
       target: args.target as string | string[] | undefined,
-      uninstall: args.uninstall === true,
+      dir: args.dir as string | string[] | undefined,
       json: args.json === true,
-    })
+    }, await realSkillsContext())
   },
 })

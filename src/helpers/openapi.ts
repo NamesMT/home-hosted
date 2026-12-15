@@ -66,5 +66,6 @@ export const ERROR_RESPONSES = {
   401: errorResponse('No valid session'),
   404: errorResponse('Unknown id'),
   409: errorResponse('The config file was edited on disk since the panel read it (`CONFIG_CHANGED_ON_DISK`); the panel reloads it — retry'),
+  405: errorResponse('This method is not offered on this path'),
   413: errorResponse('The body is larger than this route accepts'),
 } as const
