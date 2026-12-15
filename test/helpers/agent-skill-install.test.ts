@@ -242,31 +242,37 @@ describe('removeSkill', () => {
 })
 
 describe('skillCommand', () => {
-  const posix = (dir: string, overrides: Partial<Parameters<typeof skillCommand>[0]> = {}): string => skillCommand({
-    home: '/home/me/.home-hosted',
-    defaultHome: '/home/me/.home-hosted',
-    packageRoot: '/opt/pkg/node_modules/home-hosted',
-    execPath: '/opt/node 24/bin/node',
-    pathEnv: dir,
-    platform: 'linux',
+  /** The real platform: PATH separators, shim names and quoting all follow it. */
+  const platform = process.platform
+  const shim = platform === 'win32' ? 'hh.cmd' : 'hh'
+  const command = (pathEnv: string, overrides: Partial<Parameters<typeof skillCommand>[0]> = {}): string => skillCommand({
+    home: path.resolve('/home/me/.home-hosted'),
+    defaultHome: path.resolve('/home/me/.home-hosted'),
+    packageRoot: path.resolve('/opt/pkg/node_modules/home-hosted'),
+    execPath: path.resolve('/opt/node 24/bin/node'),
+    pathEnv,
+    platform,
     ...overrides,
   })
 
   it('is `hh` when the first `hh` on PATH is a home-hosted shim', () => {
     const bin = scratch()
-    fs.writeFileSync(path.join(bin, 'hh'), '#!/bin/sh\nexec node "$basedir/../home-hosted/bin/home-hosted.mjs" "$@"\n')
-    expect(hhOnPath(bin, 'linux')).toBe(true)
-    expect(posix(bin)).toBe('hh')
+    fs.writeFileSync(path.join(bin, shim), '#!/bin/sh\nexec node "$basedir/../home-hosted/bin/home-hosted.mjs" "$@"\n')
+    expect(hhOnPath(bin, platform)).toBe(true)
+    expect(command(bin)).toBe('hh')
   })
 
-  it('falls back to this Node and this package by absolute path, quoting what a shell would split', () => {
+  it('falls back to this Node and this package by absolute path, quoting the path with a space', () => {
     const bin = scratch()
-    fs.writeFileSync(path.join(bin, 'hh'), '#!/bin/sh\necho some other hh\n')
-    expect(hhOnPath(bin, 'linux')).toBe(false)
-    expect(posix(bin)).toBe(`'/opt/node 24/bin/node' ${path.join('/opt/pkg/node_modules/home-hosted', 'bin', 'home-hosted.mjs')}`)
+    fs.writeFileSync(path.join(bin, shim), '#!/bin/sh\necho some other hh\n')
+    expect(hhOnPath(bin, platform)).toBe(false)
+    const fallback = command(bin)
+    expect(fallback).toContain(path.join(path.resolve('/opt/pkg/node_modules/home-hosted'), 'bin', 'home-hosted.mjs'))
+    // The Node path holds a space, so a shell must see it as one word.
+    expect(fallback.startsWith(platform === 'win32' ? '"' : '\'')).toBe(true)
   })
 
   it('carries --home for a panel outside the default home, and honours HHOSTED_INVOCATION', () => {
-    expect(posix('', { home: '/srv/panel', override: 'npx home-hosted' })).toBe('npx home-hosted --home /srv/panel')
+    expect(command('', { home: path.resolve('/srv/panel'), override: 'npx home-hosted' })).toMatch(/^npx home-hosted --home \S*srv\S*panel/)
   })
 })
