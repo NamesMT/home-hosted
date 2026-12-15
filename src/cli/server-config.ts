@@ -84,6 +84,19 @@ async function currentEntry(id: string, workspace?: string): Promise<Record<stri
   return found as unknown as Record<string, unknown>
 }
 
+/** What the change means for the process: the panel's own `restartRequired` decides, not a guess from the keys. */
+async function afterEdit(id: string, workspace: string | undefined, flag: string): Promise<string> {
+  const read = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace } })
+  const view = read !== null && read.status < 300 ? read.body.server as { status?: string, restartRequired?: boolean } | undefined : undefined
+  if (view?.restartRequired === true)
+    return `the running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``
+  if (view?.status === 'running' || view?.status === 'starting')
+    return 'nothing the running process reads changed, so it needs no restart'
+  if (view !== undefined)
+    return `it is not running; \`${invocation()} start ${id}${flag}\` starts it with the change`
+  return `a running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``
+}
+
 export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean }): Promise<void> {
   if (!hasPatchFlags(flags))
     fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
@@ -127,7 +140,7 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
   const flag = options.workspace === undefined || options.workspace.length === 0 ? '' : ` -w ${options.workspace}`
   process.stdout.write(`${dim(live === null
     ? 'written to the config; the panel applies it when it starts'
-    : `a running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``)}\n`)
+    : await afterEdit(id, options.workspace, flag))}\n`)
 }
 
 export async function runRm(id: string, options: { workspace?: string, yes?: boolean, json?: boolean }): Promise<void> {

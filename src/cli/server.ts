@@ -111,6 +111,7 @@ const READY_SLACK_MS = 2000
 /** Only the fields this command reads, loose because an older panel may answer. */
 interface LooseServerAnswer {
   status?: string
+  health?: string
   lastError?: string | null
   restarts?: number
   config?: { port?: number | null, health?: { startTimeoutMs?: number } }
@@ -148,11 +149,15 @@ export async function runServerAction(action: ServerAction, id: string, workspac
 
   const body = await callServerAction(action, id, workspace)
 
-  if (action === 'start' || action === 'restart')
-    await confirmStarted(id, workspace)
+  const settled = action === 'start' || action === 'restart' ? await confirmStarted(id, workspace) : null
 
   const verb = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'
   process.stdout.write(`${green(verb)} ${label(id, workspace)}\n`)
+  // The panel stops waiting at `startTimeoutMs` and supervises it anyway: "started" alone would hide that.
+  if (settled?.health === 'unhealthy') {
+    const port = settled.config?.port
+    process.stdout.write(`${paint('33', 'note')} it never answered${typeof port === 'number' ? ` on port ${port}` : ''}, so it is marked unhealthy — \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\` shows why\n`)
+  }
   if (action === 'stop' && (body.dependents ?? []).length > 0)
     process.stdout.write(`${paint('33', 'note')} still running and depending on this: ${body.dependents!.join(', ')}\n`)
 }
@@ -162,11 +167,11 @@ export async function runServerAction(action: ServerAction, id: string, workspac
  * own `health.startTimeoutMs`; one without is watched briefly. Either way, one that is already gone is a
  * refusal, so `start web && curl …` and a deploy chain do not continue past it.
  */
-async function confirmStarted(id: string, workspace?: string): Promise<void> {
+async function confirmStarted(id: string, workspace?: string): Promise<LooseServerAnswer | null> {
   const { readRuntime } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
   if (runtime === null)
-    return
+    return null
 
   const started = Date.now()
   let deadline = started + START_SETTLE_MS
@@ -175,19 +180,19 @@ async function confirmStarted(id: string, workspace?: string): Promise<void> {
     await delay(Math.max(0, Math.min(POLL_MS, deadline - Date.now())))
     const read = await readView(runtime, id, workspace)
     if (read === null || read.status !== 200)
-      return
+      return null
     view = read.view
     const port = view.config?.port
     const hasPort = typeof port === 'number'
     if (hasPort)
       deadline = started + (view.config?.health?.startTimeoutMs ?? 20_000) + READY_SLACK_MS
     if (view.status === 'running' && (hasPort || Date.now() >= deadline))
-      return
+      return view
     if (view.status !== 'running' && view.status !== 'starting')
       break
     if (Date.now() >= deadline) {
       if (!hasPort)
-        return
+        return view
       fail(`server "${label(id, workspace)}" is not ready after ${Math.round((deadline - started) / 1000)}s — it is still starting; \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\` shows why`)
     }
   }

@@ -248,6 +248,16 @@ describe('start waits for an entry with a port to be ready', () => {
     expect(reads, 'it kept reading until the entry was running').toBeGreaterThanOrEqual(7)
   })
 
+  it('says so when the panel gave up waiting and supervises it unhealthy', async () => {
+    const before = { status: 200, body: { id: 'web', status: 'stopped', lastError: null, config: { port: 4010 } } }
+    const unhealthy = { status: 200, body: { id: 'web', status: 'running', health: 'unhealthy', lastError: null, config: { port: 4010, health: { startTimeoutMs: 0 } } } }
+    writeRuntime(await panel({ status: 200, body: { ok: true } }, unhealthy, before))
+    const result = await runCli(['start', 'web'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('started web')
+    expect(result.stdout).toContain('never answered on port 4010, so it is marked unhealthy')
+  })
+
   it('refuses one still starting when its readiness timeout runs out', async () => {
     const starting = { status: 200, body: { id: 'web', status: 'starting', lastError: null, config: { port: 4010, health: { startTimeoutMs: 0 } } } }
     writeRuntime(await panel({ status: 200, body: { ok: true } }, starting))
@@ -255,6 +265,24 @@ describe('start waits for an entry with a port to be ready', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('is not ready after')
     expect(result.stdout).not.toContain('started web')
+  })
+})
+
+describe('edit says what the change means for the process', () => {
+  const view = (status: string, restartRequired?: boolean): { status: number, body: unknown } =>
+    ({ status: 200, body: { server: { id: 'web', status, ...(restartRequired === undefined ? {} : { restartRequired }), config: { id: 'web', command: 'node', env: {} } } } })
+
+  it('follows the panel\'s restartRequired, and says a stopped entry takes it at its next start', async () => {
+    for (const [after, expected] of [
+      [view('running', true), 'keeps its old settings until'],
+      [view('running'), 'needs no restart'],
+      [view('stopped'), 'it is not running'],
+    ] as const) {
+      writeRuntime(await panel({ status: 200, body: { server: { id: 'web' } } }, after, view('running')))
+      const result = await runCli(['edit', 'web', '--set', 'label=Web'])
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain(expected)
+    }
   })
 })
 

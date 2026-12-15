@@ -18,7 +18,8 @@ a script can rely on are at the end, under [For scripts](#for-scripts).
   anything. To move the port or bind without stopping servers, use **Global settings → Listener**.
   **`restart <id>`** restarts one server and leaves the panel up; panel flags are refused there.
 - **`start <id>`** starts one server, bringing up what it `dependsOn` first, and waits for it to be
-  ready. `--free-port` frees its port before starting. An entry already running says `already running`
+  ready, up to its `health.startTimeoutMs`. One that never answers is supervised anyway: `start` exits
+  0 with a note that it is unhealthy. `--free-port` frees its port before starting. An entry already running says `already running`
   and exits 0; an unknown id suggests the nearest one (`ls` lists them).
 - **`stop <id>`** stops only that server (`already stopped` if it was). With the panel down it still stops a **persistent** entry
   through its own supervisor.
@@ -105,7 +106,7 @@ the same schema as `PATCH /api/servers/:id`:
 - `--patch` takes a JSON object of fields, the same body the API takes.
 - `add` takes `--set` and `--patch` too, over its own flags. The id cannot change.
 
-A running process keeps its old settings until `restart`. With the panel down, `show` and `edit` use
+A running process keeps its old settings until `restart`; `edit` says whether this change needs one. With the panel down, `show` and `edit` use
 the config file. `rm` also works with the panel down, except for a `persistent` entry, which may still
 be running without it. `rm` keeps the log files.
 
