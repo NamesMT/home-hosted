@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.22.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.21.0...v0.22.0)
+
+### 🚀 Enhancements
+
+- ⚠️  Serve the panel as an MCP server, and give every agent the skill ([0483f1a4](https://github.com/NamesMT/home-hosted/commit/0483f1a4))
+
+### ✅ Tests
+
+- **skills:** Follow the real platform's PATH and quoting in the skillCommand tests ([42fd92d8](https://github.com/NamesMT/home-hosted/commit/42fd92d8))
+
+#### ⚠️ Breaking Changes
+
+- ⚠️  Serve the panel as an MCP server, and give every agent the skill ([0483f1a4](https://github.com/NamesMT/home-hosted/commit/0483f1a4))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.21.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.2...v0.21.0)
