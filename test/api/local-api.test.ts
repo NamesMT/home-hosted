@@ -46,6 +46,14 @@ describe('the local API channel, /_hh/api/*', () => {
     expect(created.store.getServer('web')).toBeUndefined()
   })
 
+  it('routes on the path the router matched, and forwards the raw body and its headers', async () => {
+    const created = await fixture()
+    expect((await created.app.request('/%5Fhh/api/servers/web', { headers: local })).status).toBe(200)
+    const patched = await created.app.request('/_hh/api/servers/web', { method: 'PATCH', headers: local, body: new TextEncoder().encode(JSON.stringify({ label: 'Wéb' })) })
+    expect(patched.status).toBe(200)
+    expect(created.store.getServer('web')).toMatchObject({ label: 'Wéb' })
+  })
+
   it('names the missing /api route, not the channel, so the CLI can tell an old panel apart', async () => {
     const created = await fixture()
     const missing = await created.app.request('/_hh/api/nothing-here', { headers: local })

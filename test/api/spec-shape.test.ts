@@ -70,8 +70,9 @@ describe('the spec covers the routes the app mounts', () => {
       const tidy = (route: string): string => (route.length > 1 && route.endsWith('/') ? route.slice(0, -1) : route)
       const documentedTidy = new Set([...documented].map(tidy))
       const undocumented = [...new Set(mounted.map(tidy))].filter(route => !documentedTidy.has(shape(route)))
+      // A wildcard has no OpenAPI path; `/_hh/api/*` only mirrors the documented `/api` (API.md says so).
       const notApiSurface = (route: string): boolean =>
-        route === '/*' || route === '/api/*' || route.startsWith('/_acme')
+        route === '/*' || route === '/api/*' || route === '/_hh/api/*' || route.startsWith('/_acme')
       expect(
         undocumented.filter(route => !notApiSurface(route)),
         'a route is served but absent from the spec',

@@ -46,6 +46,25 @@ describe('buildPatch', () => {
     expect(build([], ['env.NOPE'])).toMatchObject({ error: expect.stringContaining('no such key') })
   })
 
+  it('empties a whole list or map on --unset, and asks for a merged group\'s keys one by one', () => {
+    expect(build([], ['env'])).toMatchObject({ patch: { env: {} } })
+    expect(build([], ['args'])).toMatchObject({ patch: { args: [] } })
+    expect(build([], ['health'])).toMatchObject({ error: expect.stringContaining('one by one') })
+  })
+
+  it('never writes through an object\'s machinery', () => {
+    for (const key of ['__proto__.x=1', '__proto__=1', 'env.constructor=x', 'prototype=1'])
+      expect(build([key]), key).toMatchObject({ error: expect.stringContaining('is not a field') })
+    expect(build([], [], 'p.json', () => '{"__proto__":{"x":1}}')).toMatchObject({ error: expect.stringContaining('is not a field') })
+    expect(({} as Record<string, unknown>).x).toBeUndefined()
+  })
+
+  it('refuses a dotted key into a field whose current value cannot be read', () => {
+    const built = buildPatch({ set: ['env.A=1', 'enabled=false'], unset: [] }, { current: null })
+    expect(built).toMatchObject({ error: expect.stringContaining('cannot be read') })
+    expect(buildPatch({ set: ['enabled=false'], unset: [] }, { current: null })).toMatchObject({ patch: { enabled: false } })
+  })
+
   it('reads --patch as a JSON object and applies --set over it', () => {
     const built = build(['port=9'], [], 'p.json', () => '{"port":1,"autostart":true}')
     expect(built).toMatchObject({ patch: { port: 9, autostart: true } })
@@ -59,6 +78,22 @@ describe('validatePatch', () => {
     if ('error' in built)
       throw new Error(built.error)
     expect(validatePatch(serverPatchSchema, built)).toEqual({ value: { env: { PORT: '8080' }, port: 8080 } })
+  })
+
+  it('keeps a number a number where the schema wants one, and reports its real problem', () => {
+    const built = buildPatch({ set: ['port=99999'], unset: [] })
+    if ('error' in built)
+      throw new Error(built.error)
+    const result = validatePatch(serverPatchSchema, built)
+    expect(result).toMatchObject({ error: expect.stringContaining('port') })
+    expect((result as { error: string }).error).not.toContain('was a string')
+  })
+
+  it('clears one key of a merged group with null', () => {
+    const built = buildPatch({ set: [], unset: ['health.http.path', 'restart.maxRetries'] }, { mergeKeys: SERVER_MERGE_KEYS })
+    if ('error' in built)
+      throw new Error(built.error)
+    expect(validatePatch(serverPatchSchema, built)).toEqual({ value: { health: { http: { path: null } }, restart: { maxRetries: null } } })
   })
 
   it('reports the schema\'s own words for a value no retry can fix', () => {

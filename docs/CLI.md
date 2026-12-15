@@ -99,7 +99,9 @@ the same schema as `PATCH /api/servers/:id`:
   `{"x":1}`) is parsed, and anything else is text. A field that wants text keeps what you typed, so
   `env.PORT=8080` is the string `"8080"`.
 - `--set env.X=…` and `--unset env.X` change that one key and keep the rest. `restart`, `health` and
-  `stop` merge key by key. A list (`args`, `dependsOn`) is set whole: `--set 'args=["server.js"]'`.
+  `stop` merge key by key, and `--unset health.http.path` puts that key back to its default. A list
+  (`args`, `dependsOn`) is set whole: `--set 'args=["server.js"]'`. `--unset env` or `--unset args`
+  empties it.
 - `--patch` takes a JSON object of fields, the same body the API takes.
 - `add` takes `--set` and `--patch` too, over its own flags. The id cannot change.
 

@@ -41,6 +41,17 @@ export function repeatedFlag(words: readonly string[], name: string): string[] {
 }
 
 const KEY = /^[A-Z_][\w-]*(?:\.[A-Z_][\w-]*)*$/i
+/** Words that name an object's machinery, never a field: writing through them reaches the prototype. */
+const RESERVED = new Set(['__proto__', 'prototype', 'constructor'])
+
+/** Why a key cannot be used, or null when it can. */
+function badKey(key: string, flag: string): string | null {
+  if (!KEY.test(key))
+    return `${flag} needs a dotted key, e.g. port, env.NODE_ENV or health.http.path (got "${key}")`
+  if (key.split('.').some(part => RESERVED.has(part)))
+    return `${flag} ${key}: "${key.split('.').find(part => RESERVED.has(part))}" is not a field`
+  return null
+}
 
 /** A typed value: JSON when it reads as JSON, the text otherwise. */
 export function parseValue(raw: string): unknown {
@@ -84,8 +95,12 @@ export interface BuildOptions {
   read?: (source: string) => string
   /** What the patch starts from: `add` builds a whole entry over its flags. */
   base?: Record<string, unknown>
-  /** The entry as it stands, so a key inside a field the API replaces whole keeps its siblings. */
-  current?: Record<string, unknown>
+  /**
+   * The entry as it stands, so a key inside a field the API replaces whole keeps its siblings. `null`
+   * means it cannot be known (a broken job): a dotted key into such a field is then refused, since
+   * sending the field without its siblings would drop them.
+   */
+  current?: Record<string, unknown> | null
   /** Groups the API merges key by key (`restart`, `health`, `stop`), where `null` clears one key. */
   mergeKeys?: ReadonlySet<string>
 }
@@ -112,6 +127,9 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
       return { error: `--patch ${flags.patch} must hold a JSON object` }
+    const reserved = Object.keys(parsed).find(key => RESERVED.has(key))
+    if (reserved !== undefined)
+      return { error: `--patch ${flags.patch}: "${reserved}" is not a field` }
     patch = { ...patch, ...(parsed as Record<string, unknown>) }
   }
   /** Seed a replaced-whole field from its current value before writing inside it. */
@@ -119,6 +137,8 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
     const top = key.split('.')[0]!
     if (!key.includes('.') || patch[top] !== undefined)
       return null
+    if (options.current === null && !mergeKeys.has(top))
+      return `cannot change "${key}" alone: the current "${top}" cannot be read, so set it whole (--set '${top}={…}' or --patch)`
     const now = options.current?.[top]
     if (now === undefined || now === null)
       return null
@@ -132,8 +152,11 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
   for (const entry of flags.set) {
     const at = entry.indexOf('=')
     const key = at === -1 ? entry : entry.slice(0, at)
-    if (at === -1 || !KEY.test(key))
-      return { error: `--set needs key=value with a dotted key, e.g. port=8080 or env.NODE_ENV=production (got "${entry}")` }
+    if (at === -1)
+      return { error: `--set needs key=value, e.g. port=8080 or env.NODE_ENV=production (got "${entry}")` }
+    const refused = badKey(key, '--set')
+    if (refused !== null)
+      return { error: refused }
     const raw = entry.slice(at + 1)
     const value = parseValue(raw)
     if (typeof value !== 'string')
@@ -143,9 +166,20 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
       return { error: problem }
   }
   for (const key of flags.unset) {
-    if (!KEY.test(key))
-      return { error: `--unset needs a dotted key, e.g. env.DEBUG or health.http.path (got "${key}")` }
+    const refused = badKey(key, '--unset')
+    if (refused !== null)
+      return { error: refused }
     const top = key.split('.')[0]!
+    // A whole list or map is emptied rather than nulled: the schema has no `null` for it.
+    if (!key.includes('.') && !mergeKeys.has(top)) {
+      const now = options.current?.[top]
+      if (Array.isArray(now) || (now !== null && typeof now === 'object')) {
+        patch[top] = Array.isArray(now) ? [] : {}
+        continue
+      }
+    }
+    if (!key.includes('.') && mergeKeys.has(top))
+      return { error: `--unset ${key}: clear its keys one by one (--unset ${key}.<key>), or set them` }
     if (key.includes('.') && !mergeKeys.has(top)) {
       const seeded = seed(key)
       if (seeded !== null)
@@ -178,7 +212,8 @@ export function validatePatch<T>(schema: (value: unknown) => T | type.errors, bu
   for (const problem of first) {
     const key = problem.path.join('.')
     const raw = built.typed.get(key)
-    if (raw !== undefined && setPath(built.patch, key, raw) === null)
+    // Only where the schema wanted text: a number out of range must say so, not "was a string".
+    if (raw !== undefined && /\bstring\b/.test(problem.expected) && setPath(built.patch, key, raw) === null)
       retried = true
   }
   if (!retried)

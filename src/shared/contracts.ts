@@ -604,23 +604,24 @@ export const defaultsSchema = lazy(() => type({
 export type ServerDefaults = typeof defaultsSchema.infer
 
 // Patch variants stay default-free: a partial nested group must not pull in the code defaults.
+// Every key also takes `null`, which clears it (`mergeGroup`), so the code default applies again.
 const restartPatchSchema = lazy(() => type({
-  enabled: 'boolean?',
-  maxRetries: 'number.integer >= 0?',
-  baseDelayMs: 'number >= 0?',
-  factor: 'number >= 1?',
-  maxDelayMs: 'number >= 0?',
-  resetAfterMs: 'number >= 0?',
+  enabled: 'boolean | null?',
+  maxRetries: 'number.integer >= 0 | null?',
+  baseDelayMs: 'number >= 0 | null?',
+  factor: 'number >= 1 | null?',
+  maxDelayMs: 'number >= 0 | null?',
+  resetAfterMs: 'number >= 0 | null?',
 }).onUndeclaredKey('reject'))
 
 const httpCheckPatchSchema = lazy(() => type({
-  scheme: '"http" | "https"?',
-  allowInvalidCert: 'boolean?',
-  path: 'string?',
-  method: '"GET" | "HEAD"?',
+  scheme: '"http" | "https" | null?',
+  allowInvalidCert: 'boolean | null?',
+  path: 'string | null?',
+  method: '"GET" | "HEAD" | null?',
   expectStatus: 'number.integer | null?',
-  expectStatusBelow: 'number.integer?',
-  expectBody: 'string?',
+  expectStatusBelow: 'number.integer | null?',
+  expectBody: 'string | null?',
 }).onUndeclaredKey('reject'))
 
 const resourcesPatchSchema = lazy(() => type({
@@ -628,21 +629,21 @@ const resourcesPatchSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 
 const healthPatchSchema = lazy(() => type({
-  enabled: 'boolean?',
-  mode: '"port" | "http"?',
-  http: httpCheckPatchSchema.optional(),
-  intervalMs: 'number >= 500?',
-  timeoutMs: 'number >= 100?',
-  unhealthyThreshold: 'number.integer >= 1?',
-  forceRestartAfterMs: 'number >= 0?',
-  startTimeoutMs: 'number >= 0?',
+  enabled: 'boolean | null?',
+  mode: '"port" | "http" | null?',
+  http: httpCheckPatchSchema.or('null').optional(),
+  intervalMs: 'number >= 500 | null?',
+  timeoutMs: 'number >= 100 | null?',
+  unhealthyThreshold: 'number.integer >= 1 | null?',
+  forceRestartAfterMs: 'number >= 0 | null?',
+  startTimeoutMs: 'number >= 0 | null?',
 }).onUndeclaredKey('reject'))
 
 const stopPatchSchema = lazy(() => type({
-  signal: '"SIGTERM" | "SIGINT" | "SIGKILL"?',
-  killGroup: 'boolean?',
-  graceMs: 'number >= 0?',
-  killPortHolders: 'boolean?',
+  signal: '"SIGTERM" | "SIGINT" | "SIGKILL" | null?',
+  killGroup: 'boolean | null?',
+  graceMs: 'number >= 0 | null?',
+  killPortHolders: 'boolean | null?',
 }).onUndeclaredKey('reject'))
 
 const authPatchSchema = lazy(() => type({

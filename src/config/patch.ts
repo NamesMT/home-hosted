@@ -16,8 +16,10 @@ export function applyPatch(target: Record<string, unknown>, patch: Record<string
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined)
       continue
-    if (mergeKeys.has(key) && isRecord(value) && isRecord(target[key])) {
-      target[key] = mergeGroup(target[key], value)
+    // A group the target lacks is merged into an empty one, so a `null` in it clears nothing rather
+    // than being stored.
+    if (mergeKeys.has(key) && isRecord(value)) {
+      target[key] = mergeGroup(isRecord(target[key]) ? target[key] : {}, value)
       continue
     }
     // An explicit `null` removes the key, as it does inside a group.
@@ -39,8 +41,9 @@ export function mergeGroup(target: Record<string, unknown>, patch: Record<string
       delete merged[key]
       continue
     }
-    if (isRecord(value) && isRecord(merged[key])) {
-      merged[key] = mergeGroup(merged[key] as Record<string, unknown>, value)
+    // Into an empty group when there is none yet, so a nested `null` is dropped rather than stored.
+    if (isRecord(value)) {
+      merged[key] = mergeGroup(isRecord(merged[key]) ? merged[key] as Record<string, unknown> : {}, value)
       continue
     }
     merged[key] = value

@@ -30,6 +30,9 @@ export async function panelApi(method: ControlMethod, path: string, options: { q
   // missing `/api` route names that route instead.
   if (answer.status === 404 && body.code === 'NOT_FOUND' && String(body.message ?? '').includes(' /_hh/api/'))
     fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`)
+  // A panel from before 0.13 answers an unknown GET with its HTML shell: no JSON body at all.
+  if (answer.status < 300 && (answer.body === null || typeof answer.body !== 'object'))
+    fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`)
   return { status: answer.status, body }
 }
 

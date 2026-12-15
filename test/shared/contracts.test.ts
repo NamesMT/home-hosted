@@ -185,7 +185,9 @@ describe('patch surface', () => {
 
     // `health.http` is one level deeper, so the loop above only compares the group's own key.
     const fullHttp = full.health?.properties?.http as { properties?: Record<string, unknown> } | undefined
-    const patchHttp = patch.health?.properties?.http as { properties?: Record<string, unknown> } | undefined
+    // The patch also takes `null` for the group (it clears it), so its object branch is the one compared.
+    const patchHttpNode = patch.health?.properties?.http as { properties?: Record<string, unknown>, anyOf?: Array<{ properties?: Record<string, unknown> }> } | undefined
+    const patchHttp = patchHttpNode?.anyOf?.find(branch => branch.properties !== undefined) ?? patchHttpNode
     expect(Object.keys(patchHttp?.properties ?? {}).sort(), 'health.http')
       .toEqual(Object.keys(fullHttp?.properties ?? {}).sort())
   })

@@ -22,6 +22,18 @@ describe('clearing a key with null', () => {
     expect(mergeGroup({ a: 1 }, { a: null })).toEqual({})
   })
 
+  it('clears nothing, and stores no null, in a group the target does not have yet', () => {
+    const target: Record<string, unknown> = { command: 'node' }
+    applyPatch(target, { health: { http: { path: null }, intervalMs: 9000 } }, new Set(['health']))
+    expect(target.health).toEqual({ http: {}, intervalMs: 9000 })
+  })
+
+  it('is what the server patch schema lets a merged group\'s key say', () => {
+    expect(serverPatchSchema({ health: { http: { path: null }, mode: null }, restart: { maxRetries: null }, stop: { graceMs: null } })).not.toBeInstanceOf(type.errors)
+    // A group replaced whole has no key-by-key clear, so it still refuses null inside.
+    expect(serverPatchSchema({ resources: { maxRssBytes: null } })).toBeInstanceOf(type.errors)
+  })
+
   it('still ignores an undefined value, and still sets a real one', () => {
     const target: Record<string, unknown> = { label: 'Demo' }
     applyPatch(target, { label: undefined }, new Set())

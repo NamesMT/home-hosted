@@ -45,6 +45,8 @@ export const jobAddCommand = defineCommand({
     const built = buildPatch(patchFlagsFrom(declarationAfterDashes(rawArgs), args.patch), { base })
     if ('error' in built)
       fail(built.error)
+    if (built.patch.id !== id)
+      fail('the id is the positional argument; --set and --patch cannot change it')
     const { jobCreateSchema } = await import('#src/shared/contracts')
     const checked = validatePatch(jobCreateSchema, built)
     if ('error' in checked)
@@ -67,8 +69,9 @@ export const jobEditCommand = defineCommand({
       fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} job edit ${id} --set timeoutSeconds=600\``)
     const workspace = args.workspace?.trim()
     // The job as it stands, so `--set env.X=…` keeps the job's other variables.
-    const current = (await requirePanelApi('GET', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace }, why: WHY })).job as Record<string, unknown>
-    const built = buildPatch(flags, { current })
+    const job = (await requirePanelApi('GET', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace }, why: WHY })).job as Record<string, unknown>
+    // A broken job's view does not carry its fields, so a dotted key could not keep their siblings.
+    const built = buildPatch(flags, { current: job.problem === undefined ? job : null })
     if ('error' in built)
       fail(built.error)
     const { jobPatchSchema } = await import('#src/shared/contracts')

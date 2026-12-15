@@ -464,9 +464,17 @@ async function exerciseFormSave(page, base) {
 }
 
 async function main() {
-  const target = explicitUrl === null ? await startPanel() : null
-  const base = (explicitUrl ?? `http://127.0.0.1:${PORT}`).replace(/\/$/, '')
+  // The browser first: a browser that will not launch must not leave a started panel holding the port.
   const browser = await launchChromium()
+  let target
+  try {
+    target = explicitUrl === null ? await startPanel() : null
+  }
+  catch (error) {
+    await browser.close()
+    throw error
+  }
+  const base = (explicitUrl ?? `http://127.0.0.1:${PORT}`).replace(/\/$/, '')
 
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })

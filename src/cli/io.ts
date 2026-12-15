@@ -113,7 +113,15 @@ export async function confirmed(question: string, yes: boolean): Promise<boolean
     return true
   if (process.stdin.isTTY !== true)
     fail(`${question} — pass --yes to confirm it without a terminal`)
-  return /^y(?:es)?$/i.test((await prompt(`${question} [y/N] `)).trim())
+  // Asked on stderr: stdout is the command's answer, and `--json` must leave it one document.
+  const answer = await new Promise<string>((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stderr })
+    rl.question(`${question} [y/N] `, (line) => {
+      rl.close()
+      resolve(line)
+    })
+  })
+  return /^y(?:es)?$/i.test(answer.trim())
 }
 
 /** Reads a line with echo suppressed, so the password never lands in scrollback. */
