@@ -1,6 +1,31 @@
 # Changelog
 
 
+## v0.21.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.2...v0.21.0)
+
+### 🚀 Enhancements
+
+- **skills:** Emit an Agent Skills folder so agents can find the panel ([b194d85b](https://github.com/NamesMT/home-hosted/commit/b194d85b))
+- **cli:** Add `home-hosted skills` and refresh an installed skill on upgrade ([2fe4553a](https://github.com/NamesMT/home-hosted/commit/2fe4553a))
+
+### 🩹 Fixes
+
+- **skills:** Stop deleting through a symlink, and order prereleases correctly ([822d970d](https://github.com/NamesMT/home-hosted/commit/822d970d))
+
+### 📖 Documentation
+
+- **readme:** Give the agent story the same footing as the human one ([0158cee0](https://github.com/NamesMT/home-hosted/commit/0158cee0))
+
+### ✅ Tests
+
+- **skills:** Drop two assertions that only held on POSIX ([811184af](https://github.com/NamesMT/home-hosted/commit/811184af))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.20.2
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.20.1...v0.20.2)
