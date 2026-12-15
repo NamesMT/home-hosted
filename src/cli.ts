@@ -36,6 +36,7 @@ const SYNOPSIS: Record<string, string> = {
   'free-port': 'home-hosted free-port <id> [--workspace <id>]',
   'account': 'home-hosted account create|ls|edit|secret|revoke|reset|disable-auth|enable-auth [<id>] [options]',
   'setup-temp': 'home-hosted setup-temp [--wsl] [--download|--no-download] [--clear]',
+  'skills': 'home-hosted skills [install|update|uninstall] [--target agents|claude] [--json]',
   'migrate': 'home-hosted migrate [--dry-run] [--yes]',
   'init': 'home-hosted init [options]',
   'ui-switch': 'home-hosted ui-switch [options]',
@@ -63,6 +64,7 @@ const SUMMARIES: Record<string, string> = {
   'stop': 'stop one server, leaving the panel up',
   'free-port': 'free the port a server needs, so it can start',
   'setup-temp': 'teach the panel how to read this machine\'s CPU temperature',
+  'skills': 'give the coding agents on this machine a skill that finds the panel',
   'migrate': 'bring the config up to this release\'s schema',
   'init': 'scaffold a project that keeps its state in the repo',
   'ui-switch': 'install a UI from a release asset, a zip file or a URL',
@@ -200,6 +202,17 @@ const SETUP_TEMP_SECTION: OptionSection = {
     ['--download', 'with --wsl: fetch LibreHardwareMonitor without asking (for a script)'],
     ['--no-download', 'with --wsl: never fetch it; report what is missing'],
     ['--clear', 'stop using the command and delete the helper'],
+  ],
+}
+
+const SKILLS_SECTION: OptionSection = {
+  heading: 'Commands for skills',
+  lines: [
+    ['install', 'write the skill (the default): plan first, write only what is missing or stale'],
+    ['update', 'refresh a skill installed by an older release'],
+    ['uninstall', 'remove the skill folder; nothing else in the skills root is touched'],
+    ['--target <name>', 'agents (~/.agents/skills, the cross-client root, default) or claude (~/.claude/skills); repeat or comma-separate'],
+    ['--json', 'print one document on stdout'],
   ],
 }
 
@@ -417,6 +430,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'free-port': SERVER_SECTION,
   'account': ACCOUNT_SECTION,
   'setup-temp': SETUP_TEMP_SECTION,
+  'skills': SKILLS_SECTION,
   'migrate': MIGRATE_SECTION,
   'init': INIT_SECTION,
   'ui-switch': UI_SWITCH_SECTION,
@@ -482,6 +496,7 @@ const COMMANDS = {
   'free-port': () => import('#src/cli/server').then(module => module.freePortCommand),
   'account': () => import('#src/cli/account').then(module => module.accountCommand),
   'setup-temp': () => import('#src/cli/setup-temp').then(module => module.setupTempCommand),
+  'skills': () => import('#src/cli/skills').then(module => module.skillsCommand),
   'migrate': () => import('#src/cli/migrate').then(module => module.migrateCommand),
   'init': () => import('#src/cli/init').then(module => module.initCommand),
   'ui-switch': () => import('#src/cli/ui-switch').then(module => module.uiSwitchCommand),

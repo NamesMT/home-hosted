@@ -194,6 +194,30 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
     process.stdout.write(`${paint('33', 'secret')} ${unrecordedFirstRunHint()}\n`)
   }
   await warnIfWslTemperatureMissing()
+  await refreshAndHintSkill()
+}
+
+/**
+ * After an upgrade, refresh a skill the person already installed, and otherwise suggest installing
+ * one. Both are one dim line at most, and nothing here may fail `up`: a skills directory is the
+ * user's, and an unwritable one is not a reason to refuse to start a panel.
+ */
+async function refreshAndHintSkill(): Promise<void> {
+  try {
+    const { refreshInstalledSkill } = await import('#src/helpers/agent-skill-refresh')
+    const outcome = await refreshInstalledSkill()
+    for (const file of outcome.refreshed)
+      process.stdout.write(`${paint('33', 'note')} refreshed the agent skill for this release: ${dim(file)}\n`)
+    if (outcome.error === null) {
+      const { skillsHintText } = await import('#src/cli/skills')
+      const hint = await skillsHintText()
+      if (hint !== null)
+        process.stdout.write(`${paint('33', 'note')} ${hint}\n`)
+    }
+  }
+  catch {
+    // A broken skills module must not be the reason a panel fails to start.
+  }
 }
 
 /** Say once, on `up`, that this WSL2 box cannot read its temperature and how to fix it. */

@@ -24,6 +24,10 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'set-password': new Set(['passwordLengthVerdict']),
   'set-token': new Set(),
   'setup-temp': new Set(['flagProblem', 'sourceFromFlags', 'clearTemperatureSource', 'setupTempArgs']),
+  // `skills` resolves the *home* directory, not the panel's state, and every exported helper takes
+  // that home as an argument (`runSkills(flags, home)`). `skillsCommand` is deliberately absent: it
+  // uses the real one, so a test calling it must still isolate itself.
+  'skills': new Set(['runSkills', 'actionFromFlags', 'targetsFromFlags', 'skillsHintText']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),
