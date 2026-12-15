@@ -45,7 +45,11 @@ describe('skillTargets', () => {
   })
 
   it('does not scan the real home when one is given', () => {
-    expect(skillTargets('/nowhere').every(target => target.root.startsWith('/nowhere'))).toBe(true)
+    // Compare resolved paths, not string prefixes: on Windows `path.join` yields backslashes, so
+    // `startsWith('/nowhere')` asserted the separator of one platform rather than the behaviour.
+    const given = path.resolve('/nowhere')
+    for (const target of skillTargets(given))
+      expect(path.relative(given, target.root).startsWith('..'), target.root).toBe(false)
   })
 })
 

@@ -117,24 +117,43 @@ describe('refreshInstalledSkill', () => {
     expect(fs.existsSync(path.join(fakeHome, '.agents'))).toBe(false)
   })
 
-  it('reports a write failure instead of throwing into `up`', async () => {
+  it('treats an unreadable skill file as absent, and still refreshes the others', async () => {
+    // A directory where SKILL.md should be cannot be read, so this target is no longer "ours to
+    // refresh" — it is skipped, not reported as a failure. The other target is still refreshed,
+    // which is the property that matters: one odd root does not abandon the rest.
+    //
+    // Not a read-only directory mode: Windows ignores `chmod`, so that fixture would prove nothing
+    // there, and the assertion would have been skipped on the platform that never ran it.
     const { refreshInstalledSkill } = await import('#src/helpers/agent-skill-refresh')
     const claude = seed(path.join(fakeHome, '.claude', 'skills'), agentSkill('0.0.1').content)
-    // An older skill sits in a folder that cannot be written to: the refresh gets as far as the
-    // write and fails there, which is the case that must not become an `up` failure.
-    seed(path.join(fakeHome, '.agents', 'skills'), agentSkill('0.0.1').content)
+    const agentsFile = path.join(fakeHome, '.agents', 'skills', 'home-hosted', 'SKILL.md')
+    fs.mkdirSync(agentsFile, { recursive: true })
+
+    const outcome = await refreshInstalledSkill()
+
+    expect(outcome.error).toBeNull()
+    expect(outcome.refreshed).toEqual([claude])
+  })
+
+  /**
+   * POSIX only, and skipped where it cannot run rather than passing without running: Windows ignores
+   * the mode bits, so a read-only directory there does not fail the write at all. Root bypasses the
+   * permission too, so the uid is part of the condition.
+   */
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)('reports a failed write rather than throwing into `up`', async () => {
+    const { refreshInstalledSkill } = await import('#src/helpers/agent-skill-refresh')
+    const claude = seed(path.join(fakeHome, '.claude', 'skills'), agentSkill('0.0.1').content)
     const agentsDir = path.join(fakeHome, '.agents', 'skills', 'home-hosted')
+    fs.mkdirSync(agentsDir, { recursive: true })
+    fs.writeFileSync(path.join(agentsDir, 'SKILL.md'), agentSkill('0.0.1').content)
+    // An older skill in a folder nothing can be written to: the refresh reaches the write and fails.
     fs.chmodSync(agentsDir, 0o500)
 
     try {
       const outcome = await refreshInstalledSkill()
-      // Root ignores the mode bits; there is nothing to prove in that case, only nothing to fail.
-      if (process.getuid?.() !== 0) {
-        expect(outcome.error).not.toBeNull()
-        // The readable target was still refreshed: one failure does not abandon the rest.
-        expect(outcome.refreshed).toContain(claude)
-      }
-      expect(await refreshInstalledSkill()).toBeDefined()
+      // Reported, never thrown — and the other target was refreshed anyway.
+      expect(outcome.error).not.toBeNull()
+      expect(outcome.refreshed).toContain(claude)
     }
     finally {
       fs.chmodSync(agentsDir, 0o700)
