@@ -60,7 +60,7 @@ concurrency:
 jobs:
   # Windows and macOS must pass, at the commit being released, before anything is tagged.
   cross-platform:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'chore: dispatch v0.22.3'
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'dispatch v0.22.3'
     uses: ./.github/workflows/cross-platform.yml
 
   release:
