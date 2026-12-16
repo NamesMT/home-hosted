@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.22.2
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.1...v0.22.2)
+
+### 🚀 Enhancements
+
+- **mcp:** Declare, change and remove jobs; update tools keep the other env vars ([1ff87d1a](https://github.com/NamesMT/home-hosted/commit/1ff87d1a))
+
+### 🩹 Fixes
+
+- **cli:** Say when a started server never answered, and whether an edit needs a restart ([7bc33404](https://github.com/NamesMT/home-hosted/commit/7bc33404))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.22.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.0...v0.22.1)
