@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.22.3
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.2...v0.22.3)
+
+### 🩹 Fixes
+
+- Allow custom secrets of any length on LAN and proxy routes ([dad78f80](https://github.com/NamesMT/home-hosted/commit/dad78f80))
+- Retire the obsolete secret length error ([49d7cdd0](https://github.com/NamesMT/home-hosted/commit/49d7cdd0))
+
+### 🏡 Chore
+
+- Dispatch v0.22.3 ([92350eec](https://github.com/NamesMT/home-hosted/commit/92350eec))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.22.2
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.1...v0.22.2)
