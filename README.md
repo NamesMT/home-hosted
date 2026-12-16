@@ -349,9 +349,11 @@ would change, and a config it cannot read stops `up` with the exact problem —
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
 you set your own.
 
-Set your own secret before exposing it, give a script the least `--scope` it needs, and if you are
-locked out, `home-hosted account reset` on the machine prints a fresh secret. How a request is trusted
-and where secrets live: **[SECURITY.md](./docs/SECURITY.md)**.
+For LAN access, change the first-run secret in **Global settings → Accounts**. Short custom
+secrets trigger a warning. Use a long, unique one. If an older panel still reports a 12-character
+minimum, check the running version and restart it after upgrading to **0.22.3** or later.
+
+See [Security](./docs/SECURITY.md) for account scopes, recovery and secret storage.
 
 ---
 

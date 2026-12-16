@@ -67,6 +67,16 @@ describe('renderAgentSkill', () => {
     expect(flags.filter(flag => !cli.includes(flag))).toEqual([])
   })
 
+  it('pairs operational advice with supported API reads and failure checks', () => {
+    const api = fs.readFileSync(path.join(process.cwd(), 'docs', 'API.md'), 'utf8')
+    for (const route of ['/api/jobs', '/api/jobs/<id>/runs', '/api/ddns', '/api/proxy', '/api/backups']) {
+      expect(body).toContain(`GET ${route}`)
+      expect(api).toContain(route.replace('<id>', ':id'))
+    }
+    expect(body).toContain('applyError')
+    expect(body).toContain('Docker container')
+  })
+
   it('is one deterministic document ending in a single newline', () => {
     expect(content.endsWith('\n')).toBe(true)
     expect(content.endsWith('\n\n')).toBe(false)

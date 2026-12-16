@@ -17,7 +17,7 @@ export const AGENT_SKILL_NAME = 'home-hosted'
  * The only text a client reads before deciding to load the skill, so it names the situations an agent
  * recognises rather than features. The spec caps it at 1024 characters; every session pays for it.
  */
-export const AGENT_SKILL_DESCRIPTION = 'Run, restart and inspect the long-lived servers on this machine through the home-hosted panel, which already knows what is declared and what is running. Use when asked to start, stop, restart or debug a service, bot, gateway, database or web app; when one is down, unreachable or its port is taken; when choosing a port for something new; or before leaving a process running from a shell, nohup, tmux or a hand-written systemd unit.'
+export const AGENT_SKILL_DESCRIPTION = 'Run, restart and inspect the long-lived servers on this machine through the home-hosted panel, which already knows what is declared and what is running. Use when asked to start, stop, restart or debug a service, bot, gateway, database or web app; when one is down, unreachable or its port is taken; when choosing a port for something new; or before leaving a process running from a shell. Also use for scheduled jobs, dynamic DNS, reverse proxy routes and backup checks on a home-hosted panel.'
 
 /** Replaced in the body by the command that reaches this panel. */
 const HH = '{{hh}}'
@@ -53,7 +53,7 @@ another workspace: add \`--workspace <id>\`.
 | Need | Command |
 | --- | --- |
 | start, stop or restart one server | \`${HH} start <id>\`, \`${HH} stop <id>\`, \`${HH} restart <id>\` |
-| its port is held by a stale process | \`${HH} free-port <id>\`, or \`${HH} start <id> --free-port\` |
+| release a verified stale listener | \`${HH} free-port <id>\`, or \`${HH} start <id> --free-port\` |
 | why it died | \`${HH} logs <id> --lines 200\` (\`--follow\` to watch) |
 | declare a new server | \`${HH} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\` |
 | change any field of one | \`${HH} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` (then \`restart <id>\` when it says so) |
@@ -66,10 +66,11 @@ another workspace: add \`--workspace <id>\`.
 - **Never start a second copy** of a declared server from a shell, \`nohup\`, \`tmux\` or a hand-written
   unit: it steals the port and fights the panel. Something that should outlive your session is
   declared with \`add\` and started with \`start\`.
-- **Never kill a supervised process by pid.** \`stop\` then \`start\`; \`free-port\` frees a port held by
-  something the panel can identify.
+- **Identify the listener first.** Stop a managed server through its workspace. \`free-port\`
+  can terminate an unrelated process or stop a Docker container. If ownership is unclear,
+  leave it running. For the current dsh session, use the plugin's confirmed restart.
 - **\`restart <id>\` restarts one server.** \`${HH} down\`, and \`${HH} restart\` with no id, stop the panel and
-  everything it supervises.
+  its non-persistent servers. Persistent entries stay up.
 - **After \`--\` comes a program and its arguments, not a shell line**: \`-- node server.js\`, never
   \`-- "node server.js"\`. For a pipeline, \`-- sh -c '…'\`.
 - **Pass \`--cwd\` as an absolute path**, and a \`--port\` no server in \`ls\` uses.
@@ -88,7 +89,21 @@ every route documented at \`GET /openapi/spec.json\`. It needs a credential, pri
 and \`admin\` amounts to a shell on this machine. \`GET /healthz\` needs none and answers \`503\` while
 any server needs attention.
 
-Backups, the reverse proxy, dynamic DNS and the web UI are out of scope here: see the project README.
+## Verify the result
+
+Use the same panel and workspace for the read, change and follow-up. In dsh, use
+\`home_hosted_cli\` or \`home_hosted_api\` when available. Keep credentials out of chat and logs.
+
+| Task | Read first | Check after changing |
+| --- | --- | --- |
+| Server | \`${HH} show <id>\` | Confirm the expected port and health. Inspect logs if it exits. |
+| Job | \`GET /api/jobs\` | Check \`GET /api/jobs/<id>/runs\` for the exit result. A manual run can repeat side effects. |
+| Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
+| Reverse proxy | \`GET /api/proxy\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
+| Backup | \`GET /api/backups\` | Review the restore plan before confirming any overwrite. |
+
+For LAN or proxy access, keep authentication enabled and replace the first-run secret.
+Recommend a long, unique secret. Never weaken authentication to fix a connection issue.
 `
 
 export interface AgentSkillInput {
