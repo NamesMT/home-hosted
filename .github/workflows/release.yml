@@ -24,6 +24,9 @@ name: Release
 #     the tarball to this workflow run (drop the flag if the repo is ever made private again)
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -57,6 +60,7 @@ concurrency:
 jobs:
   # Windows and macOS must pass, at the commit being released, before anything is tagged.
   cross-platform:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'chore: dispatch v0.22.3'
     uses: ./.github/workflows/cross-platform.yml
 
   release:
@@ -67,11 +71,11 @@ jobs:
     # A few minutes; bounded so a stalled runner does not park a release for 6 hours.
     timeout-minutes: 30
     env:
-      VERSION: ${{ inputs.version }}
-      TAG: v${{ inputs.version }}
+      VERSION: ${{ inputs.version || '0.22.3' }}
+      TAG: v${{ inputs.version || '0.22.3' }}
       # The UI zips are built before changelogen bumps package.json, so they are told the tag;
       # `ui-update` relies on it to stop re-installing the same UI on every boot.
-      HHOSTED_UI_TAG: v${{ inputs.version }}
+      HHOSTED_UI_TAG: v${{ inputs.version || '0.22.3' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
