@@ -89,15 +89,6 @@ describe('control panel exposure', () => {
     expect(state.blockedReason).toContain('first-run secret')
   })
 
-  it('refuses an exposed bind behind a password shorter than 12 characters', () => {
-    const state = checkExposure(control('lan', { enabled: true }), true, false, true)
-    expect(state.exposed).toBe(true)
-    expect(state.blockedReason).not.toBeNull()
-    expect(state.blockedReason!).toContain('shorter than 12 characters')
-    expect(state.blockedReason!).toContain('account secret')
-    expect(checkExposure(control('local'), true, false, true).blockedReason).toBeNull()
-  })
-
   it('names the fix for the first-run secret in one sentence', () => {
     const reason = checkExposure(control('lan', { enabled: true }), true, true).blockedReason!
     expect(reason).toMatch(/^can't listen on lan while the panel still has its first-run secret — run `.+ account secret <id>` or change it in Global settings → Accounts$/)
@@ -138,7 +129,6 @@ describe('reverse proxy exposure', () => {
     expect(checkProxyExposure(on, false, true)).toContain('authentication is disabled')
     expect(checkProxyExposure(on, true, false)).toContain('before an account exists')
     expect(checkProxyExposure(on, true, true, true)).toContain('first-run secret')
-    expect(checkProxyExposure(on, true, true, false, [], true)).toContain('shorter than 12 characters')
     expect(checkProxyExposure(on, true, false)).toContain('panel.example.com')
   })
 

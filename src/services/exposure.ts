@@ -3,7 +3,6 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { invocation } from '#src/cli/io'
 import { isExposed } from '#src/helpers/bind'
-import { EXPOSED_PASSWORD_MIN_LENGTH } from '#src/shared/password-policy'
 import { upstreamTarget } from '#src/shared/proxy-form'
 
 export interface ExposureState {
@@ -19,15 +18,11 @@ function setSecretCommand(): string {
 
 /** With no account yet, the fix is to create one; `account secret` would name an id that does not exist. */
 function createAccountCommand(): string {
-  return `\`${invocation()} account create admin\` (a secret of at least ${EXPOSED_PASSWORD_MIN_LENGTH} characters)`
+  return `\`${invocation()} account create admin\``
 }
 
-/**
- * Exposing the panel beyond loopback requires auth fully configured, including a long enough secret.
- * The one rule for startup, every settings write and the UI. `passwordTooShort` is flagged at hashing
- * time, since the hash cannot be measured afterwards.
- */
-export function checkExposure(control: ControlConfig, passwordSet: boolean, usingDefaultPassword = false, passwordTooShort = false): ExposureState {
+/** Require authentication and a custom secret on every non-loopback listener. */
+export function checkExposure(control: ControlConfig, passwordSet: boolean, usingDefaultPassword = false): ExposureState {
   const exposed = isExposed(control.host)
   if (!exposed)
     return { exposed, blockedReason: null }
@@ -53,12 +48,6 @@ export function checkExposure(control: ControlConfig, passwordSet: boolean, usin
       blockedReason: `can't listen on ${control.host} while the panel still has its first-run secret — run ${setSecretCommand()} or change it in Global settings → Accounts`,
     }
   }
-  if (passwordTooShort) {
-    return {
-      exposed,
-      blockedReason: `can't listen on ${control.host} with a secret shorter than ${EXPOSED_PASSWORD_MIN_LENGTH} characters — set a longer one with ${setSecretCommand()} or in Global settings → Accounts`,
-    }
-  }
   return { exposed, blockedReason: null }
 }
 
@@ -70,7 +59,6 @@ export function checkProxyExposure(
   usingDefaultPassword = false,
   /** The ports the panel listens on (live, and configured): an `external` route dialing one on this machine is a panel route. */
   panelPorts: readonly number[] = [],
-  passwordTooShort = false,
 ): string | null {
   if (!proxy.enabled)
     return null
@@ -90,8 +78,6 @@ export function checkProxyExposure(
     return `the reverse proxy can't serve the control panel at ${hosts} before an account exists — create one with ${createAccountCommand()}`
   if (usingDefaultPassword)
     return `the reverse proxy can't serve the control panel at ${hosts} while it still has its first-run secret — run ${setSecretCommand()} or change it in Global settings → Accounts`
-  if (passwordTooShort)
-    return `the reverse proxy can't serve the control panel at ${hosts} with a secret shorter than ${EXPOSED_PASSWORD_MIN_LENGTH} characters — set a longer one with ${setSecretCommand()} or in Global settings → Accounts`
   return null
 }
 

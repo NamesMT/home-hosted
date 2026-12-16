@@ -33,7 +33,7 @@ export function buildControlView(
   tls: TlsStore,
 ): ControlView {
   const config: ControlConfig = settings.control
-  const exposure = checkExposure(config, auth.passwordSet, auth.usingDefaultPassword, auth.passwordTooShort)
+  const exposure = checkExposure(config, auth.passwordSet, auth.usingDefaultPassword)
 
   return {
     label: config.label,

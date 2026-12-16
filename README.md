@@ -347,7 +347,7 @@ would change, and a config it cannot read stops `up` with the exact problem —
 
 **Safe out of the box.** The panel listens on `127.0.0.1` only, behind a secret generated on first
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
-you set your own of at least 12 characters.
+you set your own.
 
 Set your own secret before exposing it, give a script the least `--scope` it needs, and if you are
 locked out, `home-hosted account reset` on the machine prints a fresh secret. How a request is trusted

@@ -76,7 +76,7 @@ route keeps serving. A save that adds or changes such a route while the proxy is
 instead.
 
 **A route pointing at the panel is exposure.** It is held to the same rule as binding the listener
-beyond loopback — authentication on and your own secret of at least 12 characters, not the first-run
+beyond loopback — authentication on and your own secret, not the first-run
 one ([SECURITY.md](./SECURITY.md)) — or the save is refused, whatever its `tls`. An `external` route
 whose upstream is the panel's own listener (`127.0.0.1`, `localhost`, `[::1]` or `0.0.0.0` on the
 panel's port) counts too, and so does a restore. If a running engine's panel routes stop meeting the

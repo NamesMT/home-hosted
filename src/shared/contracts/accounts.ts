@@ -29,7 +29,7 @@ export const accountViewSchema = lazy(() => type({
   'workspaces?': 'string[]',
   'enabled': 'boolean',
   'isDefault': 'boolean',
-  /** Its secret is shorter than the exposure bar, so a non-loopback bind stays refused. */
+  /** Advisory length flag recorded at hashing time. */
   'short': 'boolean',
   'createdAt': 'number',
   'updatedAt': 'number',

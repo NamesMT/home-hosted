@@ -1,32 +1,17 @@
-import type { ControlConfig, ProxyConfig } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
-import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
+import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
 /**
  * `account` — the panel's credentials, without the API. One account is one credential: `id` + `secret`
  * signs in, and the same pair works as `Authorization: Bearer <id>:<secret>`.
  */
 
-/**
- * What a new secret's length means for this panel: a refusal when the config exposes it beyond
- * loopback (its next start would refuse), a warning below 8 characters, a note below 12.
- */
-export async function passwordLengthVerdict(password: string, settings: { control: ControlConfig, proxy: ProxyConfig }): Promise<{ refusal: string | null, warning: string | null }> {
+export function passwordWarning(password: string): string | null {
   const length = passwordLength(password)
-  if (length >= EXPOSED_PASSWORD_MIN_LENGTH)
-    return { refusal: null, warning: null }
-  const { checkExposure, checkProxyExposure } = await import('#src/services/exposure')
-  // Only `target: "panel"` routes: no ports are passed, so an `external` upstream is not resolved here.
-  const exposed = checkExposure(settings.control, true, false, true).blockedReason
-    ?? checkProxyExposure(settings.proxy, settings.control.auth.enabled, true, false, [], true)
-  if (exposed !== null)
-    return { refusal: `${length} characters is too short for this panel — ${exposed}`, warning: null }
-  if (length < WEAK_PASSWORD_LENGTH)
-    return { refusal: null, warning: `${length} characters is short and easy to guess — and the panel can't listen beyond loopback until the secret has at least ${EXPOSED_PASSWORD_MIN_LENGTH}` }
-  return { refusal: null, warning: `fine on this machine, but the panel can't listen beyond loopback until the secret has at least ${EXPOSED_PASSWORD_MIN_LENGTH} characters` }
+  return length < WEAK_PASSWORD_LENGTH ? `${length} characters is short and easy to guess` : null
 }
 
 const idArg = { type: 'positional', required: false, description: 'the account id' } as const
@@ -61,14 +46,11 @@ function unknownAccount(id: string): never {
 }
 
 /** `HHOSTED_SECRET` when set, held to the same length verdict as `account secret`; else `null`. */
-async function secretFromEnvironment(): Promise<{ secret: string, warning: string | null } | null> {
+function secretFromEnvironment(): { secret: string, warning: string | null } | null {
   const secret = process.env.HHOSTED_SECRET
   if (secret === undefined || secret.length === 0)
     return null
-  const verdict = await passwordLengthVerdict(secret, await openSettings(false))
-  if (verdict.refusal !== null)
-    fail(verdict.refusal)
-  return { secret, warning: verdict.warning }
+  return { secret, warning: passwordWarning(secret) }
 }
 
 const accountLsCommand = defineCommand({
@@ -155,14 +137,12 @@ const accountSecretCommand = defineCommand({
     if (secret === undefined || secret.length === 0)
       fail('no secret given: run interactively, or set HHOSTED_SECRET for a non-interactive run')
 
-    const verdict = await passwordLengthVerdict(secret, await openSettings(false))
-    if (verdict.refusal !== null)
-      fail(verdict.refusal)
+    const warning = passwordWarning(secret)
 
     store.setAccountSecret(id, secret)
     process.stdout.write(`${green('secret stored')} for ${id} in ${path} (mode 0600)\n`)
-    if (verdict.warning !== null)
-      process.stdout.write(`${paint('33', 'note')} ${verdict.warning}\n`)
+    if (warning !== null)
+      process.stdout.write(`${paint('33', 'note')} ${warning}\n`)
     process.stdout.write(`${dim('a running panel picks it up immediately; that account\'s other sessions are signed out')}\n`)
   },
 })
@@ -257,7 +237,7 @@ const accountResetCommand = defineCommand({
     const problem = accountIdProblem(target)
     if (problem !== null)
       fail(problem)
-    const chosen = await secretFromEnvironment()
+    const chosen = secretFromEnvironment()
     const secret = chosen?.secret ?? generateAccountSecret()
     const existing = store.account(target)
     const reenabled = existing !== null && existing.enabled !== true

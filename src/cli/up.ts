@@ -112,7 +112,7 @@ export async function exposureRefusal(host: string | undefined): Promise<string 
   const bind = host === undefined ? settings.control.host : parseBind(host)
   if (bind === null)
     return null
-  return checkExposure({ ...settings.control, host: bind }, secrets.passwordSet, secrets.usingDefaultPassword, secrets.passwordTooShort).blockedReason
+  return checkExposure({ ...settings.control, host: bind }, secrets.passwordSet, secrets.usingDefaultPassword).blockedReason
 }
 
 export async function runUp(flags: UpFlags, entry: string): Promise<void> {

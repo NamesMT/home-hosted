@@ -20,7 +20,6 @@ import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { accountCreatedBodySchema, accountCreateSchema, accountIdBodySchema, accountListSchema, accountPatchSchema, accountSecretSchema, loginSchema, okResponseSchema, sessionViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { credentialOf } from '#src/shared/meta'
-import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength } from '#src/shared/password-policy'
 
 /** An account id, as the account routes take it. Ids are lowercase slugs. */
 const accountIdParam = lazy(() => type({ id: 'string >= 1' }))
@@ -233,16 +232,6 @@ export function createAuthRoute(deps: AppDeps) {
 
         if (!deps.auth.verifyAccountSecret(accountId, body.currentSecret))
           throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
-
-        // A secret too short for exposure would make an exposed panel refuse its next start.
-        if (passwordLength(body.newSecret) < EXPOSED_PASSWORD_MIN_LENGTH) {
-          const control = deps.panel.settings.control
-          const reason = checkExposure({ ...control, host: deps.controlServer.endpoint.host }, true, false, true).blockedReason
-            ?? checkExposure(control, true, false, true).blockedReason
-            ?? checkProxyExposure(deps.proxy.config, control.auth.enabled, true, false, [deps.controlServer.endpoint.port, control.port], true)
-          if (reason !== null)
-            throw new DetailedError(reason, { statusCode: 400, code: 'PASSWORD_TOO_SHORT' })
-        }
 
         deps.auth.setAccountSecret(accountId, body.newSecret, { keepToken: identity.session?.token ?? null })
 

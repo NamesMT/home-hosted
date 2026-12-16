@@ -226,7 +226,7 @@ describe('auth routes', () => {
     expect(await wrong.json()).toMatchObject({ code: 'CURRENT_PASSWORD_WRONG' })
   })
 
-  it('refuses a secret shorter than 12 characters while the panel is exposed', async () => {
+  it('accepts a short custom secret while exposed', async () => {
     const created = await fixture({ password: 'correct horse' })
     created.settings.updateControl({ host: 'lan' })
     const cookie = await signIn(created, 'correct horse')
@@ -236,11 +236,8 @@ describe('auth routes', () => {
       headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify({ currentSecret: 'correct horse', newSecret: 'short' }),
     })
-    expect(response.status).toBe(400)
-    const body = await response.json() as { code: string, message: string }
-    expect(body.code).toBe('PASSWORD_TOO_SHORT')
-    expect(body.message).toContain('shorter than 12 characters')
-    expect(created.auth.passwordTooShort).toBe(false)
+    expect(response.status).toBe(200)
+    expect(created.auth.passwordTooShort).toBe(true)
   })
 
   it('accepts a short secret on a loopback-only panel, and flags it', async () => {
@@ -259,8 +256,7 @@ describe('auth routes', () => {
       headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify({ control: { host: 'lan' } }),
     })
-    expect(moved.status).toBe(400)
-    expect(await moved.json()).toMatchObject({ code: 'EXPOSURE_BLOCKED' })
+    expect(moved.status).toBe(200)
   })
 })
 

@@ -1,45 +1,13 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { type } from 'arktype'
 import { afterEach, describe, expect, it } from 'vitest'
-import { passwordLengthVerdict } from '#src/cli/account'
-import { controlSchema, proxyConfigSchema } from '#src/shared/contracts'
+import { passwordWarning } from '#src/cli/account'
 import { runCli } from '../support/run-cli'
 
-function settings(control: Record<string, unknown>, proxy: Record<string, unknown> = {}) {
-  const parsedControl = controlSchema(control)
-  const parsedProxy = proxyConfigSchema(proxy)
-  if (parsedControl instanceof type.errors || parsedProxy instanceof type.errors)
-    throw new Error('bad fixture')
-  return { control: parsedControl, proxy: parsedProxy }
-}
-
-describe('account secret and the length of what it stores', () => {
-  it('refuses a short password while the config exposes the panel', async () => {
-    const verdict = await passwordLengthVerdict('a', settings({ host: 'lan' }))
-    expect(verdict.refusal).not.toBeNull()
-    expect(verdict.refusal!).toContain('shorter than 12 characters')
-  })
-
-  it('refuses one while a proxy route serves the panel', async () => {
-    const verdict = await passwordLengthVerdict('short', settings({}, { enabled: true, routes: [{ id: 'p', host: 'panel.example.com', target: 'panel' }] }))
-    expect(verdict.refusal).not.toBeNull()
-  })
-
-  it('warns below 8 characters on a loopback panel, and notes the exposure bar below 12', async () => {
-    const tiny = await passwordLengthVerdict('a', settings({}))
-    expect(tiny.refusal).toBeNull()
-    expect(tiny.warning).toContain('easy to guess')
-
-    const middling = await passwordLengthVerdict('ninechars', settings({}))
-    expect(middling.refusal).toBeNull()
-    expect(middling.warning).toContain('at least 12')
-  })
-
-  it('says nothing about a long enough password', async () => {
-    expect(await passwordLengthVerdict('a-long-enough-one', settings({ host: 'lan' }))).toEqual({ refusal: null, warning: null })
-  })
+it('warns about weak secrets without restricting exposure', () => {
+  expect(passwordWarning('a')).toContain('easy to guess')
+  expect(passwordWarning('ninechars')).toBeNull()
 })
 
 const dirs: string[] = []
@@ -104,12 +72,12 @@ describe('account reset', () => {
     expect(list(dir).accounts.find(account => account.id === 'admin')?.enabled).toBe(true)
   })
 
-  it('takes HHOSTED_SECRET, held to the length rule `account secret` uses', () => {
+  it('accepts a short HHOSTED_SECRET on LAN with a warning', () => {
     const exposed = home({ host: 'lan' })
     runCli(['account', 'create', 'admin'], { home: exposed })
     const short = runCli(['account', 'reset', 'admin'], { home: exposed, env: { HHOSTED_SECRET: 'short' } })
-    expect(short.status).toBe(1)
-    expect(short.stderr).toContain('too short')
+    expect(short.status).toBe(0)
+    expect(short.stdout).toContain('easy to guess')
 
     const chosen = runCli(['account', 'reset', 'admin', '--json'], { home: exposed, env: { HHOSTED_SECRET: 'a-long-enough-secret' } })
     expect(chosen.status, chosen.stderr).toBe(0)

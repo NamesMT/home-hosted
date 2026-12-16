@@ -122,7 +122,7 @@ export class AuthService {
     return this.secrets.usingDefaultPassword
   }
 
-  /** Shorter than the exposure bar: the panel stays on loopback until it is changed. */
+  /** Advisory length flag recorded at hashing time. */
   get passwordTooShort(): boolean {
     return this.secrets.passwordTooShort
   }

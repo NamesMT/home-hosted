@@ -19,7 +19,7 @@ release with nothing to act on has no section.
 
 **Replace `set-password` with `home-hosted account secret <id>` and `set-token` with `account create`.** Existing credentials migrate on first read; send a token as `Authorization: Bearer <id>:<secret>`, and `POST /api/auth/login` takes `{ id, secret }`.
 
-**Set a secret of at least 12 characters if the panel is exposed**, including a password from an older release (`account secret <id>`), or it refuses to start.
+Replace the first-run secret before enabling network access.
 
 **Replace a hand-written systemd unit with `home-hosted service install`.** Run `systemctl --user disable --now home-hosted` first.
 

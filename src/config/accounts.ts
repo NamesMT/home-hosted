@@ -2,7 +2,7 @@ import type { ApiTokenScope } from '#src/shared/api-scopes'
 import type { AccountRecord, SecretsFile } from './secrets'
 import crypto from 'node:crypto'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
-import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength } from '#src/shared/password-policy'
+import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
 import { hashApiToken, hashPassword } from './secrets'
 
@@ -32,7 +32,7 @@ export function credentialFields(secret: string, generated: boolean): Pick<Accou
     return {
       algo: 'sha256',
       hash: hashApiToken(secret),
-      ...(passwordLength(secret) < EXPOSED_PASSWORD_MIN_LENGTH ? { short: true } : {}),
+      ...(passwordLength(secret) < WEAK_PASSWORD_LENGTH ? { short: true } : {}),
     }
   }
   const record = hashPassword(secret)

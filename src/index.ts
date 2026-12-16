@@ -203,7 +203,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   // Return before a boot password is armed: printing must leave no credential behind. A refused
   // listener is only a warning here.
   if (options.printConfig) {
-    const planned = checkExposure({ ...configured, host: intended.host }, auth.passwordSet, auth.usingDefaultPassword, auth.passwordTooShort)
+    const planned = checkExposure({ ...configured, host: intended.host }, auth.passwordSet, auth.usingDefaultPassword)
     if (planned.blockedReason !== null)
       logger.warn(`this config would be refused at startup: ${planned.blockedReason}`)
     printEffectiveConfig(settings, registry)
@@ -219,7 +219,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   }
 
   // Never serve the panel beyond loopback without a password behind it.
-  const exposure = checkExposure({ ...configured, host: intended.host }, auth.passwordSet, auth.usingDefaultPassword, auth.passwordTooShort)
+  const exposure = checkExposure({ ...configured, host: intended.host }, auth.passwordSet, auth.usingDefaultPassword)
   if (exposure.blockedReason !== null) {
     logger.error(`refusing to start: ${exposure.blockedReason}`)
     // The reason names its own fix; this is the other way out, which always works.
@@ -290,7 +290,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     },
     listDnsAccounts: () => panel?.listDnsAccounts() ?? [],
     defaultWorkspaceId: () => registry.defaultId,
-    exposureBlocked: () => checkProxyExposure(settings.proxy, settings.control.auth.enabled, auth.passwordSet, auth.usingDefaultPassword, [controlServer.endpoint.port, settings.control.port], auth.passwordTooShort),
+    exposureBlocked: () => checkProxyExposure(settings.proxy, settings.control.auth.enabled, auth.passwordSet, auth.usingDefaultPassword, [controlServer.endpoint.port, settings.control.port]),
     onStateChange: () => panel?.notifyStateChange(),
   })
 

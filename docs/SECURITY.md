@@ -2,16 +2,14 @@
 
 **Safe out of the box.** The panel listens on `127.0.0.1` only, behind an account, and refuses to
 listen anywhere else — or to be served through its own reverse proxy — until you replace the first-run
-secret with your own of at least 12 characters.
+secret with your own.
 
 ## The three things you actually have to do
 
 1. **Set your own secret before exposing the panel.** The first `up` creates an account `default`
    with a generated secret and prints it; `home-hosted status` shows it again on the machine until you
    change it (Global settings → Accounts, or `home-hosted account secret default`). Then bind to `lan`
-   — in the UI, the config, or `up --host lan`. All three go through the same check, which also wants
-   the secret to be **at least 12 characters**: a shorter one keeps the panel on loopback. A secret set
-   before this rule existed is not measured — set it again to be sure.
+   — in the UI, the config, or `up --host lan`. Use a long, unique secret for network access.
 2. **Treat an `admin` account as the user it runs as.** It can create and start server entries, which
    run any command as the panel's user. Give a script the least it needs (`--scope read`, or
    `read,lifecycle` for a deploy hook), and revoke it under Global settings → Accounts or with

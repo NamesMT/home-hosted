@@ -9,7 +9,7 @@ import { readStateFile } from '#src/helpers/config-text'
 import { logger } from '#src/helpers/logger'
 import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
-import { EXPOSED_PASSWORD_MIN_LENGTH, passwordLength } from '#src/shared/password-policy'
+import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
 import { accountIdProblem, credentialFields, generateAccountSecret, migrateLegacyAccounts, readAccounts } from './accounts'
 
@@ -32,7 +32,7 @@ export interface PasswordRecord {
   isDefault?: boolean
   /** The generated first-run password, kept (0600) only while in use. Never sent over the API. */
   initial?: string
-  /** Hashed while shorter than `EXPOSED_PASSWORD_MIN_LENGTH`, so exposure stays blocked; absent reads as long enough. */
+  /** Advisory length flag recorded at hashing time. */
   short?: boolean
 }
 
@@ -195,7 +195,7 @@ export function hashPassword(password: string, options: { now?: number, isDefaul
     updatedAt: options.now ?? Date.now(),
     ...(options.isDefault === true ? { isDefault: true } : {}),
     ...(options.isDefault === true && options.initial === true ? { initial: password } : {}),
-    ...(passwordLength(password) < EXPOSED_PASSWORD_MIN_LENGTH ? { short: true } : {}),
+    ...(passwordLength(password) < WEAK_PASSWORD_LENGTH ? { short: true } : {}),
   }
 }
 
@@ -518,7 +518,7 @@ export class SecretsStore {
     return this.accounts.some(entry => entry.isDefault === true)
   }
 
-  /** An account's secret is too short to expose the panel behind; see `AccountRecord.short`. */
+  /** Advisory length flag recorded at hashing time. */
   get passwordTooShort(): boolean {
     return this.accounts.some(entry => entry.short === true)
   }
