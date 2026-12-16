@@ -116,10 +116,9 @@ in the same envelope, never the UI's `index.html`.
 | `LAST_ACCOUNT` | 400 | the last account that can sign in; revoking it would lock the panel |
 | `LAST_ADMIN` | 400 | the last enabled account with `admin`; taking it away would leave no one able to manage accounts from the panel |
 | `CURRENT_PASSWORD_WRONG` | 401 | `currentSecret` was incorrect (the code keeps its older name) |
-| `PASSWORD_TOO_SHORT` | 400 | a password below the 12-character bar while the panel is exposed |
 | `EXPOSED_WITHOUT_PASSWORD` | 400 | this would expose the panel with authentication off or no password |
-| `EXPOSURE_BLOCKED` | 400 | the listener change would expose the panel without auth and a long-enough password |
-| `PROXY_EXPOSURE_BLOCKED` | 400 | a proxy route to the panel would expose it without auth and a long-enough password |
+| `EXPOSURE_BLOCKED` | 400 | the listener change would expose the panel without auth and a custom secret |
+| `PROXY_EXPOSURE_BLOCKED` | 400 | a proxy route to the panel would expose it without auth and a custom secret |
 | `CROSS_ORIGIN` | 403 | a cookie-authenticated write from another origin |
 | `HOST_NOT_ALLOWED` | 421 | the `Host` header names a host this panel does not answer to |
 | `INVALID_TOKEN` | 403 | the local `/_hh` token does not match `run.json` |

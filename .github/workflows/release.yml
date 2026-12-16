@@ -60,7 +60,8 @@ concurrency:
 jobs:
   # Windows and macOS must pass, at the commit being released, before anything is tagged.
   cross-platform:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'dispatch patch v0.22.3'
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'fix: retire the obsolete secret length error'
     uses: ./.github/workflows/cross-platform.yml
 
   release:
