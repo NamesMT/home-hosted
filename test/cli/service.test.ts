@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { detectContainer, isServiceOurs, launchdPlist, managerCommands, renderService, runService, scheduledTaskXml, serviceDir, servicePath, serviceUser, startupCmd, startupCommandLine, systemdUnit, windowsArg } from '#src/cli/service'
+import { detectContainer, isServiceOurs, launchdPlist, managerCommands, renderService, runService, scheduledTaskXml, serviceDir, serviceEntry, servicePath, serviceUser, startupCmd, startupCommandLine, systemdUnit, windowsArg } from '#src/cli/service'
 import { runCli } from '../support/run-cli'
 
 const dirs: string[] = []
@@ -31,6 +31,41 @@ const spec: ServiceSpec = {
   user: 'me',
   name: 'home-hosted',
 }
+
+describe('the installed CLI path', () => {
+  it('follows an upgraded workspace link after the old store directory is removed', () => {
+    const root = scratch()
+    const link = path.join(root, 'node_modules', 'home-hosted')
+    const project = path.join(root, 'packages', 'app')
+    fs.mkdirSync(project, { recursive: true })
+    function install(version: string): string {
+      const target = path.join(root, 'node_modules', '.pnpm', version, 'node_modules', 'home-hosted')
+      fs.mkdirSync(path.join(target, 'dist'), { recursive: true })
+      fs.writeFileSync(path.join(target, 'dist', 'cli.js'), version)
+      fs.symlinkSync(target, link, 'junction')
+      return path.join(target, 'dist', 'cli.js')
+    }
+
+    const first = install('v1')
+    const saved = serviceEntry(first, project)
+    expect(saved).toBe(path.join(link, 'dist', 'cli.js'))
+    fs.unlinkSync(link)
+    fs.rmSync(path.join(root, 'node_modules', '.pnpm', 'v1'), { recursive: true })
+    install('v2')
+    expect(fs.readFileSync(saved, 'utf8')).toBe('v2')
+  })
+
+  it('keeps a global CLI even when the project has its own copy', () => {
+    const root = scratch()
+    const global = path.join(root, 'global', 'dist', 'cli.js')
+    const local = path.join(root, 'node_modules', 'home-hosted', 'dist', 'cli.js')
+    for (const file of [global, local]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '')
+    }
+    expect(serviceEntry(global, root)).toBe(global)
+  })
+})
 
 describe('the systemd unit', () => {
   const unit = systemdUnit(spec)

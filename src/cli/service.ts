@@ -379,6 +379,29 @@ export function servicePath(current: string, node: string): string {
   return [...new Set([path.dirname(node), ...parts])].join(separator)
 }
 
+/**
+ * Node resolves pnpm's package link before evaluating import.meta.url. Keep the link in the
+ * service so the next boot follows an upgrade. Only accept the CLI we actually invoked, even
+ * when a global install and a project dependency coexist. Workspaces may hoist the dependency.
+ */
+export function serviceEntry(entry: string, project: string): string {
+  if (!entry.endsWith(path.join('dist', 'cli.js')))
+    return entry
+
+  for (let dir = path.resolve(project); ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules', 'home-hosted', 'dist', 'cli.js')
+    try {
+      if (fs.realpathSync(candidate) === fs.realpathSync(entry))
+        return candidate
+    }
+    catch {
+      // Missing, broken or inaccessible dependency link. Try the workspace parent.
+    }
+    if (dir === path.dirname(dir))
+      return entry
+  }
+}
+
 export async function currentSpec(entry: string, scope: ServiceScope): Promise<ServiceSpec> {
   const { runtimeArgs } = await import('#src/helpers/runtime')
   const { daemonLogPath, dataRoot, homeFingerprint, projectDir } = await import('#src/helpers/paths')
@@ -386,7 +409,7 @@ export async function currentSpec(entry: string, scope: ServiceScope): Promise<S
   const name = path.resolve(dataRoot) === path.resolve(defaultHome) ? 'home-hosted' : `home-hosted-${homeFingerprint(dataRoot).slice(0, 8)}`
   return {
     node: process.execPath,
-    entry: [...runtimeArgs(), entry],
+    entry: [...runtimeArgs(), serviceEntry(entry, projectDir)],
     home: dataRoot,
     project: projectDir,
     pathEnv: servicePath(process.env.PATH ?? '', process.execPath),

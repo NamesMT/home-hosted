@@ -351,6 +351,14 @@ home-hosted service uninstall         # stop it, unregister it, remove the file
 The unit runs `up --foreground` with absolute paths, this home and project, and the installing shell's
 `PATH`. It is named `home-hosted` for the default home and `home-hosted-<8 hex>` for any other.
 
+For a project dependency, run `pnpm exec home-hosted --home ./state service install` from the
+project root. The service follows the project's or workspace's `node_modules/home-hosted` link
+on each start, so dependency upgrades at the same location keep working. Moving the project or
+removing the installed Node executable still requires a reinstall.
+
+If an older service points into a versioned `.pnpm` directory, run `service uninstall` and
+`service install` once with the updated CLI, using the same home, project and scope.
+
 - **Only the panel is signalled on stop**, so persistent entries keep running, as on `down`.
 - **It restarts only after a failure.** After `down` the panel stays down until the next boot or
   `systemctl start`.
