@@ -35,7 +35,7 @@ export const jobAddCommand = defineCommand({
   args: jobAddArgs,
   run: async ({ args, rawArgs }) => {
     const declared = parseArgs(declarationAfterDashes(rawArgs), jobAddArgs)
-    const id = requireId(declared.id, 'add <id> --schedule "<cron>" -- <command> [args…]')
+    const id = requireId(declared.id, 'add <id> [--schedule "<cron>"] -- <command> [args…]')
     const [command, ...commandArgs] = commandAfterDashes(rawArgs)
     const base: Record<string, unknown> = {
       id,

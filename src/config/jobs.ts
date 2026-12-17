@@ -84,7 +84,7 @@ export class JobStore {
       return null
     // A broken entry can be fixed by a patch: the merge starts from what the file holds.
     const merged: Record<string, unknown> = { ...raw[index] as Record<string, unknown>, ...patch }
-    for (const key of ['label', 'description'] as const) {
+    for (const key of ['label', 'description', 'schedule'] as const) {
       if (patch[key] === null)
         delete merged[key]
     }
@@ -238,7 +238,7 @@ export function liftJobsDocument(document: Record<string, unknown>): { document:
  */
 export function jobProblems(job: { schedule?: string, secretEnv?: string[] }): string[] {
   const problems: string[] = []
-  if (job.schedule !== undefined) {
+  if (job.schedule !== undefined && job.schedule !== '') {
     const problem = cronProblem(job.schedule)
     if (problem !== null)
       problems.push(`schedule: ${problem}`)

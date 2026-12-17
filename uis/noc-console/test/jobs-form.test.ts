@@ -127,13 +127,13 @@ describe('the job form values', () => {
     expect(payload.secretEnv).toEqual(['A', 'B'])
   })
 
-  it('submits only once the command, the schedule and (when creating) the id are there', () => {
+  it('submits only once the command and (when creating) the id are there', () => {
     const ready = { ...blankJobForm(), command: 'x', schedule: '0 3 * * *' }
     expect(jobFormComplete(ready, 'create', 'backup')).toBe(true)
     expect(jobFormComplete(ready, 'create', '  ')).toBe(false)
     expect(jobFormComplete(ready, 'edit', '')).toBe(true)
     expect(jobFormComplete({ ...blankJobForm(), schedule: '0 3 * * *' }, 'edit', 'backup')).toBe(false)
-    expect(jobFormComplete({ ...blankJobForm(), command: 'x' }, 'edit', 'backup')).toBe(false)
+    expect(jobFormComplete({ ...blankJobForm(), command: 'x' }, 'edit', 'backup')).toBe(true)
   })
 })
 
@@ -142,7 +142,7 @@ describe('the schedule preview', () => {
 
   it('names the problem of an expression that does not parse, as it is typed', () => {
     expect(schedulePreview('0 99 * * *', now).problem).toMatch(/hour/)
-    expect(schedulePreview('', now).problem).toMatch(/required/)
+    expect(schedulePreview('', now)).toEqual({ problem: null, summary: null, next: [] })
     expect(schedulePreview('0 0 31 4 *', now).problem).toMatch(/never comes due/)
   })
 

@@ -96,7 +96,7 @@ function submit(): void {
     return
   }
   if (canSubmit.value !== true) {
-    localError.value = 'a command and a schedule are both required'
+    localError.value = 'a command is required'
     return
   }
   // The id travels with the form: this is the one place it is known, and the caller keys the
@@ -151,7 +151,7 @@ function submit(): void {
               </div>
               <div class="grid">
                 <template v-for="key in section.fields" :key="key">
-                  <JobFormField :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
+                  <JobFormField v-if="key !== 'catchUp' || form.schedule.trim()" :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
                   <slot
                     v-for="name in (section.slots ?? []).filter(slot => slot.after === key).map(slot => slot.name)"
                     :key="name"
@@ -165,7 +165,7 @@ function submit(): void {
             </div>
             <div v-else class="grid">
               <template v-for="key in section.fields" :key="key">
-                <JobFormField :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
+                <JobFormField v-if="key !== 'catchUp' || form.schedule.trim()" :spec="JOB_FIELDS[key]" :model-value="form[key]" @update:model-value="update(key, $event)" />
                 <div
                   v-if="(section.slots ?? []).some(slot => slot.after === key && slot.name === 'schedule-preview')"
                   class="schedule-preview grid__full"
@@ -191,7 +191,7 @@ function submit(): void {
                     <p v-if="preview.summary" class="schedule-preview__summary">
                       {{ preview.summary }}
                     </p>
-                    <p class="faint schedule-preview__next">
+                    <p v-if="preview.next.length" class="faint schedule-preview__next">
                       next:
                       <span v-for="(at, position) in preview.next" :key="at">
                         {{ position > 0 ? ' · ' : '' }}<span class="mono">{{ formatDateTimeIso(at) }}</span> ({{ relativeFrom(at, now) }})

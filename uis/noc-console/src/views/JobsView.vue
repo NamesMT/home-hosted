@@ -135,13 +135,15 @@ function state(job: JobRow): { text: string, tone: string } {
     return { text: 'broken', tone: 'danger' }
   if (job.running)
     return { text: 'running', tone: 'accent' }
+  if (!job.schedule)
+    return { text: 'manual', tone: 'idle' }
   return job.enabled ? { text: 'scheduled', tone: 'ok' } : { text: 'disabled', tone: 'idle' }
 }
 
 function next(job: JobRow): string {
   if (job.running && job.current !== undefined)
     return `running for ${formatDuration(now.value - job.current.startedAt)}`
-  if (!job.enabled || job.problem !== undefined)
+  if (!job.schedule || !job.enabled || job.problem !== undefined)
     return '—'
   return job.nextRunAt === null || job.nextRunAt === undefined ? 'never' : relativeFrom(job.nextRunAt, now.value)
 }
@@ -153,7 +155,7 @@ function next(job: JobRow): string {
       <h1 class="view__title">
         jobs
       </h1>
-      <span class="view__count">short-lived commands on a schedule — the exit code is the outcome</span>
+      <span class="view__count">run commands on demand or on a schedule</span>
       <span class="view__spacer" />
       <button type="button" class="btn btn--sm btn--primary" @click="startCreate">
         new job
@@ -202,7 +204,7 @@ function next(job: JobRow): string {
               </p>
             </td>
             <td>
-              <span class="mono">{{ job.schedule }}</span>
+              <span class="mono">{{ job.schedule || '—' }}</span>
               <p v-if="scheduleWords(job.schedule)" class="faint" style="font-size: 11px">
                 {{ scheduleWords(job.schedule) }}
               </p>
@@ -233,7 +235,7 @@ function next(job: JobRow): string {
                   edit
                 </button>
                 <ConfirmButton
-                  v-if="job.enabled"
+                  v-if="job.schedule && job.enabled"
                   label="disable"
                   confirm-label="confirm disable"
                   :disabled="busy === job.id || job.problem !== undefined"
@@ -241,7 +243,7 @@ function next(job: JobRow): string {
                   hint="It stops running on its schedule until you enable it again; enabling waits for the next occurrence. A run in flight still finishes."
                   @confirm="toggle(job)"
                 />
-                <button v-else type="button" class="btn btn--sm" :disabled="busy === job.id || job.problem !== undefined" @click="toggle(job)">
+                <button v-else-if="job.schedule" type="button" class="btn btn--sm" :disabled="busy === job.id || job.problem !== undefined" @click="toggle(job)">
                   enable
                 </button>
                 <ConfirmButton

@@ -23,7 +23,7 @@ import { errorMessage } from '#src/shared/error-message'
 import { formatClock, formatDuration } from '#src/shared/ui-format'
 
 /**
- * A workspace's **jobs**: short-lived commands on cron schedules, whose exit code is the outcome. No
+ * A workspace's **jobs**: short-lived commands run manually or on a schedule, whose exit code is the outcome. No
  * readiness wait, health probe, restart policy or nanny — a job has none of the service lifecycle.
  * Every change to a job goes through here, so the state frame and the scheduler see it at once.
  */
@@ -402,7 +402,7 @@ export class JobsService {
       command: job.command,
       args: job.args,
       schedule: job.schedule,
-      nextRunAt: job.enabled ? this.nextRunAt(job.schedule, now) : null,
+      nextRunAt: job.enabled && job.schedule !== '' ? this.nextRunAt(job.schedule, now) : null,
       running: active !== undefined,
       ...(active === undefined ? {} : { current: { runId: active.run.runId, startedAt: active.run.startedAt, trigger: active.run.trigger } }),
       ...this.history(job.id),

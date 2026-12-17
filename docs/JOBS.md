@@ -1,11 +1,12 @@
 # Jobs
 
-A **job** is a command that runs on a schedule, does its work and exits — a nightly backup, an
-hourly cleanup. **Its exit code is the outcome**: `0` succeeded, anything else failed. Unlike a
+A **job** is a reusable command that runs on demand or on a schedule. **Its exit code is the outcome**: `0` succeeded, anything else failed. Unlike a
 [server](./SERVERS.md) there is nothing to keep up: no port, health probe or restart.
 
+Leave the schedule blank and choose **Run now** whenever you need the command. Manual jobs skip boot catch-up.
+
 Create one from the **Jobs** page (cron presets, a live preview of the next three runs), with
-`home-hosted job add <id> --schedule "<cron>" -- <command>` ([CLI.md](./CLI.md#jobs)), or write it
+`home-hosted job add <id> [--schedule "<cron>"] -- <command>` ([CLI.md](./CLI.md#jobs)), or write it
 into the workspace's `jobs.config.json`:
 
 ```json
@@ -40,7 +41,7 @@ A failed, timed-out or unstartable run **notifies like a crash** ([NOTIFICATIONS
 | `cwd` | `.` | relative to the project the panel was started from |
 | `env` | `{}` | extra environment for the run |
 | `secretEnv` | `[]` | the **names** of secrets to export; the values live in the workspace secrets file |
-| `schedule` | required | 5-field cron, host local time |
+| `schedule` | manual only | Optional 5-field cron in host local time. Clear it to stop automatic runs. |
 | `timeoutSeconds` | `3600` | how long one run may take before the panel ends it: 1 second to a day |
 | `catchUp` | `true` | when the panel starts after missing an occurrence, run it once (see below) |
 

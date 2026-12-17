@@ -57,8 +57,7 @@ export interface JobFormSection {
 /**
  * The fields, spelled once.
  *
- * `command` and `schedule` are the only required ones — the schema refuses a job with either missing,
- * and a job with no schedule would never run.
+ * Only the command is required after choosing an id.
  */
 export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
   label: { label: 'label', control: 'text', placeholder: 'falls back to the id' },
@@ -76,8 +75,7 @@ export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
     label: 'schedule',
     control: 'text',
     placeholder: '0 3 * * *',
-    required: true,
-    hint: '5-field cron in the host’s local time: minute hour day month weekday',
+    hint: 'Leave blank for manual runs or enter 5-field cron in host local time.',
   },
   cwd: { label: 'cwd', control: 'text', placeholder: '.', hint: 'relative to the project the panel was started from' },
   timeoutSeconds: { label: 'timeout (s)', control: 'text', numeric: true, hint: 'how long one run may take before the panel stops it' },
@@ -218,7 +216,7 @@ export function jobCreateBody(id: string, form: JobForm): Omit<ReturnType<typeof
 /** Whether the sheet can submit: the two the schema requires. */
 export function jobFormComplete(form: JobForm, mode: 'create' | 'edit', id: string): boolean {
   const idOk = mode === 'edit' || id.trim().length > 0
-  return idOk && form.command.trim().length > 0 && form.schedule.trim().length > 0
+  return idOk && form.command.trim().length > 0
 }
 
 /** The id rules the panel enforces, checked here so a typo reads as a sentence, not a 400. */
@@ -267,7 +265,7 @@ export type SchedulePreview
 export function schedulePreview(expression: string, now: number, count = 3): SchedulePreview {
   const trimmed = expression.trim()
   if (trimmed.length === 0)
-    return { problem: 'a schedule is required — five fields: minute hour day month weekday' }
+    return { problem: null, summary: null, next: [] }
   const parsed = parseCron(trimmed)
   if (!parsed.ok)
     return { problem: parsed.problem }

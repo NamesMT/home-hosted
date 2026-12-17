@@ -26,6 +26,9 @@ import {
   healthResponseSchema,
   healthSchema,
   hostSchema,
+  jobCreateSchema,
+  jobPatchSchema,
+  jobSchema,
   logBufferLinesSchema,
   logLineSchema,
   logPageQuerySchema,
@@ -76,6 +79,17 @@ function unwrap<T>(value: T | type.errors): T {
     throw new Error(value.summary)
   return value
 }
+
+describe('manual jobs', () => {
+  it('accepts a missing schedule and distinguishes clearing from an untouched patch', () => {
+    const input = { id: 'cleanup', command: 'cleanup' }
+    expect(unwrap(jobCreateSchema(input))).toEqual(input)
+    expect(unwrap(jobSchema(input)).schedule).toBe('')
+    expect(unwrap(jobPatchSchema({}))).toEqual({})
+    expect(unwrap(jobPatchSchema({ schedule: null }))).toEqual({ schedule: null })
+    expect(jobCreateSchema({ ...input, schedule: 'bad' }) instanceof type.errors).toBe(true)
+  })
+})
 
 describe('server schema', () => {
   it('accepts a port, and null for "no port"', () => {

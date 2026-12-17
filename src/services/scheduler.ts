@@ -62,8 +62,8 @@ export class JobScheduler {
     const jobs = this.options.jobs()
     const seen = new Set<string>()
     for (const job of jobs) {
-      // A disabled job has no clock, so enabling it again is a first sight.
-      if (!job.enabled)
+      // A manual-only or disabled job has no clock, so enabling it again is a first sight.
+      if (!job.enabled || job.schedule === '')
         continue
       seen.add(job.id)
       this.consider(job, now, booting)

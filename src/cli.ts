@@ -390,7 +390,7 @@ const JOB_SECTION: OptionSection = {
   heading: 'Options for job',
   lines: [
     ['ls', 'what is scheduled: expression, next run, how the last run ended'],
-    ['add <id> --schedule "<cron>" -- <command> [args…]', 'declare a job; --set/--patch for any other field'],
+    ['add <id> [--schedule "<cron>"] -- <command> [args…]', 'declare a job; --set/--patch for any other field'],
     ['edit <id> --set <key=value>', 'change any field (--unset, --patch and --dry-run as for edit)'],
     ['rm <id> [--yes]', 'remove it, stopping a run in flight'],
     ['run <id>', 'run it now and wait for the outcome (anything but success exits 1)'],

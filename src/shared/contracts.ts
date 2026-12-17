@@ -232,7 +232,9 @@ export function entryHasJobFields(entry: Record<string, unknown>, command?: stri
 /** The longest one run may take: a day. Bounds a hung script, not a slow backup. */
 export const JOB_TIMEOUT_MAX_SECONDS = 86_400
 
-/** A short-lived command on a cron schedule; it has no `port`, `health`, `restart` or `persistent`. */
+const jobScheduleSchema = lazy(() => cronExpressionSchema.or(type("''")))
+
+/** A short-lived command run manually or on a cron schedule; it has no `port`, `health`, `restart` or `persistent`. */
 export const jobSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'label?': labelOrNullSchema,
@@ -243,8 +245,8 @@ export const jobSchema = lazy(() => type({
   'cwd': 'string = "."',
   'env': type('Record<string, string>').default(() => ({})),
   'secretEnv': secretEnvNamesSchema.default(() => []),
-  /** 5-field cron expression, in the host's local timezone. */
-  'schedule': cronExpressionSchema,
+  /** Empty for manual runs only, otherwise five cron fields in the host's local timezone. */
+  'schedule': jobScheduleSchema.default(''),
   /** How long one run may take before the panel ends it, in seconds. */
   'timeoutSeconds': type('1 <= number.integer <= 86400').default(3600),
   /** Run a missed occurrence once when the panel starts (the most recent one only). */
@@ -297,7 +299,7 @@ export const jobEntryViewSchema = lazy(() => type({
   'command': 'string',
   'args': 'string[]',
   'schedule': 'string',
-  /** The next time this will run, epoch ms — `null` when disabled, broken, or the expression cannot occur. */
+  /** The next time this will run, epoch ms — `null` when manual-only, disabled, broken, or the expression cannot occur. */
   'nextRunAt?': 'number | null',
   'running': 'boolean',
   /** The run in flight. */
@@ -336,7 +338,7 @@ export const jobsListSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type JobsList = typeof jobsListSchema.infer
 
-/** Creating a job. Everything the schema defaults is omittable; the schedule is not. */
+/** Creating a job. Omit the schedule for manual runs only. */
 export const jobCreateSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'label?': labelOrNullSchema,
@@ -347,13 +349,13 @@ export const jobCreateSchema = lazy(() => type({
   'cwd?': 'string',
   'env?': 'Record<string, string>',
   'secretEnv?': 'string[]',
-  'schedule': cronExpressionSchema,
+  'schedule?': jobScheduleSchema,
   'timeoutSeconds?': '1 <= number.integer <= 86400',
   'catchUp?': 'boolean',
 }).onUndeclaredKey('reject'))
 export type JobCreate = typeof jobCreateSchema.infer
 
-/** Hand-written, never `.partial()`: a derived patch would carry the defaults. `null` clears a label or description. */
+/** Hand-written, never `.partial()`: a derived patch would carry the defaults. `null` clears a label, description or schedule. */
 export const jobPatchSchema = lazy(() => type({
   'label?': labelOrNullSchema.or(type('null')),
   'description?': 'string | null',
@@ -363,7 +365,7 @@ export const jobPatchSchema = lazy(() => type({
   'cwd?': 'string',
   'env?': 'Record<string, string>',
   'secretEnv?': 'string[]',
-  'schedule?': cronExpressionSchema,
+  'schedule?': jobScheduleSchema.or(type('null')),
   'timeoutSeconds?': '1 <= number.integer <= 86400',
   'catchUp?': 'boolean',
 }).onUndeclaredKey('reject'))

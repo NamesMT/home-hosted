@@ -59,6 +59,22 @@ afterEach(() => {
 })
 
 describe('one run per occurrence', () => {
+  it('skips manual jobs even with catch-up and forgets a cleared clock', () => {
+    const entry = job({ schedule: '' })
+    const { scheduler, runs } = makeScheduler([entry])
+    const tick = (minute: number) => scheduler.tick(local(2026, 1, 1, 12, minute))
+    tick(0)
+    entry.schedule = '* * * * *'
+    tick(1)
+    tick(2)
+    entry.schedule = ''
+    tick(3)
+    entry.schedule = '* * * * *'
+    tick(4)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.occurrence).toBe(local(2026, 1, 1, 12, 2))
+  })
+
   it('starts the run at its minute, and not again on a later tick of the same minute', () => {
     const harness = makeScheduler([job()])
     harness.scheduler.tick(local(2026, 3, 10, 2, 59))

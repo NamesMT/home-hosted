@@ -147,6 +147,8 @@ With the panel down it runs the same steps and says nothing was restarted.
 What a job is and how its schedule behaves: [JOBS.md](./JOBS.md).
 
 ```bash
+home-hosted job add cleanup -- ./cleanup.sh        # manual only
+home-hosted job run cleanup
 home-hosted job add nightly-backup --schedule "0 3 * * *" -- ./backup.sh   # --set/--patch for any other field
 home-hosted job edit nightly-backup --set timeoutSeconds=1800 --set env.TARGET=s3
 home-hosted job rm nightly-backup               # stops a run in flight, then removes it (asks; --yes)

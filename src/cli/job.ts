@@ -88,10 +88,10 @@ export const jobListCommand = defineCommand({
 
 /** One `ls` row. Exported for its test. */
 export function jobLine(job: JobEntryView, now: number): string {
-  const state = job.problem !== undefined ? 'broken' : job.running ? 'running' : job.enabled ? 'scheduled' : 'disabled'
-  const next = job.problem !== undefined || !job.enabled ? '—' : relativeToNow(job.nextRunAt, now)
+  const state = job.problem !== undefined ? 'broken' : job.running ? 'running' : !job.schedule ? 'manual' : job.enabled ? 'scheduled' : 'disabled'
+  const next = job.problem !== undefined || !job.schedule || !job.enabled ? '—' : relativeToNow(job.nextRunAt, now)
   const last = job.last === undefined ? '—' : `${OUTCOME_WORDS[job.last.outcome]} in ${formatDuration(job.last.durationMs)}`
-  const row = `${job.id.padEnd(20)} ${job.schedule.padEnd(16)} ${next.padEnd(14)} ${last.padEnd(26)} ${state}`
+  const row = `${job.id.padEnd(20)} ${(job.schedule || '—').padEnd(16)} ${next.padEnd(14)} ${last.padEnd(26)} ${state}`
   return job.problem === undefined ? row : `${row}\n  ${paint('31', job.problem)}`
 }
 

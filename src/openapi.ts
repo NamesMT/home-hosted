@@ -117,7 +117,7 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
             tags: [
               { name: 'panel', description: 'Snapshot, health and the local shutdown channel' },
               { name: 'servers', description: 'The processes being supervised' },
-              { name: 'jobs', description: 'Short-lived commands on cron schedules — their own file, store and runs' },
+              { name: 'jobs', description: 'Commands run on demand or on a schedule — their own file, store and runs' },
               { name: 'logs', description: 'Live and persisted logs' },
               { name: 'mcp', description: 'The Model Context Protocol server: the panel\'s tools for an AI client' },
               { name: 'workspaces', description: 'The ownership boundary: one scope per setup' },

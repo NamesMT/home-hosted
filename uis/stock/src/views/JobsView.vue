@@ -149,12 +149,12 @@ async function submit(): Promise<void> {
 function nextText(job: JobRow): string {
   if (job.current !== undefined)
     return t('jobs.runningFor', { duration: formatDuration(now.value - job.current.startedAt) })
-  if (job.problem !== undefined || !job.enabled)
+  if (job.problem !== undefined || !job.enabled || !job.schedule)
     return '—'
   return job.nextRunAt === null || job.nextRunAt === undefined ? t('jobs.noNextRun') : relativeFrom(job.nextRunAt, now.value)
 }
 
-const canSubmit = computed(() => form.value.id.trim().length > 0 && form.value.command.trim().length > 0 && form.value.schedule.trim().length > 0 && preview.value.problem === null)
+const canSubmit = computed(() => form.value.id.trim().length > 0 && form.value.command.trim().length > 0 && preview.value.problem === null)
 const sheetTitle = computed(() => (mode.value === 'create' ? t('jobs.create') : t('jobs.editTitle', { id: editingId.value ?? '' })))
 const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) ?? null)
 </script>
@@ -233,7 +233,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
               </p>
             </td>
             <td class="py-2.5 pr-2 text-2xs max-sm:block max-sm:py-1 max-sm:pl-4">
-              <span class="whitespace-nowrap font-mono">{{ job.schedule }}</span>
+              <span class="whitespace-nowrap font-mono">{{ job.schedule || t('jobs.manualOnly') }}</span>
               <p v-if="scheduleWords(job.schedule)" class="text-faint">
                 {{ scheduleWords(job.schedule) }}
               </p>
@@ -265,7 +265,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
                   {{ t('common.edit') }}
                 </AppButton>
                 <ConfirmButton
-                  v-if="job.enabled && job.problem === undefined"
+                  v-if="job.schedule && job.enabled && job.problem === undefined"
                   :label="t('jobs.disable')"
                   :confirm-label="t('jobs.disable')"
                   :title="t('jobs.disableTitle')"
@@ -274,7 +274,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
                   size="xs"
                   @confirm="toggle(job)"
                 />
-                <AppButton v-else-if="job.problem === undefined" size="xs" variant="ghost" @click="toggle(job)">
+                <AppButton v-else-if="job.schedule && job.problem === undefined" size="xs" variant="ghost" @click="toggle(job)">
                   {{ t('jobs.enable') }}
                 </AppButton>
                 <ConfirmButton
@@ -327,7 +327,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
         <TextField v-model="form.cwd" :label="t('jobs.cwd')" :placeholder="t('jobs.cwdPlaceholder')" />
         <NumberField v-model="form.timeoutSeconds" :label="t('jobs.timeout')" :min="1" :max="86400" :step="60" :hint="t('jobs.timeoutHint')" />
         <ToggleSwitch v-model="form.enabled" :label="t('common.enabled')" />
-        <ToggleSwitch v-model="form.catchUp" :label="t('jobs.catchUp')" :hint="t('jobs.catchUpHint')" />
+        <ToggleSwitch v-if="form.schedule.trim()" v-model="form.catchUp" :label="t('jobs.catchUp')" :hint="t('jobs.catchUpHint')" />
         <FieldGroup :title="t('jobs.secretGroup')" class="sm:col-span-2">
           <TextAreaField
             v-model="form.secretEnv"

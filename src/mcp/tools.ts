@@ -292,8 +292,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'list_jobs',
-    title: 'List scheduled jobs',
-    description: 'Every scheduled job in a workspace: its schedule, whether it is running, and how its last run ended.',
+    title: 'List jobs',
+    description: 'Every job in a workspace: its schedule, whether it is running, and how its last run ended.',
     scope: 'read',
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: inWorkspace,
@@ -305,14 +305,14 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'add_job',
-    title: 'Declare a scheduled job',
-    description: 'Declare a short-lived command the panel runs on a cron schedule (a backup, a cleanup, a report). `command` is a program and `args` its arguments, as in add_server. It first runs at the next occurrence; run_job runs it now. Secret values never go in `env`: declare their names in `secretEnv` and ask the user to set them.',
+    title: 'Declare a job',
+    description: 'Declare a short-lived command to run manually or on a schedule. `command` is a program and `args` its arguments, as in add_server. Omit schedule for manual runs only. Use run_job to start it. Secret values never go in `env`: declare their names in `secretEnv` and ask the user to set them.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     input: lazy(() => type({
       'id': type('/^[a-z0-9][a-z0-9_-]*$/').describe('lowercase letters, digits, - and _'),
       'workspace?': workspace,
-      'schedule': type('string >= 1').describe('a 5-field cron expression in the host\'s local time, e.g. "0 3 * * *"'),
+      'schedule?': type('string >= 1').describe('a 5-field cron expression in the host\'s local time, e.g. "0 3 * * *"'),
       'command': type('string >= 1').describe('the program to run'),
       'args?': type('string[]').describe('its arguments, one per item'),
       'cwd?': type('string').describe('absolute working directory'),
@@ -331,7 +331,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'update_job',
-    title: 'Change a scheduled job',
+    title: 'Change a job',
     description: 'Change fields of a declared job (for example schedule, args, env, enabled). `changes` holds only the fields to change: `env` merges key by key, null clears a variable, `label` or `description`. A new schedule waits for its next occurrence.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -345,7 +345,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'remove_job',
-    title: 'Remove a scheduled job',
+    title: 'Remove a job',
     description: 'Delete a job with its run history, log and stored secrets; a run in flight is stopped first. Confirm with the user first.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -358,7 +358,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'run_job',
     title: 'Run a job now',
-    description: 'Start a scheduled job immediately, outside its schedule. Returns its run id at once; read job_log for the output.',
+    description: 'Start a job immediately, outside its schedule. Returns its run id at once; read job_log for the output.',
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     input: oneJob,
@@ -384,5 +384,5 @@ export const MCP_TOOLS: readonly McpTool[] = [
 export const MCP_INSTRUCTIONS = [
   'home-hosted supervises the long-lived servers on this machine and already knows which exist, their ports and whether they run.',
   'Look before acting: list_servers first. Never start a second copy of a declared server from a shell, nohup, tmux or a hand-written unit, and never kill a supervised process by pid — use the lifecycle tools.',
-  'A new long-lived process is declared with add_server and started with start_server; a recurring command is a job (add_job), never a crontab line. Ask the user before choosing persistent, before removing a server or job, and for any secret value.',
+  'A new long-lived process is declared with add_server and started with start_server; a reusable command is a job (add_job), never a crontab line. Ask the user before choosing persistent, before removing a server or job, and for any secret value.',
 ].join(' ')

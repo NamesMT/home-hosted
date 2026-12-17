@@ -59,7 +59,7 @@ another workspace: add \`--workspace <id>\`.
 | change any field of one | \`${HH} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` (then \`restart <id>\` when it says so) |
 | remove one | \`${HH} rm <id> --yes\` (stops it first; ask the user before you do) |
 | run its deploy steps | \`${HH} deploy <id>\` |
-| scheduled jobs | \`${HH} job ls\`, \`${HH} job run <id>\`, \`${HH} job log <id>\`; \`job add <id> --schedule "<cron>" -- <program>\`, \`job edit <id> --set …\` |
+| scheduled jobs | \`${HH} job ls\`, \`${HH} job run <id>\`, \`${HH} job log <id>\`; \`job add <id> [--schedule "<cron>"] -- <program>\`, \`job edit <id> --set …\` |
 
 ## Get these right
 

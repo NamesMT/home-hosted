@@ -34,6 +34,27 @@ describe('the jobs API', () => {
     await created.cleanup()
   })
 
+  it('runs on demand before and after adding and clearing a schedule', async () => {
+    const created = await makeFixture()
+    const headers = { 'content-type': 'application/json' }
+    const made = await created.app.request('/api/jobs', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: 'manual', command: process.execPath, args: ['-e', 'process.exitCode = 0'] }),
+    })
+    expect(made.status).toBe(201)
+    expect(await made.json()).toMatchObject({ job: { schedule: '', nextRunAt: null } })
+    const run = () => created.app.request('/api/jobs/manual/run?wait=true', { method: 'POST' })
+    expect(await (await run()).json()).toMatchObject({ run: { outcome: 'ok', trigger: 'manual' } })
+    const edit = (schedule: string) => created.app.request('/api/jobs/manual', {
+      method: 'PATCH', headers, body: JSON.stringify({ schedule }),
+    })
+    expect(await (await edit('0 3 * * *')).json()).toMatchObject({ job: { nextRunAt: expect.any(Number) } })
+    expect(await (await edit('')).json()).toMatchObject({ job: { schedule: '', nextRunAt: null } })
+    expect(await (await run()).json()).toMatchObject({ run: { outcome: 'ok', trigger: 'manual' } })
+    await created.cleanup()
+  })
+
   it('answers a failing run as 200 with the exit code, because the code is the outcome', async () => {
     const created = await makeFixture()
     await created.app.request('/api/jobs', {
