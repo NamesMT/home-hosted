@@ -191,6 +191,7 @@ describe('ddnsService', () => {
     const status = await service.run()
 
     expect(status.records[0]).toMatchObject({ state: 'skipped' })
+    expect(status.lastResult).toBe('1 skipped')
     expect(status.records[0]?.message).toContain('does not update addresses')
     expect(calls.some(call => call.includes('api.namecheap.com'))).toBe(false)
   })
@@ -223,7 +224,7 @@ describe('ddnsService', () => {
 
 describe('a pass that overlaps a save or a forced run', () => {
   /** Holds every provider request until `release()`, so a test can act while a pass is in flight. */
-  function gate(service: DdnsService): { release: () => void, waiting: () => boolean } {
+  function gate(service: DdnsService, host = 'api.cloudflare.com'): { release: () => void, waiting: () => boolean } {
     const deps = (service as unknown as { deps: { fetchImpl: DdnsFetch } }).deps
     const original = deps.fetchImpl
     let open!: () => void
@@ -232,7 +233,7 @@ describe('a pass that overlaps a save or a forced run', () => {
     })
     let waiting = false
     deps.fetchImpl = async (url, init) => {
-      if (url.includes('api.cloudflare.com')) {
+      if (url.includes(host)) {
         waiting = true
         await opened
       }
@@ -246,6 +247,18 @@ describe('a pass that overlaps a save or a forced run', () => {
       await new Promise(resolve => setTimeout(resolve, 5))
   }
 
+  it.each(['refresh', 'dispose'] as const)('stops before writing records after %s during address detection', async (action) => {
+    const { service, calls, notify } = await harness(baseConfig())
+    const held = gate(service, 'ipify.org')
+    const pass = service.run()
+    await until(held.waiting)
+    service[action]()
+    held.release()
+    expect(await pass).toMatchObject({ running: false, lastRunAt: null, lastResult: null })
+    expect(providerCalls(calls)).toEqual([])
+    expect(notify).not.toHaveBeenCalled()
+  })
+
   it('does not write back what a pass learned with credentials a save replaced', async () => {
     const { service, calls } = await harness(baseConfig())
     const held = gate(service)
@@ -254,6 +267,7 @@ describe('a pass that overlaps a save or a forced run', () => {
     service.refresh({ account: 'cf' })
     held.release()
     await pass
+    expect(calls.some(call => call.startsWith('PATCH '))).toBe(false)
 
     const before = providerCalls(calls).length
     await service.run()

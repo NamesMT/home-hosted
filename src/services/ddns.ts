@@ -118,8 +118,7 @@ export class DdnsService {
   private readonly stopped = new Map<string, StoppedEntry>()
   private persisted: DdnsStateFile
   private running = false
-  /** Bumped by `refresh()`: a pass that began before it must not write back what it learned with the old config or credentials. */
-  private generation = 0
+  private active: AbortController | null = null
   private pass: Promise<DdnsStatus> | null = null
   /** A forced pass asked for while another ran, started once that one ends. */
   private queuedForce: Promise<DdnsStatus> | null = null
@@ -184,7 +183,7 @@ export class DdnsService {
    * new credentials may reach another provider account.
    */
   refresh(options: { account?: string } = {}): void {
-    this.generation += 1
+    this.active?.abort()
     this.lastStartedAt = null
     this.stopped.clear()
     if (options.account !== undefined) {
@@ -220,10 +219,11 @@ export class DdnsService {
     if (this.pass !== null) {
       if (options.force !== true)
         return this.pass
-      this.queuedForce ??= this.pass.then(() => {
+      const next = () => {
         this.queuedForce = null
         return this.run({ force: true })
-      })
+      }
+      this.queuedForce ??= this.pass.then(next, next)
       return this.queuedForce
     }
     const pass = this.runPass(options).finally(() => {
@@ -235,14 +235,19 @@ export class DdnsService {
   }
 
   private async runPass(options: { force?: boolean }): Promise<DdnsStatus> {
-    this.running = true
-    const generation = this.generation
-
     const config = this.deps.getConfig()
-    // One deadline per request; the pass-wide one is only a backstop.
+    const controller = new AbortController()
+    const { signal } = controller
     const runSignal = AbortSignal.timeout(this.deps.timeouts?.runMs ?? RUN_TIMEOUT_MS)
-    const requestSignal = (): AbortSignal => AbortSignal.any([runSignal, AbortSignal.timeout(this.deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS)])
-    const fetchImpl = this.deps.fetchImpl ?? ((input, init) => fetch(input, init))
+    const requestSignal = (): AbortSignal => AbortSignal.any([signal, runSignal, AbortSignal.timeout(this.deps.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS)])
+    const transport = this.deps.fetchImpl ?? fetch
+    // A provider can look up a zone, look up a record and then write it. Check each step.
+    const fetchImpl: DdnsFetch = (url, init) => {
+      signal.throwIfAborted()
+      return transport(url, init)
+    }
+    this.active = controller
+    this.running = true
     let changed = 0
     let unchanged = 0
     let failed = 0
@@ -251,10 +256,12 @@ export class DdnsService {
 
     try {
       const wanted = this.wantedFamilies(config)
-      const detected = {
-        ipv4: wanted.ipv4 ? await detectPublicAddress('A', config.ipv4.url, fetchImpl, requestSignal()) : { ip: null, error: null },
-        ipv6: wanted.ipv6 ? await detectPublicAddress('AAAA', config.ipv6.url, fetchImpl, requestSignal()) : { ip: null, error: null },
-      }
+      const [ipv4, ipv6] = await Promise.all([
+        wanted.ipv4 ? detectPublicAddress('A', config.ipv4.url, fetchImpl, requestSignal()) : { ip: null, error: null },
+        wanted.ipv6 ? detectPublicAddress('AAAA', config.ipv6.url, fetchImpl, requestSignal()) : { ip: null, error: null },
+      ])
+      signal.throwIfAborted()
+      const detected = { ipv4, ipv6 }
       if (detected.ipv4.ip !== null)
         this.ipv4 = detected.ipv4.ip
       if (detected.ipv6.ip !== null)
@@ -322,6 +329,7 @@ export class DdnsService {
           const update = provider.update
           if (update === undefined) {
             this.remember(key, 'skipped', address, `the "${account.provider}" provider does not update addresses`)
+            skipped += 1
             continue
           }
           const inputs = fingerprint({ domain, account, credentials })
@@ -334,9 +342,7 @@ export class DdnsService {
           this.stopped.delete(key)
 
           const result = await update(record, { credentials: credentials ?? {}, fetch: fetchImpl, signal: requestSignal() })
-          // A refresh landed during the request: this answer is for the old config or credentials.
-          if (this.generation !== generation)
-            continue
+          signal.throwIfAborted()
           if (result.ok) {
             this.persisted.records[key] = {
               ip: address,
@@ -361,13 +367,20 @@ export class DdnsService {
         }
       }
     }
+    catch (error) {
+      if (!signal.aborted)
+        throw error
+    }
     finally {
+      this.active = null
       this.running = false
-      this.lastRunAt = this.now()
-      this.persisted.updatedAt = this.lastRunAt
-      this.writeState()
-      this.lastResult = this.describe(changed, unchanged, failed, skipped, stopped)
-      this.announce({ changed, failed })
+      if (!signal.aborted) {
+        this.lastRunAt = this.now()
+        this.persisted.updatedAt = this.lastRunAt
+        this.writeState()
+        this.lastResult = this.describe(changed, unchanged, failed, skipped, stopped)
+        this.announce({ changed, failed })
+      }
     }
 
     return this.view
@@ -427,5 +440,6 @@ export class DdnsService {
 
   dispose(): void {
     this.disposed = true
+    this.active?.abort()
   }
 }
