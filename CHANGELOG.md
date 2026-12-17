@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.23.2
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.1...v0.23.2)
+
+### 🩹 Fixes
+
+- **ui:** Suggest the panel host’s LAN IPv4 for custom binds in both UIs ([d415ee7c](https://github.com/NamesMT/home-hosted/commit/d415ee7c))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.23.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.0...v0.23.1)
