@@ -47,7 +47,9 @@ describe('the jobs API', () => {
     const run = () => created.app.request('/api/jobs/manual/run?wait=true', { method: 'POST' })
     expect(await (await run()).json()).toMatchObject({ run: { outcome: 'ok', trigger: 'manual' } })
     const edit = (schedule: string) => created.app.request('/api/jobs/manual', {
-      method: 'PATCH', headers, body: JSON.stringify({ schedule }),
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ schedule }),
     })
     expect(await (await edit('0 3 * * *')).json()).toMatchObject({ job: { nextRunAt: expect.any(Number) } })
     expect(await (await edit('')).json()).toMatchObject({ job: { schedule: '', nextRunAt: null } })

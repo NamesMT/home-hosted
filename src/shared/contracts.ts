@@ -232,7 +232,7 @@ export function entryHasJobFields(entry: Record<string, unknown>, command?: stri
 /** The longest one run may take: a day. Bounds a hung script, not a slow backup. */
 export const JOB_TIMEOUT_MAX_SECONDS = 86_400
 
-const jobScheduleSchema = lazy(() => cronExpressionSchema.or(type("''")))
+const jobScheduleSchema = lazy(() => cronExpressionSchema.or(type('""')))
 
 /** A short-lived command run manually or on a cron schedule; it has no `port`, `health`, `restart` or `persistent`. */
 export const jobSchema = lazy(() => type({

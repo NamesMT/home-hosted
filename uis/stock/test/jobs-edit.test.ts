@@ -170,6 +170,9 @@ describe('the Jobs page edits a job', () => {
     field('Job id').dispatchEvent(new Event('input'))
     field('Command').value = '/bin/echo'
     field('Command').dispatchEvent(new Event('input'))
+    await wrapper.vm.$nextTick()
+    expect(submit()?.disabled, 'a manual job needs no schedule').toBe(false)
+
     field('Schedule').value = '0 3 * * *'
     field('Schedule').dispatchEvent(new Event('input'))
     await wrapper.vm.$nextTick()
