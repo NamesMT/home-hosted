@@ -115,6 +115,18 @@ describe('ddnsService', () => {
     expect(saved.records['home.example.com|A|cf|cloudflare']?.ip).toBe('93.184.216.7')
   })
 
+  it('persists credential invalidation before the next tick', async () => {
+    const { service, statePath } = await harness(baseConfig())
+    await service.run()
+    service.refresh({ account: 'cf' })
+    expect(service.view.records[0]).toMatchObject({ state: 'pending', ip: null })
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8')) as { records: Record<string, unknown> }
+    expect(saved.records).toEqual({})
+    const restarted = await harness(baseConfig(), { state: saved })
+    await restarted.service.run()
+    expect(providerCalls(restarted.calls).length).toBeGreaterThan(0)
+  })
+
   it('reports a provider failure and notifies once', async () => {
     const { service, notify } = await harness(baseConfig(), { fail: true })
     const status = await service.run()

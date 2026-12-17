@@ -186,11 +186,18 @@ export class DdnsService {
     this.active?.abort()
     this.lastStartedAt = null
     this.stopped.clear()
+    this.results.clear()
     if (options.account !== undefined) {
+      let invalidated = false
       for (const key of Object.keys(this.persisted.records)) {
-        if (key.split('|')[2] === options.account)
-          delete this.persisted.records[key]
+        if (key.split('|')[2] !== options.account)
+          continue
+        delete this.persisted.records[key]
+        invalidated = true
       }
+      // A restart before the next pass must not restore the previous account's confirmations.
+      if (invalidated)
+        this.writeState()
     }
   }
 
