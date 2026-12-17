@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.23.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.0...v0.23.1)
+
+### 🩹 Fixes
+
+- **service:** Follow the project dependency link across pnpm upgrades ([e219a3d5](https://github.com/NamesMT/home-hosted/commit/e219a3d5))
+
+### ✅ Tests
+
+- **cli:** Classify the argument-only service entry resolver in isolation checks ([17384d16](https://github.com/NamesMT/home-hosted/commit/17384d16))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.23.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.3...v0.23.0)
