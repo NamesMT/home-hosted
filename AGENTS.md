@@ -111,6 +111,9 @@ pnpm audit --prod --audit-level=high   # shipped dependencies carry no high advi
 
 ## Rules
 
+- Keep integrations in their own projects. A client chooses its own skills root with `skills --dir`.
+  The panel owns general commands, API contracts and portable instructions.
+
 These are the ones that prevent real defects. Break one only with a reason in the commit message.
 
 **API contract**

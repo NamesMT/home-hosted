@@ -68,7 +68,7 @@ another workspace: add \`--workspace <id>\`.
   declared with \`add\` and started with \`start\`.
 - **Identify the listener first.** Stop a managed server through its workspace. \`free-port\`
   can terminate an unrelated process or stop a Docker container. If ownership is unclear,
-  leave it running. For the current dsh session, use the plugin's confirmed restart.
+  leave it running and report the conflict.
 - **\`restart <id>\` restarts one server.** \`${HH} down\`, and \`${HH} restart\` with no id, stop the panel and
   its non-persistent servers. Persistent entries stay up.
 - **After \`--\` comes a program and its arguments, not a shell line**: \`-- node server.js\`, never
@@ -91,8 +91,8 @@ any server needs attention.
 
 ## Verify the result
 
-Use the same panel and workspace for the read, change and follow-up. In dsh, use
-\`home_hosted_cli\` or \`home_hosted_api\` when available. Keep credentials out of chat and logs.
+Use the same panel and workspace for the read, change and follow-up.
+Keep credentials out of chat and logs.
 
 | Task | Read first | Check after changing |
 | --- | --- | --- |

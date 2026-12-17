@@ -6,8 +6,6 @@
  *   OpenCode, …;
  * - `claude` (`~/.claude/skills`): Claude Code reads only its own folder. Written even before Claude
  *   Code is set up, so a later install finds the skill already there;
- * - `dsh` (`$DSH_HOME/skills`, default `~/.dsh/skills`): DeepSeek Harness only. Opt-in, for a plugin
- *   that wants the skill in one harness without touching every agent on the machine;
  * - any directory a person names with `--dir`, recorded per panel home so `up` keeps it current.
  *
  * A client that reads two of these sees two identical entries under one name. Every function takes
@@ -30,16 +28,10 @@ export const SKILL_FILE = 'SKILL.md'
 const NAMED_TARGETS = [
   { id: 'agents', label: 'Codex, Cursor, Copilot, Gemini CLI, OpenCode and other clients', byDefault: true, root: (home: string) => path.join(home, '.agents', 'skills') },
   { id: 'claude', label: 'Claude Code', byDefault: true, root: (home: string) => path.join(home, '.claude', 'skills') },
-  { id: 'dsh', label: 'DeepSeek Harness only', byDefault: false, root: (home: string, env: SkillEnv) => path.join(env.DSH_HOME?.trim() || path.join(home, '.dsh'), 'skills') },
-] as const satisfies ReadonlyArray<{ id: string, label: string, byDefault: boolean, root: (home: string, env: SkillEnv) => string }>
+] as const satisfies ReadonlyArray<{ id: string, label: string, byDefault: boolean, root: (home: string) => string }>
 
 export const SKILL_TARGET_IDS = NAMED_TARGETS.map(target => target.id) as Array<(typeof NAMED_TARGETS)[number]['id']>
 export type SkillTargetId = (typeof NAMED_TARGETS)[number]['id']
-
-/** The environment a root may depend on, passed in so a test never reads the real one. */
-export interface SkillEnv {
-  DSH_HOME?: string
-}
 
 export interface SkillTarget {
   /** A named root, or `dir` for a directory a person chose. */
@@ -52,8 +44,8 @@ export interface SkillTarget {
   byDefault: boolean
 }
 
-export function skillTargets(home: string, env: SkillEnv = {}): SkillTarget[] {
-  return NAMED_TARGETS.map(target => ({ id: target.id, label: target.label, byDefault: target.byDefault, root: target.root(home, env) }))
+export function skillTargets(home: string): SkillTarget[] {
+  return NAMED_TARGETS.map(target => ({ id: target.id, label: target.label, byDefault: target.byDefault, root: target.root(home) }))
 }
 
 /** A directory a person named with `--dir`: a skills root like the others. */

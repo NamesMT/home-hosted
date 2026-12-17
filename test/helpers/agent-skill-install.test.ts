@@ -46,15 +46,9 @@ describe('skillTargets', () => {
       expect(path.relative(home, target.root).startsWith('..'), target.id).toBe(false)
   })
 
-  it('writes agents and claude by default, even before Claude Code is set up, and dsh only when asked', () => {
+  it('writes agents and claude by default, even before Claude Code is set up', () => {
     const defaults = skillTargets(scratch()).filter(target => target.byDefault).map(target => target.id)
     expect(defaults).toEqual(['agents', 'claude'])
-  })
-
-  it('follows DSH_HOME for the dsh root', () => {
-    const home = scratch()
-    expect(skillTargets(home).find(target => target.id === 'dsh')!.root).toBe(path.join(home, '.dsh', 'skills'))
-    expect(skillTargets(home, { DSH_HOME: '/opt/dsh' }).find(target => target.id === 'dsh')!.root).toBe(path.join('/opt/dsh', 'skills'))
   })
 })
 

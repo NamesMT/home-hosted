@@ -10,7 +10,7 @@
  * Each plans first, so running one twice changes nothing.
  */
 import type { AgentSkillInput } from '#src/helpers/agent-skill'
-import type { SkillEnv, SkillPlanEntry, SkillTarget, SkillTargetId } from '#src/helpers/agent-skill-install'
+import type { SkillPlanEntry, SkillTarget, SkillTargetId } from '#src/helpers/agent-skill-install'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -81,7 +81,6 @@ export function parseSkillsFlags(flags: SkillsFlags): ParsedSkillsFlags | { erro
 export interface SkillsContext {
   /** Where the named roots hang off: the user's home directory. */
   home: string
-  env: SkillEnv
   /** The skill this release writes, for this panel. */
   skill: AgentSkillInput
   /** This panel home's list of `--dir` roots, and how to create its directory. */
@@ -101,7 +100,7 @@ export async function runSkills(flags: SkillsFlags, context: SkillsContext): Pro
   if (action === 'export')
     return exportSkill(parsed.exportTo!, context, json)
 
-  const named = install.skillTargets(context.home, context.env)
+  const named = install.skillTargets(context.home)
   const tracked = install.readTrackedDirs(context.trackedFile)
   const explicit = ids !== null || dirs.length > 0
   // `install` writes the defaults; the others look at every root this machine and home know about.
@@ -204,9 +203,9 @@ function describe(entry: SkillPlanEntry, written: boolean, version: string, home
  * What `up` does: refresh the skill wherever it is installed — the named roots and this home's `--dir`
  * roots — and, when `hint` is set, say which default roots have none.
  */
-export async function refreshSkillsOnUp(context: Pick<SkillsContext, 'home' | 'env' | 'skill' | 'trackedFile'> & { hint: boolean }): Promise<string[]> {
+export async function refreshSkillsOnUp(context: Pick<SkillsContext, 'home' | 'skill' | 'trackedFile'> & { hint: boolean }): Promise<string[]> {
   const { dirTarget, readTrackedDirs, refreshInstalledSkills, skillTargets } = await import('#src/helpers/agent-skill-install')
-  const targets = [...skillTargets(context.home, context.env), ...readTrackedDirs(context.trackedFile).map(dirTarget)]
+  const targets = [...skillTargets(context.home), ...readTrackedDirs(context.trackedFile).map(dirTarget)]
   const outcome = refreshInstalledSkills(targets, context.skill, path.join(context.home, '.home-hosted'))
   const notes = outcome.refreshed.map(file => `refreshed the agent skill for this release: ${dim(file)}`)
   if (context.hint && outcome.error === null && outcome.missing.length > 0)
@@ -218,13 +217,12 @@ function missingLabel(missing: SkillTarget[]): string {
   return missing.length === 1 && missing[0]!.id === 'claude' ? 'Claude Code' : 'coding agents'
 }
 
-/** The real machine: the user's home, this process's environment and this panel home's state. */
+/** The real machine: the user's home and this panel home's state. */
 export async function realSkillsContext(): Promise<SkillsContext> {
   const { currentAgentSkill } = await import('#src/helpers/agent-skill-install')
   const { agentSkillsPath, ensureStateDir } = await import('#src/helpers/paths')
   return {
     home: os.homedir(),
-    env: { DSH_HOME: process.env.DSH_HOME },
     skill: await currentAgentSkill(),
     trackedFile: agentSkillsPath,
     ensureDir: dir => ensureStateDir(dir),

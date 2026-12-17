@@ -284,7 +284,6 @@ hands it tools.
 
 ```bash
 home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
-home-hosted skills --target dsh             # DeepSeek Harness only ($DSH_HOME/skills)
 home-hosted skills --dir ~/my-harness/skills   # a directory of your own, kept current
 home-hosted skills export ./out             # one untracked copy: ./out/home-hosted/SKILL.md
 home-hosted skills export -                 # print it, e.g. into an agent's memory
@@ -292,11 +291,8 @@ home-hosted skills status                   # every root, and whether it is curr
 home-hosted skills uninstall                # every root that has it, --dir ones included
 ```
 
-- **Roots.** `agents` is `~/.agents/skills` (Codex, Cursor, Copilot, Gemini CLI, OpenCode, …); `claude`
-  is `~/.claude/skills`, which Claude Code reads instead. A bare `skills` writes both — Claude's even
-  before Claude Code is set up, so installing it later finds the skill. `dsh` (`$DSH_HOME/skills`,
-  default `~/.dsh/skills`) is opt-in. `--target` picks roots; repeat it or comma-separate. A client
-  that reads two roots sees the same skill twice under one name.
+- **Roots.** Use `--target agents` for `~/.agents/skills` or `--target claude` for `~/.claude/skills`.
+  A bare `skills` writes both. For other clients, pass their skills directory with `--dir`.
 - **Your own directories.** `--dir <path>` writes `<path>/home-hosted/SKILL.md` and records the path
   in this home's `.hh/agent-skills.json`, so `up` refreshes it and `uninstall` removes it. `export`
   writes the same file once and records nothing.

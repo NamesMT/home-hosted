@@ -27,9 +27,8 @@ afterEach(() => {
 const wanted = (home: string, version = '2.0.0'): AgentSkillInput => ({ version, command: 'hh', home: path.join(home, '.home-hosted') })
 const trackedFile = (home: string): string => path.join(home, '.home-hosted', '.hh', 'agent-skills.json')
 function context(home: string, skill = wanted(home)): import('#src/cli/skills').SkillsContext {
-  return { home, env: {}, skill, trackedFile: trackedFile(home), ensureDir: dir => void fs.mkdirSync(dir, { recursive: true }) }
+  return { home, skill, trackedFile: trackedFile(home), ensureDir: dir => void fs.mkdirSync(dir, { recursive: true }) }
 }
-const dshFile = (home: string): string => path.join(home, '.dsh', 'skills', 'home-hosted', 'SKILL.md')
 const agentsFile = (home: string): string => path.join(home, '.agents', 'skills', 'home-hosted', 'SKILL.md')
 const claudeFile = (home: string): string => path.join(home, '.claude', 'skills', 'home-hosted', 'SKILL.md')
 
@@ -68,17 +67,8 @@ describe('skills install', () => {
     const result = await run({}, home)
     expect(fs.readFileSync(agentsFile(home), 'utf8')).toBe(renderAgentSkill(wanted(home)))
     expect(fs.readFileSync(claudeFile(home), 'utf8')).toBe(renderAgentSkill(wanted(home)))
-    expect(fs.existsSync(dshFile(home))).toBe(false)
     expect(result.stdout).toContain('installed')
     expect(result.stdout).toContain('Agents reach the panel as: hh')
-  })
-
-  it('writes DeepSeek Harness\'s root alone when asked, and nothing else', async () => {
-    const home = scratch()
-    await run({ target: 'dsh' }, home)
-    expect(fs.existsSync(dshFile(home))).toBe(true)
-    expect(fs.existsSync(path.join(home, '.agents'))).toBe(false)
-    expect(fs.existsSync(path.join(home, '.claude'))).toBe(false)
   })
 
   it('writes a --dir of the user\'s own, records it, and update and uninstall follow it', async () => {
@@ -111,10 +101,9 @@ describe('skills install', () => {
 
   it('takes targets as repeats or a comma list', async () => {
     const home = scratch()
-    await run({ target: ['dsh', 'agents,dsh'] }, home)
-    expect(fs.existsSync(agentsFile(home))).toBe(true)
-    expect(fs.existsSync(dshFile(home))).toBe(true)
-    expect(fs.existsSync(claudeFile(home))).toBe(false)
+    const result = await run({ target: ['claude', 'agents,claude'], json: true }, home)
+    const document = JSON.parse(result.stdout) as { targets: Array<{ id: string }> }
+    expect(document.targets.map(target => target.id)).toEqual(['agents', 'claude'])
   })
 
   it('prints one JSON document under --json', async () => {
@@ -185,7 +174,7 @@ describe('skills export', () => {
 
 describe('skills refusals', () => {
   it('refuses an unknown action or target on stderr, exits 1 and writes nothing', async () => {
-    for (const flags of [{ action: 'nope' }, { target: 'cursor' }, { action: 'install', target: 'agents,nope', json: true }, { action: 'export' }, { action: 'export', path: 'x', target: 'dsh' }, { action: 'install', path: 'x' }]) {
+    for (const flags of [{ action: 'nope' }, { target: 'cursor' }, { action: 'install', target: 'agents,nope', json: true }, { action: 'export' }, { action: 'export', path: 'x', target: 'agents' }, { action: 'install', path: 'x' }]) {
       const home = scratch()
       const result = await run(flags, home)
       expect(result.exitCode, JSON.stringify(flags)).toBe(1)
