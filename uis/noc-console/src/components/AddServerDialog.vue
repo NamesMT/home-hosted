@@ -149,7 +149,7 @@ async function submit(): Promise<void> {
     return
   }
   if (form.bind === 'custom' && parseBind(form.customBind.trim()) === null) {
-    error.value = 'a custom bind must be an IPv4 address, e.g. 192.168.1.20'
+    error.value = 'enter an IPv4 address assigned to this machine'
     return
   }
   if (form.bootstrapEnabled && form.bootstrapCommand.trim().length === 0) {

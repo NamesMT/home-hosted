@@ -591,7 +591,7 @@ async function sendTest(): Promise<void> {
               <ToggleSwitch v-model="form.defaults.autostart">
                 autostart with <code>up</code>
               </ToggleSwitch>
-              <BindField v-model="form.defaults.bind" />
+              <BindField v-model="form.defaults.bind" :seed="control.control.value?.lanAddress ?? ''" />
               <label class="field">
                 <span class="field__label">on port conflict</span>
                 <select v-model="form.defaults.onPortConflict">

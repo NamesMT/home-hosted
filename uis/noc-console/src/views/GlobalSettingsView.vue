@@ -222,7 +222,7 @@ watch([controlView, settings, state], () => {
 /** Switching to "custom" starts from the live address when it is already a specific one. */
 const bindSeed = computed(() => {
   const live = controlView.value?.bindHost ?? ''
-  return live !== '' && live !== '0.0.0.0' && live !== '127.0.0.1' ? live : '127.0.0.1'
+  return live !== '' && live !== '0.0.0.0' && live !== '127.0.0.1' ? live : (controlView.value?.lanAddress ?? '')
 })
 
 const liveAddress = computed(() => controlView.value?.url ?? '—')

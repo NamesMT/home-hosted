@@ -3,12 +3,14 @@ import { parseBind } from '@shared/contracts'
 import { computed, ref } from 'vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import TextField from '@/components/ui/TextField.vue'
+import { useControlPlane } from '@/composables/useControlPlane'
 import { t } from '@/i18n'
 
 /** A server's bind: `local`, `lan`, or one specific IPv4 address of this machine. */
 const props = defineProps<{ label: string, hint?: string }>()
 const bind = defineModel<string>({ required: true })
 
+const control = useControlPlane()
 const PRESETS = ['local', 'lan']
 const lastCustom = ref(PRESETS.includes(bind.value) ? '' : bind.value)
 
@@ -16,7 +18,7 @@ const mode = computed<string>({
   get: () => (PRESETS.includes(bind.value) ? bind.value : 'custom'),
   set: (next) => {
     if (next === 'custom')
-      bind.value = lastCustom.value !== '' ? lastCustom.value : '192.168.1.20'
+      bind.value = lastCustom.value || control.control.value?.lanAddress || ''
     else
       bind.value = next
   },

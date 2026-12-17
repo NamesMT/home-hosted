@@ -10,7 +10,7 @@ const props = withDefaults(defineProps<{
   seed?: string
 }>(), {
   label: 'bind',
-  seed: '127.0.0.1',
+  seed: '',
 })
 
 const bind = defineModel<string>({ required: true })
@@ -63,7 +63,7 @@ const hint = computed(() => {
       :id="addressId"
       v-model="address"
       :aria-label="`${props.label} address`"
-      placeholder="192.168.1.20"
+      placeholder="IPv4"
       inputmode="decimal"
       spellcheck="false"
     >

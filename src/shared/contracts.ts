@@ -1160,6 +1160,7 @@ const controlViewSchema = lazy(() => type({
   'port': 'number',
   'host': 'string',
   'bindHost': 'string',
+  'lanAddress?': 'string | null',
   'url': 'string',
   'openBrowser': 'boolean',
   'allowedHosts?': 'string[]',

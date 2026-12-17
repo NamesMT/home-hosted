@@ -3,6 +3,7 @@ import type { AuthService } from '#src/services/auth'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { TlsStore } from '#src/services/tls'
 import type { AppState, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
+import { lanAddress } from '#src/helpers/bind'
 import { limitAllows } from '#src/helpers/workspace'
 import { checkExposure } from '#src/services/exposure'
 
@@ -40,6 +41,7 @@ export function buildControlView(
     port: config.port,
     host: config.host,
     bindHost: control.bindHost,
+    lanAddress: lanAddress(),
     url: control.url,
     protocol: control.protocol,
     openBrowser: config.openBrowser,

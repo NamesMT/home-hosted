@@ -419,6 +419,12 @@ describe('view contracts', () => {
       dataRoot: '/repo/.home-hosted',
     })
     expect(state instanceof type.errors).toBe(false)
+    if (!(state instanceof type.errors)) {
+      const withLan = (lanAddress: unknown) => appStateSchema({ ...state, control: { ...state.control, lanAddress } })
+      expect(withLan('192.168.1.201') instanceof type.errors).toBe(false)
+      expect(withLan(null) instanceof type.errors).toBe(false)
+      expect(withLan(201) instanceof type.errors).toBe(true)
+    }
     expect(appStateSchema({ ...(state as Record<string, unknown>), version: '0.7.0' }) instanceof type.errors).toBe(false)
     expect(appStateSchema({ ...(state as Record<string, unknown>), settingsPath: '/repo/.home-hosted/.hh/settings.json' }) instanceof type.errors).toBe(false)
     expect(appStateSchema({ ...(state as Record<string, unknown>), settingsPath: 7 }) instanceof type.errors).toBe(true)

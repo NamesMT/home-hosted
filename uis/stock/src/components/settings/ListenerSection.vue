@@ -35,13 +35,11 @@ const bindMode = computed<string>({
       control.value.host = mode
       return
     }
-    // Coming from a preset there is no address to keep, so seed one: the live address when it
-    // is already specific, loopback otherwise.
     if (!PRESET_BINDS.includes(control.value.host))
       return
     const live = props.view?.bindHost ?? ''
     const specific = live !== '' && live !== '0.0.0.0' && live !== '127.0.0.1' && parseBind(live) !== null
-    control.value.host = specific ? live : '127.0.0.1'
+    control.value.host = specific ? live : (props.view?.lanAddress ?? '')
   },
 })
 
