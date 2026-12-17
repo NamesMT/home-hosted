@@ -1,6 +1,35 @@
 # Changelog
 
 
+## v0.23.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.3...v0.23.0)
+
+### 🩹 Fixes
+
+- **ddns:** Cancel obsolete provider work and detect both address families concurrently ([a620bdd6](https://github.com/NamesMT/home-hosted/commit/a620bdd6))
+- **ddns:** Persist credential cache invalidation before the next tick ([c45017a3](https://github.com/NamesMT/home-hosted/commit/c45017a3))
+
+### 💅 Refactors
+
+- **skills:** ⚠️  Let integrations supply their own skills directory ([96a33077](https://github.com/NamesMT/home-hosted/commit/96a33077))
+
+### 📖 Documentation
+
+- Teach agents to verify jobs, DNS, proxy and backup changes ([8d5dcfaa](https://github.com/NamesMT/home-hosted/commit/8d5dcfaa))
+
+### 🏡 Chore
+
+- Restore manual release dispatch after v0.22.3 ([deea5652](https://github.com/NamesMT/home-hosted/commit/deea5652))
+
+#### ⚠️ Breaking Changes
+
+- **skills:** ⚠️  Let integrations supply their own skills directory ([96a33077](https://github.com/NamesMT/home-hosted/commit/96a33077))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.22.3
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.22.2...v0.22.3)
