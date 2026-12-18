@@ -146,6 +146,7 @@
     "playwright": "^1.64.1",
     "pngjs": "^7.0.0",
     "reka-ui": "^2.11.0",
+    "semver": "^7.8.6",
     "simple-git-hooks": "^2.14.0",
     "splitpanes": "^4.1.2",
     "spreadsheet-i18n": "^0.3.12",

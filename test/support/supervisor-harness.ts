@@ -14,6 +14,7 @@ import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { SecretsStore } from '#src/config/secrets'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { WorkspaceStore } from '#src/config/store'
+import { isProcessAlive, parseProcBirth } from '#src/providers/port'
 import { AuthService } from '#src/services/auth'
 import { DdnsService } from '#src/services/ddns'
 import { EventHub } from '#src/services/events'
@@ -220,11 +221,16 @@ export async function portAccepts(port: number): Promise<boolean> {
 }
 
 export function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
+  // In containers, PID 1 may leave exited grandchildren unreaped.
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+      if (parseProcBirth(stat, 0)?.zombie)
+        return false
+    }
+    catch {
+      // Fall back to signal 0 when procfs is unavailable.
+    }
   }
-  catch {
-    return false
-  }
+  return isProcessAlive(pid)
 }

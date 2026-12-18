@@ -93,14 +93,14 @@ jobs:
       - name: Use a recent npm (trusted publishing needs >= 11.5.1)
         run: npm install -g npm@latest
 
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
       # A breaking patch needs the `allow-breaking-patch` input, so it is always a recorded decision.
       - name: Check the requested version
         run: node scripts/check-release-version.mjs "$VERSION"
         env:
           HHOSTED_ALLOW_BREAKING_PATCH: ${{ inputs['allow-breaking-patch'] && '1' || '' }}
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
 
       # The one automatic full run with coverage: push CI only runs what its changes reach.
       - name: Lint, types and the full suite with coverage

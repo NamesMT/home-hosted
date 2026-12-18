@@ -30,7 +30,7 @@ describe.skipIf(process.platform === 'win32')('ensureStateDir', () => {
 
     const plain = path.join(hhDir, 'plain')
     ensureStateDir(plain)
-    expect((fs.statSync(plain).mode & 0o777).toString(8)).toBe('755')
+    expect(fs.statSync(plain).mode & 0o777).toBe(0o777 & ~process.umask())
   })
 
   /** The names a state directory goes by, hoisted so the regex is written once. */

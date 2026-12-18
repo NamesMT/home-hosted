@@ -32,7 +32,7 @@ function git(cwd: string, args: string[]): void {
 
 /** `released` commits land before the tag and `pending` after it; only the pending range is scanned. */
 function project(options: { version: string, tag?: string, released?: string[], pending?: string[] }): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-release-'))
+  const dir = fs.mkdtempSync(path.join(repo, '.hh-release-'))
   roots.push(dir)
   fs.cpSync(path.join(repo, 'scripts'), path.join(dir, 'scripts'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ name: 'hh-release-test', version: options.version })}\n`)
@@ -61,6 +61,13 @@ describe('check-release-version', () => {
       expect(code, value).toBe(1)
       expect(out).toContain('is not a version')
     }
+  })
+
+  it('orders numeric prereleases and rejects malformed identifiers', () => {
+    const root = project({ version: '1.0.0-rc.2' })
+    expect(run('1.0.0-rc.10', root).code).toBe(0)
+    for (const version of ['1.0.0-rc.1', '2.0.0-rc..1', '2.0.0-rc.01'])
+      expect(run(version, root).code, version).toBe(1)
   })
 
   it('refuses a version with a leading zero, which semver and npm both reject', () => {

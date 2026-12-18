@@ -55,7 +55,7 @@ at **module load**.
 4. Walk by hand what the commands cannot: one non-English language (chosen per browser), log out and
    in, a revoked session stops working, `/openapi/spec.json` and `/openapi/ui` load. Say what was not
    reachable (Docker/compose, real ACME issuance, WSL2 temperature).
-5. Check the release machinery: `node scripts/check-release-version.mjs <version>` exits 0 and prints
+5. After `pnpm install`, check the release machinery. `node scripts/check-release-version.mjs <version>` exits 0 and prints
    the bump. `node scripts/release-notes.mjs <version>` exits 1 until changelogen has written the
    section in the workflow; that is expected, never hand-write a CHANGELOG entry.
 
