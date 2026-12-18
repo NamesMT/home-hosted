@@ -33,6 +33,8 @@ dist/
 tsconfig.tsbuildinfo
 *.log
 *.pem
+# a `deploy` step in `pnpm run verify:actions` drops one of these; it is scratch, not source
+deploy-marker-*
 
 # debug
 npm-debug.log*

@@ -72,7 +72,9 @@ async function main() {
   }
 
   const up = spawn(process.execPath, ['dist/cli.js', 'up', '--foreground', '--port', String(PORT)], {
-    env: { ...process.env, HHOSTED_HOME: HOME },
+    // A deploy step runs with the entry's cwd, so its marker must be told where to land: inside
+    // the throwaway home this walk deletes, never whatever directory the walk was run from.
+    env: { ...process.env, HHOSTED_HOME: HOME, HH_VERIFY_DIR: HOME },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let stderr = ''
