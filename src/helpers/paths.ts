@@ -74,6 +74,8 @@ export const agentSkillsPath = path.join(hhDir, 'agent-skills.json')
 /** Uploaded TLS PEM pair (the key is written 0600). */
 export const tlsDir = path.join(hhDir, '.tls')
 export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')
+
+export const mcpCallLogPath = path.join(hhDir, '.logs', 'mcp-calls.ndjson')
 export const runtimePath = path.join(hhDir, 'run.json')
 export const uiDir = path.join(hhDir, '.ui')
 

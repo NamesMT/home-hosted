@@ -26,6 +26,7 @@ import { HistoryStore } from '#src/services/history'
 import { HostMonitor } from '#src/services/host-monitor'
 import { JobsService } from '#src/services/jobs'
 import { LogFiles } from '#src/services/log-files'
+import { McpCallLog } from '#src/services/mcp-call-log'
 import { NotificationService as Notifications } from '#src/services/notifications'
 import { ProxyService } from '#src/services/proxy'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
@@ -506,6 +507,8 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       accountFor: fqdn => proxy.challengeAccount(fqdn),
     }),
     runtimeToken: 'runtime-token',
+    // A real log in the fixture's own home, so a test can read what a call recorded.
+    mcpCalls: new McpCallLog({ file: path.join(dir, '.hh', '.logs', 'mcp-calls.ndjson'), onError: () => {} }),
     onShutdown: async (options?: { withPersistent?: boolean }) => {
       shutdowns += 1
       shutdownAsked.push(options)

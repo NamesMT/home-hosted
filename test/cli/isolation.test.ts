@@ -27,9 +27,10 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   // `skills` takes the home directory and the skill to write as arguments (`runSkills(flags, context)`,
   // `refreshSkillsOnUp(context)`), so neither reads `os.homedir()` itself; `skillsCommand` does.
   'skills': new Set(['runSkills', 'parseSkillsFlags', 'refreshSkillsOnUp', 'SkillsFlags', 'SkillsAction', 'SkillsContext', 'ParsedSkillsFlags']),
-  // `runBridge` takes its streams and its panel as arguments; `mcpCommand` reads run.json.
+  // `runBridge` takes its streams and its panel as arguments, and the config renderers take the launch;
+  // `mcpCommand` reads run.json.
   'patch-args': new Set(['buildPatch', 'parseValue', 'repeatedFlag', 'validatePatch', 'hasPatchFlags', 'flattenFields']),
-  'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs']),
+  'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs', 'mcpClient', 'mcpClientConfig', 'MCP_CLIENTS', 'McpClient']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'serviceEntry', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),

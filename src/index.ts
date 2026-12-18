@@ -23,6 +23,7 @@ import {
   ensureStateDir,
   globalSecretsPath,
   hhDir,
+  mcpCallLogPath,
   projectDir,
   proxyAdminPath,
   proxyBinDir,
@@ -47,6 +48,7 @@ import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { EventHub } from '#src/services/events'
 import { checkExposure, checkProxyExposure, proxyTrustWarning } from '#src/services/exposure'
 import { HostMonitor } from '#src/services/host-monitor'
+import { McpCallLog } from '#src/services/mcp-call-log'
 import { PanelService } from '#src/services/panel'
 import { ProxyService } from '#src/services/proxy'
 import { TlsStore } from '#src/services/tls'
@@ -369,6 +371,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
       },
     }),
     runtimeToken: token,
+    // Every MCP tool call, so "what did that agent do" is answerable from the panel.
+    mcpCalls: new McpCallLog({ file: mcpCallLogPath, onError: error => logger.warn(`mcp:      a tool call could not be recorded: ${errorMessage(error)}`) }),
     onShutdown: options => shutdown('shutdown requested locally', options),
   })
 

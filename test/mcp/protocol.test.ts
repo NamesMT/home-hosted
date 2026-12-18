@@ -133,12 +133,27 @@ describe('tools/call', () => {
       sent.length = 0
       const { result } = await call('tools/call', { name, arguments: { id: 'web', changes: { env: { NEW: '2', DROP: null }, port: 1 } } }, context({ api }))
       expect(result.isError).toBe(false)
-      expect(sent).toEqual([{ method: 'GET', path, body: undefined }, { method: 'PATCH', path, body: { env: { KEEP: '1', NEW: '2' }, port: 1 } }])
+      // A server's answer needs the view, which says whether the running process is now stale.
+      const readBack = name === 'update_server' ? [{ method: 'GET', path, body: undefined }] : []
+      expect(sent).toEqual([{ method: 'GET', path, body: undefined }, { method: 'PATCH', path, body: { env: { KEEP: '1', NEW: '2' }, port: 1 } }, ...readBack])
     }
 
     sent.length = 0
     await call('tools/call', { name: 'update_server', arguments: { id: 'web', changes: { port: 2 } } }, context({ api }))
-    expect(sent.map(entry => entry.method)).toEqual(['PATCH'])
+    // The entry's `env` is already known, so the merge needs no read first — but the view still does.
+    expect(sent.map(entry => entry.method)).toEqual(['PATCH', 'GET'])
+  })
+
+  it('records the call once even when the observer throws, and still answers', async () => {
+    const seen: unknown[] = []
+    const observer = (call: unknown): void => {
+      seen.push(call)
+      throw new Error('the log is broken')
+    }
+    const observant = { ...context({ api: { request: async () => ({ ok: true }) } }), observe: observer }
+    const { result } = await call('tools/call', { name: 'start_server', arguments: { id: 'web' } }, observant)
+    expect(result.isError).toBe(false)
+    expect(seen).toHaveLength(1)
   })
 
   it('refuses an unknown tool as a protocol error', async () => {

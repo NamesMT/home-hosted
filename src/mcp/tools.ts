@@ -137,6 +137,66 @@ function serverRow(view: ServerViewLike): Record<string, unknown> {
   return row
 }
 
+/** What a change did, answered after the panel has judged it: `restartRequired` is the view's verdict. */
+interface ChangedView { id: string, status?: string, restartRequired?: boolean, warnings?: unknown }
+
+/** A recorded event, as `GET /api/servers/:id` publishes it. `detail` is dropped: see `historyAnswer`. */
+interface HistoryEventLike { ts: number, type: string, runtimeMs?: number, outcome?: string, actor?: string, detail?: string }
+interface HistoryLike {
+  windowMs: number
+  uptimeRatio: number | null
+  restarts: number
+  crashes: number
+  forcedRestarts: number
+  lastCrashAt: number | null
+  lastExitAt: number | null
+  lastRuntimeMs: number | null
+  events: HistoryEventLike[]
+}
+
+/**
+ * What an agent is told about a server's past. `detail` is left out on purpose: a `start` event's
+ * detail is the command line, and the panel's own rule is that secrets never leave the store — a
+ * command's arguments are not a place to guess. The counts and the event types answer "why did it
+ * die last night"; `server_logs` answers "what did it say".
+ */
+function historyAnswer(id: string, workspaceId: string, history: HistoryLike): ToolResult {
+  const events = history.events.map(event => ({
+    at: new Date(event.ts).toISOString(),
+    type: event.type,
+    ...(event.actor === undefined ? {} : { actor: event.actor }),
+    ...(event.runtimeMs === undefined ? {} : { upMs: event.runtimeMs }),
+    ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
+  }))
+  const structured = {
+    id,
+    workspace: workspaceId,
+    windowMs: history.windowMs,
+    uptime: history.uptimeRatio,
+    restarts: history.restarts,
+    crashes: history.crashes,
+    forcedRestarts: history.forcedRestarts,
+    lastCrashAt: history.lastCrashAt === null ? null : new Date(history.lastCrashAt).toISOString(),
+    lastExitAt: history.lastExitAt === null ? null : new Date(history.lastExitAt).toISOString(),
+    lastRuntimeMs: history.lastRuntimeMs,
+    events,
+  }
+  return { text: JSON.stringify(structured), structured }
+}
+
+/**
+ * A config change's answer. The point is `restartRequired`: the panel compares the fields a running
+ * process reads at spawn, so a model is told whether to bounce it instead of bouncing it every time.
+ */
+function changeAnswer(id: string, view: ChangedView, what: string): ToolResult {
+  const needed = view.restartRequired === true
+  const running = view.status === 'running' || view.status === 'starting'
+  const text = needed
+    ? `${id} ${what}; its running process still has the old settings — restart_server applies them`
+    : running ? `${id} ${what}; nothing the running process reads changed, so it needs no restart` : `${id} ${what}; it is not running, so the next start uses it`
+  return { text, structured: { ok: true, id, restartRequired: needed, status: view.status ?? null, warnings: view.warnings ?? null } }
+}
+
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'list_workspaces',
@@ -173,6 +233,19 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } }) as { server: ServerViewLike & Record<string, unknown> }
       const { history: _history, resources: _resources, ...rest } = server
       return data({ server: rest })
+    },
+  },
+  {
+    name: 'server_history',
+    title: 'Read what a server has been doing',
+    description: 'What a server did in the panel\'s rolling window: uptime, restarts, crashes, and the last few events with when and who caused each (`policy` the panel, `user` a person, `agent` a credential, `boot` autostart). Use it to answer "why did it die last night" — server_logs says what it printed, this says what happened to it.',
+    scope: 'read',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: oneServer,
+    run: async (args, api) => {
+      const query = { workspace: args.workspace as string | undefined }
+      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query }) as { server: { id: string, workspaceId: string, history: HistoryLike } }
+      return historyAnswer(server.id, server.workspaceId, server.history)
     },
   },
   {
@@ -267,7 +340,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'update_server',
     title: 'Change a server',
-    description: 'Change fields of a declared server (for example port, args, env, autostart). `changes` holds only the fields to change: `env` and a nested group (restart, health, stop) merge key by key and null clears a key. Restart the server afterwards for a running process to pick it up.',
+    description: 'Change fields of a declared server (for example port, args, env, autostart). `changes` holds only the fields to change: `env` and a nested group (restart, health, stop) merge key by key and null clears a key. The answer says whether a restart is needed: restart_server only when `restartRequired` comes back true, never on every change.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),
@@ -275,7 +348,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const path = `/api/servers/${enc(args.id as string)}`
       const query = { workspace: args.workspace as string | undefined }
       const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { server: { config: { env?: Record<string, string> } } }).server.config.env)
-      return data(await api.request('PATCH', path, { query, body }) as Record<string, unknown>)
+      const written = await api.request('PATCH', path, { query, body }) as { warnings?: unknown }
+      // PATCH answers the stored entry; the view is what knows whether the running process is stale.
+      const { server } = await api.request('GET', path, { query }) as { server: ChangedView }
+      const what = `changed (${Object.keys(body).join(', ')})`
+      return changeAnswer(String(args.id), { ...server, warnings: written.warnings }, what)
     },
   },
   {

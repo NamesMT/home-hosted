@@ -5,6 +5,7 @@ import type { AuthService } from '#src/services/auth'
 import type { BackupService } from '#src/services/backups'
 import type { ControlServer } from '#src/services/control-server'
 import type { EventHub } from '#src/services/events'
+import type { McpCallLog } from '#src/services/mcp-call-log'
 import type { PanelService } from '#src/services/panel'
 import type { ProxyService } from '#src/services/proxy'
 import type { TlsStore } from '#src/services/tls'
@@ -59,6 +60,8 @@ export interface AppDeps {
   challenge: AcmeChallengeService
   /** Token for the local `down` command, and the graceful stop it asks for. */
   runtimeToken: string
+  /** Where every dispatched MCP tool call is recorded; absent keeps no log (a test may want that). */
+  mcpCalls?: McpCallLog
   /** `withPersistent` is `down --with-persistent`: end the persistent entries too. */
   onShutdown: (options?: { withPersistent?: boolean }) => Promise<void>
 }
@@ -116,7 +119,7 @@ export function createRootApp(deps: AppDeps) {
     .route('/api/servers', createServersRoute(deps))
     // Jobs are their own domain: their own file, their own routes.
     .route('/api', createJobsRoute(deps))
-    .route('/api', createMcpApiRoute(self))
+    .route('/api', createMcpApiRoute(self, deps))
 
     .route('/', createHealthRoute(deps))
 

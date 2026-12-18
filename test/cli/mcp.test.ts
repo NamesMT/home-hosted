@@ -2,7 +2,7 @@ import type { BridgeDeps } from '#src/cli/mcp'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { mcpLaunch, mcpScopes, runBridge } from '#src/cli/mcp'
+import { mcpClient, mcpClientConfig, mcpLaunch, mcpScopes, runBridge } from '#src/cli/mcp'
 
 /** The stdio bridge with streams and a fake panel: what a client sees on stdout, line by line. */
 async function bridge(lines: unknown[], forward: BridgeDeps['forward']): Promise<Array<Record<string, any>>> {
@@ -42,6 +42,21 @@ describe('runBridge', () => {
     expect(byId.get(3)!.result.content[0].text).toContain('not running')
   })
 
+  it('answers in the order it was asked, even when an early call is slow', async () => {
+    const answers = await bridge([
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_server', arguments: { id: 'web' } } },
+      { jsonrpc: '2.0', id: 2, method: 'ping' },
+      { jsonrpc: '2.0', id: 3, method: 'ping' },
+    ], async (message) => {
+      const id = (message as { id?: number }).id
+      // The start takes far longer than the pings that follow it.
+      if (id === 1)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      return { status: 200, body: { jsonrpc: '2.0', id, result: { id } } }
+    })
+    expect(answers.map(answer => answer.id)).toEqual([1, 2, 3])
+  })
+
   it('turns a refused channel and an unparsable line into JSON-RPC errors', async () => {
     const answers = await bridge(['{not json', { jsonrpc: '2.0', id: 9, method: 'tools/list' }], async () => ({ status: 403, body: { message: 'invalid token', code: 'INVALID_TOKEN' } }))
     expect(answers).toEqual(expect.arrayContaining([
@@ -62,5 +77,50 @@ describe('mcpScopes and mcpLaunch', () => {
     const base = { execPath: '/usr/bin/node', packageRoot: '/opt/hh', defaultHome: '/home/me/.home-hosted', scopes: null }
     expect(mcpLaunch({ ...base, home: '/home/me/.home-hosted' })).toEqual({ command: '/usr/bin/node', args: [path.join('/opt/hh', 'bin', 'home-hosted.mjs'), 'mcp'] })
     expect(mcpLaunch({ ...base, home: '/srv/panel', scopes: ['read'] }).args).toEqual([path.join('/opt/hh', 'bin', 'home-hosted.mjs'), '--home', '/srv/panel', 'mcp', '--scope', 'read'])
+  })
+})
+
+/** Each client reads its own file: a `mcpServers` JSON block, or a TOML table in Codex's config. */
+describe('mcpClient and mcpClientConfig', () => {
+  const launch = { command: 'C:\\Program Files\\node\\node.exe', args: ['C:\\hh\\bin\\home-hosted.mjs', '--home', 'C:\\hh state', 'mcp'] }
+
+  it('takes json by default and refuses a client it does not write for', () => {
+    expect(mcpClient(undefined)).toBe('json')
+    expect(mcpClient(' Codex ')).toBe('codex')
+    expect(mcpClient('cursor')).toEqual({ error: expect.stringContaining('cursor') })
+  })
+
+  it('writes the mcpServers block Claude Code takes, with the one command that adds it', () => {
+    const client = mcpClient('claude') as 'claude'
+    const { text, isJson } = mcpClientConfig(client, launch)
+    expect(isJson).toBe(true)
+    const block = text.slice(0, text.indexOf('\n#'))
+    expect(JSON.parse(block)).toEqual({ mcpServers: { 'home-hosted': launch } })
+    const one = text.slice(text.indexOf('claude mcp add-json '))
+    expect(JSON.parse(one.slice('claude mcp add-json home-hosted \''.length, one.lastIndexOf('\'')))).toEqual(launch)
+    expect(text, 'the block carries no comment inside it').toMatch(/^\{\n {2}"mcpServers"/)
+  })
+
+  it('quotes the paste command, so a home carrying a quote still pastes', () => {
+    const client = mcpClient('claude') as 'claude'
+    const odd = { command: '/usr/bin/node', args: ['/opt/hh/bin/home-hosted.mjs', '--home', '/home/o\'brien', 'mcp'] }
+    const { text } = mcpClientConfig(client, odd)
+    const line = text.slice(text.indexOf('claude mcp add-json ')).trim()
+    // A shell runs it as written: the quote is escaped, not closing the argument.
+    expect(line).toContain('o' + '\'' + '\\' + '\'\'' + 'brien')
+  })
+
+  it('writes the TOML table Codex reads, escaping a Windows path so it parses', () => {
+    const client = mcpClient('codex') as 'codex'
+    const { text, isJson } = mcpClientConfig(client, launch)
+    expect(isJson).toBe(false)
+    expect(text.startsWith('[mcp_servers.home-hosted]\ncommand = "')).toBe(true)
+    const lines = text.split('\n').filter(line => line.length > 0)
+    expect(lines).toHaveLength(3)
+    // TOML wants its backslashes doubled; undoing exactly that must give back the paths Node was launched with.
+    const [, command] = lines[1]!.match(/^command = "(.*)"$/)!
+    expect(command!.replaceAll('\\\\', '\\')).toBe(launch.command)
+    const [, args] = lines[2]!.match(/^args = \[(.*)\]$/)!
+    expect(args!.match(/"(?:[^"\\]|\\.)*"/g)!.map(quoted => quoted.slice(1, -1).replaceAll('\\\\', '\\'))).toEqual(launch.args)
   })
 })

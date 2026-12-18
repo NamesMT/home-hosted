@@ -56,6 +56,22 @@ export interface McpContext {
   scopes: readonly ApiTokenScope[] | null
   /** How a tool reaches the API. */
   api: McpApi
+  /**
+   * Told about every dispatched `tools/call`, once, with what it named and how it ended. The panel
+   * writes its call log from this; the protocol layer knows the validated arguments, the transport
+   * does not.
+   */
+  observe?: (call: McpCallObservation) => void
+}
+
+export interface McpCallObservation {
+  tool: string
+  /** The workspace and id the call named, as validated. */
+  workspace?: string
+  id?: string
+  outcome: 'ok' | 'error' | 'refused'
+  code?: string
+  durationMs: number
 }
 
 /** Whether `held` covers `needed` — the same rule the API's scope guard applies. */
@@ -188,16 +204,41 @@ async function callTool(params: Record<string, unknown>, context: McpContext): P
   const tool = typeof name === 'string' ? MCP_TOOLS.find(candidate => candidate.name === name) : undefined
   if (tool === undefined)
     throw new McpProtocolError(JSONRPC.INVALID_PARAMS, `unknown tool ${String(name)}`)
-  if (!allows(context.scopes, tool.scope))
+
+  const started = Date.now()
+  /** One record per dispatched call, whatever the outcome: a refusal is the interesting line. */
+  function record(call: Omit<McpCallObservation, 'tool' | 'durationMs'> & { workspace?: string, id?: string }): void {
+    // Observation is a side channel: a recorder that throws must not change what the tool answered.
+    try {
+      context.observe?.({
+        tool: tool!.name,
+        ...call,
+        ...(call.workspace === undefined ? {} : { workspace: call.workspace }),
+        ...(call.id === undefined ? {} : { id: call.id }),
+        durationMs: Date.now() - started,
+      })
+    }
+    catch {
+    }
+  }
+
+  if (!allows(context.scopes, tool.scope)) {
+    record({ outcome: 'refused', code: 'TOKEN_SCOPE' })
     return toolError(`this credential cannot use ${tool.name}: it needs the \`${tool.scope}\` scope`)
+  }
 
   // Bad arguments are a tool result, not a protocol error, so the model can read it and retry.
   const args = tool.input(params.arguments ?? {})
-  if (args instanceof type.errors)
+  if (args instanceof type.errors) {
+    record({ outcome: 'refused', code: 'INVALID_INPUT' })
     return toolError(`invalid arguments for ${tool.name}: ${args.summary}`)
+  }
 
+  const named = args as Record<string, unknown>
+  const target = { workspace: typeof named.workspace === 'string' ? named.workspace : undefined, id: typeof named.id === 'string' ? named.id : undefined }
   try {
-    const result = await tool.run(args as Record<string, unknown>, context.api)
+    const result = await tool.run(named, context.api)
+    record({ outcome: result.isError === true ? 'error' : 'ok', ...target })
     return {
       content: [{ type: 'text', text: result.text }],
       ...(result.structured === undefined ? {} : { structuredContent: result.structured }),
@@ -205,8 +246,11 @@ async function callTool(params: Record<string, unknown>, context: McpContext): P
     }
   }
   catch (error) {
-    if (error instanceof McpApiError)
+    if (error instanceof McpApiError) {
+      record({ outcome: 'refused', code: error.code, ...target })
       return toolError(`${error.message}${error.code === undefined ? '' : ` (${error.code})`}`)
+    }
+    record({ outcome: 'refused', ...target })
     throw error
   }
 }

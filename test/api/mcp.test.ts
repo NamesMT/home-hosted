@@ -1,6 +1,8 @@
 import type { Fixture } from './fixture'
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeFixture } from './fixture'
+import { makeFixture, makeView } from './fixture'
 
 /**
  * `POST /api/mcp` and `POST /_hh/mcp` over the full app: a tool call re-enters `/api` as the caller,
@@ -107,6 +109,127 @@ describe('job tools', () => {
   })
 })
 
+/** A change must say whether it needs a restart: a blind bounce on every edit costs uptime for nothing. */
+describe('update_server', () => {
+  it('answers with the panel\'s verdict on whether the running process is stale', async () => {
+    const created = await makeFixture({ password: 'a-long-enough-password', servers: [{ id: 'web', command: 'node' }], views: [makeView('web')] })
+    fixtures.push(created)
+    const config = bearer(created, ['config'])
+    const view = (): { status: string, restartRequired?: boolean } => created.workspaces.get('default')!.supervisor.views()[0]! as never
+    const call = async (changes: Record<string, unknown>): Promise<any> => (await rpc(created, config, 'tools/call', { name: 'update_server', arguments: { id: 'web', changes } })).body.result
+
+    // Running, with a spawn-time field changed: the model is told to restart.
+    view().status = 'running'
+    view().restartRequired = true
+    const stale = await call({ env: { PORT: '1' } })
+    expect(stale.isError).toBe(false)
+    expect(stale.structuredContent).toMatchObject({ ok: true, id: 'web', restartRequired: true })
+    expect(stale.content[0].text).toContain('restart_server')
+
+    // Running, with a field the panel reads live: no restart, and the answer says so.
+    view().restartRequired = false
+    const live = await call({ label: 'web' })
+    expect(live.structuredContent).toMatchObject({ restartRequired: false })
+    expect(live.content[0].text).toContain('needs no restart')
+
+    // Nothing runs: the next start picks the change up.
+    view().status = 'stopped'
+    expect((await call({ label: 'web' })).structuredContent).toMatchObject({ restartRequired: false })
+  })
+
+  it('names the servers a narrowed credential may restart', async () => {
+    const created = await makeFixture({ password: 'a-long-enough-password', servers: [{ id: 'gateway', command: 'node' }, { id: 'files', command: 'node' }] })
+    fixtures.push(created)
+    const id = 'narrowed'
+    const { secret } = created.globalSecrets.createAccount({ id, label: id, scopes: ['read', 'lifecycle'], servers: ['gateway'] })
+    const headers = { 'authorization': `Bearer ${id}:${secret}`, 'content-type': 'application/json' }
+    const answer = await rpc(created, headers, 'tools/call', { name: 'restart_server', arguments: { id: 'files' } })
+    expect(answer.body.result).toMatchObject({ isError: true })
+    expect(answer.body.result.content[0].text).toContain('only gateway')
+  })
+})
+describe('an unknown server id', () => {
+  it('names the workspace that declares it, so a caller that forgot ?workspace= can retry', async () => {
+    const created = await makeFixture({
+      password: 'a-long-enough-password',
+      servers: [{ id: 'web', command: 'node' }],
+      workspaces: [{ id: 'staging', servers: [{ id: 'stg', command: 'node' }] }],
+    })
+    fixtures.push(created)
+    const config = bearer(created, ['config'])
+
+    const answer = await created.app.request('/api/servers/stg', { headers: config })
+    expect(answer.status).toBe(404)
+    const body = await answer.json() as { code: string, message: string }
+    expect(body).toMatchObject({ code: 'UNKNOWN_SERVER' })
+    expect(body.message).toBe('unknown server "stg" in this workspace — it is declared in workspace "staging": pass that workspace')
+
+    // An id no workspace declares keeps the plain message: there is nothing to suggest.
+    const nowhere = await created.app.request('/api/servers/ghost', { headers: config })
+    expect(await nowhere.json()).toMatchObject({ message: 'unknown server "ghost"' })
+  })
+})
+
+/** What an agent can learn about a server's past, and what the panel records about agent calls. */
+describe('server_history and the MCP call log', () => {
+  it('answers a server\'s history without the command line a start event records', async () => {
+    const created = await makeFixture({ password: 'a-long-enough-password', servers: [{ id: 'web', command: 'node' }], views: [makeView('web')] })
+    fixtures.push(created)
+    const view = created.workspaces.get('default')!.supervisor.views()[0]!
+    view.history = {
+      windowMs: 86_400_000,
+      uptimeRatio: 0.5,
+      restarts: 2,
+      crashes: 1,
+      forcedRestarts: 0,
+      lastCrashAt: Date.parse('2026-01-01T00:00:00.000Z'),
+      lastExitAt: Date.parse('2026-01-01T00:00:00.000Z'),
+      lastRuntimeMs: 60_000,
+      events: [
+        // The supervisor records the command line here; a model must not be handed it.
+        { serverId: 'web', ts: Date.parse('2026-01-01T00:00:00.000Z'), type: 'start', detail: 'node --token sup3r-s3cret web.js', actor: 'agent' },
+        { serverId: 'web', ts: Date.parse('2026-01-01T00:00:00.000Z'), type: 'crash', detail: 'exited with code 1', runtimeMs: 60_000 },
+      ],
+    }
+
+    const answer = await rpc(created, bearer(created, ['read']), 'tools/call', { name: 'server_history', arguments: { id: 'web' } })
+    expect(answer.body.result.isError).toBe(false)
+    const data = answer.body.result.structuredContent
+    expect(data).toMatchObject({ id: 'web', workspace: 'default', crashes: 1, restarts: 2, uptime: 0.5 })
+    expect(data.events.map((event: { type: string }) => event.type)).toEqual(['start', 'crash'])
+    expect(data.events[0]).toMatchObject({ type: 'start', actor: 'agent' })
+    expect(data.events[0], 'the command line never reaches the model').not.toHaveProperty('detail')
+    expect(data.events[1]).toMatchObject({ type: 'crash', upMs: 60_000 })
+    const text = answer.body.result.content[0].text
+    expect(text).not.toContain('sup3r-s3cret')
+    expect(answer.body.result.content[0].text).toContain('2026-01-01T00:00:00.000Z')
+  })
+
+  it('writes one record per call, with who, what and how it ended — never the arguments', async () => {
+    const created = await makeFixture({ password: 'a-long-enough-password', servers: [{ id: 'web', command: 'node' }], views: [makeView('web')] })
+    fixtures.push(created)
+    const config = bearer(created, ['read', 'config'])
+    await rpc(created, config, 'tools/call', { name: 'get_server', arguments: { id: 'web' } })
+    // A refusal is recorded too: it is the line that says an agent tried.
+    await rpc(created, config, 'tools/call', { name: 'update_server', arguments: { id: 'ghost', changes: { port: 1 } } })
+    // A tool the credential cannot use is refused before it runs, and still lands in the log.
+    await rpc(created, bearer(created, ['read']), 'tools/call', { name: 'remove_server', arguments: { id: 'web' } })
+
+    const file = path.join(created.dir, '.hh', '.logs', 'mcp-calls.ndjson')
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(lines.map((line: { tool: string }) => line.tool)).toEqual(['get_server', 'update_server', 'remove_server'])
+    expect(lines[0]).toMatchObject({ via: 'token', tool: 'get_server', id: 'web', outcome: 'ok' })
+    expect(typeof lines[0].account).toBe('string')
+    // A refusal from the API is `refused`: the tool never produced an answer of its own.
+    expect(lines[1]).toMatchObject({ tool: 'update_server', id: 'ghost', outcome: 'refused', code: 'UNKNOWN_SERVER' })
+    expect(lines[2]).toMatchObject({ tool: 'remove_server', outcome: 'refused', code: 'TOKEN_SCOPE' })
+    for (const line of lines) {
+      expect(line, 'no argument or response is written').not.toHaveProperty('changes')
+      expect(line).not.toHaveProperty('arguments')
+      expect(JSON.stringify(line)).not.toContain('hh_')
+    }
+  })
+})
 describe('the local channel, POST /_hh/mcp', () => {
   const local = { 'x-home-hosted-token': 'runtime-token', 'content-type': 'application/json' }
 

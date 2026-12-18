@@ -12,8 +12,10 @@
  */
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
+import type { McpContext } from '#src/mcp/protocol'
 import type { McpApi } from '#src/mcp/tools'
 import type { AuthIdentity } from '#src/services/auth'
+import type { McpCallLog } from '#src/services/mcp-call-log'
 import type { ApiTokenScope } from '#src/shared/api-scopes'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
@@ -28,6 +30,9 @@ import { INTERNAL_IDENTITY } from '#src/middleware/auth'
 import { isLoopbackRequest } from '#src/middleware/loopback'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 import { lazy } from '#src/shared/lazy'
+
+/** How a caller reached the panel, as the call log records it. */
+type McpVia = 'token' | 'cookie' | 'local' | 'unarmed'
 
 /** How a route reaches the finished app, which does not exist yet while the routes are built. */
 export interface AppSelf {
@@ -94,7 +99,7 @@ function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
   }
 }
 
-async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTokenScope[] | null, self: AppSelf): Promise<Response> {
+async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTokenScope[] | null, self: AppSelf, calls: McpCallLog | undefined, via: McpVia): Promise<Response> {
   let message: unknown
   try {
     message = await c.req.json()
@@ -104,7 +109,17 @@ async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTo
   }
   // One message per POST (2025-06-18 on); an older client's batch is answered item by item.
   const batch = Array.isArray(message) ? message : null
-  const context = { version: appVersion(), scopes, api: selfApi(self, c, identity) }
+  const context = {
+    version: appVersion(),
+    scopes,
+    api: selfApi(self, c, identity),
+    // Who called, and how: the pieces a call log needs that only this layer knows.
+    observe: (call: NonNullable<McpContext['observe']> extends (value: infer V) => void ? V : never) => calls?.append({
+      via,
+      ...(identity.account === undefined ? {} : { account: identity.account.id }),
+      ...call,
+    }),
+  }
   if (batch !== null) {
     const answers = (await Promise.all(batch.map(item => handleMcpMessage(item, context)))).filter(item => item !== null)
     return answers.length === 0 ? c.body(null, 202) : c.json(answers)
@@ -127,21 +142,24 @@ function notAllowed(c: Context): never {
 }
 
 /** `POST /api/mcp`, behind the `/api` guards. */
-export function createMcpApiRoute(self: AppSelf) {
+export function createMcpApiRoute(self: AppSelf, deps: Pick<AppDeps, 'mcpCalls'> = {}) {
   return appFactory.createApp()
     .post('/mcp', describeRoute(mcpDoc), async (c) => {
       const outer = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
       // The guard let this caller through. One it let through without a credential (authentication
       // off, on this machine) acts with every scope, exactly as it would on any other route.
       const identity: AuthIdentity = outer?.authenticated === true ? outer : { authenticated: true, method: 'token', session: null }
-      return answer(c, identity, identity.account?.scopes ?? null, self)
+      // The call log records the channel: a session cookie is not a bearer credential, and with
+      // authentication off nothing identified the caller at all.
+      const via: McpVia = outer?.authenticated !== true ? 'unarmed' : outer.method === 'cookie' ? 'cookie' : 'token'
+      return answer(c, identity, identity.account?.scopes ?? null, self, deps.mcpCalls, via)
     })
     .get('/mcp', describeRoute({ tags: ['mcp'], summary: 'Not offered: the MCP server opens no stream', responses: { 405: ERROR_RESPONSES[405] } }), c => notAllowed(c))
     .delete('/mcp', describeRoute({ tags: ['mcp'], summary: 'Not offered: the MCP server keeps no session', responses: { 405: ERROR_RESPONSES[405] } }), c => notAllowed(c))
 }
 
 /** `POST /_hh/mcp`, for the stdio bridge on this machine. */
-export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: AppSelf) {
+export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken' | 'mcpCalls'>, self: AppSelf) {
   return appFactory.createApp()
     .post('/mcp', describeRoute({ ...mcpDoc, summary: 'Model Context Protocol for the CLI\'s stdio bridge on this machine (run.json token, loopback)' }), async (c) => {
       const token = c.req.header('x-home-hosted-token')
@@ -150,7 +168,8 @@ export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: A
       if (!isLoopbackRequest(c))
         throw new DetailedError('only this machine may use the local MCP channel', { statusCode: 403, code: 'NOT_LOOPBACK' })
       const scopes = localScopes(c.req.header(MCP_SCOPE_HEADER))
-      return answer(c, localIdentity(scopes), scopes, self)
+      // The bridge is this machine's own channel: it runs as the CLI, not as an account.
+      return answer(c, localIdentity(scopes), scopes, self, deps.mcpCalls, 'local')
     })
 }
 

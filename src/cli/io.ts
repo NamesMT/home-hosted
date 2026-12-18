@@ -30,6 +30,15 @@ export function invocation(): string {
   return home === undefined || home.length === 0 ? program : `${program} --home ${shellQuote(home)}`
 }
 
+/**
+ * The invocation, without the `--home` that only reaches a checkout (`pnpm exec tsx src/cli.ts --home`).
+ * For a hint that another person — or an agent reading an MCP tool result — may have to run: a
+ * developer-checkout command and its absolute state path are noise, and often unrunnable, for them.
+ */
+export function portableInvocation(): string {
+  return invocationProgram()
+}
+
 function invocationProgram(): string {
   const override = process.env.HHOSTED_INVOCATION?.trim()
   if (override !== undefined && override.length > 0)
