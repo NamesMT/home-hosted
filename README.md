@@ -189,15 +189,56 @@ Gemini CLI, OpenCode, …) and `~/.claude/skills` (Claude Code), with the exact 
 </details>
 
 <details>
-<summary><b>🔌 Use it as an MCP server</b></summary>
+<summary><b>🔌 Connect Claude Code, Codex or any MCP client</b></summary>
+
+Your panel is already running, so this is the whole setup — one command prints the block your client
+reads:
 
 ```bash
-home-hosted mcp --print-config    # the {"mcpServers": …} entry for your AI tool
+home-hosted mcp --print-config --client claude    # .mcp.json, plus the one-line `claude mcp add-json`
+home-hosted mcp --print-config --client codex     # [mcp_servers.home-hosted] for ~/.codex/config.toml
+home-hosted mcp --print-config                    # plain mcpServers JSON, for any other client
 ```
 
-Tools for servers, logs, lifecycle and jobs, each a call on the panel's own API. Remote clients use
-`POST /api/mcp` with a bearer credential and see only what its scopes allow.
-More: [CLI.md](./docs/CLI.md#mcp), [API.md](./docs/API.md#mcp).
+Paste it into that file and the agent has the tools. Start it with `--scope read,logs` and add
+`lifecycle`, or an account narrowed to named servers, once you trust what it does
+([SECURITY.md](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something)).
+
+Tools for servers, logs, lifecycle and jobs, each a call on the panel's own API. An agent on another
+machine connects to `POST /api/mcp` with an account's bearer credential instead of a subprocess
+([API.md](./docs/API.md#mcp)). More: [CLI.md](./docs/CLI.md#mcp).
+
+</details>
+
+<details>
+<summary><b>⏱ See it work: a five-minute demo with a throwaway panel</b></summary>
+
+One deliberate failure, one agent, one question — and everything lives in `./demo`, so delete the
+folder and nothing is left behind:
+
+```bash
+npx home-hosted --home ./demo up --port 3999
+npx home-hosted --home ./demo add demo --port 4010 -- node -e "setInterval(() => console.error('demo: cannot reach the database'), 1000)"
+npx home-hosted --home ./demo start demo          # never answers 4010, so it reports unhealthy
+```
+
+Hand an agent that panel, **read-only**, and ask it *"What is running, and why is the demo
+unhealthy?"*:
+
+```bash
+npx home-hosted --home ./demo mcp --print-config --client claude --scope read,logs   # or --client codex
+```
+
+A good answer names `demo`, quotes `demo: cannot reach the database`, and offers to restart it. With
+`read,logs` it cannot restart anything — that is the point of the first run. Then decide what it may do:
+
+```bash
+npx home-hosted --home ./demo account create agent --scope read,logs,lifecycle --servers demo
+```
+
+`--servers demo` keeps every server readable and lets start, stop and restart name **only** `demo`, so
+a healthy neighbour cannot be bounced. That is the grant an agent should get in real use: diagnosis on
+everything, a bounce on what you named.
 
 </details>
 
