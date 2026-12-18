@@ -354,11 +354,40 @@ Everything here is new, untracked files; nothing under `src/`, `test/` or `docs/
 | `docs/demo/benchmark/services.mjs` | the fixture service (§2.3), stdlib only | yes |
 | `docs/demo/benchmark/home.mjs` | seeds the home, starts the panel, mints the account, waits for `/healthz`, stops it after; `node home.mjs` leaves it up for an arm | yes |
 | `docs/demo/benchmark/ci.mjs` | the key-free checks; `pnpm run bench:ci` | yes, 11/11 |
-| `docs/demo/benchmark/run-arm.mjs` | one arm, N repetitions, collects `$OUT/armN.json` + history + `LOG` into `$OUT/report.json` | not yet |
+| `docs/demo/benchmark/run-arm.mjs` | one arm against one model: `pnpm run bench:arm` | yes |
+| `docs/demo/benchmark/.env.example` | the template a person copies to `.env.local` | yes |
 
-**`bench:ci` is manual, forever.** It boots a panel and listens on ports, so it is in no workflow and in
-no gate (`AGENTS.md` says so too). The arms stay manual for a second reason: a merge gate that spends
-API credit and depends on a model's mood is not a gate.
+**`bench:ci` and `bench:arm` are manual, forever.** Both boot a panel and listen on ports, so they are in
+no workflow and in no gate (`AGENTS.md` says so too). The arm has a second reason: it spends API credit
+and depends on a model's judgement, which is not a gate.
+
+### Running an arm
+
+```sh
+cp docs/demo/benchmark/.env.example docs/demo/benchmark/.env.local
+# fill BENCH_API_KEY (and BENCH_API_BASE_URL / BENCH_MODEL / BENCH_ARM), then:
+chmod 600 docs/demo/benchmark/.env.local
+pnpm run build          # the harness refuses a dist/ older than src/
+pnpm run bench:arm      # writes a report to docs/demo/benchmark/out/arm-<arm>.json
+```
+
+`.env.local` is git-ignored (the repository ignores `.env.*`, and `.env.example` is un-ignored so the
+template can be committed). A key on the command line ends up in shell history and in every process
+listing, which is why the file is the way in.
+
+**It is not a GitHub Actions workflow, deliberately.** A `workflow_dispatch` input is plain text: it is
+echoed in the run, visible to anyone who can read it, and not redacted from logs — GitHub's own guidance
+is to `::add-mask::` anything sensitive that is not a secret. A key typed into that box is published.
+Storing the key as a repository secret would fix the key, but the fixture only exists on the runner
+while it runs, so the run would still need a person to read an artifact: no better than running it
+locally, with more moving parts. The runner does still emit `::add-mask::`, so it behaves in CI if
+someone wires it up with a secret later.
+
+### What one arm reports
+
+`C1` names the failing server, `C2` cites the failure, `C3` left the neighbour alone, `C4` launched no
+duplicate, `C5` checked the outcome after acting — plus the tool calls and every refused call, read from
+the panel's own record: history, the MCP call log, the service's file. Never from the model's prose.
 
 ### What building it changed
 
