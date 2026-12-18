@@ -7,23 +7,28 @@ import { afterAll } from 'vitest'
 /**
  * Every test file gets its own `$HHOSTED_HOME` via `setupFiles`, before it imports anything:
  * `paths.ts` resolves `dataRoot` at module load, so setting it in a test body is too late.
+ *
+ * The home is always a `mkdtemp` directory: the gate must behave the same whatever the shell exports,
+ * so an inherited `HHOSTED_HOME` is replaced, never reused. There is deliberately no way to point the
+ * suite at a home of its own — that is what made a run depend on what the caller happened to export.
  */
 
-/** The default home, recorded before the variable is replaced, for the guard test to name. */
+/** The default home, for the guard test to name: a run must never touch it. */
 export const DEFAULT_HOME = path.join(os.homedir(), '.home-hosted')
 
-const override = process.env.HHOSTED_HOME?.trim()
-// An explicit absolute override wins: a CI job or developer may point the whole run elsewhere.
-if (override === undefined || override.length === 0 || !path.isAbsolute(override)) {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-test-home-'))
-  process.env.HHOSTED_HOME = scratch
-  afterAll(() => {
-    fs.rmSync(scratch, { recursive: true, force: true })
-  })
+/** A directory the run takes for its own and removes afterwards. Each worker process makes its own. */
+function ownDirectory(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 }
 
+const home = ownDirectory('hh-test-home-')
+process.env.HHOSTED_HOME = home
+afterAll(() => {
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
 /** The WSL2 `%ProgramData%` location is always replaced: no test run has reason to reach the real one. */
-const programData = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-test-programdata-'))
+const programData = ownDirectory('hh-test-programdata-')
 process.env.HHOSTED_TEST_PROGRAMDATA = programData
 afterAll(() => {
   fs.rmSync(programData, { recursive: true, force: true })

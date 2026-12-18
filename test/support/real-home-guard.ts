@@ -101,6 +101,7 @@ export async function setup(): Promise<() => Promise<void>> {
       'A test must not reach real state. `src/helpers/paths.ts` resolves `dataRoot` once at import, so a',
       'file that sets `process.env.HHOSTED_HOME` in its body is already too late; the WSL helper honours',
       '`HHOSTED_TEST_PROGRAMDATA`, which `test/support/test-home.ts` sets. Point the test at `mkdtemp`.',
+      '',
     )
     throw new Error(lines.join('\n'))
   }

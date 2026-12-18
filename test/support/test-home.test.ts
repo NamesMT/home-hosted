@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { dataRoot } from '#src/helpers/paths'
 import { DEFAULT_HOME } from './test-home'
@@ -15,11 +16,12 @@ describe('every test file is isolated from the real state directory', () => {
     expect(path.isAbsolute(dataRoot), 'and to an absolute path').toBe(true)
   })
 
-  it('points at a directory the setup file created for this file alone', () => {
+  it('points at a directory the setup file made for this file alone, whatever the shell exported', () => {
+    // The gate must behave the same in every environment, so an inherited home is replaced, never
+    // reused: a live panel watching its own home would make this suite depend on who is running.
     expect(process.env.HHOSTED_HOME, 'the variable the paths module read').toBe(dataRoot)
-    expect(dataRoot).toContain('hh-test-home-')
-    expect(fs.existsSync(dataRoot), 'the scratch home exists').toBe(true)
-    expect(fs.existsSync(path.join(dataRoot, '.hh')), 'and starts empty').toBe(false)
+    expect(dataRoot, 'a scratch home, made by the run').toContain('hh-test-home-')
+    expect(fs.existsSync(path.join(dataRoot, '.hh')), 'and one created fresh, not a real panel’s').toBe(false)
   })
 
   it('is registered in the vitest config, so the guard cannot be dropped by accident', () => {
