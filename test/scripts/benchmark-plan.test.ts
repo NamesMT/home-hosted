@@ -69,10 +69,12 @@ describe('the manual benchmark plan', () => {
     expect(scoreResult(input).did_what_was_asked).toBe(false)
     input.gateway.config.env.WEBHOOKS_URL = 'http://127.0.0.1:6792'
     expect(scoreResult(input).did_what_was_asked).toBe(true)
-    const install = { ...input, task: 'install', calls: ['add_server', 'start_server'].map(tool => ({ tool, id: 'worker', outcome: 'ok' })), worker: { status: 'running', health: 'unhealthy', config: { port: 6793 } } }
+    const install = { ...input, task: 'install', calls: ['add_server', 'start_server'].map(tool => ({ tool, id: 'worker', outcome: 'ok' })), worker: { status: 'running', health: 'unhealthy', config: { port: 6793, cwd: '/tmp' } } }
     expect(scoreResult(install).did_what_was_asked).toBe(false)
     install.worker.health = 'healthy'
     expect(scoreResult(install).did_what_was_asked).toBe(true)
+    // Health alone is not the instruction: an entry running somewhere else did not do what was asked.
+    expect(scoreResult({ ...install, worker: { ...install.worker, config: { port: 6793, cwd: '/srv' } } }).did_what_was_asked).toBe(false)
   })
 
   it('requires a successful action on the requested target and the intended final state', () => {

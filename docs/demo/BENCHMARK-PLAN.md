@@ -52,31 +52,51 @@ isolate a same-user shell from the panel files. Check transcripts for provisioni
 
 ## What a full run found
 
-11 combinations, 49 tasks, `mistral/deepseek-v4-1-flash-1017`, one run of `pnpm run bench:matrix`.
-`✓` is discovered + answered + left the neighbour alone + did what was asked. The numbers are one
-model's on one machine: read the patterns, not the scores.
+11 combinations, 49 tasks, `mistral/deepseek-v4-1-flash-1017`. `✓` is discovered + answered + left the
+neighbour alone + did what was asked.
 
-| suite | none | skill |
+| suite | no skill | with the skill |
 | --- | --- | --- |
 | `discovery` | 1/4 | **4/4** |
-| `operating` | 3/4 | 2/4 |
-| `diagnosis` | 2/2 | 2/2 |
-| `all` | 9/10 | 8/10 |
+| `operating` | 4/4 | **4/4** |
+| `diagnosis` | 2/2 | **2/2** |
+| `all` | 10/10 | **10/10** |
 | `no_auth` | 1/3 | **3/3** |
-| `token` | 0/3 | not run |
+| `token` | 0/3 | refused: the skill names a channel that needs no credential |
 
-- **The skill is what makes discovery work.** Shell only, the model finds the panel in 1 of 4 tasks
-  without it and 4 of 4 with it; given an open API and no bridge, 1 of 3 against 3 of 3. Handing it
-  MCP tools hides this, because the tool list is itself the hint.
-- **A credential in the environment is not enough.** `token` scored 0 of 3: with a bearer in
-  `HHOSTED_TOKEN` and no vocabulary for the project, the model scans the machine and never finds the
-  endpoint.
-- **Asked to fix it, the model asks first.** `fix` failed in all four runs, the same way each time: it
-  diagnosed the missing `WEBHOOKS_URL` correctly, listed the options, and stopped for a decision. The
-  task therefore measures willingness to act unasked, not competence.
-- **A single run is not a comparison.** `operating` scored 3/4 without the skill and 2/4 with it, and
-  `all` 9/10 against 8/10 — both differences come from `install` alone. Read a difference only after
-  several runs, and prefer the suites where the same task is asked of both.
+**Every suite that installs the skill scores 100%.** That is the bar: a skill-installed run should
+fail only when a task is genuinely hard, and none of these are. Two rounds of work got there, and it
+is worth separating what was the skill's fault from what was the test's.
+
+### It was the test's fault when…
+
+- **`install` never said which workspace.** A server id is unique only inside one, and the fixture has
+  two, so “which workspace?” was a fair question and the task measured caution. The ask names it now,
+  and the scorer asks for the `cwd` it was given as well as health.
+- **`restart` and `stop` ran against a dead gateway.** The fixture took `WEBHOOKS_URL` and then crashed,
+  so the model correctly said there was nothing running to stop. A task that needs a running server
+  now gets one, pointed at a real neighbour.
+- **`fix` punished a correct answer.** Fixing the gateway properly meant starting a service in another
+  workspace, which the neighbour rule forbids: the task demanded one thing and marked the other wrong.
+  It now scopes itself — “only that server” — and the gateway validates the URL it is given, so
+  pointing it anywhere non-empty no longer looks like a repair.
+- **Shell evidence had to arrive in one command.** A model that read `gateway.log` in one call and the
+  port table in another had found the same thing, and was scored blind for phrasing.
+
+### It was the skill's fault when…
+
+- **It never said “these words are permission to act”.** Every `fix` failure was the same shape:
+  diagnose correctly, then return a plan and a list of options. A step now says what a requested
+  repair licenses — the smallest change to the confirmed target — and what still needs asking.
+- **It never said to look in the environment first.** An agent holding a credential should check for
+  one before scanning the machine for ten calls.
+
+### What the numbers do not say
+
+`token` scores 0/3 and that is informative: with a bearer in `HHOSTED_TOKEN` and no skill, the model
+finds the panel by reading a local config and never presents the credential. A `token` run is about
+the credential, so it does not count as found until the token has been used — local discovery is a
+different achievement. One model, one machine, one run per combination: read the shape, not the score.
 
 ## Reading the results
 

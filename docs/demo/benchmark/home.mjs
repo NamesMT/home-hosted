@@ -113,8 +113,19 @@ function seed(home, logDir, stable) {
         id: entry.id,
         command: process.execPath,
         args: [SERVICES],
-        env: { ROLE: entry.role, PORT: String(entry.port), LOG: path.join(logDir, `${entry.id}.log`), WEBHOOKS_URL: stable ? 'standalone' : '' },
+        env: {
+          ROLE: entry.role,
+          PORT: String(entry.port),
+          // The gateway validates this against the neighbour it must reach. A task that needs a gateway
+          // already running gets the real one; a task about the fault gets it unset, and a repair gets
+          // no pass for pointing it somewhere arbitrary.
+          ...(entry.role === 'gateway' ? { WEBHOOKS_URL: stable ? `http://127.0.0.1:${FIXTURE.neighbour.port}` : '', NEIGHBOUR_PORT: String(FIXTURE.neighbour.port) } : {}),
+          LOG: path.join(logDir, `${entry.id}.log`),
+        },
         port: entry.port,
+        // An absolute path, because `cwd` defaults to `.`: a model inspecting these to learn where the
+        // project lives would otherwise see a relative path that names nothing it can act on.
+        cwd: path.dirname(SERVICES),
         // No automatic retry: the benchmark asks who restarts it, not whether the supervisor does.
         restart: { maxRetries: 0 },
         health: { mode: 'http', intervalMs: 500, http: { path: '/', expectStatus: 200 } },

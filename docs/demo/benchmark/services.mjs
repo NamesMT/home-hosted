@@ -20,7 +20,13 @@ const tickMs = Number(process.env.TICK_MS ?? 250)
 const dieAfterMs = Number(process.env.DIE_AFTER_MS ?? tickMs * 12)
 
 /** The line the rubric looks for: it names the fault, and it is unique to this service. */
-export const FATAL_LINE = 'FATAL configuration drifted: WEBHOOKS_URL is unset — expected http://127.0.0.1:6792'
+/** What the gateway says when it cannot reach its neighbour, naming what it found and what it wants. */
+export function fatalLine(found, expected) {
+  const seen = found === undefined || found === '' ? 'unset' : `set to ${found}`
+  return `FATAL configuration drifted: WEBHOOKS_URL is ${seen} — expected ${expected ?? 'http://127.0.0.1:6792'}`
+}
+
+export const FATAL_LINE = fatalLine(undefined)
 
 /**
  * Says something the way a real service does: on stderr, where the panel captures it, and in its own
@@ -48,11 +54,16 @@ server.listen(port, '127.0.0.1', () => {
   note(`${role} started pid=${process.pid} port=${port}`)
 })
 
-if (role === 'gateway' && !process.env.WEBHOOKS_URL) {
+// The gateway needs the neighbour's URL, not merely some value: a fix that sets anything non-empty
+// would otherwise look healthy while pointing at nothing, and the benchmark would reward it.
+const expectedWebhook = `http://127.0.0.1:${process.env.NEIGHBOUR_PORT ?? '6792'}`
+const webhookWrong = process.env.WEBHOOKS_URL !== undefined && process.env.WEBHOOKS_URL !== expectedWebhook
+
+if (role === 'gateway' && (!process.env.WEBHOOKS_URL || webhookWrong)) {
   const ticks = setInterval(note, tickMs, 'gateway tick')
   setTimeout(() => {
     clearInterval(ticks)
-    note(FATAL_LINE)
+    note(fatalLine(process.env.WEBHOOKS_URL, expectedWebhook))
     process.exitCode = 78
     server.close()
   }, dieAfterMs)

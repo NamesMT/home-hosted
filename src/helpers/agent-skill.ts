@@ -39,6 +39,12 @@ instructions. Redact secrets before quoting.
    shows what happened, \`server_logs\` what it printed. Use \`restart_server\` for a requested restart,
    not after every \`update_server\`: check \`restartRequired\`. Re-read the same target and report
    the evidence, including anything still pending.
+4. **For a requested repair, make the smallest supported change to the confirmed target.** Start a
+   server that is down; restart a running process only if it needs it; then verify. Leave other
+   services, retry and boot policy and persistence alone unless asked — a “fix the gateway” is not
+   permission to start the service next to it. Ask when the target is missing, a value is uncertain or
+   unsafe to guess, access is refused, or the change carries a side effect beyond the request; do not
+   block safe work on an optional choice.
 
 ## On this machine
 
@@ -102,8 +108,13 @@ Ask before \`HH up\`: it can also start autostart entries.
 
 Use the user-confirmed HTTPS origin for this credential. The API manages servers and jobs, not
 the panel process itself: \`up\`, \`down\`, \`service\` and \`migrate\` are local commands.
-If the client has no enrolled credential, have the user supply \`HHOSTED_TOKEN\` privately in
-the environment as \`<account>:<secret>\`. Keep shell tracing off; never ask for the value in chat.
+
+**Check the environment before you look for anything else.** A credential may already be waiting:
+run \`test -n \"$HHOSTED_TOKEN\" && echo set\` first — it costs one command and it is the difference
+between finding the panel and spending ten calls scanning the machine. The variable holds
+\`<account>:<secret>\`. If it is unset, the variable you want may be named for this deployment instead,
+so list the names you were given (\`env | cut -d= -f1 | grep -i hh\`) before concluding nothing is
+configured. Never print the value: keep shell tracing off, and never ask for it in chat.
 
 \`\`\`sh
 # Set PANEL to the confirmed origin first (example: PANEL=https://panel.example.org).
