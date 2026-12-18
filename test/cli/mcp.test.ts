@@ -5,6 +5,7 @@ import process from 'node:process'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { mcpClient, mcpClientConfig, mcpLaunch, mcpScopes, runBridge } from '#src/cli/mcp'
+import { shellQuote } from '#src/helpers/shell'
 
 /** The stdio bridge with streams and a fake panel: what a client sees on stdout, line by line. */
 async function bridge(lines: unknown[], forward: BridgeDeps['forward']): Promise<Array<Record<string, any>>> {
@@ -111,8 +112,11 @@ describe('mcpClient and mcpClientConfig', () => {
     expect(isJson).toBe(true)
     const block = text.slice(0, text.indexOf('\n#'))
     expect(JSON.parse(block)).toEqual({ mcpServers: { 'home-hosted': launch } })
-    const one = text.slice(text.indexOf('claude mcp add-json '))
-    expect(JSON.parse(one.slice('claude mcp add-json home-hosted \''.length, one.lastIndexOf('\'')))).toEqual(launch)
+    // The command quotes its argument for the platform's shell (POSIX single quotes, `cmd.exe`
+    // double quotes), so the assertion undoes that quoting rather than restating one platform's.
+    const one = text.slice(text.indexOf('claude mcp add-json home-hosted ')).trimEnd()
+    const quoted = one.slice('claude mcp add-json home-hosted '.length)
+    expect(quoted).toBe(shellQuote(JSON.stringify(launch)))
     expect(text, 'the block carries no comment inside it').toMatch(/^\{\n {2}"mcpServers"/)
   })
 
@@ -120,9 +124,12 @@ describe('mcpClient and mcpClientConfig', () => {
     const client = mcpClient('claude') as 'claude'
     const odd = { command: '/usr/bin/node', args: ['/opt/hh/bin/home-hosted.mjs', '--home', '/home/o\'brien', 'mcp'] }
     const { text } = mcpClientConfig(client, odd)
-    const line = text.slice(text.indexOf('claude mcp add-json ')).trim()
-    // A shell runs it as written: the quote is escaped, not closing the argument.
-    expect(line).toContain('o' + '\'' + '\\' + '\'\'' + 'brien')
+    const quoted = text.slice(text.indexOf('claude mcp add-json home-hosted ')).slice('claude mcp add-json home-hosted '.length).trim()
+    // A shell runs it as written: the embedded quote is escaped for whichever shell this is, so the
+    // value a shell would pass back is exactly the JSON, apostrophe and all.
+    expect(quoted).toBe(shellQuote(JSON.stringify({ command: odd.command, args: odd.args })))
+    const unquoted = process.platform === 'win32' ? quoted.slice(1, -1) : quoted.slice(1, -1).replaceAll(`'\\''`, `'`)
+    expect(JSON.parse(unquoted).args).toContain('/home/o\'brien')
   })
 
   it('writes the TOML table Codex reads, escaping a Windows path so it parses', () => {
