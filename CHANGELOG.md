@@ -1,6 +1,60 @@
 # Changelog
 
 
+## v0.24.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.3...v0.24.0)
+
+### 🚀 Enhancements
+
+- **auth:** ⚠️  Grant start, stop and restart on named servers, and a logs scope ([5701a631](https://github.com/NamesMT/home-hosted/commit/5701a631))
+- **uis:** Set the server grant on the account form ([8ad91916](https://github.com/NamesMT/home-hosted/commit/8ad91916))
+- **mcp:** A history tool, a call log, and one answer per request ([20563ec2](https://github.com/NamesMT/home-hosted/commit/20563ec2))
+- **bench:** Ask general questions, isolate every task, and add a shell-only arm ([bda332ee](https://github.com/NamesMT/home-hosted/commit/bda332ee))
+- **bench:** Measure the access a deployment really has, not just the bridge ([0b4a0091](https://github.com/NamesMT/home-hosted/commit/0b4a0091))
+- **bench:** Teach the skill the remote case, harden the benchmark, close two grants ([67770b2c](https://github.com/NamesMT/home-hosted/commit/67770b2c))
+
+### 🩹 Fixes
+
+- Validate prereleases and respect restrictive umasks and container process states in tests ([0b255192](https://github.com/NamesMT/home-hosted/commit/0b255192))
+- **release:** Validate notes before pushing the commit and tag atomically ([50303ab6](https://github.com/NamesMT/home-hosted/commit/50303ab6))
+- **scripts:** Keep the verify:actions deploy marker out of the tree ([0f28042e](https://github.com/NamesMT/home-hosted/commit/0f28042e))
+- **test:** The gate never inherits a home from the shell ([9d619735](https://github.com/NamesMT/home-hosted/commit/9d619735))
+- **bench:** Make the fixture behave like a service, and read every gateway framing ([edac7ca0](https://github.com/NamesMT/home-hosted/commit/edac7ca0))
+- **bench:** A blind grant was silently getting every tool ([ff78c85f](https://github.com/NamesMT/home-hosted/commit/ff78c85f))
+- Close a destructive start, a silent admin grant, and a broken remote example ([71ca31b4](https://github.com/NamesMT/home-hosted/commit/71ca31b4))
+- **test:** A quoting assertion that assumed a POSIX shell ([066d3767](https://github.com/NamesMT/home-hosted/commit/066d3767))
+- **cli:** Say "no server" with a flag a server id can never be ([c36694ec](https://github.com/NamesMT/home-hosted/commit/c36694ec))
+
+### 💅 Refactors
+
+- **bench:** A suite is what to ask, a grant is what the agent may do ([3078ae0e](https://github.com/NamesMT/home-hosted/commit/3078ae0e))
+
+### 📖 Documentation
+
+- **readme:** Sharpen positioning from review feedback ([1e251f98](https://github.com/NamesMT/home-hosted/commit/1e251f98))
+- **readme:** Rewrite the Why? section as a pain-point list ([8653eb2b](https://github.com/NamesMT/home-hosted/commit/8653eb2b))
+- A five-minute agent demo, separate from the MCP setup ([52fc872f](https://github.com/NamesMT/home-hosted/commit/52fc872f))
+
+### 🏡 Chore
+
+- **release:** Publish MCP registry metadata with the package ([b4cb109d](https://github.com/NamesMT/home-hosted/commit/b4cb109d))
+
+### ✅ Tests
+
+- **bench:** A manual agent benchmark, never in the gate ([9ddd15af](https://github.com/NamesMT/home-hosted/commit/9ddd15af))
+- **bench:** Run one arm against a real model, from a local command ([74c93017](https://github.com/NamesMT/home-hosted/commit/74c93017))
+
+#### ⚠️ Breaking Changes
+
+- **auth:** ⚠️  Grant start, stop and restart on named servers, and a logs scope ([5701a631](https://github.com/NamesMT/home-hosted/commit/5701a631))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+- Codex
+
 ## v0.23.3
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.2...v0.23.3)
