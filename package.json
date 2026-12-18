@@ -4,6 +4,7 @@
   "version": "0.23.3",
   "packageManager": "pnpm@12.5.1",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
+  "mcpName": "io.github.NamesMT/home-hosted",
   "author": "NamesMT <dangquoctrung123@gmail.com>",
   "license": "MIT",
   "homepage": "https://github.com/NamesMT/home-hosted#readme",
@@ -81,6 +82,7 @@
     "docs/branding/social-preview.png",
     "docs/demo/blank-host-restore.sh",
     "scripts/prepare.mjs",
+    "server.json",
     "uis/stock/dist"
   ],
   "engines": {
@@ -114,7 +116,8 @@
     "build:uis": "node scripts/build-uis.mjs --zip",
     "brand": "node scripts/build-brand.mjs",
     "media": "node scripts/capture-media.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "bench:ci": "node docs/demo/benchmark/ci.mjs"
   },
   "dependencies": {
     "@namesmt/utils": "^0.5.21",

@@ -59,12 +59,39 @@ at **module load**.
    the bump. `node scripts/release-notes.mjs <version>` exits 1 until changelogen has written the
    section in the workflow; that is expected, never hand-write a CHANGELOG entry.
 
+   That same check reads `server.json` too: it fails when the MCP registry entry, `package.json#mcpName`
+   and the package's version disagree, so fix them **before** dispatching. The workflow syncs the version
+   afterwards (`--sync-mcp`, folded into the release commit) and re-verifies it (`--verify-mcp`). Never
+   hand-bump one of the two files; a release that is already tagged has been checked.
+
 ## Upgrade notes
 
 The CHANGELOG lists what changed, never what a person must do. Anything someone must act on goes in
 [UPGRADING.md](UPGRADING.md) under `## <version>`, and `scripts/release-notes.mjs` lifts every section
 up to the released version into the release body (`test/scripts/release-notes.test.ts`). Write **one
 section for the version actually dispatched**, however many migrations the release contains.
+
+## The MCP registry
+
+`server.json` is what the [MCP registry](https://modelcontextprotocol.io/registry) lists: the same package,
+started as `home-hosted mcp --scope read,logs` over stdio, so a client that finds us there gets read and
+log tools and nothing that changes a server. `package.json#mcpName` must equal `server.json#name`
+(`io.github.NamesMT/home-hosted`), and both versions must equal `package.json#version`:
+`check-release-version.mjs` enforces all three, before the bump and after it.
+
+Publish **after** npm has the release, from the released tag (the registry only verifies that the
+metadata matches a package it can fetch):
+
+```sh
+git checkout v<version>
+mcp-publisher login github
+mcp-publisher publish          # reads ./server.json
+```
+
+A metadata-only failure can be retried; do not republish the npm package to fix it. The registry is in
+preview, so its schema can change: the fields we use are checked against
+`https://static.modelcontextprotocol.io/schemas/<version>/server.schema.json`, and `server.json` names
+that schema in `$schema`.
 
 ## Which version to dispatch
 
