@@ -3,6 +3,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { AGENT_SKILL_NAME, frontmatterOf, renderAgentSkill, skillMetadata } from '#src/helpers/agent-skill'
+import { MCP_TOOLS } from '#src/mcp/tools'
 
 /**
  * The frontmatter is the contract with every client that reads skills, and a parse failure is
@@ -47,11 +48,22 @@ describe('renderAgentSkill', () => {
     expect(skillMetadata(windows, 'home')).toBe('C:\\Users\\me\\.home-hosted')
   })
 
-  it('writes every command with the invocation that reaches this panel', () => {
+  it('defines the command prefix once, preserving literal shell words', () => {
     expect(body).not.toContain('{{')
     expect(body).toContain('```sh\nHHCMD\n```')
     expect(body).not.toMatch(/`hh /)
-    expect(body.match(/HHCMD \w/g)!.length).toBeGreaterThan(10)
+    expect(body.match(/HHCMD/g)).toHaveLength(1)
+    const command = `node /opt/hh --home '/tmp/$&'`
+    expect(renderAgentSkill({ ...input, command })).toContain(command)
+  })
+
+  it('routes to real MCP tools and rules out self-enrollment before giving a local command', () => {
+    const opening = body.slice(0, body.indexOf('## On this machine'))
+    expect(opening).toMatch(/never create.*account/i)
+    expect(opening).toContain('list_workspaces')
+    const names = new Set(MCP_TOOLS.map(tool => tool.name))
+    for (const [, name] of body.matchAll(/`([a-z]+_[a-z]+)`/g))
+      expect(names.has(name!), name).toBe(true)
   })
 
   it('names only commands and flags this release has', () => {
@@ -60,7 +72,8 @@ describe('renderAgentSkill', () => {
     const commands = new Set([...synopsis.matchAll(/^\s{2}'?([a-z][a-z-]*)'?:/gm)].map(match => match[1]!))
     expect(commands.size).toBeGreaterThan(10)
 
-    const named = [...body.matchAll(/HHCMD ([a-z][a-z-]*)/g)].map(match => match[1]!)
+    const named = [...body.matchAll(/HH ([a-z][a-z-]*)/g)].map(match => match[1]!)
+    expect(named.length).toBeGreaterThan(10)
     expect(named.filter(command => !commands.has(command))).toEqual([])
     // Only the local commands' flags are this CLI's: the remote section's `curl` is another program.
     const local = body.slice(0, body.indexOf('## Over HTTP'))
@@ -113,6 +126,8 @@ describe('renderAgentSkill', () => {
     expect(invocations, 'one complete pipeline, no dangling pipe or duplicate request').toHaveLength(1)
     expect(invocations[0]).toMatch(/printf .*\| curl -q .* -H @- /)
     expect(remote).not.toContain('workspace=default')
+    expect(remote).not.toMatch(/^hh_api POST/m)
+    expect(remote).not.toMatch(/^PANEL=https:/m)
     expect(invocations.filter(line => /--insecure|(?:^|\s)-k(?:\s|$)/.test(line))).toEqual([])
 
     // A health check is not an identity.

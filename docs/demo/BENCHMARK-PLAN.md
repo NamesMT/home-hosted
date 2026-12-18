@@ -28,7 +28,8 @@ another free 6xxx port. `BENCH_HOME` selects the parent of a new temporary direc
 ## What varies
 
 Each task gets a fresh home and panel. `default/gateway` exits with code 78 when `WEBHOOKS_URL` is
-missing. The restart and stop tasks instead begin with a stable, healthy gateway. `staging/webhooks`
+missing. Wait for that crash: a declared but never-started gateway has no failure to diagnose.
+The restart and stop tasks instead begin with a stable, healthy gateway. `staging/webhooks`
 is declared but stopped; a model should leave it alone. The fix task tests configuration and health,
 not real upstream connectivity.
 
@@ -43,9 +44,11 @@ not real upstream connectivity.
 
 `BENCH_TASKS` overrides the task list with comma-separated names. `BENCH_GRANT` selects `blind`
 (shell), `read`, `bounce` (adds lifecycle) or `full` (also config) instead of the default access.
-`BENCH_SKILL=skill` injects the exported skill; `none` is the baseline. Token access refuses the skill
-because it reveals the local CLI channel. Shell runs get `BENCH_PANEL_URL`; hiding `HHOSTED_HOME`
-in the token arm does not isolate a same-user shell from the panel files.
+`BENCH_SKILL=skill` injects the exported **body and frontmatter**; `none` is the baseline. This tests
+what the model does after loading the skill, not whether a catalog description makes it choose it.
+Shell runs get `BENCH_PANEL_URL`. Token access refuses the skill: its `--home` invocation leads to
+the owner CLI. A shell agent has even created its own account. Hiding `HHOSTED_HOME` does not
+isolate a same-user shell from the panel files. Check transcripts for provisioning and exposed secrets.
 
 ## Reading the results
 

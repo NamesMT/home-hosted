@@ -159,6 +159,7 @@ async function mintAccount(home, id = ACCOUNT.id, scopes = ACCOUNT.scopes) {
 
 /** One owned panel per task. Use the real CLI process, not the launcher shim (especially on Windows). */
 export async function withPanel(body, options = {}) {
+  // Check every task: rebuilding or editing sources halfway through a matrix can invalidate comparisons.
   assertFresh()
   const home = benchHome()
   let panel
@@ -186,6 +187,7 @@ export async function withPanel(body, options = {}) {
     if (!alive || panel.exitCode !== null || panel.signalCode !== null || !ready(home, panel))
       throw new Error(`the fixture did not bind ${base}; check the port and build`)
     started = true
+    // A never-started gateway has no failure to diagnose. Stable tasks start it themselves.
     if (options.start !== false)
       await crashOnce(base, bearer)
     return await body({

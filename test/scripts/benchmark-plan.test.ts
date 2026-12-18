@@ -13,6 +13,19 @@ describe('the manual benchmark plan', () => {
     expect(modelSettings(file, { BENCH_API_KEY: 'env-key', BENCH_API_BASE_URL: 'https://other.example' })).toMatchObject({ key: 'env-key', baseUrl: 'https://other.example' })
   })
 
+  it('never sends a key over plain http off loopback, not even from an isolated run', () => {
+    const key = { BENCH_API_KEY: 'k' }
+    // A remote endpoint must be HTTPS: the key would otherwise cross the network in the clear.
+    expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://panel.example:4991/v1' })).toThrow(/HTTPS/)
+    // Confinement is about what the model may touch, not about the wire, so it is not an exemption.
+    expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://panel.example:4991/v1', BENCH_ISOLATED: '1' })).toThrow(/HTTPS/)
+    // Loopback never leaves the machine.
+    expect(modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://127.0.0.1:4991/v1' })).toMatchObject({ key: 'k' })
+    // HTTPS is unaffected, and credentials in the URL are never allowed.
+    expect(modelSettings({}, { ...key, BENCH_API_BASE_URL: 'https://panel.example/v1' })).toMatchObject({ key: 'k' })
+    expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'https://user:pw@panel.example/v1' })).toThrow(/credentials/)
+  })
+
   it('rejects incomplete, duplicate or mismatched matrix reports before scoring', () => {
     const arm = combinations()[0]
     const results = arm.tasks.map((task: string) => ({ task, transcript: [{ role: 'assistant' }] }))

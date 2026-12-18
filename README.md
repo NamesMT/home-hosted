@@ -186,6 +186,10 @@ Writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills` (C
 Gemini CLI, OpenCode, …) and `~/.claude/skills` (Claude Code), with the exact command that reaches
 *this* panel. `up` keeps it current; `skills uninstall` removes it. More: [CLI.md](./docs/CLI.md#skills).
 
+**A skill teaches; it does not limit access.** A shell with access to the panel home can use the
+owner CLI, including creating accounts. For a restricted agent, give it a scoped HTTPS connection
+instead and keep the panel home and owner shell out of reach ([security guide](./docs/SECURITY.md#agent-access)).
+
 </details>
 
 <details>

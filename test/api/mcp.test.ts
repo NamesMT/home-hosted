@@ -53,6 +53,9 @@ describe('the remote endpoint, POST /api/mcp', () => {
   it('gives a logs-only credential just the two log tools', async () => {
     const created = await fixture()
     const headers = bearer(created, ['logs'])
+    const handshake = (await rpc(created, headers, 'initialize', {})).body.result
+    expect(handshake.instructions).not.toContain('list_servers')
+    expect(handshake.instructions).toContain('server_logs')
     const listed = await rpc(created, headers, 'tools/list')
     expect(listed.status).toBe(200)
     expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['server_logs', 'job_log'])
@@ -135,6 +138,7 @@ describe('update_server', () => {
     expect(stale.isError).toBe(false)
     expect(stale.structuredContent).toMatchObject({ ok: true, id: 'web', restartRequired: true })
     expect(stale.content[0].text).toContain('restart_server')
+    expect(stale.content[0].text).toContain('lifecycle')
 
     // Running, with a field the panel reads live: no restart, and the answer says so.
     view().restartRequired = false

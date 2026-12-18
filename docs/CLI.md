@@ -284,8 +284,8 @@ looks idle.
 
 ## Teaching the agents on this machine
 
-Two ways, and they combine: a **skill** that teaches an agent the CLI, and an **MCP server** that
-hands it tools.
+A **skill** teaches an agent when to use the panel. **MCP** gives it tools. The skill prefers
+enrolled tools and also covers the local owner CLI and the HTTPS API.
 
 ### `skills`
 
@@ -318,9 +318,10 @@ home-hosted skills uninstall                # every root that has it, --dir ones
   points at another home, so a second panel such as a dev checkout cannot take it over. `up` prints
   one `note` while a default root has no skill.
 
-Why it matters: an agent asked to "restart the gateway" should find the panel that already
-supervises it instead of starting a second copy. The skill is only in the agent's catalog when a
-task matches its description, so it costs one line per session, not a context block.
+The catalog description helps an agent recognise “restart the gateway” or “what’s using this port?”
+The body gives the exact local command prefix once, then abbreviates it as `HH`. A trusted local
+operator needs no API account. For restricted access, provision the connection yourself: neither
+the skill nor `mcp --scope` restricts a separate owner shell ([agent access](./SECURITY.md#agent-access)).
 
 ### `mcp`
 
@@ -347,6 +348,8 @@ and this package by absolute path, because a client spawns the bridge with its o
 Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the tools do what you
 expect.
 
+- **Discovery** recommends tools in the current scope. Start with `list_workspaces` and pass the
+  chosen workspace explicitly. With `logs` alone, supply the workspace and id yourself.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
   `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`,
@@ -354,6 +357,9 @@ expect.
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change.
+- **Verify the result.** After start, restart or deploy, check `get_server` for status and health.
+  A deploy can succeed even if its restart is refused. After `run_job`, match the returned `runId`
+  to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.
 - `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,

@@ -438,8 +438,8 @@ tools over stdio ([CLI.md](./CLI.md#mcp)).
 }
 ```
 
-- **The credential decides.** It sits behind the `/api` guards. `tools/list` offers only the tools its
-  scopes allow, and each call runs the matching `/api` route as that caller, so workspace and server limits,
+- **The credential decides.** Discovery instructions and `tools/list` depend on its scopes; cache
+  both privately. The list offers only permitted tools. Each call runs the matching `/api` route as that caller, so workspace and server limits,
   validation and history apply exactly as over plain HTTP. `logs` reads output only; `read` includes logs; `lifecycle` starts, stops,
   frees a port, deploys and runs jobs; `config` declares, changes and removes servers.
 - **One JSON-RPC message per POST, answered with `application/json`.** A notification is `202` with no

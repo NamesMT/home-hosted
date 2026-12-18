@@ -52,10 +52,10 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   (`PATCH /api/auth/accounts/{id}`); a refusal (such as the last admin dropping `admin`) shows beside
   the form.
 - **"Last used"** is the latest sign-in or bearer request with that account, whichever came last.
-- **Managing credentials needs a session.** Creating, editing or revoking an account requires a
-  signed-in session whose account holds `admin` (`403 SESSION_REQUIRED` / `TOKEN_SCOPE`); so do
+- **Managing credentials over the API needs a session.** Creating, editing or revoking an account requires
+  a signed-in session whose account holds `admin` (`403 SESSION_REQUIRED` / `TOKEN_SCOPE`); so do
   switching authentication off, installing a custom UI, and restoring an archive that carries
-  `global:secrets`. A stolen bearer credential therefore cannot mint another or make itself permanent.
+  `global:secrets`. This checks the route, not what a command running as the panel owner can do.
 - **Two refusals keep the panel reachable**: you cannot revoke the account you are signed in as
   (`CANNOT_REVOKE_SELF`), nor the last one that can sign in (`LAST_ACCOUNT`).
 - **Repeated login failures lock out per client address**, escalating to 15 minutes. The whole panel
@@ -125,6 +125,20 @@ limit does not reach them.
 secrets and the panel's own `.control-secrets.json` in the clear, so downloading one needs `config`
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
+
+### Agent access
+
+**Choose whether the agent is a panel owner.** The skill gives the local invocation, including
+`--home` when needed. This is not a credential, but a shell with access to that home can use the
+owner CLI independently of account scopes or MCP approval. It can even create another account
+(all scopes by default) and print its secret into a transcript. A trusted local operator needs no
+new account to inspect or control the panel.
+
+For a restricted agent, keep the owner shell and panel files inaccessible. Create a separate account
+yourself (for example, `home-hosted account create observer --scope read --workspace staging`),
+store the bearer privately in the client and connect to the trusted HTTPS API or `/api/mcp`.
+Do not have the agent provision itself. If it did, review the accounts and revoke unintended access;
+treat any secret printed in the session as exposed.
 
 ### The MCP server holds no power of its own
 

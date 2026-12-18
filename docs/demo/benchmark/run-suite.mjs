@@ -122,7 +122,7 @@ const SUITES = {
    *
    * Meaningful only with `BENCH_SKILL=none`. The skill renders the exact `--home` command that reaches
    * this panel's `/_hh` channel, which is authorised by `run.json` — so an agent holding the skill never
-   * needs the token, and the suite would pass without testing it.
+   * needs the token. A shell agent even minted its own account; hiding the home is not isolation.
    */
   token: { tasks: ['bare', 'list', 'where'], access: 'token' },
 }
@@ -183,7 +183,14 @@ export function modelSettings(file, env) {
   if (!URL.canParse(baseUrl))
     throw new Error('invalid BENCH_API_BASE_URL')
   const endpoint = new URL(baseUrl)
-  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))))
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+    throw new Error('BENCH_API_BASE_URL must carry no credentials, query or fragment')
+  // A key over plain http on a non-loopback host crosses the network in the clear, and no amount of
+  // local isolation changes that: a container confines what the model may TOUCH, not what leaves the
+  // machine. So there is deliberately no override — reach the endpoint over HTTPS, or put a
+  // TLS-terminating proxy in front of it and point this at the proxy.
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
+  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback))
     throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback) without credentials, query or fragment')
   return { key, baseUrl }
 }
@@ -208,7 +215,7 @@ export function localEnv() {
  * The SKILL.md an agent on a machine with `hh skills` installed actually has.
  *
  * Taken from `skills export -`, not from a copy in this file: the benchmark must run against the text
- * the package ships, so a change to the skill is measured rather than a paraphrase of it.
+ * the package ships, not a paraphrase. Injection measures use after loading, not catalog selection.
  */
 async function skillText(home) {
   const { code, out } = await run(['skills', 'export', '-'], home)

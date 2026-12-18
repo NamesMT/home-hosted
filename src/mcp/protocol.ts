@@ -11,7 +11,7 @@ import type { McpApi, McpTool } from '#src/mcp/tools'
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
 import { type } from 'arktype'
-import { MCP_INSTRUCTIONS, MCP_TOOLS, McpApiError } from '#src/mcp/tools'
+import { MCP_TOOLS, McpApiError, mcpInstructions } from '#src/mcp/tools'
 import { tokenAllows } from '#src/shared/api-scopes'
 
 /** The header the stdio bridge narrows its scopes with (`home-hosted mcp --scope read`). */
@@ -139,7 +139,7 @@ export async function handleMcpMessage(raw: unknown, context: McpContext): Promi
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: serverInfo(context),
-          instructions: MCP_INSTRUCTIONS,
+          instructions: mcpInstructions(visibleTools(context)),
         }, context)
       }
       case 'server/discover':
@@ -147,9 +147,9 @@ export async function handleMcpMessage(raw: unknown, context: McpContext): Promi
           supportedVersions: SUPPORTED_VERSIONS,
           capabilities: { tools: {} },
           serverInfo: serverInfo(context),
-          instructions: MCP_INSTRUCTIONS,
+          instructions: mcpInstructions(visibleTools(context)),
           ttlMs: 3_600_000,
-          cacheScope: 'public',
+          cacheScope: 'private',
         }, context)
       case 'ping':
         return success(id, {}, context)

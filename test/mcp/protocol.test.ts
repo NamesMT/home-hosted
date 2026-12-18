@@ -27,6 +27,21 @@ describe('the handshake, in both eras', () => {
     expect((await call('initialize', { protocolVersion: '2099-01-01' })).result.protocolVersion).toBe(LEGACY_VERSIONS[0])
   })
 
+  it('only recommends visible tools, including on logs-only connections', async () => {
+    for (const scopes of [['logs'], ['read'], ['config'], ['lifecycle'], ['proxy'], null] as const) {
+      const ctx = context({ scopes })
+      const legacy = (await call('initialize', {}, ctx)).result
+      const modernResult = (await call('server/discover', modern, ctx)).result
+      expect(modernResult.cacheScope).toBe('private')
+      expect(modernResult.instructions).toBe(legacy.instructions)
+      const visible = (await call('tools/list', undefined, ctx)).result.tools.map((tool: { name: string }) => tool.name)
+      for (const { name } of MCP_TOOLS) {
+        if (legacy.instructions.includes(name))
+          expect(visible, name).toContain(name)
+      }
+    }
+  })
+
   it('answers server/discover with every version it serves, its instructions and a cache hint', async () => {
     const { result } = await call('server/discover', modern)
     expect(result.resultType).toBe('complete')
@@ -55,6 +70,12 @@ describe('the handshake, in both eras', () => {
 })
 
 describe('tools/list', () => {
+  it('flags manual job execution as potentially destructive', async () => {
+    const { result } = await call('tools/list')
+    const run = result.tools.find((tool: { name: string }) => tool.name === 'run_job')
+    expect(run.annotations.destructiveHint).toBe(true)
+  })
+
   it('describes every tool with an object schema that names no draft and refuses unknown keys', async () => {
     const { result } = await call('tools/list')
     expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(MCP_TOOLS.map(tool => tool.name))
