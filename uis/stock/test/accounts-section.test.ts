@@ -75,4 +75,76 @@ describe('the accounts section', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  /** A stand-in panel: records every write, answers a created account, answers the list empty. */
+  function stubPanel(sent: Array<{ method: string, body: Record<string, unknown> }>): void {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method !== 'GET') {
+        sent.push({ method, body: JSON.parse(String(init!.body)) })
+        return new Response(JSON.stringify({ account: { id: 'agent', label: 'agent', scopes: ['read'], enabled: true, isDefault: false, short: false, createdAt: 1, updatedAt: 2 }, secret: 'x' }), { status: 201, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ accounts: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+  }
+
+  const workspaces = [{ id: 'default', label: 'Default' }, { id: 'staging', label: 'Staging' }]
+  /** The same id in two workspaces, plus one only the default declares. */
+  const servers = [{ workspaceId: 'default', id: 'gateway' }, { workspaceId: 'staging', id: 'gateway' }, { workspaceId: 'default', id: 'files' }]
+
+  /** The grant's checkboxes: each is labelled with its id, never with a workspace alone. */
+  const grantLabels = (wrapper: ReturnType<typeof mount>): string[] =>
+    (wrapper as any).findAll('label').filter((node: any) => /^(?:gateway|files)/.test(node.text())).map((node: any) => node.text())
+
+  async function openGrant(wrapper: ReturnType<typeof mount>): Promise<void> {
+    const buttons = () => (wrapper as any).findAll('button') as Array<{ text: () => string, trigger: (event: string) => Promise<void> }>
+    await buttons().find(node => node.text() === 'Create account')!.trigger('click')
+    const id = (wrapper as any).findAll('input').find((node: any) => (node.element as HTMLInputElement).placeholder === 'admin')!
+    await id.setValue('agent')
+  }
+
+  it('grants start, stop and restart on named servers: a list, or an explicit none', async () => {
+    const sent: Array<{ method: string, body: Record<string, unknown> }> = []
+    stubPanel(sent)
+    const wrapper = mount(AccountsSection, { props: { workspaces, servers } })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const button = (label: string) => wrapper.findAll('button').find(node => node.text() === label)!
+    await openGrant(wrapper)
+
+    // The grant's own "Only these" is the second one on the form; it opens the picker.
+    await wrapper.findAll('button').filter(node => node.text() === 'Only these')[1]!.trigger('click')
+    expect(button('Create account').attributes('disabled'), 'an empty selection is not a grant').toBeDefined()
+    expect(grantLabels(wrapper), 'one id in two workspaces is one checkbox, both workspaces named').toEqual(['filesdefault', 'gatewaydefault, staging'])
+    await wrapper.findAll('label').find(node => node.text().startsWith('gateway'))!.get('input').trigger('change')
+    await button('Create account').trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(sent.at(-1)!.body, 'a list is the ids it names').toMatchObject({ servers: ['gateway'] })
+
+    // "No server" is its own mode: an explicit empty list, which is not the same as no narrowing.
+    await button('Close').trigger('click')
+    await openGrant(wrapper)
+    await button('No server').trigger('click')
+    await button('Create account').trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(sent.at(-1)!.body, 'no server is an empty list, not an omitted key').toMatchObject({ servers: [] })
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('offers only the servers of the workspaces the account may use', async () => {
+    const sent: Array<{ method: string, body: Record<string, unknown> }> = []
+    stubPanel(sent)
+    const wrapper = mount(AccountsSection, { props: { workspaces, servers } })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    await openGrant(wrapper)
+    await wrapper.findAll('button').filter(node => node.text() === 'Only these')[1]!.trigger('click')
+    expect(grantLabels(wrapper), 'unrestricted workspaces: every declared server').toEqual(['filesdefault', 'gatewaydefault, staging'])
+
+    // A workspace limit narrows the grant: `files` lives in a workspace the account cannot use.
+    await wrapper.findAll('button').filter(node => node.text() === 'Only these')[0]!.trigger('click')
+    await wrapper.findAll('label').find(node => node.text().includes('Staging'))!.get('input').trigger('change')
+    expect(grantLabels(wrapper), 'only the reachable workspace is named, and an unreachable server is not offered').toEqual(['gatewaystaging'])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 })

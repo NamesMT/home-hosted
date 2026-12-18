@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { ServerMode } from '@shared/account-form'
 import type { AccountRow } from '@shared/api-client'
+import { sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf } from '@shared/account-form'
 import { computed, onMounted, ref } from 'vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
@@ -27,7 +29,9 @@ import { formatDateTime } from '@/lib/format'
 const props = withDefaults(defineProps<{
   /** The workspaces an account may be limited to. */
   workspaces?: ReadonlyArray<{ id: string, label: string }>
-}>(), { workspaces: () => [] })
+  /** Every declared server, with the workspace that declares it: an id is unique only inside one. */
+  servers?: ReadonlyArray<{ workspaceId: string, id: string }>
+}>(), { workspaces: () => [], servers: () => [] })
 
 const accounts = ref<AccountRow[]>([])
 const loading = ref(true)
@@ -43,6 +47,13 @@ const scopes = ref<string[]>(['read'])
 /** `every` sends no limit; `selected` sends `picked`. */
 const workspaceMode = ref<'every' | 'selected'>('every')
 const picked = ref<string[]>([])
+/**
+ * The server grant, three ways and not two: absent is every server, `[]` is none, a list is those ids.
+ * `none` exists because "may not start anything" is what a diagnosis-only agent needs, and the API
+ * cannot say it with an empty selection at the same time as "no limit".
+ */
+const serverMode = ref<ServerMode>('every')
+const serverPicked = ref<string[]>([])
 /** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
 const formError = ref<string | null>(null)
 /** The minted secret, held only while the dialog is open. */
@@ -58,6 +69,7 @@ const minted = ref<{ id: string, secret: string } | null>(null)
  */
 const SCOPE_OPTIONS = [
   { value: 'read', label: t('settings.accounts.scopeRead'), hint: t('settings.accounts.scopeReadHint') },
+  { value: 'logs', label: t('settings.accounts.scopeLogs'), hint: t('settings.accounts.scopeLogsHint') },
   { value: 'lifecycle', label: t('settings.accounts.scopeLifecycle'), hint: t('settings.accounts.scopeLifecycleHint') },
   { value: 'config', label: t('settings.accounts.scopeConfig'), hint: t('settings.accounts.scopeConfigHint') },
   { value: 'proxy', label: t('settings.accounts.scopeProxy'), hint: t('settings.accounts.scopeProxyHint') },
@@ -107,12 +119,20 @@ const workspaceChoices = computed(() => {
   return [...known, ...extra]
 })
 
+function toggleServer(value: string): void {
+  serverPicked.value = serverPicked.value.includes(value)
+    ? serverPicked.value.filter(entry => entry !== value)
+    : [...serverPicked.value, value]
+}
+
 function resetForm(): void {
   id.value = ''
   label.value = ''
   scopes.value = ['read']
   workspaceMode.value = 'every'
   picked.value = []
+  serverMode.value = 'every'
+  serverPicked.value = []
   formError.value = null
 }
 
@@ -130,6 +150,8 @@ function openEdit(account: AccountRow): void {
   scopes.value = [...account.scopes]
   workspaceMode.value = account.workspaces === undefined ? 'every' : 'selected'
   picked.value = [...(account.workspaces ?? [])]
+  serverMode.value = serverModeOf(account.servers)
+  serverPicked.value = [...(account.servers ?? [])]
 }
 
 function closeForm(): void {
@@ -139,22 +161,30 @@ function closeForm(): void {
 }
 
 const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
+/** The ids a grant may cover, grouped the way the guard compares them: one per id, all its workspaces. */
+const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
+/** Absent is every server, `[]` is none, a list is those ids — the API's three meanings, spelled out. */
+const serverLimit = computed<string[] | null>(() => serverGrant(serverMode.value, serverPicked.value))
+const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
 const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
-const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
+const canCreate = computed(() => id.value.trim().length > 0 && canSave.value && serverValid.value)
 
 async function saveEdit(): Promise<void> {
   const target = accounts.value.find(account => account.id === editing.value)
-  if (target === undefined || !canSave.value)
+  if (target === undefined || !canSave.value || !serverValid.value)
     return
   busy.value = true
   formError.value = null
   try {
     const trimmed = label.value.trim()
+    // Only what changed: a list is sent when a person touched it, never re-sent as a no-op write.
+    const servers = serverLimit.value
     await api.updateAccount(target.id, {
       ...(trimmed.length > 0 && trimmed !== target.label ? { label: trimmed } : {}),
       scopes: scopes.value,
       workspaces: workspaceLimit.value,
+      ...(sameGrant(target.servers, servers) ? {} : { servers }),
     })
     closeForm()
     await refresh()
@@ -174,11 +204,13 @@ async function create(): Promise<void> {
   formError.value = null
   try {
     const limit = workspaceLimit.value
+    const granted = serverLimit.value
     const created = await api.createAccount({
       id: id.value.trim(),
       ...(label.value.trim().length === 0 ? {} : { label: label.value.trim() }),
       scopes: scopes.value,
       ...(limit === null ? {} : { workspaces: limit }),
+      ...(granted === null ? {} : { servers: granted }),
     })
     // Held only while this dialog is open: the panel cannot show it again.
     minted.value = { id: created.account.id, secret: created.secret }
@@ -192,6 +224,11 @@ async function create(): Promise<void> {
   finally {
     busy.value = false
   }
+}
+
+/** The grant as one cell: every server, none, or the names it may act on. */
+function serverCell(account: AccountRow): string {
+  return serverGrantLabel(account.servers, { every: t('settings.accounts.serverEvery'), none: t('settings.accounts.serverNone') })
 }
 
 async function revoke(account: AccountRow): Promise<void> {
@@ -291,6 +328,9 @@ function when(ms: number | undefined): string {
               <th class="py-1.5 pr-2 font-medium">
                 {{ t('settings.accounts.workspaces') }}
               </th>
+              <th class="py-1.5 pr-2 font-medium">
+                {{ t('settings.accounts.servers') }}
+              </th>
               <th class="py-1.5 pr-2 font-medium" :title="t('settings.accounts.lastUsedHint')">
                 {{ t('settings.accounts.lastUsed') }}
               </th>
@@ -316,6 +356,9 @@ function when(ms: number | undefined): string {
               </td>
               <td class="py-1.5 pr-2 text-2xs">
                 {{ account.workspaces === undefined ? t('settings.accounts.allWorkspaces') : account.workspaces.join(', ') }}
+              </td>
+              <td class="py-1.5 pr-2 text-2xs">
+                {{ serverCell(account) }}
               </td>
               <td class="py-1.5 pr-2 text-2xs text-faint">
                 {{ when(account.lastUsedAt) }}
@@ -418,6 +461,34 @@ function when(ms: number | undefined): string {
           </div>
           <p v-if="!limitValid" class="text-2xs text-warn">
             {{ t('settings.accounts.workspacePickOne') }}
+          </p>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <p class="text-2xs font-medium text-muted">
+            {{ t('settings.accounts.servers') }}
+          </p>
+          <SegmentedControl
+            v-model="serverMode"
+            class="self-start"
+            :label="t('settings.accounts.servers')"
+            :options="[
+              { value: 'every', label: t('settings.accounts.serverEvery') },
+              { value: 'selected', label: t('settings.accounts.workspaceSelected') },
+              { value: 'none', label: t('settings.accounts.serverNone') },
+            ]"
+          />
+          <div v-if="serverMode === 'selected'" class="flex flex-wrap gap-x-3 gap-y-1">
+            <label v-for="server in serverOptions" :key="server.id" class="flex cursor-pointer items-center gap-1.5 text-2xs">
+              <input type="checkbox" :checked="serverPicked.includes(server.id)" @change="toggleServer(server.id)">
+              <span class="text-ink">{{ server.id }}</span>
+              <span v-if="server.workspaces.length > 0" class="font-mono text-faint">{{ server.workspaces.join(', ') }}</span>
+            </label>
+          </div>
+          <p v-if="serverMode === 'selected' && !serverValid" class="text-2xs text-warn">
+            {{ t('settings.accounts.serverPickOne') }}
+          </p>
+          <p class="text-2xs leading-4 text-faint">
+            {{ t('settings.accounts.serverHint') }}
           </p>
         </div>
         <p v-if="formError" class="text-2xs text-danger" role="alert">

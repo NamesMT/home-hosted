@@ -38,6 +38,8 @@ const sessionApi = useSession()
 const state = computed(() => control.appState.value)
 const controlView = computed<ControlView | null>(() => control.control.value)
 const workspaces = computed(() => control.workspaces.value)
+/** Every declared server with its workspace: the account form's server grant names ids across them. */
+const declaredServers = computed(() => workspaces.value.flatMap(workspace => workspace.servers.map(server => ({ workspaceId: workspace.id, id: server.id }))))
 
 /** The panel's own *config* (not the derived view) drives the host/backups forms. */
 const settings = ref<SettingsView | null>(null)
@@ -868,7 +870,7 @@ async function revertUi(): Promise<void> {
               </button>
             </div>
 
-            <AccountsSection :workspaces="workspaces" />
+            <AccountsSection :workspaces="workspaces" :servers="declaredServers" />
 
             <!--
               A note, and **no controls**: the table above creates, lists and revokes tokens. These

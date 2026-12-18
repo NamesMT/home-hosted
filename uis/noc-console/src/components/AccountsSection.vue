@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { ServerMode } from '@shared/account-form'
 import type { AccountRow } from '@shared/api-client'
+import { sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf } from '@shared/account-form'
 import { computed, onMounted, ref } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -19,7 +21,9 @@ import { formatDateTime } from '@/lib/format'
 const props = withDefaults(defineProps<{
   /** The workspaces an account may be limited to. */
   workspaces?: ReadonlyArray<{ id: string, label: string }>
-}>(), { workspaces: () => [] })
+  /** Every declared server, with the workspace that declares it: an id is unique only inside one. */
+  servers?: ReadonlyArray<{ workspaceId: string, id: string }>
+}>(), { workspaces: () => [], servers: () => [] })
 
 const accounts = ref<AccountRow[]>([])
 const loading = ref(true)
@@ -34,12 +38,16 @@ const label = ref('')
 const scopes = ref<string[]>(['read'])
 const workspaceMode = ref<string>('every')
 const picked = ref<string[]>([])
+/** absent is every server, `[]` is none, a list is those ids. */
+const serverMode = ref<ServerMode>('every')
+const serverPicked = ref<string[]>([])
 /** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
 const formError = ref<string | null>(null)
 const minted = ref<{ id: string, secret: string } | null>(null)
 
 const SCOPE_HINTS: Record<string, string> = {
-  read: 'every GET — state, logs, metrics',
+  read: 'every GET — state, metrics, config',
+  logs: 'what the servers and jobs print',
   lifecycle: 'start, stop, restart, free a port, clear logs',
   config: 'server, workspace and settings writes, and backups',
   proxy: 'add routes, run the engine and manage certificates',
@@ -101,6 +109,8 @@ function resetForm(): void {
   scopes.value = ['read']
   workspaceMode.value = 'every'
   picked.value = []
+  serverMode.value = 'every'
+  serverPicked.value = []
   formError.value = null
 }
 
@@ -118,6 +128,8 @@ function openEdit(account: AccountRow): void {
   scopes.value = [...account.scopes]
   workspaceMode.value = account.workspaces === undefined ? 'every' : 'selected'
   picked.value = [...(account.workspaces ?? [])]
+  serverMode.value = serverModeOf(account.servers)
+  serverPicked.value = [...(account.servers ?? [])]
 }
 
 function closeForm(): void {
@@ -128,8 +140,15 @@ function closeForm(): void {
 
 const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
-const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
+const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
+/** The ids a grant may cover, grouped the way the guard compares them: one per id, all its workspaces. */
+const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
+const canSave = computed(() => scopes.value.length > 0 && limitValid.value && serverValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
+
+function toggleServer(id: string): void {
+  serverPicked.value = serverPicked.value.includes(id) ? serverPicked.value.filter(entry => entry !== id) : [...serverPicked.value, id]
+}
 
 async function saveEdit(): Promise<void> {
   const target = accounts.value.find(account => account.id === editing.value)
@@ -139,10 +158,12 @@ async function saveEdit(): Promise<void> {
   formError.value = null
   try {
     const trimmed = label.value.trim()
+    const grant = serverGrant(serverMode.value, serverPicked.value)
     await api.updateAccount(target.id, {
       ...(trimmed.length > 0 && trimmed !== target.label ? { label: trimmed } : {}),
       scopes: scopes.value,
       workspaces: workspaceLimit.value,
+      ...(sameGrant(target.servers, grant) ? {} : { servers: grant }),
     })
     closeForm()
     await refresh()
@@ -162,11 +183,13 @@ async function create(): Promise<void> {
   formError.value = null
   try {
     const limit = workspaceLimit.value
+    const granted = serverGrant(serverMode.value, serverPicked.value)
     const created = await api.createAccount({
       id: id.value.trim(),
       ...(label.value.trim().length === 0 ? {} : { label: label.value.trim() }),
       scopes: scopes.value,
       ...(limit === null ? {} : { workspaces: limit }),
+      ...(granted === null ? {} : { servers: granted }),
     })
     minted.value = { id: created.account.id, secret: created.secret }
     closeForm()
@@ -263,6 +286,9 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
             </th>
             <th>scopes</th>
             <th>workspaces</th>
+            <th title="which servers it may start, stop or restart">
+              servers
+            </th>
             <th title="the latest sign-in or API request made with this account">
               last used
             </th>
@@ -283,6 +309,7 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
               {{ account.scopes.map(scopeMark).join(', ') }}
             </td>
             <td>{{ account.workspaces === undefined ? 'every workspace' : account.workspaces.join(', ') }}</td>
+            <td>{{ serverGrantLabel(account.servers, { every: 'every server', none: 'no server' }) }}</td>
             <td class="faint">
               {{ when(account.lastUsedAt) }}
             </td>
@@ -364,6 +391,22 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
           </label>
         </template>
         <span v-if="!limitValid" class="field__hint warn">pick at least one workspace, or choose every workspace</span>
+      </div>
+      <div class="field">
+        <span class="field__label">servers</span>
+        <SegmentedControl
+          v-model="serverMode"
+          label="servers"
+          :options="[{ value: 'every', label: 'every server' }, { value: 'selected', label: 'only these' }, { value: 'none', label: 'no server' }]"
+        />
+        <template v-if="serverMode === 'selected'">
+          <label v-for="server in serverOptions" :key="server.id" class="field field--check">
+            <input type="checkbox" :checked="serverPicked.includes(server.id)" @change="toggleServer(server.id)">
+            <span class="field__label">{{ server.id }} <span v-if="server.workspaces.length > 0" class="mono faint">{{ server.workspaces.join(', ') }}</span></span>
+          </label>
+        </template>
+        <span v-if="serverMode === 'selected' && !serverValid" class="field__hint warn">pick at least one server, or choose every server</span>
+        <span class="field__hint">limits start, stop and restart only — reads stay open on every server, and an id applies in every workspace this account may use</span>
       </div>
       <p v-if="formError" class="note note--error" role="alert">
         {{ formError }}

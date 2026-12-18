@@ -129,6 +129,8 @@ const changes = computed(() => describeChanges(patch.value as Record<string, unk
 const listenerDirty = computed(() => controlView.value !== null && listenerChanged(controlView.value, form))
 const tlsDirty = computed(() => controlView.value !== null && tlsChanged(controlView.value, form))
 const authDirty = computed(() => controlView.value !== null && authChanged(controlView.value, form))
+/** Every declared server with its workspace: the account form's server grant names ids across them. */
+const declaredServers = computed(() => control.workspaces.value.flatMap(workspace => workspace.servers.map(server => ({ workspaceId: workspace.id, id: server.id }))))
 const hostDirty = computed(() => hostConfig.value !== null && Object.keys(hostPatch(hostConfig.value, form.host, snapshots.host)).length > 0)
 const backupsDirty = computed(() => backupsPolicy.value !== null && Object.keys(backupsPatch(backupsPolicy.value, form.backups, snapshots.backups)).length > 0)
 
@@ -301,6 +303,7 @@ function resetTls(): void {
         :view="controlView"
         :dirty="authDirty"
         :workspaces="control.workspaces.value"
+        :servers="declaredServers"
         @reset="resetAuth"
       />
     </SettingsSection>

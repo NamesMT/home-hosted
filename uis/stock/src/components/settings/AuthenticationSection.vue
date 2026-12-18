@@ -22,6 +22,8 @@ const props = defineProps<{
   dirty: boolean
   /** Passed through to Accounts, for its workspace limit. */
   workspaces?: ReadonlyArray<{ id: string, label: string }>
+  /** Passed through to Accounts: every declared server, for its server grant. */
+  servers?: ReadonlyArray<{ workspaceId: string, id: string }>
 }>()
 
 const emit = defineEmits<{ reset: [] }>()
@@ -130,7 +132,7 @@ async function clearPasswordValue(): Promise<void> {
     <NumberField v-model="lockout" :label="t('settings.auth.lockout')" :min="1" />
   </FieldGroup>
 
-  <AccountsSection :workspaces="props.workspaces" />
+  <AccountsSection :workspaces="props.workspaces" :servers="props.servers" />
 
   <div class="space-y-2">
     <Notice v-if="usingDefault" tone="warn" :title="t('settings.auth.defaultPasswordTitle')">
