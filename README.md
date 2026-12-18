@@ -19,7 +19,7 @@ It is also the one place that knows your servers, so a script — or a coding ag
 [![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
 [![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
 [![CI](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml/badge.svg)](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml)
-[![License](https://img.shields.io/npm/l/home-hosted.svg)](./LICENSE)
+[![License](https://img.shields.io/npm/l/home-hosted.svg)](https://github.com/NamesMT/home-hosted/blob/main/LICENSE)
 [![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
 
 [🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-ai-agents-scripts-and-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
@@ -32,7 +32,7 @@ It is also the one place that knows your servers, so a script — or a coding ag
 
 ![Eight views of the panel: the stock UI and its reverse proxy, the NOC console, and UI examples](docs/media/tour.gif)
 
-<sub>The stock panel, the [NOC console](./uis/noc-console) that ships alongside it, and UI directions
+<sub>The stock panel, the [NOC console](https://github.com/NamesMT/home-hosted/tree/main/uis/noc-console) that ships alongside it, and UI directions
 you could build yourself — <a href="#-bring-your-own-ui-byou">BYOU</a>.</sub>
 
 </div>
@@ -58,7 +58,7 @@ stack.
         ┌──────────────────────────┼──────────────────────────┐
         ▼                          ▼                          ▼
    ┌─────────┐               ┌─────────┐                ┌─────────┐
-   │ gateway │               │ files   │                │ bot     │
+   │app-stack│               │ files   │                │ bot     │
    │ :4000   │               │ :4010   │                │  ...    │
    └────┬────┘               └─────────┘                └─────────┘
         │ compose up                        restarts ↻ · health ✓ · logs · alerts
@@ -107,7 +107,7 @@ npx home-hosted ls                                      # what this workspace de
 works too.</sub>
 
 > [!IMPORTANT]
-> **Before you expose it beyond this machine**, set your own secret (12+ characters) — until then it
+> **Before you expose it beyond this machine**, set your own secret — until then it
 > refuses to bind past `127.0.0.1` — *then* bind to `lan` (UI, `settings.json`, or `up --host lan`).
 > **Treat an `admin` account as a shell on this machine.** [SECURITY.md](./docs/SECURITY.md).
 
@@ -124,8 +124,9 @@ nothing of it is left behind.
 
 </details>
 
-<details>
-<summary><b>📁 Keep a whole setup in a git repository</b></summary>
+### 📁 Keep a whole setup in a git repository
+
+Version-control what you run, and the next machine is a clone away.
 
 ```bash
 npx home-hosted init            # every step has a default; --yes takes them all
@@ -137,10 +138,9 @@ same setup on any machine with Node (`pnpm up` is pnpm's own update command). Gi
 panel port (`control.port`) so two can run side by side. Worked example:
 **[hhosted-ai-pack](https://github.com/NamesMT/hhosted-ai-pack)**.
 
-</details>
+### 🧰 Start it at boot
 
-<details>
-<summary><b>🧰 Start it at boot: systemd, launchd or Task Scheduler</b></summary>
+A reboot should not be the thing that takes your stack down.
 
 ```bash
 hh service install              # a user service: systemd on Linux, launchd on macOS, Task Scheduler on Windows
@@ -157,8 +157,6 @@ running when it stops. On Linux, a user service waits for a login after a reboot
 > [!CAUTION]
 > **Under Docker, set the working directory** (`-w`) or `HHOSTED_PROJECT`: relative paths in your
 > servers (`cwd`, `{projectDir}`, `dataEnvs`) resolve against it.
-
-</details>
 
 ---
 
@@ -349,9 +347,9 @@ would change, and a config it cannot read stops `up` with the exact problem —
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
 you set your own.
 
-For LAN access, change the first-run secret in **Global settings → Accounts**. Short custom
-secrets trigger a warning. Use a long, unique one. If an older panel still reports a 12-character
-minimum, check the running version and restart it after upgrading to **0.22.3** or later.
+For LAN access, change the first-run secret in **Global settings → Accounts**. A custom secret of
+fewer than 8 characters is accepted, but every sign-in is flagged as weak until you replace it. Use a
+long, unique one.
 
 See [Security](./docs/SECURITY.md) for account scopes, recovery and secret storage.
 
