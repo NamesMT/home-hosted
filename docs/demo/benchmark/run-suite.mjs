@@ -187,11 +187,15 @@ export function modelSettings(file, env) {
     throw new Error('BENCH_API_BASE_URL must carry no credentials, query or fragment')
   // A key over plain http on a non-loopback host crosses the network in the clear, and no amount of
   // local isolation changes that: a container confines what the model may TOUCH, not what leaves the
-  // machine. So there is deliberately no override — reach the endpoint over HTTPS, or put a
-  // TLS-terminating proxy in front of it and point this at the proxy.
+  // machine. `BENCH_ALLOW_PLAIN_HTTP=1` is the operator accepting that on their own network, and it
+  // says so on stdout so a transcript records the decision. Everything else is refused.
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
-  if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && loopback))
-    throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback) without credentials, query or fragment')
+  const plainHttp = endpoint.protocol === 'http:'
+  if (endpoint.protocol !== 'https:' && !(plainHttp && loopback)) {
+    if (!(plainHttp && env.BENCH_ALLOW_PLAIN_HTTP === '1'))
+      throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback, or with BENCH_ALLOW_PLAIN_HTTP=1) without credentials, query or fragment')
+    process.stdout.write(`warning BENCH_ALLOW_PLAIN_HTTP=1: the model key crosses the network in the clear to ${endpoint.hostname}\n`)
+  }
   return { key, baseUrl }
 }
 

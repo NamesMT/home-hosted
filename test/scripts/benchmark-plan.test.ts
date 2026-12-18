@@ -13,12 +13,15 @@ describe('the manual benchmark plan', () => {
     expect(modelSettings(file, { BENCH_API_KEY: 'env-key', BENCH_API_BASE_URL: 'https://other.example' })).toMatchObject({ key: 'env-key', baseUrl: 'https://other.example' })
   })
 
-  it('never sends a key over plain http off loopback, not even from an isolated run', () => {
+  it('sends a key over plain http off loopback only when the operator says so', () => {
     const key = { BENCH_API_KEY: 'k' }
+    const remote = { ...key, BENCH_API_BASE_URL: 'http://panel.example:4991/v1' }
     // A remote endpoint must be HTTPS: the key would otherwise cross the network in the clear.
-    expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://panel.example:4991/v1' })).toThrow(/HTTPS/)
-    // Confinement is about what the model may touch, not about the wire, so it is not an exemption.
-    expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://panel.example:4991/v1', BENCH_ISOLATED: '1' })).toThrow(/HTTPS/)
+    expect(() => modelSettings({}, remote)).toThrow(/HTTPS/)
+    // Isolation is about what the model may touch, not about the wire, so it is not the exemption.
+    expect(() => modelSettings({}, { ...remote, BENCH_ISOLATED: '1' })).toThrow(/HTTPS/)
+    // The operator accepting it is, and the override is not a secret: it says so when it runs.
+    expect(modelSettings({}, { ...remote, BENCH_ALLOW_PLAIN_HTTP: '1' })).toMatchObject({ key: 'k' })
     // Loopback never leaves the machine.
     expect(modelSettings({}, { ...key, BENCH_API_BASE_URL: 'http://127.0.0.1:4991/v1' })).toMatchObject({ key: 'k' })
     // HTTPS is unaffected, and credentials in the URL are never allowed.

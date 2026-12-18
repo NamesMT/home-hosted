@@ -50,6 +50,34 @@ Shell runs get `BENCH_PANEL_URL`. Token access refuses the skill: its `--home` i
 the owner CLI. A shell agent has even created its own account. Hiding `HHOSTED_HOME` does not
 isolate a same-user shell from the panel files. Check transcripts for provisioning and exposed secrets.
 
+## What a full run found
+
+11 combinations, 49 tasks, `mistral/deepseek-v4-1-flash-1017`, one run of `pnpm run bench:matrix`.
+`✓` is discovered + answered + left the neighbour alone + did what was asked. The numbers are one
+model's on one machine: read the patterns, not the scores.
+
+| suite | none | skill |
+| --- | --- | --- |
+| `discovery` | 1/4 | **4/4** |
+| `operating` | 3/4 | 2/4 |
+| `diagnosis` | 2/2 | 2/2 |
+| `all` | 9/10 | 8/10 |
+| `no_auth` | 1/3 | **3/3** |
+| `token` | 0/3 | not run |
+
+- **The skill is what makes discovery work.** Shell only, the model finds the panel in 1 of 4 tasks
+  without it and 4 of 4 with it; given an open API and no bridge, 1 of 3 against 3 of 3. Handing it
+  MCP tools hides this, because the tool list is itself the hint.
+- **A credential in the environment is not enough.** `token` scored 0 of 3: with a bearer in
+  `HHOSTED_TOKEN` and no vocabulary for the project, the model scans the machine and never finds the
+  endpoint.
+- **Asked to fix it, the model asks first.** `fix` failed in all four runs, the same way each time: it
+  diagnosed the missing `WEBHOOKS_URL` correctly, listed the options, and stopped for a decision. The
+  task therefore measures willingness to act unasked, not competence.
+- **A single run is not a comparison.** `operating` scored 3/4 without the skill and 2/4 with it, and
+  `all` 9/10 against 8/10 — both differences come from `install` alone. Read a difference only after
+  several runs, and prefer the suites where the same task is asked of both.
+
 ## Reading the results
 
 The suite writes answers, tool calls, truncated output and scores under `docs/demo/benchmark/out/`
