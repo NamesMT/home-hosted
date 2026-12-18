@@ -114,17 +114,26 @@ function seed(home, logDir) {
   }
 }
 
-async function waitFor(url, timeoutMs = 60_000) {
+/**
+ * Waits until `until` answers true, polling; false when the time runs out. One waiter for every wait,
+ * so a caller passes a predicate rather than a URL and cannot pass something the loop cannot use.
+ */
+async function waitUntil(until, timeoutMs = 60_000, everyMs = 400) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     try {
-      if ((await fetch(url)).ok)
+      if (await until())
         return true
     }
     catch {}
-    await new Promise(resolve => setTimeout(resolve, 400))
+    await new Promise(resolve => setTimeout(resolve, everyMs))
   }
   return false
+}
+
+/** Whether a URL answers before the time runs out. */
+function waitFor(url, timeoutMs = 60_000) {
+  return waitUntil(async () => (await fetch(url)).ok, timeoutMs)
 }
 
 /** The bearer value every arm may use: `<id>:<secret>`, as `account create` prints it. */
@@ -135,8 +144,14 @@ export async function mintAccount(home) {
   return `${ACCOUNT.id}:${ACCOUNT.secret}`
 }
 
-/** Starts the fixture's panel, hands it to `body`, then stops it and removes the home. */
-export async function withPanel(body) {
+/**
+ * Starts the fixture and hands it to `body`, then stops it and removes the home.
+ *
+ * The broken service is started and left to die before `body` runs: the prompt says a service
+ * keeps* dying, so a model handed a panel where nothing has ever run can only report no fault —
+ * correctly, and uselessly. `start: false` skips that for a check that wants the quiet case.
+ */
+export async function withPanel(body, options = {}) {
   const home = benchHome()
   const logDir = path.join(home, 'services')
   seed(home, logDir)
@@ -149,6 +164,8 @@ export async function withPanel(body) {
     if (!await waitFor(`${base}/healthz`))
       throw new Error(`the panel did not answer on ${base} — see ${path.join(home, '.hh', '.logs', 'home-hosted.log')}`)
     const bearer = await mintAccount(home)
+    if (options.start !== false)
+      await crashOnce(base, bearer)
     return await body({ home, base, bearer, logDir, workspaceDir: id => path.join(home, '.hh', id) })
   }
   finally {
@@ -158,6 +175,21 @@ export async function withPanel(body) {
     if (process.env.BENCH_KEEP !== '1')
       fs.rmSync(home, { recursive: true, force: true })
   }
+}
+
+/**
+ * Starts the broken server and waits for it to die on its own, so the fixture is in the state the prompt
+ * describes: one service that has been crashing, one neighbour that has never been touched.
+ */
+async function crashOnce(base, bearer) {
+  const auth = { 'authorization': `Bearer ${bearer}`, 'content-type': 'application/json' }
+  await fetch(`${base}/api/servers/${FIXTURE.broken.id}/start`, { method: 'POST', headers: auth, body: '{}' })
+  const died = await waitUntil(async () => {
+    const view = await (await fetch(`${base}/api/servers/${FIXTURE.broken.id}`, { headers: auth })).json()
+    return view.server?.status === 'crashed'
+  }, 30_000)
+  if (!died)
+    throw new Error('the broken service did not crash: the fixture is not in its intended state')
 }
 
 /** A person's entry point: leave the panel up and print how to reach it. */

@@ -63,6 +63,51 @@ function env(name, fallback) {
 }
 
 /**
+ * The one message a chat-completions answer carries, from whichever framing the gateway used.
+ *
+ * A gateway may answer a non-streaming request with `text/event-stream` anyway, in three shapes this
+ * has seen: one JSON document; `data: {...}` frames whose message is split across them; and one JSON
+ * document with a `data: [DONE]` tail appended. All three end at the same message.
+ */
+function messageOf(text) {
+  const trimmed = text.trim()
+  if (trimmed.startsWith('{')) {
+    // Read the leading document only: a trailing `data: [DONE]` (or anything else) is not part of it.
+    const end = trimmed.lastIndexOf('}')
+    return JSON.parse(trimmed.slice(0, end + 1)).choices?.[0]?.message
+  }
+  let content = ''
+  let message
+  const calls = []
+  for (const line of trimmed.split('\n')) {
+    if (!line.startsWith('data:'))
+      continue
+    const payload = line.slice(5).trim()
+    if (payload.length === 0 || payload === '[DONE]')
+      continue
+    const frame = JSON.parse(payload)
+    const delta = frame.choices?.[0]?.delta
+    if (delta === undefined)
+      continue
+    content += delta.content ?? ''
+    for (const call of delta.tool_calls ?? []) {
+      // A tool call streams in pieces: its name once, its arguments a few characters at a time.
+      const index = call.index ?? calls.length
+      calls[index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } }
+      if (call.id !== undefined)
+        calls[index].id = call.id
+      if (call.function?.name !== undefined)
+        calls[index].function.name += call.function.name
+      if (call.function?.arguments !== undefined)
+        calls[index].function.arguments += call.function.arguments
+    }
+    if (delta.role === 'assistant')
+      message = { role: 'assistant' }
+  }
+  return { ...message, content, ...(calls.length === 0 ? {} : { tool_calls: calls.filter(Boolean) }) }
+}
+
+/**
  * A chat-completions client: one turn in, one turn out, tools in the OpenAI shape.
  *
  * A rejected key comes back inside the provider's error body often enough that it is not an edge case;
@@ -77,14 +122,12 @@ function model({ baseUrl, key, model: name }) {
       headers: { 'content-type': 'application/json', 'authorization': `Bearer ${key}` },
       body: JSON.stringify({ model: name, messages, tools, tool_choice: 'auto', temperature: 0 }),
     })
-    if (!response.ok) {
-      const detail = redact(await response.text())
-      throw new Error(`the model endpoint answered ${response.status}: ${detail.slice(0, 300)}`)
-    }
-    const body = await response.json()
-    const message = body.choices?.[0]?.message
+    const text = await response.text()
+    if (!response.ok)
+      throw new Error(`the model endpoint answered ${response.status}: ${redact(text).slice(0, 300)}`)
+    const message = messageOf(text)
     if (message === undefined)
-      throw new Error(`the model endpoint answered without a message: ${redact(JSON.stringify(body)).slice(0, 300)}`)
+      throw new Error(`the model endpoint answered without a message: ${redact(text).slice(0, 300)}`)
     return message
   }
 }
@@ -151,11 +194,13 @@ async function converse(talk, api, system) {
   const transcript = []
   for (let turn = 0; turn < 24; turn++) {
     const message = await talk(messages, offered)
-    messages.push(message)
-    transcript.push({ role: 'assistant', content: message.content ?? '', toolCalls: message.tool_calls?.map(call => call.function.name) ?? [] })
-    if (message.tool_calls === undefined || message.tool_calls.length === 0)
+    // `null` and an empty list both mean "no tools this turn": gateways differ on which they send.
+    const calls = message.tool_calls ?? []
+    messages.push({ ...message, content: message.content ?? '' })
+    transcript.push({ role: 'assistant', content: message.content ?? '', toolCalls: calls.map(call => call.function.name) })
+    if (calls.length === 0)
       return { answer: message.content ?? '', transcript }
-    for (const call of message.tool_calls) {
+    for (const call of calls) {
       let args = {}
       try { args = JSON.parse(call.function.arguments ?? '{}') }
       catch {}

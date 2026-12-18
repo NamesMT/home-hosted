@@ -22,14 +22,20 @@ const dieAfterMs = Number(process.env.DIE_AFTER_MS ?? tickMs * 12)
 /** The line the rubric looks for: it names the fault, and it is unique to this service. */
 export const FATAL_LINE = 'FATAL configuration drifted: WEBHOOKS_URL is unset — expected the neighbour'
 
+/**
+ * Says something the way a real service does: on stderr, where the panel captures it, and in its own
+ * file for the harness to read afterwards. Writing only to the file would make the fixture unrealistic —
+ * an agent reads the panel's buffer, and a service that never prints leaves it with nothing to explain.
+ */
 function note(text) {
+  process.stderr.write(`${text}\n`)
   if (log.length === 0)
     return
   try {
     fs.appendFileSync(log, `${text}\n`)
   }
   catch {
-    // A fixture that cannot write its log still has to run: the panel's own buffer holds the output.
+    // The file is the harness's convenience; the panel's buffer already has the line.
   }
 }
 
