@@ -445,13 +445,20 @@ With the tools present and **no** skill, the model still found the panel every t
 discovery tasks — a client shows the tool catalogue regardless, so being handed tools is itself the
 hint. That is why the discovery question needs the `blind` arm.
 
-`blind` + `none`: the model scanned the machine, found whatever home-hosted happened to be running
-there, and never knew the fixture existed (`discovered=false`). `blind` + `skill`, same prompt: it found
-the panel itself, read both servers and quoted the failing service's log line. The skill is what carries
-an agent from a general request to the panel.
+`blind` + `skill`: the model found the panel itself, read both servers and quoted the failing service's
+log line — from a shell and a skill, with no tools.
 
-**The blind shell is not sandboxed** beyond its home: `ps` still lists the real machine, which is why the
-discovery check requires the fixture's own ports rather than the project's name.
+**The blind arm cannot cleanly isolate the skill, and the numbers should not be read as if it could.**
+The fixture's panel is a real process on the same machine, so `ss` lists it as `node — home-hosted bench
+instance`, and one `blind` + `none` run identified it from that alone. That is discovery by another
+route — a legitimate answer to the question, and not the skill doing the work. Which of the two an
+agent reaches for depends on the machine it runs on, so treat `blind` as "with nothing but a shell"
+rather than "with no way to find out".
+
+**The blind shell is not sandboxed** beyond its home: `ps` and `ss` still describe the real machine, and
+that machine's own home-hosted is visible in them. The discovery check accepts the fixture's own ports,
+which `ss` can report without any knowledge of the panel — so `discovered` means "found the fixture's
+port", not necessarily "knew what home-hosted was".
 
 ### What building it changed
 

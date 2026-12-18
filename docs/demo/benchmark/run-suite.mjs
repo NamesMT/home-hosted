@@ -119,6 +119,7 @@ const SKILL_MODES = ['none', 'skill']
  * is a shell and nothing else; the other three are what a credential of that breadth offers.
  */
 const GRANTS = {
+  /** No tools at all: `[]` is handled by never opening a bridge, because `--scope ""` means 'every'. */
   blind: [],
   read: ['read', 'logs'],
   bounce: ['read', 'logs', 'lifecycle'],
@@ -236,6 +237,10 @@ function model({ baseUrl, key, model: name }) {
 }
 
 function bridge(home, scopes) {
+  // Never spawn with an empty `--scope ""`: the CLI reads that as 'no narrowing', i.e. every tool,
+  // so a blind grant would silently become full access. A caller with no scopes gets no bridge at all.
+  if (scopes.length === 0)
+    throw new Error('refusing to open a bridge with no scopes: that would expose every tool')
   const child = spawn(process.execPath, [CLI, '--home', home, 'mcp', '--scope', scopes.join(',')], {
     env: { ...process.env, HHOSTED_HOME: home },
     stdio: ['pipe', 'pipe', 'inherit'],
