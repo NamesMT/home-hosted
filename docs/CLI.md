@@ -53,8 +53,9 @@ named servers) — what each scope allows:
 
 `--servers` limits direct start, stop, restart and deploy requests to the ids named in each allowed
 workspace. It also blocks bulk starts and stops. `account edit --servers ""` lifts the limit;
-`--servers none` allows no ids. Select a literal server named `none` in the UI or API. This limit
-does not cover jobs, standalone free-port or configuration writes.
+`--servers -` allows no server at all — a lone `-`, which a server id can never be (ids start with a
+letter or digit), so no real server can collide with it. This limit does not cover jobs, standalone
+free-port or configuration writes.
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it

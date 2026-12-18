@@ -17,7 +17,7 @@ export function passwordWarning(password: string): string | null {
 const idArg = { type: 'positional', required: false, description: 'the account id' } as const
 const scopeArg = { type: 'string', description: `comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` } as const
 const workspaceArg = { type: 'string', alias: 'w', description: 'limit it to these workspaces (comma-separated)' } as const
-const serversArg = { type: 'string', description: 'limit its start, stop, restart and deploy to these server ids (comma-separated; "none" allows none, "" lifts it)' } as const
+const serversArg = { type: 'string', description: `limit its start, stop, restart and deploy to these server ids (comma-separated; "${'-'}" allows none, "" lifts it)` } as const
 const labelArg = { type: 'string', description: 'a human label, defaults to the id' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
 
@@ -43,11 +43,18 @@ function workspacesOf(raw: unknown): string[] | undefined {
 }
 
 /**
- * What `--servers` asks for, in the three states the narrowing has. `none` — the word, alone — is an
- * empty grant; use the UI or API to select a literal server named `none`. `""` is a clear;
- * a list is those ids. Absent is `undefined`: leave it as it is.
+ * The flag that means "no server": a lone `-`.
  *
- * `none` exists because `""` already means *lift the grant* (`edit` reads it the same way `-w ""`
+ * A server id must start with a letter or digit (`^[a-z0-9][a-z0-9_-]*$`), so `-` can never name one —
+ * which is why it can say "none" without a reserved word that a real server could collide with.
+ */
+const NO_SERVER = '-'
+
+/**
+ * What `--servers` asks for, in the three states the narrowing has. `-` alone is an empty grant;
+ * `""` is a clear; a list is those ids. Absent is `undefined`: leave it as it is.
+ *
+ * `-` exists because `""` already means *lift the grant* (`edit` reads it the same way `-w ""`
  * clears a workspace limit), and "no server" is the other thing a person may need to say.
  */
 function serversOf(raw: unknown): { kind: 'absent' } | { kind: 'clear' } | { kind: 'none' } | { kind: 'list', ids: string[] } {
@@ -56,7 +63,7 @@ function serversOf(raw: unknown): { kind: 'absent' } | { kind: 'clear' } | { kin
   const text = raw.trim()
   if (text.length === 0)
     return { kind: 'clear' }
-  if (text.toLowerCase() === 'none')
+  if (text === NO_SERVER)
     return { kind: 'none' }
   return { kind: 'list', ids: text.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0) }
 }
@@ -113,7 +120,7 @@ const accountCreateCommand = defineCommand({
     const servers = serversOf(args.servers)
     // A new account cannot be told to "clear" a narrowing it does not have: that is just absent.
     if (servers.kind === 'clear')
-      fail('there is no server grant to clear on a new account — pass --servers <ids> or --servers none')
+      fail(`there is no server grant to clear on a new account — pass --servers <ids>, or \`--servers ${NO_SERVER}\` for none`)
     const { store } = await openStore()
     let created: { account: { id: string }, secret: string }
     try {
@@ -216,7 +223,7 @@ const accountEditCommand = defineCommand({
     const enabled = args.enable === true ? true : args.disable === true ? false : undefined
     // `-w ""` clears the limit; an absent flag keeps it.
     const workspaceLimit = typeof args.workspace === 'string' ? (workspacesOf(args.workspace) ?? null) : undefined
-    // `--servers ""` lifts the narrowing (`null`); `--servers none` keeps it with no server allowed (`[]`).
+    // `--servers ""` lifts the narrowing (`null`); `--servers -` keeps it with no server allowed (`[]`).
     const asked = serversOf(args.servers)
     const serverLimit = asked.kind === 'absent'
       ? undefined

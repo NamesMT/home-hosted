@@ -29,6 +29,37 @@ function home(control: Record<string, unknown> = {}): string {
 interface Listed { accounts: Array<{ id: string, enabled: boolean, scopes: string[] }> }
 const list = (dir: string): Listed => JSON.parse(runCli(['account', 'ls', '--json'], { home: dir }).stdout) as Listed
 
+describe('account --servers', () => {
+  it('reads a lone dash as "no server", and never as a server id', () => {
+    const dir = home()
+    const created = runCli(['account', 'create', 'agent', '--scope', 'read,lifecycle', '--servers', '-'], { home: dir })
+    expect(created.status, created.stderr).toBe(0)
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, '.hh', '.control-secrets.json'), 'utf8')) as { accounts: Array<{ id: string, servers?: string[] }> }
+    // `[]` — no server — and not the string "-", which could never be an id anyway.
+    expect(stored.accounts.find(account => account.id === 'agent')?.servers).toEqual([])
+  })
+
+  it('still reads a list, and refuses an empty flag on create', () => {
+    const dir = home()
+    expect(runCli(['account', 'create', 'fixed', '--scope', 'read', '--servers', 'gateway,files'], { home: dir }).status).toBe(0)
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, '.hh', '.control-secrets.json'), 'utf8')) as { accounts: Array<{ id: string, servers?: string[] }> }
+    expect(stored.accounts.find(account => account.id === 'fixed')?.servers).toEqual(['gateway', 'files'])
+
+    const refused = runCli(['account', 'create', 'empty', '--scope', 'read', '--servers', ''], { home: dir })
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toMatch(/--servers -/)
+  })
+
+  it('lifts the limit with an empty flag on edit, and sets none with a dash', () => {
+    const dir = home()
+    expect(runCli(['account', 'create', 'agent', '--scope', 'read,lifecycle', '--servers', 'gateway'], { home: dir }).status).toBe(0)
+    const serversOf = (): string[] | undefined => (JSON.parse(fs.readFileSync(path.join(dir, '.hh', '.control-secrets.json'), 'utf8')) as { accounts: Array<{ id: string, servers?: string[] }> }).accounts.find(account => account.id === 'agent')?.servers
+    expect(runCli(['account', 'edit', 'agent', '--servers', '-'], { home: dir }).status).toBe(0)
+    expect(serversOf()).toEqual([])
+    expect(runCli(['account', 'edit', 'agent', '--servers', ''], { home: dir }).status).toBe(0)
+    expect(serversOf(), 'an empty flag lifts the narrowing entirely').toBeUndefined()
+  })
+})
 describe('account refuses what a subcommand cannot use', () => {
   it('refuses a stray argument or a flag from another subcommand', () => {
     const dir = home()
