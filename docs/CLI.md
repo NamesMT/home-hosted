@@ -33,6 +33,7 @@ home-hosted account create admin                  # a new account; the secret is
 home-hosted account create monitor --scope read   # a monitor that cannot start or change anything
 home-hosted account ls                            # ids, labels, scopes — never a secret
 home-hosted account edit monitor --disable        # refuse it without deleting it (--enable undoes it)
+home-hosted account edit agent --servers gateway  # may start, stop or restart only `gateway`
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
 home-hosted account revoke monitor                # immediately; its sessions end too
 home-hosted account reset admin                   # the recovery path when you are locked out
@@ -46,8 +47,13 @@ as `Authorization: Bearer <id>:<secret>`. Only a hash is stored, so the secret i
 secret as one document.
 
 `--scope` takes a comma-separated subset of `read`, `lifecycle`, `config`, `proxy`, `admin` (default:
-all five), and `-w/--workspace` limits the account to some workspaces — what each scope allows:
+all of them), and `-w/--workspace` limits the account to some workspaces (and `--servers`, below, to
+named servers) — what each scope allows:
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
+
+`--servers` is the narrowing an agent needs: the account keeps every server **readable** and may
+start, stop or restart only the ids it names. `--servers ""` lifts it again, `--servers none` leaves
+it in place allowing nothing — so an agent can be told, once, which services are its to bounce.
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
@@ -324,11 +330,36 @@ home-hosted mcp --print-config              # {"mcpServers": {"home-hosted": {"c
 home-hosted mcp --print-config --scope read,lifecycle
 ```
 
-- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_logs`, `start_server` (with
-  `freePort`), `stop_server`, `restart_server`, `free_port`, `deploy_server`, `add_server`,
-  `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`, `run_job`,
-  `job_log`. Each one runs the matching `/api` route, so its validation, refusals and history are the
-  API's. `update_server` and `update_job` merge `env` key by key (`null` removes a variable).
+`--client` chooses which **file** to write, not a different MCP server: the server side (`mcp`, the
+stdio JSON-RPC bridge, its tools) is standard MCP and talks to every client the same way. Clients differ
+only in where they keep the entry and in what format:
+
+| `--client` | what it prints | goes into |
+| --- | --- | --- |
+| `json` *(default)* | the `mcpServers` block — the emergent cross-client convention | Cursor, VS Code, Gemini CLI, Claude Desktop, a `.mcp.json` |
+| `claude` | the same block, plus the one `claude mcp add-json` command that adds it | `.mcp.json` in a project, or Claude Code's own config |
+| `codex` | a `[mcp_servers.home-hosted]` TOML table | `~/.codex/config.toml` (or a project's `.codex/config.toml`) |
+
+Codex is the only one that needs its own output: it reads TOML, not JSON. The launch names this Node
+and this package by absolute path, because a client spawns the bridge with its own `PATH` and, on
+Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the tools do what you
+expect.
+
+- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
+  `start_server` (with `freePort`), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
+  `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`,
+  `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
+  history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
+  variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
+  it is `true`, never on every change.
+- `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,
+  crashes, and the last events with who caused each. It leaves out the event's `detail`, because a
+  `start` event records the command line; `server_logs` answers *what it printed*.
+- **Every call is recorded.** The panel appends one line per dispatched `tools/call` to
+  `.hh/.logs/mcp-calls.ndjson` (0600, rotated at 5 MiB): when, which channel (`token`, `local`, or
+  `unarmed` when authentication is off), the account id, the tool, the workspace and id it named, how it
+  ended and how long it took. Never the arguments or the answer — read it to answer *what did that
+  agent do*, which a history event cannot (a refused call leaves no trace there).
 - **Scopes.** On this machine it acts with every scope, like the rest of the CLI. `--scope` narrows
   it (`read`, `lifecycle`, `config`); `tools/list` then hides the rest and the API refuses them.
 - **The panel can be down.** The bridge forwards each message to the running panel and finds it again

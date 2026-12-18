@@ -6,13 +6,15 @@
 /**
  * What a credential may do.
  *
- * - `read` — every `GET`;
- * - `lifecycle` — start, stop, restart, free-port, clear-logs;
+ * - `read` — the readings: state, metrics, config and the live feed — every `GET` except an archive;
+ * - `logs` — what the servers and jobs print (`GET …/logs`, `…/log`), which carries whatever they log;
+ * - `lifecycle` — start, stop, restart, free-port, clear-logs. Start, stop and restart can be
+ *   limited to named servers (`servers` on a credential), which is what an agent diagnosing needs;
  * - `config` — server, workspace and settings writes, and backups;
  * - `proxy` — the reverse proxy: the engine, its routes and its certificates;
  * - `admin` — everything, including tokens, the password, UI install and restoring secrets.
  */
-export const API_TOKEN_SCOPES = ['read', 'lifecycle', 'config', 'proxy', 'admin'] as const
+export const API_TOKEN_SCOPES = ['read', 'logs', 'lifecycle', 'config', 'proxy', 'admin'] as const
 export type ApiTokenScope = typeof API_TOKEN_SCOPES[number]
 
 /** Scopes with no per-workspace meaning: granting either grants the whole panel whatever `workspaces` says. */

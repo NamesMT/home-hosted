@@ -1,0 +1,138 @@
+import type { Fixture } from '../api/fixture'
+import { afterEach, describe, expect, it } from 'vitest'
+import { makeFixture, makeView } from '../api/fixture'
+
+const fixtures: Fixture[] = []
+
+async function fixture(): Promise<Fixture> {
+  const created = await makeFixture({
+    workspaces: [
+      { id: 'default', label: 'Default', servers: [{ id: 'gateway', command: 'node' }, { id: 'files', command: 'node' }] },
+      { id: 'staging', label: 'Staging', servers: [{ id: 'gateway', command: 'node' }, { id: 'worker', command: 'node' }] },
+    ],
+    views: [makeView('gateway'), makeView('files')],
+  })
+  fixtures.push(created)
+  return created
+}
+
+afterEach(async () => {
+  for (const created of fixtures.splice(0).reverse()) await created.cleanup()
+})
+
+/** The `servers` narrowing: a credential may diagnose everything and bounce only what it was given. */
+describe('a credential narrowed to named servers', () => {
+  function grant(created: Fixture, servers: string[] | undefined, scopes: 'read' | 'lifecycle' = 'lifecycle'): { headers: Record<string, string>, accountId: string } {
+    const id = `g-${String(servers?.join('-') ?? 'all')}-${Math.random().toString(36).slice(2, 7)}`
+    const { secret } = created.globalSecrets.createAccount({ id, label: id, scopes: scopes === 'read' ? ['read'] : ['read', 'lifecycle'], ...(servers === undefined ? {} : { servers }) })
+    return { headers: { authorization: `Bearer ${id}:${secret}` }, accountId: id }
+  }
+
+  it('restarts the server it names, and is refused every other one', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'])
+
+    expect((await created.app.request('/api/servers/gateway/restart', { method: 'POST', headers })).status).toBe(200)
+    for (const path of ['/api/servers/files/restart', '/api/servers/files/stop', '/api/servers/files/start']) {
+      const refused = await created.app.request(path, { method: 'POST', headers })
+      expect(refused.status, path).toBe(403)
+      expect(await refused.json(), path).toMatchObject({ code: 'TOKEN_SCOPE', detail: { servers: ['gateway'], id: 'files' } })
+    }
+  })
+
+  it('is refused in a workspace it may not use, even for a server id it names', async () => {
+    const created = await fixture()
+    const { headers, accountId } = grant(created, ['gateway'])
+    created.globalSecrets.updateAccount(accountId, { workspaces: ['default'] })
+
+    expect((await created.app.request('/api/servers/gateway/restart?workspace=default', { method: 'POST', headers })).status).toBe(200)
+    const other = await created.app.request('/api/servers/gateway/restart?workspace=staging', { method: 'POST', headers })
+    expect(other.status).toBe(403)
+    expect(await other.json()).toMatchObject({ code: 'TOKEN_SCOPE' })
+  })
+
+  it('keeps reading every server, so it can still diagnose what it may not touch', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'])
+    expect((await created.app.request('/api/servers', { headers })).status).toBe(200)
+    expect((await created.app.request('/api/servers/files', { headers })).status).toBe(200)
+    // Freeing a port and deploying are not narrowed: they were not granted in the first place.
+    expect((await created.app.request('/api/servers/files/free-port', { method: 'POST', headers })).status).toBe(200)
+  })
+
+  it('names none when the grant is empty, and every one when it is absent', async () => {
+    const created = await fixture()
+    const none = grant(created, [])
+    const refused = await created.app.request('/api/servers/gateway/restart', { method: 'POST', headers: none.headers })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: 'TOKEN_SCOPE', detail: { servers: [] } })
+
+    const every = grant(created, undefined)
+    expect((await created.app.request('/api/servers/files/restart', { method: 'POST', headers: every.headers })).status).toBe(200)
+  })
+
+  it('cannot start or stop a whole workspace, which its grant never covered', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'])
+    for (const path of ['/api/servers/start-all', '/api/servers/stop-all']) {
+      const refused = await created.app.request(path, { method: 'POST', headers })
+      expect(refused.status, path).toBe(403)
+      expect(await refused.json(), path).toMatchObject({ code: 'TOKEN_SCOPE' })
+    }
+    // A credential with no narrowing still may.
+    expect((await created.app.request('/api/servers/start-all', { method: 'POST', headers: grant(created, undefined).headers })).status).toBe(200)
+  })
+
+  it('cannot deploy a server outside the grant, which would restart it', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'])
+    // `files` declares no deploy, so a refusal here is the grant's, not NO_DEPLOY's.
+    const refused = await created.app.request('/api/servers/files/deploy', { method: 'POST', headers })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: 'TOKEN_SCOPE', detail: { id: 'files' } })
+  })
+
+  it('is told only about the workspaces it may use when an id is elsewhere', async () => {
+    const created = await fixture()
+    const { headers, accountId } = grant(created, ['gateway'])
+    created.globalSecrets.updateAccount(accountId, { workspaces: ['default'] })
+    // `webhook` is declared only in staging, a workspace this credential may not use: naming it back
+    // would hand it a map of workspaces it has no business knowing.
+    const answer = await created.app.request('/api/servers/worker', { headers })
+    expect(answer.status).toBe(404)
+    const body = await answer.json() as { message: string }
+    expect(body.message).toBe('unknown server "worker"')
+    expect(body.message, 'a workspace it may not use is never named').not.toContain('staging')
+  })
+  it('still refuses a credential with no lifecycle scope, whatever names it was given', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'], 'read')
+    const refused = await created.app.request('/api/servers/gateway/restart', { method: 'POST', headers })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: 'TOKEN_SCOPE', detail: { needed: 'lifecycle' } })
+  })
+})
+
+/** `logs` reads the output alone: it carries the URLs, tokens and customer data servers print. */
+describe('the logs scope', () => {
+  it('opens the log routes, and `read` opens them too, so a monitor that may watch still can', async () => {
+    const created = await fixture()
+    const mint = (scopes: 'read' | 'logs' | 'lifecycle' | 'config'): Record<string, string> => {
+      const id = `l-${scopes}-${Math.random().toString(36).slice(2, 7)}`
+      const { secret } = created.globalSecrets.createAccount({ id, label: id, scopes: [scopes] })
+      return { authorization: `Bearer ${id}:${secret}` }
+    }
+
+    expect((await created.app.request('/api/servers/gateway/logs', { headers: mint('logs') })).status).toBe(200)
+    expect((await created.app.request('/api/servers/gateway/logs', { headers: mint('read') })).status).toBe(200)
+    expect((await created.app.request('/api/servers/gateway/logs', { headers: mint('lifecycle') })).status).toBe(200)
+    expect((await created.app.request('/api/servers/gateway/logs', { headers: mint('config') })).status).toBe(200)
+
+    // The converse: a log reader is not handed the panel's configuration or its lifecycle.
+    const logsOnly = mint('logs')
+    for (const path of ['/api/settings', '/api/servers/web']) {
+      const refused = await created.app.request(path, { headers: logsOnly })
+      expect(refused.status, path).toBe(403)
+    }
+  })
+})

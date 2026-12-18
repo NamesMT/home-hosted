@@ -326,7 +326,7 @@ export class AuthService {
     return this.secrets.listAccounts()
   }
 
-  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, enabled?: boolean }): AccountView | null {
+  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }): AccountView | null {
     const updated = this.secrets.updateAccount(id, patch)
     if (updated === null)
       return null

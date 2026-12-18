@@ -57,3 +57,16 @@ export function workspaceLimit(c: Context): string[] | null {
 export function limitAllows(limit: string[] | null, workspaceId: string): boolean {
   return limit === null || limit.includes(workspaceId)
 }
+
+/**
+ * The workspaces whose config declares `serverId`, asking each store as it is now. An id is unique only
+ * inside its workspace, so this is how a caller that guessed the wrong one is sent to the right one.
+ *
+ * A credential limited to some workspaces is told only about those: naming the others would hand it a
+ * map of workspaces it may not use, and the error would answer a question the limit forbids.
+ */
+export function workspacesDeclaring(panel: { workspaces: () => readonly WorkspaceRuntime[] }, serverId: string, limit: readonly string[] | null): string[] {
+  return panel.workspaces()
+    .filter(runtime => (limit === null || limit.includes(runtime.id)) && runtime.store.getServer(serverId) !== undefined)
+    .map(runtime => runtime.id)
+}

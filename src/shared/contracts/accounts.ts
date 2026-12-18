@@ -3,7 +3,7 @@ import { type } from 'arktype'
 import { lazy } from '../lazy'
 
 /** Must match `API_TOKEN_SCOPES` (`#src/config/secrets`), which the guard reads; `test/shared/contracts.test.ts` pins the two. */
-export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'lifecycle', 'config', 'proxy', 'admin'))
+export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'logs', 'lifecycle', 'config', 'proxy', 'admin'))
 
 /** Signing in takes an id and a secret; the lengths are sanity caps, not policy. */
 export const loginSchema = lazy(() => type({
@@ -27,6 +27,11 @@ export const accountViewSchema = lazy(() => type({
   'label': 'string',
   'scopes': apiTokenScopeSchema.array(),
   'workspaces?': 'string[]',
+  /**
+   * The server ids a credential may start, stop or restart, inside the workspaces it may use.
+   * Absent means every server; present and empty means none — a credential that may only diagnose.
+   */
+  'servers?': 'string[]',
   'enabled': 'boolean',
   'isDefault': 'boolean',
   /** Advisory length flag recorded at hashing time. */
@@ -57,6 +62,7 @@ export const accountCreateSchema = lazy(() => type({
   'label?': '1 <= string <= 120',
   'scopes': apiTokenScopeSchema.array().atLeastLength(1),
   'workspaces?': 'string[]',
+  'servers?': 'string[]',
   'secret?': passwordValueSchema,
 }).onUndeclaredKey('reject'))
 export type AccountCreateRequest = typeof accountCreateSchema.infer
@@ -66,6 +72,8 @@ export const accountPatchSchema = lazy(() => type({
   'label?': '1 <= string <= 120',
   'scopes?': apiTokenScopeSchema.array().atLeastLength(1),
   'workspaces?': type('string[]').or(type('null')),
+  /** `null` clears the narrowing (every server is allowed again); `[]` allows none. */
+  'servers?': type('string[]').or(type('null')),
   'enabled?': 'boolean',
 }).onUndeclaredKey('reject'))
 export type AccountPatchRequest = typeof accountPatchSchema.infer

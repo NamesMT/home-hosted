@@ -136,6 +136,7 @@ export function createAuthRoute(deps: AppDeps) {
             ...(body.label === undefined ? {} : { label: body.label }),
             scopes: body.scopes,
             ...(body.workspaces === undefined ? {} : { workspaces: body.workspaces }),
+            ...(body.servers === undefined ? {} : { servers: body.servers }),
             ...(body.secret === undefined ? {} : { secret: body.secret }),
           })
           deps.auth.notifyCredentialsChanged()

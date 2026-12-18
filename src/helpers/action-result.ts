@@ -26,8 +26,20 @@ export function missingServer(id: string): ActionOutcome {
 }
 
 /** The route-side, throwing form of `missingServer()`: one owner for the message, 404 and code. */
-export function unknownServerError(id: string): DetailedError {
-  return new DetailedError(`unknown server "${id}"`, { statusCode: 404, code: 'UNKNOWN_SERVER' })
+export function unknownServerError(id: string, alsoIn?: readonly string[]): DetailedError {
+  const message = alsoIn === undefined || alsoIn.length === 0 ? `unknown server "${id}"` : elsewhere(id, alsoIn)
+  return new DetailedError(message, { statusCode: 404, code: 'UNKNOWN_SERVER' })
+}
+
+/**
+ * An id this workspace does not declare may be another workspace's: naming them gives a caller that
+ * forgot `?workspace=` (a model especially) a next step instead of a dead end.
+ */
+function elsewhere(id: string, workspaces: readonly string[]): string {
+  if (workspaces.length === 1)
+    return `unknown server "${id}" in this workspace — it is declared in workspace "${workspaces[0]}": pass that workspace`
+  const named = workspaces.map(name => `"${name}"`).join(', ')
+  return `unknown server "${id}" in this workspace — it is declared in workspaces ${named}: pass one of them as the workspace`
 }
 
 /**

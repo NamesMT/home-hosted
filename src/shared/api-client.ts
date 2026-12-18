@@ -178,6 +178,8 @@ export interface AccountRow {
   label: string
   scopes: string[]
   workspaces?: string[]
+  /** Absent: every server. Present: the only ids a start, stop or restart may name. */
+  servers?: string[]
   enabled: boolean
   isDefault: boolean
   short: boolean
@@ -196,14 +198,14 @@ export function listAccounts(): Promise<{ accounts: AccountRow[], scopes?: Scope
   return request('/api/auth/accounts')
 }
 
-export function createAccount(body: { id: string, label?: string, scopes: string[], workspaces?: string[], secret?: string }): Promise<{ account: AccountRow, secret: string }> {
+export function createAccount(body: { id: string, label?: string, scopes: string[], workspaces?: string[], servers?: string[], secret?: string }): Promise<{ account: AccountRow, secret: string }> {
   const parsed = accountCreateSchema(body)
   if (parsed instanceof type.errors)
     throw new Error(parsed.summary)
   return request('/api/auth/accounts', { method: 'POST', body: JSON.stringify(parsed) })
 }
 
-export function updateAccount(id: string, body: { label?: string, scopes?: string[], workspaces?: string[] | null, enabled?: boolean }): Promise<{ account: AccountRow }> {
+export function updateAccount(id: string, body: { label?: string, scopes?: string[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }): Promise<{ account: AccountRow }> {
   const parsed = accountPatchSchema(body)
   if (parsed instanceof type.errors)
     throw new Error(parsed.summary)

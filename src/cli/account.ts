@@ -17,6 +17,7 @@ export function passwordWarning(password: string): string | null {
 const idArg = { type: 'positional', required: false, description: 'the account id' } as const
 const scopeArg = { type: 'string', description: `comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` } as const
 const workspaceArg = { type: 'string', alias: 'w', description: 'limit it to these workspaces (comma-separated)' } as const
+const serversArg = { type: 'string', description: 'limit its start, stop and restart to these server ids (comma-separated; "none" allows none, "" lifts it)' } as const
 const labelArg = { type: 'string', description: 'a human label, defaults to the id' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
 
@@ -39,6 +40,25 @@ function workspacesOf(raw: unknown): string[] | undefined {
   return typeof raw === 'string' && raw.trim().length > 0
     ? raw.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
     : undefined
+}
+
+/**
+ * What `--servers` asks for, in the three states the narrowing has. `none` — the word, alone — is an
+ * empty grant, because a server id cannot be spelled that way in the picker either; `""` is a clear;
+ * a list is those ids. Absent is `undefined`: leave it as it is.
+ *
+ * `none` exists because `""` already means *lift the grant* (`edit` reads it the same way `-w ""`
+ * clears a workspace limit), and "no server" is the other thing a person may need to say.
+ */
+function serversOf(raw: unknown): { kind: 'absent' } | { kind: 'clear' } | { kind: 'none' } | { kind: 'list', ids: string[] } {
+  if (typeof raw !== 'string')
+    return { kind: 'absent' }
+  const text = raw.trim()
+  if (text.length === 0)
+    return { kind: 'clear' }
+  if (text.toLowerCase() === 'none')
+    return { kind: 'none' }
+  return { kind: 'list', ids: text.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0) }
 }
 
 function unknownAccount(id: string): never {
@@ -70,8 +90,9 @@ const accountLsCommand = defineCommand({
     for (const account of accounts) {
       const scope = account.scopes.join(',')
       const limit = account.workspaces === undefined ? 'all workspaces' : account.workspaces.join(',')
+      const servers = account.servers === undefined ? '' : ` · servers ${account.servers.length === 0 ? 'none' : account.servers.join(',')}`
       const state = account.enabled ? (account.isDefault ? 'first-run' : 'enabled') : 'disabled'
-      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}`)}\n`)
+      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}${servers}`)}\n`)
     }
     process.stdout.write(`${dim('a secret is shown once, at creation or when it is set — only a hash is kept')}\n`)
   },
@@ -79,7 +100,7 @@ const accountLsCommand = defineCommand({
 
 const accountCreateCommand = defineCommand({
   meta: { name: 'create' },
-  args: { id: idArg, scope: scopeArg, workspace: workspaceArg, label: labelArg, json: jsonArg },
+  args: { id: idArg, scope: scopeArg, workspace: workspaceArg, servers: serversArg, label: labelArg, json: jsonArg },
   async run({ args }) {
     const id = String(args.id ?? '')
     if (id.length === 0)
@@ -89,6 +110,10 @@ const accountCreateCommand = defineCommand({
       fail(problem)
     const scopes = parseScopes(args.scope)
     const workspaces = workspacesOf(args.workspace)
+    const servers = serversOf(args.servers)
+    // A new account cannot be told to "clear" a narrowing it does not have: that is just absent.
+    if (servers.kind === 'clear')
+      fail('there is no server grant to clear on a new account — pass --servers <ids> or --servers none')
     const { store } = await openStore()
     let created: { account: { id: string }, secret: string }
     try {
@@ -97,6 +122,7 @@ const accountCreateCommand = defineCommand({
         ...(typeof args.label === 'string' ? { label: args.label } : {}),
         scopes: (scopes ?? [...API_TOKEN_SCOPES]) as never,
         ...(workspaces === undefined ? {} : { workspaces }),
+        ...(servers.kind === 'none' ? { servers: [] } : servers.kind === 'list' ? { servers: servers.ids } : {}),
         ...(process.env.HHOSTED_SECRET === undefined ? {} : { secret: process.env.HHOSTED_SECRET }),
       })
     }
@@ -174,6 +200,7 @@ const accountEditCommand = defineCommand({
     id: idArg,
     scope: scopeArg,
     workspace: workspaceArg,
+    servers: serversArg,
     label: labelArg,
     enable: { type: 'boolean', description: 're-enable a disabled account' },
     disable: { type: 'boolean', description: 'refuse this account\'s credential without deleting it' },
@@ -189,9 +216,14 @@ const accountEditCommand = defineCommand({
     const enabled = args.enable === true ? true : args.disable === true ? false : undefined
     // `-w ""` clears the limit; an absent flag keeps it.
     const workspaceLimit = typeof args.workspace === 'string' ? (workspacesOf(args.workspace) ?? null) : undefined
+    // `--servers ""` lifts the narrowing (`null`); `--servers none` keeps it with no server allowed (`[]`).
+    const asked = serversOf(args.servers)
+    const serverLimit = asked.kind === 'absent'
+      ? undefined
+      : asked.kind === 'clear' ? null : asked.kind === 'none' ? [] : asked.ids
     const label = typeof args.label === 'string' ? args.label : undefined
-    if (enabled === undefined && workspaceLimit === undefined && scopes === null && label === undefined)
-      fail('nothing to change: pass --scope, -w/--workspace, --label, --enable or --disable')
+    if (enabled === undefined && workspaceLimit === undefined && serverLimit === undefined && scopes === null && label === undefined)
+      fail('nothing to change: pass --scope, -w/--workspace, --servers, --label, --enable or --disable')
     const { store } = await openStore()
     if (store.account(id) === null)
       unknownAccount(id)
@@ -201,6 +233,7 @@ const accountEditCommand = defineCommand({
       store.updateAccount(id, {
         ...(enabled === undefined ? {} : { enabled }),
         ...(workspaceLimit === undefined ? {} : { workspaces: workspaceLimit }),
+        ...(serverLimit === undefined ? {} : { servers: serverLimit }),
         ...(scopes === null ? {} : { scopes: scopes as never }),
         ...(label === undefined ? {} : { label }),
       })

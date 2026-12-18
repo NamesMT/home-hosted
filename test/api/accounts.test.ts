@@ -55,6 +55,22 @@ describe('creating an account', () => {
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ code: 'INVALID_INPUT' })
   })
+
+  it('stores the server grant it is given, on create and on change', async () => {
+    const { created, cookie } = await signedIn()
+    const posted = await send(created, cookie, 'POST', '/api/auth/accounts', { id: 'agent', scopes: ['read', 'lifecycle'], servers: ['gateway'] })
+    expect(posted.status).toBe(201)
+    expect(created.globalSecrets.account('agent')?.servers).toEqual(['gateway'])
+
+    // `[]` is "no server" and must survive as an empty list, not be read as "no limit".
+    const emptied = await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { servers: [] })
+    expect(emptied.status).toBe(200)
+    expect(created.globalSecrets.account('agent')?.servers).toEqual([])
+
+    // `null` lifts the narrowing again.
+    await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { servers: null })
+    expect(created.globalSecrets.account('agent')?.servers).toBeUndefined()
+  })
 })
 
 describe('changing an account', () => {

@@ -67,6 +67,10 @@ export function readAccounts(value: unknown): AccountRecord[] {
     const workspaces = Array.isArray(entry.workspaces)
       ? entry.workspaces.filter((id): id is string => typeof id === 'string' && id.length > 0)
       : undefined
+    // Kept even when empty: `[]` is "no server", which a start or restart must refuse.
+    const servers = Array.isArray(entry.servers)
+      ? entry.servers.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : undefined
     const algo = entry.algo === 'scrypt' ? 'scrypt' : 'sha256'
     const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : (typeof entry.updatedAt === 'number' ? entry.updatedAt : 0)
     accounts.push({
@@ -81,6 +85,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
       scopes: scopes.length === 0 ? ['read'] : scopes,
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
+      ...(servers === undefined ? {} : { servers }),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
       ...(typeof entry.initial === 'string' ? { initial: entry.initial } : {}),
       ...(entry.short === true ? { short: true } : {}),

@@ -87,6 +87,8 @@ export interface AccountRecord {
   scopes: ApiTokenScope[]
   /** Absent means every workspace. */
   workspaces?: string[]
+  /** Absent means every server; present, the only ids a start, stop or restart may name. */
+  servers?: string[]
   /** A disabled account cannot sign in and its bearer credential is refused, but it is not deleted. */
   enabled: boolean
   /** Set while this account holds the panel's boot-generated first-run secret. */
@@ -673,7 +675,7 @@ export class SecretsStore {
 
   /** Returns the secret once. Generated (sha256) by default; a typed `secret` is scrypt-stretched. */
   createAccount(
-    input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean },
+    input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], servers?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean },
     now = Date.now(),
   ): { account: AccountView, secret: string } {
     const id = input.id.trim()
@@ -695,6 +697,8 @@ export class SecretsStore {
       createdAt: now,
       updatedAt: now,
       ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
+      // Only an explicit `[]` is recorded: a record with no `servers` allows every one.
+      ...(input.servers === undefined ? {} : { servers: [...new Set(input.servers)] }),
       ...credentialFields(secret, input.secret === undefined),
       // The boot-generated first-run account; its secret is kept only while it is still in use.
       ...(input.isDefault === true ? { isDefault: true } : {}),
@@ -765,7 +769,7 @@ export class SecretsStore {
   }
 
   /** Returns `null` for an unknown id. */
-  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, enabled?: boolean }, now = Date.now()): AccountRecord | null {
+  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }, now = Date.now()): AccountRecord | null {
     const existing = this.accounts
     const index = existing.findIndex(entry => entry.id === id)
     if (index === -1)
@@ -787,6 +791,14 @@ export class SecretsStore {
     }
     if (patch.enabled !== undefined)
       next.enabled = patch.enabled
+    // `null` deletes the key (every server again); `[]` is kept and means none. Unlike `workspaces`,
+    // the two must not collapse into each other.
+    if (patch.servers !== undefined) {
+      if (patch.servers === null)
+        delete next.servers
+      else
+        next.servers = [...new Set(patch.servers)]
+    }
     const list = [...existing]
     list[index] = next
     this.writeAccounts(list)
