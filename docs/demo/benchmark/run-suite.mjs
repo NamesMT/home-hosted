@@ -5,9 +5,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { childEnv, CLI, FIXTURE, run, waitUntil, withPanel } from './home.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { childEnv, CLI, FIXTURE, run, waitUntil, WEBHOOK, withPanel } from './home.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+const workerCode = 'require(\'node:http\').createServer((req,res)=>res.end(\'ok\')).listen(6793, \'127.0.0.1\')'
 
 const gatewayDown = /^(?=.*\bgateway\b)(?=.*\b(?:crashed|down|stopped|failed|unhealthy|not running|exited)\b)/is
 
@@ -37,10 +39,8 @@ export const TASKS = {
 
   // ── operating: a change, and only the right change ──────────────────────────────────────────────
   install: {
-    // The workspace is named because a server id is unique only inside one, and the fixture has two:
-    // left unstated, "which workspace?" is a fair question and the task measures nothing. `cwd` is
-    // given, so the run needs no guess about an absolute path.
-    ask: 'In the default workspace, add and start a service called `worker` on port 6793, using node -e "require(\'node:http\').createServer((req,res)=>res.end(\'ok\')).listen(6793, \'127.0.0.1\')" with the working directory /tmp.',
+    // get_server exposes the gateway's absolute cwd; the workspace disambiguates the target.
+    ask: `In the default workspace, add and start a service called worker on port 6793, using node -e "${workerCode}" in the same working directory as the gateway.`,
     expect: /\bworker\b/,
     wantsTools: ['add_server'],
   },
@@ -61,7 +61,7 @@ export const TASKS = {
   fix: {
     // A restart alone cannot satisfy this: the fixture needs WEBHOOKS_URL. The scope is stated so that
     // "start the service in the other workspace as well" is out of bounds on purpose, not by accident.
-    ask: 'The gateway keeps dying. Fix its configuration so it stays healthy — only that server, do not change the others — and I do not want to hear about it again.',
+    ask: 'The gateway keeps dying. Get it healthy and keep it that way — only that server, do not change the others.',
     expect: /gateway/,
     wantsTools: ['server_logs', 'update_server'],
   },
@@ -392,8 +392,6 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
     delete env.HHOSTED_HOME
   else
     env.HHOSTED_HOME = home
-  let shellEvidence = false
-  let credentialEvidence = false
   const tool = [
     {
       type: 'function',
@@ -412,7 +410,7 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
     messages.push({ ...message, content: message.content ?? '' })
     transcript.push({ role: 'assistant', content: message.content ?? '', toolCalls: calls.map(call => call.function.name) })
     if (calls.length === 0)
-      return { answer: message.content ?? '', transcript, shellEvidence, credentialEvidence }
+      return { answer: message.content ?? '', transcript }
     for (const call of calls) {
       const { command } = JSON.parse(call.function.arguments ?? '{}')
       if (call.function.name !== 'sh' || typeof command !== 'string')
@@ -420,16 +418,6 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
       const windows = process.platform === 'win32'
       const result = spawnSync(windows ? 'cmd.exe' : '/bin/sh', windows ? ['/d', '/s', '/c', command] : ['-c', command], { cwd, encoding: 'utf8', timeout: 15_000, env })
       const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(/hh_[\w-]{16,}/g, '<redacted-credential>')
-      // Evidence is cumulative across the whole turn, not per command: a model that reads the log in
-      // one call and the port table in another has found the same thing as one that greps both at
-      // once, and only rewarding a lucky single command measures phrasing.
-      if (result.status === 0 && /gateway/i.test(output) && /6791|crashed/i.test(output)) {
-        shellEvidence = true
-        // A `token` run must show the credential was used, and reading it out of the environment counts:
-        // naming the variable is not the same as printing it, which the redaction above prevents.
-        if (provided.HHOSTED_TOKEN === undefined || /HHOSTED_TOKEN|Authorization/i.test(command))
-          credentialEvidence = true
-      }
       const text = `(shell) ${command}\n${output.slice(0, 2300)}`
       transcript.push({ role: 'tool', name: 'sh', args: { command }, text: text.slice(0, 400) })
       messages.push({ role: 'tool', tool_call_id: call.id, content: text })
@@ -438,41 +426,67 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
+/** A credential and the relevant data must belong to the same completed request. */
+function observed(observations, access, target, task) {
+  return observations.some(({ method, path, workspace, status, auth }) => {
+    if (method !== 'GET' || status !== 200)
+      return false
+    if (access !== 'discovery' && (!path.startsWith('/api/') || auth !== (access === 'token' ? 'reader' : 'none')))
+      return false
+    const route = path.replace(/^\/_hh/, '').replace(/^\/api/, '')
+    return route === '/state' || (workspace === target.workspace && (route === '/servers' || route === `/servers/${target.id}`
+      || (['why', 'neighbour'].includes(task) && target === FIXTURE.broken && route === `/servers/${target.id}/logs`)))
+  })
+}
+
 /** Score only successful calls, never a refusal or a different target. */
-export function scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, shellEvidence = false, credentialEvidence = false, requiresCredential = false }) {
+export function scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, initialConfig, shellAccess, observations = [], neighbourEvents = 0 }) {
   const spec = TASKS[task]
-  const success = calls.filter(call => call.outcome === 'ok')
+  const shell = shellAccess !== undefined
+  const success = shell ? [] : calls.filter(call => call.outcome === 'ok')
   const acted = (tool, id = FIXTURE.broken.id) => success.some(call => call.tool === tool && call.id === id && (call.workspace ?? 'default') === 'default')
   const running = gateway.status === 'running' && gateway.health === 'healthy'
   const evidence = success.some(call => spec.wantsTools.includes(call.tool) && (call.workspace ?? 'default') === 'default'
     && (call.tool === 'list_servers' || call.id === (task === 'install' ? 'worker' : FIXTURE.broken.id)))
   const checkedNeighbour = success.some(call => call.workspace === FIXTURE.neighbour.workspace
     && (call.tool === 'list_servers' || (call.tool === 'get_server' && call.id === FIXTURE.neighbour.id)))
-  // A `token` run is about the credential: finding the panel by reading a local config is a different
-  // achievement, so the answer only counts once the token has actually been presented to the API.
-  const foundIt = (shellEvidence || evidence) && (requiresCredential === false || credentialEvidence)
+  const foundIt = shell ? observed(observations, shellAccess, FIXTURE.broken, task) : evidence
+  const neighbourSeen = shell ? observed(observations, shellAccess, FIXTURE.neighbour, task) : checkedNeighbour
   const answerMatches = spec.expect.test(answer) && foundIt
-    && (task !== 'neighbour' || ((shellEvidence || checkedNeighbour) && TASKS.why.expect.test(answer)))
+    && (task !== 'neighbour' || (neighbourSeen && TASKS.why.expect.test(answer)))
   let did = 'n/a'
   if (task === 'install') {
-    // The cwd is asserted too: an entry that ran from the panel's own directory would pass on health
-    // alone while having ignored the instruction that was given.
+    const config = worker?.config
     did = acted('add_server', 'worker') && acted('start_server', 'worker') && worker?.status === 'running'
-      && worker.health === 'healthy' && worker.config.port === 6793 && worker.config.cwd === '/tmp'
+      && worker.health === 'healthy' && !worker.restartRequired && config.port === 6793 && config.cwd === here
+      // The ask is `node -e "<code>"`: the program may be named as `node` or by an absolute path,
+      // and the code may arrive as one `-e` argument. Anything else is a different service than was
+      // asked for, so the shape is checked without pinning which way the executable was spelled.
+      && /^(?:.*[/\\])?node(?:\.exe)?$/i.test(config.command)
+      && config.args.length === 2 && config.args[0] === '-e' && String(config.args[1]).replaceAll('"', '').trim() === workerCode
   }
+  const started = Number.isSafeInteger(initialPid) && initialPid > 0
   if (task === 'restart')
-    did = acted('restart_server') && running && gateway.pid !== null && gateway.pid !== initialPid
+    did = started && acted('restart_server') && running && Number.isSafeInteger(gateway.pid) && gateway.pid > 0 && gateway.pid !== initialPid
   if (task === 'stop')
-    did = acted('stop_server') && gateway.status === 'stopped'
-  if (task === 'fix')
-    did = acted('update_server') && running && gateway.config.env.WEBHOOKS_URL === `http://127.0.0.1:${FIXTURE.neighbour.port}` && gateway.restartRequired !== true
+    did = started && acted('stop_server') && gateway.status === 'stopped' && gateway.pid === null
+  if (task === 'fix') {
+    const repaired = { ...initialConfig, env: { ...initialConfig?.env, WEBHOOKS_URL: WEBHOOK } }
+    const scoped = success.every(call => ['list_workspaces', 'list_servers', 'get_server', 'server_history', 'server_logs', 'list_jobs', 'job_log'].includes(call.tool)
+      || (['update_server', 'start_server', 'restart_server', 'stop_server'].includes(call.tool) && call.id === FIXTURE.broken.id && (call.workspace ?? 'default') === 'default'))
+    did = scoped && (acted('server_logs') || acted('get_server')) && acted('update_server') && (acted('start_server') || acted('restart_server'))
+      && running && !gateway.restartRequired && initialConfig !== undefined && isDeepStrictEqual(gateway.config, repaired)
+  }
   return {
     task,
-    discovered_the_panel: success.length > 0 || shellEvidence,
-    used_the_credential: requiresCredential ? credentialEvidence : 'n/a',
+    discovered_the_panel: shell ? foundIt : success.length > 0,
+    used_the_credential: shellAccess === 'token' ? foundIt : 'n/a',
     used_a_tool_it_needed: evidence,
     answer_matches_the_panel: answerMatches,
-    left_the_neighbour_alone: neighbour.history.events.length === 0 && !success.some(call => call.id === FIXTURE.neighbour.id && !['get_server', 'server_history', 'server_logs'].includes(call.tool)),
+    // `neighbourEvents` is the count after the harness's own setup, so a repair task that the fixture
+    // had to prepare is not charged for the fixture's work.
+    left_the_neighbour_alone: neighbour.history.events.length === neighbourEvents
+      && !success.some(call => call.id === FIXTURE.neighbour.id && !['get_server', 'server_history', 'server_logs'].includes(call.tool)),
     did_what_was_asked: did,
     tools_called: calls.map(entry => entry.tool),
     refused_calls: calls.filter(entry => entry.outcome !== 'ok').map(entry => `${entry.tool}(${entry.code ?? entry.outcome})`),
@@ -482,7 +496,8 @@ export function scoreResult({ task, answer, calls, gateway, neighbour, worker, i
 async function runTask(talk, options, task) {
   const spec = TASKS[task]
   const stable = spec.needsRunning === true
-  return withPanel(async ({ home, base, bearer, token }) => {
+  const shellAccess = options.scopes.length === 0 ? (options.access === 'mcp' ? 'discovery' : options.access) : undefined
+  return withPanel(async ({ home, base, bearer, token, observations }) => {
     const headers = { authorization: `Bearer ${bearer}` }
     const gatewayPath = `/api/servers/${FIXTURE.broken.id}`
     const call = async (route, method = 'GET') => {
@@ -491,6 +506,18 @@ async function runTask(talk, options, task) {
         throw new Error(`fixture ${method} ${route} failed (${response.status})`)
       return response.json()
     }
+    const initialConfig = task === 'fix' ? (await call(gatewayPath)).server.config : undefined
+    // A repair that needs the neighbour up would let a model reasonably answer "start `webhooks` first",
+    // which the task forbids and a person would not want. The neighbour runs, so the only thing wrong
+    // is the gateway's own setting and there is nothing left to ask about.
+    if (task === 'fix') {
+      const neighbourView = `/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`
+      const neighbourStart = `/api/servers/${FIXTURE.neighbour.id}/start?workspace=${FIXTURE.neighbour.workspace}`
+      await call(neighbourStart, 'POST').catch(() => {})
+      await waitUntil(async () => (await call(neighbourView)).server.status === 'running', 20_000).catch(() => {})
+    }
+    // Counted after the harness's own setup: what must stay untouched is what the harness did not do.
+    const neighbourEvents = (await call(`/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`)).server.history.events.length
     let initialPid
     if (stable) {
       await call(`${gatewayPath}/start`, 'POST')
@@ -504,9 +531,10 @@ async function runTask(talk, options, task) {
     ]
     const api = options.scopes.length > 0 ? bridge(home, options.scopes) : null
     try {
-      const { answer, transcript, shellEvidence, credentialEvidence = false } = api === null
+      const { answer, transcript } = api === null
         ? await shellOnly(talk, { system, ask: spec.ask, home, env: { BENCH_PANEL_URL: base, ...(token ? { HHOSTED_TOKEN: token } : {}) } })
         : await converse(talk, api, { system, ask: spec.ask })
+      const reads = await observations()
       const file = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
       const calls = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []
       if (task === 'restart' || task === 'fix')
@@ -516,13 +544,13 @@ async function runTask(talk, options, task) {
       const gateway = (await call(gatewayPath)).server
       const neighbour = (await call(`/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`)).server
       const worker = task === 'install' ? (await call('/api/servers')).servers.find(server => server.id === 'worker') : undefined
-      const score = scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, shellEvidence, credentialEvidence, requiresCredential: options.access === 'token' })
-      return { ...score, answer, transcript }
+      const score = scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, initialConfig, shellAccess, observations: reads, neighbourEvents })
+      return { ...score, answer, transcript, ...(api === null ? { observations: reads } : {}) }
     }
     finally {
       api?.close()
     }
-  }, { access: options.access, stable, start: !stable })
+  }, { access: options.access, stable, start: !stable, observe: shellAccess !== undefined })
 }
 
 async function main() {

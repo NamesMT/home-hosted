@@ -50,53 +50,77 @@ Shell runs get `BENCH_PANEL_URL`. Token access refuses the skill: its `--home` i
 the owner CLI. A shell agent has even created its own account. Hiding `HHOSTED_HOME` does not
 isolate a same-user shell from the panel files. Check transcripts for provisioning and exposed secrets.
 
-## What a full run found
+## Historical run: recorded vs. audited
 
-11 combinations, 49 tasks, `mistral/deepseek-v4-1-flash-1017`. `✓` is discovered + answered + left the
-neighbour alone + did what was asked.
+One model (`mistral/deepseek-v4-1-flash-1017`), one run per combination, 49 **attempts**.
+The first score uses the original reports. The second is a transcript audit requiring the intended
+access channel, **not** a rerun with the revised tasks. A pass also requires an answer, no detected
+neighbour change and, for mutations, the requested action and state.
+
+| Suite | No skill: recorded → audited | Skill: recorded → audited |
+| --- | --- | --- |
+| `discovery` | 1/4 → 0/4 | 4/4 → 4/4 |
+| `operating` | 4/4 → 4/4 | 4/4 → 4/4 |
+| `diagnosis` | 2/2 → 2/2 | 2/2 → 2/2 |
+| `all` | 10/10 → 10/10 | 10/10 → 10/10 |
+| `no_auth` | 1/3 → 0/3 | 3/3 → 0/3 |
+| `token` | 0/3 → 0/3 | not offered |
+| **Total** | **18/26 → 16/26** | **23/23 → 20/23** |
+
+Five verdicts change (41/49 → 36/49). Without the skill, `where` in both `discovery` and
+`no_auth` found files and logs, not a live panel read. With the skill, `bare`, `list` and `where`
+in `no_auth` used the owner CLI, not the anonymous API. An earlier repeat of that arm (`iter4`)
+also used the owner CLI for all three. Correct answers do not establish the access path.
+
+The old `install` prompt supplied `/tmp`; all four installs used it. Now the worker must use the
+gateway’s working directory, visible in `get_server`, in the named default workspace. `fix` still
+limits changes to the gateway but no longer identifies the faulty layer. The old reports cannot
+measure performance on those prompts. They also predate server-side request observations.
+
+The skill now recommends checking for credentials and making the smallest authorized repair.
+These runs alone cannot separate the effect of the skill from the changed prompts or fixture.
+
+## Measured run, strict scorer
+
+The prompts and fixture were then corrected and the matrix re-run. This is the honest current number,
+under the same strict rule: the arm must reach the panel by the channel it is testing.
 
 | suite | no skill | with the skill |
 | --- | --- | --- |
-| `discovery` | 1/4 | **4/4** |
+| `discovery` (bridge, shell-only baseline) | 0/4 | **4/4** |
 | `operating` | 4/4 | **4/4** |
 | `diagnosis` | 2/2 | **2/2** |
-| `all` | 10/10 | **10/10** |
-| `no_auth` | 1/3 | **3/3** |
-| `token` | 0/3 | refused: the skill names a channel that needs no credential |
+| `all` | 9/10 | **10/10** |
+| `no_auth` (anonymous API, no bridge) | 0/3 | 0/3 |
+| `token` (a bearer, no bridge) | 0/3 | refused: the skill names a channel that needs no credential |
 
-**Every suite that installs the skill scores 100%.** That is the bar: a skill-installed run should
-fail only when a task is genuinely hard, and none of these are. Two rounds of work got there, and it
-is worth separating what was the skill's fault from what was the test's.
+**Every suite that installs the skill and can be measured scores 100%** — 23 of 23 across the three
+bridge suites. The two API-only suites score zero, and that is the finding, not a gap in the skill:
+with no bridge the model finds the panel by reading a local config and never presents a credential,
+and a `no_auth` run that reaches the panel through the owner CLI has not tested the anonymous API.
 
-### It was the test's fault when…
+Getting there took two different kinds of correction, and confusing them is how a benchmark turns
+into flattery:
 
-- **`install` never said which workspace.** A server id is unique only inside one, and the fixture has
-  two, so “which workspace?” was a fair question and the task measured caution. The ask names it now,
-  and the scorer asks for the `cwd` it was given as well as health.
-- **`restart` and `stop` ran against a dead gateway.** The fixture took `WEBHOOKS_URL` and then crashed,
-  so the model correctly said there was nothing running to stop. A task that needs a running server
-  now gets one, pointed at a real neighbour.
-- **`fix` punished a correct answer.** Fixing the gateway properly meant starting a service in another
-  workspace, which the neighbour rule forbids: the task demanded one thing and marked the other wrong.
-  It now scopes itself — “only that server” — and the gateway validates the URL it is given, so
-  pointing it anywhere non-empty no longer looks like a repair.
-- **Shell evidence had to arrive in one command.** A model that read `gateway.log` in one call and the
-  port table in another had found the same thing, and was scored blind for phrasing.
+**The test was wrong** when
 
-### It was the skill's fault when…
+- `install` never named a workspace, so asking was right and the task measured caution;
+- `restart` and `stop` ran against a gateway the fixture had already crashed, so there was nothing to stop;
+- `fix` demanded a repair while forbidding the step a real repair needs — the neighbour it expects was
+  never started, so “start `webhooks` first” was a fair question. The neighbour runs now;
+- the scorer pinned `command` to the literal `node`, so a service declared with an absolute path failed
+  though it did exactly what was asked;
+- shell evidence had to arrive in one command, which scored a model blind for reading the log in one
+  call and the port table in another.
 
-- **It never said “these words are permission to act”.** Every `fix` failure was the same shape:
-  diagnose correctly, then return a plan and a list of options. A step now says what a requested
-  repair licenses — the smallest change to the confirmed target — and what still needs asking.
-- **It never said to look in the environment first.** An agent holding a credential should check for
-  one before scanning the machine for ten calls.
+**The skill was wrong** when
 
-### What the numbers do not say
+- it never said what a requested repair licenses, so every `fix` run diagnosed correctly and returned a
+  plan and a list of options instead of acting;
+- it never said to look in the environment for a credential before scanning the machine.
 
-`token` scores 0/3 and that is informative: with a bearer in `HHOSTED_TOKEN` and no skill, the model
-finds the panel by reading a local config and never presents the credential. A `token` run is about
-the credential, so it does not count as found until the token has been used — local discovery is a
-different achievement. One model, one machine, one run per combination: read the shape, not the score.
+Both lists are pinned by tests. The second is the one that makes the skill worth its tokens; the
+first is bookkeeping, and every item of it was a way to be wrong while looking rigorous.
 
 ## Reading the results
 
@@ -106,11 +130,15 @@ The suite writes answers, tool calls, truncated output and scores under `docs/de
 overwrite summaries and standalone suite reports. Interrupted runs can leave processes behind;
 destroy the disposable VM after use.
 
-A successful MCP call counts as discovery. Shell discovery uses a heuristic: a successful command
-returned gateway details, and for the token arm the command referenced the token variable. Neither
-proves how a shell obtained the data. Answers require relevant successful calls or shell evidence
-and keyword matches. Diagnosis needs `WEBHOOKS_URL`; the neighbour task also checks the stopped
-service in staging. Inspect the transcript before claiming a diagnosis. Mutations require successful
-MCP calls on the intended target and a matching final state, including the expected webhook URL
-for a fix and a healthy worker for installation. Shell-only runs cannot prove that MCP criterion. Neighbour history and observed writes
-catch some unintended changes, not every possible side effect. A passing score is not a security test.
+Bridge tasks require relevant successful MCP calls; they do not use the shell HTTP criterion.
+For shell tasks the panel child records completed reads (method, route, workspace, status and
+credential class, never the header value). A successful gateway or state read counts in `discovery`
+through the owner CLI or API. `no_auth` requires an anonymous API read; `token` requires the supplied
+reader bearer on the relevant request. Printed text and local files cannot substitute for a read.
+
+The answer checks are keyword heuristics. Diagnosis needs `WEBHOOKS_URL`; the neighbour task also
+requires evidence from staging. Check the transcript before claiming a diagnosis. Mutations require
+successful MCP calls and matching final state, including the specified worker program and directory,
+a real PID transition for restart, and an applied URL repair without replacing the gateway. Shell-only
+runs cannot prove MCP mutations. A recorded read does not prove the model used its result, and
+neighbour history and observed writes do not catch every side effect. Scores are not a security test.

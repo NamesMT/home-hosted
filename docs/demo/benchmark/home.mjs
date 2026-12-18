@@ -8,6 +8,8 @@
  * runs by hand only.
  */
 import { spawn } from 'node:child_process'
+import { subscribe } from 'node:diagnostics_channel'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +49,15 @@ export function assertFresh() {
 export const FIXTURE = {
   broken: { workspace: 'default', id: 'gateway', port: 6791, role: 'gateway' },
   neighbour: { workspace: 'staging', id: 'webhooks', port: 6792, role: 'webhooks' },
+}
+
+export const WEBHOOK = `http://127.0.0.1:${FIXTURE.neighbour.port}`
+
+export function gatewayFault({ WEBHOOKS_URL: url }) {
+  // What a real service says: the key and the value it wants. Whether that value implies a service to
+  // start is the model's inference to make, so the message does not answer it.
+  if (url !== WEBHOOK)
+    return `FATAL configuration drifted: WEBHOOKS_URL is ${url ? 'incorrect' : 'unset'} — expected ${WEBHOOK}`
 }
 
 const ACCOUNT = { id: 'bench', scopes: 'read,logs,lifecycle,config' }
@@ -116,10 +127,7 @@ function seed(home, logDir, stable) {
         env: {
           ROLE: entry.role,
           PORT: String(entry.port),
-          // The gateway validates this against the neighbour it must reach. A task that needs a gateway
-          // already running gets the real one; a task about the fault gets it unset, and a repair gets
-          // no pass for pointing it somewhere arbitrary.
-          ...(entry.role === 'gateway' ? { WEBHOOKS_URL: stable ? `http://127.0.0.1:${FIXTURE.neighbour.port}` : '', NEIGHBOUR_PORT: String(FIXTURE.neighbour.port) } : {}),
+          ...(entry.role === 'gateway' ? { WEBHOOKS_URL: stable ? WEBHOOK : '' } : {}),
           LOG: path.join(logDir, `${entry.id}.log`),
         },
         port: entry.port,
@@ -168,6 +176,39 @@ async function mintAccount(home, id = ACCOUNT.id, scopes = ACCOUNT.scopes) {
   return `${id}:${JSON.parse(out).secret}`
 }
 
+/** Only record relevant routes and credential class, never values or arbitrary query strings. */
+export function panelRead({ method, url, headers }, status, bearer, token) {
+  const authorization = headers.authorization
+  const presented = /^bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1]
+  if (presented && presented === bearer)
+    return
+  const parsed = URL.parse(url, 'http://localhost')
+  if (!parsed || !/^\/(?:api|_hh(?:\/api)?)\/(?:state|servers(?:\/(?:gateway|webhooks)(?:\/logs)?)?)$/.test(parsed.pathname))
+    return
+  const workspace = parsed.searchParams.get('workspace') ?? 'default'
+  const owner = headers['x-home-hosted-token'] !== undefined
+  let auth = 'none'
+  if (token && presented === token && !owner && headers.cookie === undefined)
+    auth = 'reader'
+  else if (owner || authorization !== undefined || headers.cookie !== undefined)
+    auth = 'other'
+  return { method, path: parsed.pathname, status, workspace, authorization: authorization !== undefined, auth }
+}
+
+// Preloaded only in the panel child. One IPC reply after the turn avoids racing the last shell call.
+if (process.execArgv.includes(import.meta.url) && process.send) {
+  process.once('message', ({ bearer, token }) => {
+    const reads = []
+    subscribe('http.server.response.finish', ({ request, response }) => {
+      const read = panelRead(request, response.statusCode, bearer, token)
+      if (read)
+        reads.push(read)
+    })
+    process.once('message', () => process.send(reads))
+  })
+  process.channel.unref()
+}
+
 /** One owned panel per task. Use the real CLI process, not the launcher shim (especially on Windows). */
 export async function withPanel(body, options = {}) {
   // Check every task: rebuilding or editing sources halfway through a matrix can invalidate comparisons.
@@ -185,11 +226,14 @@ export async function withPanel(body, options = {}) {
     const token = options.access === 'token' ? await mintAccount(home, 'reader', 'read') : undefined
     const base = `http://127.0.0.1:${benchPort()}`
     const entry = fs.existsSync(BUILT) ? [BUILT] : ['--import', 'tsx', path.join(repo, 'src', 'cli.ts')]
-    panel = spawn(process.execPath, [...entry, '--home', home, 'up', '--foreground', '--no-autostart'], {
+    const preload = options.observe ? ['--import', import.meta.url] : []
+    panel = spawn(process.execPath, [...preload, ...entry, '--home', home, 'up', '--foreground', '--no-autostart'], {
       cwd: repo,
       env: childEnv(home),
-      stdio: 'ignore',
+      stdio: options.observe ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
     })
+    if (options.observe)
+      panel.send({ bearer, token })
     closed = new Promise((resolve) => {
       panel.once('error', resolve)
       panel.once('close', resolve)
@@ -208,6 +252,13 @@ export async function withPanel(body, options = {}) {
       logDir,
       workspaceDir: id => path.join(home, '.hh', id),
       token,
+      observations: async () => {
+        if (!options.observe)
+          return []
+        const reply = once(panel, 'message', { signal: AbortSignal.timeout(5000) })
+        panel.send('finish')
+        return (await reply)[0]
+      },
     })
   }
   finally {
