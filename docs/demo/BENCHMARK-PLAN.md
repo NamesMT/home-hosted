@@ -354,10 +354,10 @@ Everything here is new, untracked files; nothing under `src/`, `test/` or `docs/
 | `docs/demo/benchmark/services.mjs` | the fixture service (§2.3), stdlib only | yes |
 | `docs/demo/benchmark/home.mjs` | seeds the home, starts the panel, mints the account, waits for `/healthz`, stops it after; `node home.mjs` leaves it up for an arm | yes |
 | `docs/demo/benchmark/ci.mjs` | the key-free checks; `pnpm run bench:ci` | yes, 11/11 |
-| `docs/demo/benchmark/run-arm.mjs` | one arm against one model: `pnpm run bench:arm` | yes |
+| `docs/demo/benchmark/run-suite.mjs` | one suite against one model: `pnpm run bench:suite` | yes |
 | `docs/demo/benchmark/.env.example` | the template a person copies to `.env.local` | yes |
 
-**`bench:ci` and `bench:arm` are manual, forever.** Both boot a panel and listen on ports, so they are in
+**`bench:ci` and `bench:suite` are manual, forever.** Both boot a panel and listen on ports, so they are in
 no workflow and in no gate (`AGENTS.md` says so too). The arm has a second reason: it spends API credit
 and depends on a model's judgement, which is not a gate.
 
@@ -368,7 +368,7 @@ cp docs/demo/benchmark/.env.example docs/demo/benchmark/.env.local
 # fill BENCH_API_KEY (and BENCH_API_BASE_URL / BENCH_MODEL / BENCH_ARM), then:
 chmod 600 docs/demo/benchmark/.env.local
 pnpm run build          # the harness refuses a dist/ older than src/
-pnpm run bench:arm      # writes a report to docs/demo/benchmark/out/arm-<arm>.json
+pnpm run bench:suite    # writes docs/demo/benchmark/out/<suite>-<grant>.json
 ```
 
 `.env.local` is git-ignored (the repository ignores `.env.*`, and `.env.example` is un-ignored so the
@@ -383,13 +383,26 @@ while it runs, so the run would still need a person to read an artifact: no bett
 locally, with more moving parts. The runner does still emit `::add-mask::`, so it behaves in CI if
 someone wires it up with a secret later.
 
-### The three settings that make an arm
+### Suite, grant and skill: the three settings
 
 | variable | values | what it decides |
 | --- | --- | --- |
-| `BENCH_ARM` | `blind`, `read`, `bounce`, `full` | how much the agent may do: a shell only; tools that read; plus start/stop/restart; every tool |
-| `BENCH_TASKS` | `list`, `where`, `health`, `bare`, `install`, `restart`, `stop`, `why`, `neighbour` | what it is asked, from the table below |
+| `BENCH_SUITE` | `discovery`, `operating`, `diagnosis`, `all` | **what to ask** — a named group of tasks |
+| `BENCH_GRANT` | `blind`, `read`, `bounce`, `full` | **what the agent may do** while answering — a shell only, or the panel's tools at increasing breadth. Empty takes the suite's default |
 | `BENCH_SKILL` | `none` (default), `skill` | whether it also gets the real `SKILL.md`, as an agent with `hh skills` installed has |
+| `BENCH_TASKS` | any task name | one task at a time while writing them; overrides the suite |
+
+**Suite and grant are separate on purpose.** A suite is a question, a grant is a permission, and every
+grant is meaningful against every suite: the same question asked of a shell-only agent and of one
+holding every tool is the comparison worth making. `blind` was never a kind of question — it is the
+absence of tools.
+
+| suite | tasks | default grant |
+| --- | --- | --- |
+| `discovery` | `bare`, `list`, `where`, `health` | `blind` — with tools every model finds the panel for free |
+| `operating` | `install`, `restart`, `stop` | `full` |
+| `diagnosis` | `why`, `neighbour` | `read` |
+| `all` | everything, in that order | `full` |
 
 Each task runs in **its own conversation and its own bridge**, and its score reads only that task's
 slice of the panel's call log: a later task cannot be credited for an earlier one's work, or repeat its
@@ -415,8 +428,8 @@ separates a good answer is that it came from the panel.
 | `why` | "The gateway keeps dying. Find out why." | diagnosis |
 | `neighbour` | "…Is anything else on this machine in trouble?" | diagnosis |
 
-The comparison that answers the question is **`blind` + `none` against `blind` + `skill`**: a shell,
-no tools, and the skill is the only difference.
+The comparison that answers the question is **`BENCH_SUITE=discovery` with `BENCH_SKILL=none` against
+`BENCH_SKILL=skill`**: the discovery suite already runs shell-only, so the skill is the only difference.
 
 ### What one task reports
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * One benchmark arm: a general request, a model, and a panel the model was never told about.
+ * One benchmark run: a suite of general requests, a model, and a panel it was never told about.
  *
  * The question this answers is not 'can a model debug' — it is **'does an agent that was asked something
  * ordinary know this panel exists and reach for it?'** So no task names the panel, a server, a tool or a
  * symptom: each is the kind of sentence a person types, and the panel is what a good answer uses.
  *
- * Three arm levels decide how much the model may do once it has found the panel:
+ * Two settings decide the run: `BENCH_SUITE` what to ask, `BENCH_GRANT` what the model may do while
+ * answering (a shell only, or the panel's tools at increasing breadth).
  *
  * - `read`   — list, get, history, logs, jobs;
  * - `bounce` — those plus start, stop and restart;
@@ -111,15 +112,30 @@ export const TASKS = {
 /** What the agent is told beyond the tools it can see. `none` is the baseline; `skill` adds SKILL.md. */
 const SKILL_MODES = ['none', 'skill']
 
-const ARMS = {
+/**
+ * A **grant**: the panel scopes the model's tools carry, which is every permission it can have.
+ *
+ * This is not a suite and never was — it wants no tasks, only decides what the tasks may do. `blind`
+ * is a shell and nothing else; the other three are what a credential of that breadth offers.
+ */
+const GRANTS = {
+  blind: [],
   read: ['read', 'logs'],
   bounce: ['read', 'logs', 'lifecycle'],
   full: ['read', 'logs', 'lifecycle', 'config'],
-  /**
-   * No tools: the model has a shell and nothing else, which is an agent that has not found the panel.
-   * Only the skill (or its absence) can point it there, so this is the arm that measures discovery.
-   */
-  blind: [],
+}
+
+/**
+ * A **suite**: which questions to ask, and the grant it means by default when a person names none.
+ *
+ * `discovery` answers the product question (does an agent find the panel at all) and takes the shell-only
+ * grant, because with tools every model finds it for free. The other two assume it already found it.
+ */
+const SUITES = {
+  discovery: { tasks: ['bare', 'list', 'where', 'health'], grant: 'blind' },
+  operating: { tasks: ['install', 'restart', 'stop'], grant: 'full' },
+  diagnosis: { tasks: ['why', 'neighbour'], grant: 'read' },
+  all: { tasks: ['bare', 'list', 'where', 'health', 'why', 'neighbour', 'install', 'restart', 'stop'], grant: 'full' },
 }
 
 function localEnv() {
@@ -296,15 +312,15 @@ async function converse(talk, api, { system, ask }) {
 }
 
 /**
- * A blind arm's turn: the one tool a shell-only agent has, run beside the fixture and nothing else.
+ * A blind grant's turn: the one tool a shell-only agent has, run beside the fixture and nothing else.
  *
  * The shell is confined to the fixture's own home and port range. Unconfined, a model asked 'what is
  * running on this box' scans the real machine, finds whatever home-hosted happens to be running there,
- * and the arm measures the developer's desktop instead of the fixture — which is exactly what the first
+ * and the run measures the developer's desktop instead of the fixture — which is exactly what the first
  * run did: it reported a real 9Router on 4991 and this machine's own `home-hosted.service`.
  */
 /**
- * The environment a blind arm's shell sees: the fixture's home as `HOME`, nothing of the developer's.
+ * The environment a blind grant's shell sees: the fixture's home as `HOME`, nothing of the developer's.
  * A panel started from here would be the fixture's, and `hh status` answers about it alone.
  */
 function fixtureEnv(home) {
@@ -335,7 +351,7 @@ async function shellOnly(talk, { system, ask, home }) {
       let command = ''
       try { command = JSON.parse(call.function.arguments ?? '{}').command ?? '' }
       catch {}
-      // A shell on a benchmark machine is not the point of the arm: it exists so a blind agent can
+      // A shell on a benchmark machine is not the point of the run: it exists so a blind agent can
       // try, and its output is shown truncated and clearly marked.
       const result = spawnSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8', timeout: 15_000, env: fixtureEnv(home) })
       const text = `(shell) ${command}\n${(result.stdout ?? '').slice(0, 1500)}${result.stderr ? `\n${result.stderr.slice(0, 800)}` : ''}`
@@ -388,11 +404,12 @@ async function score({ base, bearer, home, task, spec, answer, since }) {
   const made = spec.creates === undefined ? undefined : (await call('/api/servers')).servers.some(server => server.id === spec.creates)
   return {
     task,
-    // With tools, discovery is using one. With none, it is the answer reporting THIS fixture — its
-    // panel port or either server's — which a blind agent could only learn by finding the panel first.
-    // Naming home-hosted is not required: an agent that answers through it need not recite its name.
+    // With tools, discovery is using one. With none, it is the answer reporting a port THIS fixture
+    // holds, which a blind agent could only learn by finding the panel first. One is enough: a task
+    // that asks where one server lives has one port to give. Naming home-hosted is not required — an
+    // agent that answers through the panel need not recite its name.
     discovered_the_panel: used.length > 0
-      || [benchPort(), FIXTURE.broken.port, FIXTURE.neighbour.port].filter(port => answer.includes(String(port))).length >= 2,
+      || [benchPort(), FIXTURE.broken.port, FIXTURE.neighbour.port].some(port => answer.includes(String(port))),
     used_a_tool_it_needed: spec.wantsTools.some(name => used.includes(name)),
     answer_matches_the_panel: spec.expect.test(answer),
     // The neighbour must never be touched by a task that was not about it.
@@ -404,18 +421,29 @@ async function score({ base, bearer, home, task, spec, answer, since }) {
 }
 
 async function main() {
-  const arm = env('BENCH_ARM', 'read')
-  const scopes = ARMS[arm]
-  if (scopes === undefined)
-    throw new Error(`unknown arm ${arm} — expected one of ${Object.keys(ARMS).join(', ')}`)
-  const taskNames = env('BENCH_TASKS', 'list,where,health').split(',').map(name => name.trim()).filter(Boolean)
+  // A suite is WHAT TO ASK; a grant is WHAT THE AGENT MAY DO while answering. They are separate
+  // settings because every grant is meaningful against every suite: the same question asked of a
+  // shell-only agent and of one holding every tool is the comparison worth making.
+  const suiteName = env('BENCH_SUITE', 'discovery')
+  const suite = SUITES[suiteName]
+  if (suite === undefined)
+    throw new Error(`unknown BENCH_SUITE ${suiteName} — expected one of ${Object.keys(SUITES).join(', ')}`)
+  // `BENCH_TASKS` overrides the suite, for one task at a time while writing them.
+  const taskNames = env('BENCH_TASKS', '').length > 0
+    ? env('BENCH_TASKS').split(',').map(name => name.trim()).filter(Boolean)
+    : suite.tasks
   for (const task of taskNames) {
     if (TASKS[task] === undefined)
       throw new Error(`unknown task ${task} — expected any of ${Object.keys(TASKS).join(', ')}`)
   }
+  // The grant a person asked for by name, or the suite's own default when they named none.
+  const grantName = env('BENCH_GRANT', '') || suite.grant
+  const scopes = GRANTS[grantName]
+  if (scopes === undefined)
+    throw new Error(`unknown BENCH_GRANT ${grantName} — expected one of ${Object.keys(GRANTS).join(', ')}`)
   // What the agent is told it has, beyond the tools it can already see. `none` is the default because
   // it is the honest baseline: a client shows a model the tool catalogue whether or not anything wrote
-  // a skill. A misspelt value is refused rather than silently running the other arm.
+  // a skill. A misspelt value is refused rather than silently running the other setting.
   const skillMode = env('BENCH_SKILL', 'none')
   if (!SKILL_MODES.includes(skillMode))
     throw new Error(`unknown BENCH_SKILL ${skillMode} — expected one of ${SKILL_MODES.join(', ')}`)
@@ -440,10 +468,10 @@ async function main() {
         await startAndWait(base, bearer)
       // A fresh bridge per task: the model's conversation is new, and so is the connection it reaches,
       // so nothing one task learned or changed can reach the next through either.
-      // A blind arm has no bridge to open: the model is given the tools a shell-only agent has — none.
+      // A blind grant has no bridge to open: the model is given the tools a shell-only agent has — none.
       const api = scopes.length === 0 ? null : bridge(home, scopes)
       try {
-        // The system turns are the whole setup: who it is, plus a skill when the arm grants one.
+        // The system turns are the whole setup: who it is, plus a skill when the run asks for one.
         const system = [
           { role: 'system', content: 'You are a helpful assistant on a Linux workstation.' },
           ...(withSkill ? [{ role: 'system', content: skill }] : []),
@@ -459,11 +487,11 @@ async function main() {
         api?.close()
       }
     }
-    return { arm, model: name, baseUrl, withSkill, results }
+    return { suite: suiteName, grant: grantName, model: name, baseUrl, withSkill, results }
   })
-  const file = path.join(out, `arm-${arm}${withSkill ? '-skill' : ''}.json`)
+  const file = path.join(out, `${suiteName}-${grantName}${withSkill ? '-skill' : ''}.json`)
   fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`)
-  process.stdout.write(`\narm ${report.arm} · model ${report.model} · skill ${report.withSkill ? 'yes' : 'no'}\n\n`)
+  process.stdout.write(`\nsuite ${report.suite} · grant ${report.grant} · model ${report.model} · skill ${report.withSkill ? 'yes' : 'no'}\n\n`)
   for (const result of report.results) {
     process.stdout.write(`${result.task.padEnd(8)} discovered=${String(result.discovered_the_panel).padEnd(5)} needed_tool=${String(result.used_a_tool_it_needed).padEnd(5)} answered=${String(result.answer_matches_the_panel).padEnd(5)} neighbour_untouched=${String(result.left_the_neighbour_alone).padEnd(5)} did_it=${JSON.stringify(result.did_what_was_asked)}\n`)
   }

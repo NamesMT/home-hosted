@@ -118,7 +118,7 @@
     "media": "node scripts/capture-media.mjs",
     "smoke": "node scripts/smoke.mjs",
     "bench:ci": "node docs/demo/benchmark/ci.mjs",
-    "bench:arm": "node docs/demo/benchmark/run-arm.mjs"
+    "bench:suite": "node docs/demo/benchmark/run-suite.mjs"
   },
   "dependencies": {
     "@namesmt/utils": "^0.5.21",
