@@ -5,6 +5,16 @@ What a person must **do** when upgrading, one `## <version>` section per release
 changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
 release with nothing to act on has no section.
 
+## 0.24.0
+
+**Before downgrading below 0.24, revoke any account granted `logs` or `servers`.** An older release
+does not know either field: `logs` is read as `read`, and a `servers` limit is ignored entirely — the
+account would keep working, with more access than it was given, so revoke it first and re-create it
+once you are back on a release that understands the grant.
+
+**`home-hosted mcp --scope ''` is now refused.** An empty value used to mean *no narrowing*, which
+silently exposed every tool; write `--scope read` (or the scopes you mean) instead.
+
 ## 0.22.0
 
 **Use `home-hosted skills uninstall`, not `skills --uninstall`,** and read `skills --json` by its new `change` values (`install`, `update`, `current`, `newer`). `skills` now also writes `~/.claude/skills`; run it once if Claude Code should find the panel.

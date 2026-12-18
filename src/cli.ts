@@ -193,6 +193,7 @@ const ACCOUNT_SECTION: OptionSection = {
     ['create <id>', 'a new account; the secret is generated and shown once (HHOSTED_SECRET sets your own)'],
     ['--scope <scopes>', `comma-separated, any of ${SCOPES.join(', ')} (default: all)`],
     ['-w, --workspace <ids>', 'limit it to those workspaces (default: every workspace)'],
+    ['--servers <ids>', 'limit start, stop, restart and deploy to these ids; none blocks all, edit with an empty string to clear'],
     ['ls', 'the ids, labels, scopes and whether each is enabled — never a secret'],
     ['--label <text>', 'create/edit: a human label (default: the id)'],
     ['edit <id>', 'change --scope, -w (\'\' clears the limit), --label, or --enable/--disable'],
@@ -232,7 +233,7 @@ const SKILLS_SECTION: OptionSection = {
 const MCP_SECTION: OptionSection = {
   heading: 'Options for mcp',
   lines: [
-    ['--scope <scopes>', 'what the tools may do: read, lifecycle, config (default: all); tools/list hides the rest'],
+    ['--scope <scopes>', 'what the tools may do: read, logs, lifecycle, config (default: all); tools/list hides the rest'],
     ['--print-config', 'print the {"mcpServers": …} entry an MCP client needs, with absolute paths'],
   ],
 }

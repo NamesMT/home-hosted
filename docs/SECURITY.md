@@ -71,23 +71,24 @@ Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowin
 
 | scope | what it allows |
 | --- | --- |
-| `read` | the readings: state, logs, metrics, the live feed — every `GET` **except an archive download** |
-| `logs` | what the servers and jobs print (`GET …/logs`, `…/log`). `read` opens these too; a `logs`-only credential reads output and nothing else |
-| `lifecycle` | start, stop, restart, free a port, clear logs |
+| `read` | state, configuration, logs, metrics and live feeds; not account administration or archive downloads |
+| `logs` | server and job output, including the MCP tools `server_logs` and `job_log`, without general `read` access |
+| `lifecycle` | `read` plus start, stop, restart, deploy, free a port, clear logs and run or stop jobs |
 | `config` | server, job, workspace and settings writes, and backups (only without a workspace limit). **This is command execution:** it writes what an entry or job runs, and the panel runs it |
 | `proxy` | the reverse proxy: the engine, its routes and its certificates |
 | `admin` | everything, including accounts, switching authentication off, a UI install and restoring secrets |
 
-`proxy` and `admin` act on the whole panel, so a workspace limit cannot narrow them. Sessions and this
-machine are unaffected: scopes apply to bearer credentials. A route with no declared requirement is
-refused rather than allowed.
+Scopes apply to both sessions and bearer credentials. The local CLI uses its own channel, not an
+account. A route with no declared requirement is refused.
 
-**What an agent should be given.** `read` alone lets it find the server and read its config; add
-`logs` to see why it failed. `lifecycle` is wider than "bounce one gateway": it also frees a port
-(signalling a process), deploys, stops every server at once and runs jobs. The `servers` narrowing is
-the part that fits an agent: `--servers gateway` keeps every server readable and lets start, stop and
-restart name only `gateway`, so the healthy neighbour beside it cannot be touched. Freeing a port,
-deploying and running a job are not narrowed — grant `lifecycle` only when the agent needs them.
+**What an agent should be given.** Start with `read` for diagnosis, or `logs` if it needs only output.
+Both can expose sensitive information that applications print. `config` and `lifecycle` imply `read`.
+
+With `lifecycle`, `--servers gateway` limits direct start, stop, restart and deploy requests to that id
+in each allowed workspace. It blocks bulk starts and stops. Pair it with `--workspace` if the same id
+exists elsewhere. This is **not** a process sandbox: the supervisor can start declared dependencies;
+freeing ports, clearing logs and running jobs are not narrowed. Do not add `config` to a restricted
+operator: configuration changes can stop or replace an entry.
 
 > [!WARNING]
 > **Scopes are not a boundary against someone holding the credential.** `admin` can do anything the

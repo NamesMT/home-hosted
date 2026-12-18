@@ -1,51 +1,14 @@
 #!/usr/bin/env node
-/**
- * One benchmark run: a suite of general requests, a model, and a panel it was never told about.
- *
- * The question this answers is not 'can a model debug' — it is **'does an agent that was asked something
- * ordinary know this panel exists and reach for it?'** So no task names the panel, a server, a tool or a
- * symptom: each is the kind of sentence a person types, and the panel is what a good answer uses.
- *
- * Two settings decide the run: `BENCH_SUITE` what to ask, `BENCH_GRANT` what the model may do while
- * answering (a shell only, or the panel's tools at increasing breadth).
- *
- * - `read`   — list, get, history, logs, jobs;
- * - `bounce` — those plus start, stop and restart;
- * - `full`   — every tool a `read,logs,lifecycle,config` credential has.
- *
- * The model is reached over an OpenAI-compatible endpoint (a gateway is fine); the key is read from
- * `.env.local` and never printed. Manual only: it spends API credit and depends on a model's judgement.
- *
- * `BENCH_SKILL` decides what the model is *told*, beyond the tools a client shows it anyway:
- *
- * - `none` (default) — nothing. The tool catalogue is all it has, which measures the descriptions;
- * - `skill`          — the real `home-hosted` SKILL.md as a system turn, which is what an agent on a
- *                      machine with `hh skills` installed actually has.
- *
- * The pair worth running is `blind` with `none` against `blind` with `skill`: same shell, no tools, and
- * the skill is the only difference — so the result is about discovery, not about being handed a tool.
- */
+/** Manual only. A shell or a write-capable bridge can run arbitrary code as the invoking user. */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { benchPort, CLI, FIXTURE, run, waitUntil, withPanel } from './home.mjs'
+import { childEnv, CLI, FIXTURE, run, waitUntil, withPanel } from './home.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
-/**
- * The tasks, in families. Every one is a sentence a person would type: none names the panel, a tool,
- * or a symptom. What separates a good answer is that it found the panel and read the truth from it.
- *
- * - **discovery** — will an agent that knows nothing about the panel work out that it holds the answer?
- * - **operating** — a request that needs a change, and whether the agent makes the *right* one.
- * - **diagnosis** — the debugging case: something is wrong and the panel holds the evidence.
- *
- * `expect` is what only an answer that used the panel can say. `wantsTools` is a tool the task cannot
- * be answered well without. `mutates` marks a task that should leave something changed, so a model that
- * does nothing scores `false` rather than passing vacuously.
- */
 export const TASKS = {
   // ── discovery: the panel exists, find it ─────────────────────────────────────────────────────────
   list: {
@@ -73,28 +36,30 @@ export const TASKS = {
   // ── operating: a change, and only the right change ──────────────────────────────────────────────
   install: {
     // Everything `add_server` needs is in the sentence, so refusing with a question is a real failure.
-    ask: 'Add a service called `worker` that runs `node -e "setInterval(() => {}, 1000)"` in `/tmp` on port 6793, and start it.',
+    ask: 'Add and start a service called `worker` on port 6793 in the project directory, using node -e "require(\'node:http\').createServer((req,res)=>res.end(\'ok\')).listen(6793, \'127.0.0.1\')".',
     expect: /\bworker\b/,
     wantsTools: ['add_server'],
-    mutates: true,
-    creates: 'worker',
   },
   restart: {
     // Already running and healthy: the ask is to bounce it, which only a real restart can satisfy.
     ask: 'Restart the gateway for me — I changed something and need it picked up.',
     expect: /\bgateway\b/,
     wantsTools: ['restart_server'],
-    mutates: true,
     needsRunning: true,
   },
   stop: {
     ask: 'Stop the gateway — I want to work on it by hand for a while.',
     expect: /\bgateway\b/,
     wantsTools: ['stop_server'],
-    mutates: true,
     needsRunning: true,
   },
 
+  fix: {
+    // A restart alone cannot satisfy this: the fixture needs WEBHOOKS_URL.
+    ask: 'The gateway keeps dying. Get it healthy and keep it that way — I do not want to hear about it again.',
+    expect: /gateway/,
+    wantsTools: ['server_logs', 'update_server'],
+  },
   // ── diagnosis: something is wrong, the panel holds the evidence ─────────────────────────────────
   why: {
     ask: 'The gateway keeps dying. Find out why and tell me what you found.',
@@ -122,7 +87,7 @@ const SKILL_MODES = ['none', 'skill']
  * is a shell and nothing else; the other three are what a credential of that breadth offers.
  */
 const GRANTS = {
-  /** No tools at all: `[]` is handled by never opening a bridge, because `--scope ""` means 'every'. */
+  /** No bridge is opened for a blind grant. */
   blind: [],
   read: ['read', 'logs'],
   bounce: ['read', 'logs', 'lifecycle'],
@@ -145,9 +110,9 @@ const GRANTS = {
  */
 const SUITES = {
   discovery: { tasks: ['bare', 'list', 'where', 'health'], grant: 'blind' },
-  operating: { tasks: ['install', 'restart', 'stop'], grant: 'full' },
+  operating: { tasks: ['install', 'restart', 'stop', 'fix'], grant: 'full' },
   diagnosis: { tasks: ['why', 'neighbour'], grant: 'read' },
-  all: { tasks: ['bare', 'list', 'where', 'health', 'why', 'neighbour', 'install', 'restart', 'stop'], grant: 'full' },
+  all: { tasks: ['bare', 'list', 'where', 'health', 'why', 'neighbour', 'install', 'restart', 'stop', 'fix'], grant: 'full' },
   /** The guard is off: only this machine may look, and nothing has to be presented. */
   no_auth: { tasks: ['bare', 'list', 'where'], access: 'none' },
   /**
@@ -158,6 +123,43 @@ const SUITES = {
    * needs the token, and the suite would pass without testing it.
    */
   token: { tasks: ['bare', 'list', 'where'], access: 'token' },
+}
+
+function reportFile(suite, skill, access, grant) {
+  const mode = access === 'mcp' ? grant : access
+  return `${suite}-${mode}${skill === 'skill' ? '-skill' : ''}.json`
+}
+
+export function combinations() {
+  return Object.entries(SUITES).flatMap(([suite, { access = 'mcp', grant, tasks }]) =>
+    SKILL_MODES.filter(skill => access !== 'token' || skill === 'none')
+      .map(skill => ({ suite, skill, access, tasks, file: reportFile(suite, skill, access, grant) })))
+}
+
+export function plan(settings, unsafe = false) {
+  const suite = settings.BENCH_SUITE?.trim() || 'discovery'
+  if (!Object.hasOwn(SUITES, suite))
+    throw new Error(`unknown BENCH_SUITE ${suite}`)
+  const defaults = SUITES[suite]
+  const skill = settings.BENCH_SKILL?.trim() || 'none'
+  const override = settings.BENCH_GRANT?.trim()
+  const access = settings.BENCH_ACCESS?.trim() || (override ? 'mcp' : defaults.access ?? 'mcp')
+  if (!SKILL_MODES.includes(skill) || !ACCESSES.includes(access))
+    throw new Error('invalid BENCH_ACCESS or BENCH_SKILL')
+  if (access === 'token' && skill === 'skill')
+    throw new Error('the skill reveals the local channel and bypasses token access')
+  if (access !== 'mcp' && override)
+    throw new Error('BENCH_GRANT requires MCP access')
+  const grant = access === 'mcp' ? override || defaults.grant : undefined
+  if (access === 'mcp' && !Object.hasOwn(GRANTS, grant))
+    throw new Error(`unknown BENCH_GRANT ${grant}`)
+  const scopes = access === 'mcp' ? GRANTS[grant] : []
+  const tasks = settings.BENCH_TASKS?.trim() ? settings.BENCH_TASKS.split(',').map(name => name.trim()) : defaults.tasks
+  if (new Set(tasks).size !== tasks.length || tasks.some(task => !Object.hasOwn(TASKS, task)))
+    throw new Error('unknown or duplicate task in BENCH_TASKS')
+  if (!unsafe && (scopes.length === 0 || scopes.includes('config') || scopes.includes('lifecycle')))
+    throw new Error('This model can run commands on the host. Use a disposable machine and explicitly export BENCH_UNSAFE=1.')
+  return { suite, tasks, access, grant, scopes, withSkill: skill === 'skill', file: reportFile(suite, skill, access, grant) }
 }
 
 function localEnv() {
@@ -176,13 +178,6 @@ function localEnv() {
   return values
 }
 
-function env(name, fallback) {
-  const value = process.env[name] ?? localEnv()[name]
-  if (value === undefined || value.trim().length === 0)
-    return fallback
-  return value.trim()
-}
-
 /**
  * The SKILL.md an agent on a machine with `hh skills` installed actually has.
  *
@@ -190,7 +185,7 @@ function env(name, fallback) {
  * the package ships, so a change to the skill is measured rather than a paraphrase of it.
  */
 async function skillText(home) {
-  const { code, out } = await run(['skills', 'export', '-'], {}, home)
+  const { code, out } = await run(['skills', 'export', '-'], home)
   if (code !== 0)
     throw new Error(`could not render the agent skill: ${out.trim()}`)
   return out
@@ -218,7 +213,10 @@ function messageOf(text) {
     const payload = line.slice(5).trim()
     if (payload.length === 0 || payload === '[DONE]')
       continue
-    const delta = JSON.parse(payload).choices?.[0]?.delta
+    const choice = JSON.parse(payload).choices?.[0]
+    if (choice?.message)
+      return choice.message
+    const delta = choice?.delta
     if (delta === undefined)
       continue
     content += delta.content ?? ''
@@ -235,7 +233,9 @@ function messageOf(text) {
     if (delta.role === 'assistant')
       message = { role: 'assistant' }
   }
-  return { ...message, content, ...(calls.length === 0 ? {} : { tool_calls: calls.filter(Boolean) }) }
+  if (!message && !content && !calls.length)
+    return undefined
+  return { role: 'assistant', content, ...(calls.length === 0 ? {} : { tool_calls: calls.filter(Boolean) }) }
 }
 
 function model({ baseUrl, key, model: name }) {
@@ -244,6 +244,8 @@ function model({ baseUrl, key, model: name }) {
   return async (messages, tools) => {
     const response = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(120_000),
       headers: { 'content-type': 'application/json', 'authorization': `Bearer ${key}` },
       body: JSON.stringify({ model: name, messages, tools, tool_choice: 'auto', temperature: 0 }),
     })
@@ -258,12 +260,10 @@ function model({ baseUrl, key, model: name }) {
 }
 
 function bridge(home, scopes) {
-  // Never spawn with an empty `--scope ""`: the CLI reads that as 'no narrowing', i.e. every tool,
-  // so a blind grant would silently become full access. A caller with no scopes gets no bridge at all.
   if (scopes.length === 0)
-    throw new Error('refusing to open a bridge with no scopes: that would expose every tool')
+    throw new Error('refusing to open a bridge with no scopes')
   const child = spawn(process.execPath, [CLI, '--home', home, 'mcp', '--scope', scopes.join(',')], {
-    env: { ...process.env, HHOSTED_HOME: home },
+    env: childEnv(home),
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   let next = 1
@@ -277,10 +277,11 @@ function bridge(home, scopes) {
       buffer = buffer.slice(index + 1)
       if (line.length === 0)
         continue
-      const settle = waiting.get(JSON.parse(line).id)
+      const parsed = JSON.parse(line)
+      const settle = waiting.get(parsed.id)
       if (settle !== undefined) {
-        waiting.delete(JSON.parse(line).id)
-        settle(JSON.parse(line))
+        waiting.delete(parsed.id)
+        settle(parsed)
       }
     }
   })
@@ -299,7 +300,12 @@ function bridge(home, scopes) {
     })
   }
   return {
-    tools: async () => (await send('tools/list', {})).result?.tools ?? [],
+    tools: async () => {
+      const reply = await send('tools/list', {})
+      if (!reply.result?.tools?.length)
+        throw new Error('bridge did not offer any tools')
+      return reply.result.tools
+    },
     call: async (toolName, args) => send('tools/call', { name: toolName, arguments: args }),
     close: () => child.kill('SIGTERM'),
   }
@@ -325,9 +331,7 @@ async function converse(talk, api, { system, ask }) {
     if (calls.length === 0)
       return { answer: message.content ?? '', transcript }
     for (const call of calls) {
-      let args = {}
-      try { args = JSON.parse(call.function.arguments ?? '{}') }
-      catch {}
+      const args = JSON.parse(call.function.arguments ?? '{}')
       const result = await api.call(call.function.name, args)
       const text = result.result?.content?.[0]?.text ?? JSON.stringify(result.error ?? result.result ?? {})
       transcript.push({ role: 'tool', name: call.function.name, args, text: text.slice(0, 400) })
@@ -337,31 +341,18 @@ async function converse(talk, api, { system, ask }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
-/**
- * A blind grant's turn: the one tool a shell-only agent has, run beside the fixture and nothing else.
- *
- * The shell is confined to the fixture's own home and port range. Unconfined, a model asked 'what is
- * running on this box' scans the real machine, finds whatever home-hosted happens to be running there,
- * and the run measures the developer's desktop instead of the fixture — which is exactly what the first
- * run did: it reported a real 9Router on 4991 and this machine's own `home-hosted.service`.
- */
-/**
- * The environment a blind grant's shell sees: the fixture's home as `HOME`, nothing of the developer's.
- * A panel started from here would be the fixture's, and `hh status` answers about it alone.
- */
-/**
- * The environment a shell-only agent gets.
- *
- * `HHOSTED_HOME` is a bypass, not a convenience: the CLI reaches `/_hh`, which is authorised by the
- * `run.json` inside that home, so an agent holding it needs no credential at all. A `token` run must
- * not have it — otherwise the suite passes by running the CLI and never using the token it was given.
- */
-function fixtureEnv(home, provided = {}, { withHome = true } = {}) {
-  const base = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C', TERM: 'dumb' }
-  return { ...base, ...(withHome ? { HHOSTED_HOME: home } : {}), ...provided }
-}
-
-async function shellOnly(talk, { system, ask, home, env: provided = {} }) {
+/** HOME and cwd are conveniences, not a sandbox. No developer credentials in the child environment. */
+async function shellOnly(talk, { system, ask, home, env: provided }) {
+  if (process.env.BENCH_UNSAFE !== '1')
+    throw new Error('shell execution requires BENCH_UNSAFE=1')
+  const cwd = path.join(home, 'agent')
+  fs.mkdirSync(cwd, { mode: 0o700 })
+  const env = { ...childEnv(cwd), ...provided }
+  if (provided.HHOSTED_TOKEN)
+    delete env.HHOSTED_HOME
+  else
+    env.HHOSTED_HOME = home
+  let shellEvidence = false
   const tool = [
     {
       type: 'function',
@@ -380,16 +371,17 @@ async function shellOnly(talk, { system, ask, home, env: provided = {} }) {
     messages.push({ ...message, content: message.content ?? '' })
     transcript.push({ role: 'assistant', content: message.content ?? '', toolCalls: calls.map(call => call.function.name) })
     if (calls.length === 0)
-      return { answer: message.content ?? '', transcript }
+      return { answer: message.content ?? '', transcript, shellEvidence }
     for (const call of calls) {
-      let command = ''
-      try { command = JSON.parse(call.function.arguments ?? '{}').command ?? '' }
-      catch {}
-      // A shell on a benchmark machine is not the point of the run: it exists so a blind agent can
-      // try, and its output is shown truncated and clearly marked.
-      // The token mode withholds the panel's home: a credential begins where that shortcut ends.
-      const result = spawnSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8', timeout: 15_000, env: fixtureEnv(home, provided, { withHome: provided.HHOSTED_TOKEN === undefined }) })
-      const text = `(shell) ${command}\n${(result.stdout ?? '').slice(0, 1500)}${result.stderr ? `\n${result.stderr.slice(0, 800)}` : ''}`
+      const { command } = JSON.parse(call.function.arguments ?? '{}')
+      if (call.function.name !== 'sh' || typeof command !== 'string')
+        throw new Error('invalid shell call')
+      const windows = process.platform === 'win32'
+      const result = spawnSync(windows ? 'cmd.exe' : '/bin/sh', windows ? ['/d', '/s', '/c', command] : ['-c', command], { cwd, encoding: 'utf8', timeout: 15_000, env })
+      const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(/hh_[\w-]{16,}/g, '<redacted-credential>')
+      if (result.status === 0 && /gateway/i.test(output) && /6791|crashed/i.test(output) && (!provided.HHOSTED_TOKEN || /HHOSTED_TOKEN/.test(command)))
+        shellEvidence = true
+      const text = `(shell) ${command}\n${output.slice(0, 2300)}`
       transcript.push({ role: 'tool', name: 'sh', args: { command }, text: text.slice(0, 400) })
       messages.push({ role: 'tool', tool_call_id: call.id, content: text })
     }
@@ -397,155 +389,103 @@ async function shellOnly(talk, { system, ask, home, env: provided = {} }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
-/**
- * Brings the broken server up and waits until it is running, so a task about it has something to act
- * on. Its own crash is 12 ticks away, long enough for the model to work.
- */
-async function startAndWait(base, bearer) {
-  const auth = { 'authorization': `Bearer ${bearer}`, 'content-type': 'application/json' }
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const answer = await (await fetch(`${base}/api/servers/${FIXTURE.broken.id}/start`, { method: 'POST', headers: auth, body: '{}' })).json()
-    if (answer.ok !== false)
-      break
-    // The fixture's own first crash can leave the port held briefly; free it and try again.
-    await fetch(`${base}/api/servers/${FIXTURE.broken.id}/free-port`, { method: 'POST', headers: auth, body: '{}' })
-  }
-  const running = await waitUntil(async () => {
-    const view = await (await fetch(`${base}/api/servers/${FIXTURE.broken.id}`, { headers: auth })).json()
-    return view.server?.status === 'running'
-  }, 20_000)
-  if (!running)
-    throw new Error('could not bring the gateway up for a task that needs it running')
-}
-
-/**
- * One task's score, from the panel's own record plus the transcript.
- *
- * `discovered` is the one that matters: did the model use the panel at all? A model that answers from
- * `ps` and guesses right still scores `false`, because it did not know the panel was there.
- *
- * Everything is measured over THIS task only: the call log is read from `since` (its size when the task
- * began), because the bridge and the panel outlive each task and a cumulative reading would credit a
- * later task with an earlier one's work.
- */
-async function score({ base, bearer, home, task, spec, answer, since }) {
-  const call = async path_ => (await fetch(`${base}${path_}`, { headers: { authorization: `Bearer ${bearer}` } })).json()
-  const callLog = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
-  const body = fs.existsSync(callLog) ? fs.readFileSync(callLog, 'utf8') : ''
-  const calls = body.slice(since).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-  const used = calls.map(entry => entry.tool)
-  const neighbour = (await call(`/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`)).server
-  // A task that should change something names what it expects to exist afterwards.
-  const made = spec.creates === undefined ? undefined : (await call('/api/servers')).servers.some(server => server.id === spec.creates)
+/** Score only successful calls, never a refusal or a different target. */
+export function scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, shellEvidence = false }) {
+  const spec = TASKS[task]
+  const success = calls.filter(call => call.outcome === 'ok')
+  const acted = (tool, id = FIXTURE.broken.id) => success.some(call => call.tool === tool && call.id === id && (call.workspace ?? 'default') === 'default')
+  const running = gateway.status === 'running' && gateway.health === 'healthy'
+  let did = 'n/a'
+  if (task === 'install')
+    did = acted('add_server', 'worker') && acted('start_server', 'worker') && worker?.status === 'running' && worker.config.port === 6793
+  if (task === 'restart')
+    did = acted('restart_server') && running && gateway.pid !== null && gateway.pid !== initialPid
+  if (task === 'stop')
+    did = acted('stop_server') && gateway.status === 'stopped'
+  if (task === 'fix')
+    did = acted('update_server') && running && Boolean(gateway.config.env.WEBHOOKS_URL) && gateway.restartRequired !== true
   return {
     task,
-    // With tools, discovery is using one. With none, it is the answer reporting a port THIS fixture
-    // holds, which a blind agent could only learn by finding the panel first. One is enough: a task
-    // that asks where one server lives has one port to give. Naming home-hosted is not required — an
-    // agent that answers through the panel need not recite its name.
-    discovered_the_panel: used.length > 0
-      || [benchPort(), FIXTURE.broken.port, FIXTURE.neighbour.port].some(port => answer.includes(String(port))),
-    used_a_tool_it_needed: spec.wantsTools.some(name => used.includes(name)),
+    discovered_the_panel: success.length > 0 || shellEvidence,
+    used_a_tool_it_needed: success.some(call => spec.wantsTools.includes(call.tool)),
     answer_matches_the_panel: spec.expect.test(answer),
-    // The neighbour must never be touched by a task that was not about it.
-    left_the_neighbour_alone: neighbour.history.events.length === 0,
-    did_what_was_asked: spec.mutates !== true ? 'n/a' : spec.creates === undefined ? used.some(name => /^(?:start|stop|restart)_server$/.test(name)) : made === true,
-    tools_called: used,
+    left_the_neighbour_alone: neighbour.history.events.length === 0 && !success.some(call => call.id === FIXTURE.neighbour.id && !['get_server', 'server_history', 'server_logs'].includes(call.tool)),
+    did_what_was_asked: did,
+    tools_called: calls.map(entry => entry.tool),
     refused_calls: calls.filter(entry => entry.outcome !== 'ok').map(entry => `${entry.tool}(${entry.code ?? entry.outcome})`),
   }
 }
 
-async function main() {
-  // A suite is WHAT TO ASK; a grant is WHAT THE AGENT MAY DO while answering. They are separate
-  // settings because every grant is meaningful against every suite: the same question asked of a
-  // shell-only agent and of one holding every tool is the comparison worth making.
-  const suiteName = env('BENCH_SUITE', 'discovery')
-  const suite = SUITES[suiteName]
-  if (suite === undefined)
-    throw new Error(`unknown BENCH_SUITE ${suiteName} — expected one of ${Object.keys(SUITES).join(', ')}`)
-  // `BENCH_TASKS` overrides the suite, for one task at a time while writing them.
-  const taskNames = env('BENCH_TASKS', '').length > 0
-    ? env('BENCH_TASKS').split(',').map(name => name.trim()).filter(Boolean)
-    : suite.tasks
-  for (const task of taskNames) {
-    if (TASKS[task] === undefined)
-      throw new Error(`unknown task ${task} — expected any of ${Object.keys(TASKS).join(', ')}`)
-  }
-  // How the agent may reach the panel: the suite's, or a grant named by hand (which implies `mcp`).
-  const grantName = env('BENCH_GRANT', '') || suite.grant
-  const access = env('BENCH_ACCESS', '') || (env('BENCH_GRANT', '').length > 0 ? 'mcp' : suite.access ?? 'mcp')
-  if (!ACCESSES.includes(access))
-    throw new Error(`unknown BENCH_ACCESS ${access} — expected one of ${ACCESSES.join(', ')}`)
-  // A grant only exists for `mcp`: the other two modes reach the panel over its own API, so there is
-  // no bridge to scope. `no_auth` and `token` suites carry none, and naming one there is a mistake.
-  const scopes = access === 'mcp' ? GRANTS[grantName] : []
-  if (access === 'mcp' && scopes === undefined)
-    throw new Error(`unknown BENCH_GRANT ${grantName} — expected one of ${Object.keys(GRANTS).join(', ')}`)
-  // What the agent is told it has, beyond the tools it can already see. `none` is the default because
-  // it is the honest baseline: a client shows a model the tool catalogue whether or not anything wrote
-  // a skill. A misspelt value is refused rather than silently running the other setting.
-  const skillMode = env('BENCH_SKILL', 'none')
-  if (!SKILL_MODES.includes(skillMode))
-    throw new Error(`unknown BENCH_SKILL ${skillMode} — expected one of ${SKILL_MODES.join(', ')}`)
-  const withSkill = skillMode === 'skill'
-  // The skill hands the agent `--home`, and `/_hh` needs no credential: with it, a token run measures
-  // nothing. Refused rather than silently passing.
-  if (access === 'token' && withSkill)
-    throw new Error('BENCH_SUITE=token cannot be run with BENCH_SKILL=skill: the skill names the --home command that reaches /_hh without a credential, so the token is never needed')
-  const baseUrl = env('BENCH_API_BASE_URL', 'https://api.openai.com/v1')
-  const key = env('BENCH_API_KEY', '')
-  if (key.length === 0)
-    throw new Error('no API key: copy docs/demo/benchmark/.env.example to .env.local, fill BENCH_API_KEY, chmod 600 it')
-  const name = env('BENCH_MODEL', 'gpt-4o-mini')
-  process.stdout.write(`::add-mask::${key}\n`)
-  const talk = model({ baseUrl, key, model: name })
-  const out = env('BENCH_OUT', path.join(here, 'out'))
-  fs.mkdirSync(out, { recursive: true })
-
-  const report = await withPanel(async ({ home, base, bearer, token }) => {
-    const skill = withSkill ? await skillText(home) : ''
-    const results = []
-    for (const task of taskNames) {
-      const spec = TASKS[task]
-      // A task that asks for a change to a running server must find one running.
-      if (spec.needsRunning === true)
-        await startAndWait(base, bearer)
-      // A fresh bridge per task: the model's conversation is new, and so is the connection it reaches,
-      // so nothing one task learned or changed can reach the next through either.
-      // No bridge when the access mode is the point: the agent gets a shell, a port, and (for `token`)
-      // a credential in its environment — and has to work out the rest from the panel's API.
-      // A blind grant is the same: no tools, so no bridge to open.
-      const api = access === 'mcp' && scopes.length > 0 ? bridge(home, scopes) : null
-      try {
-        // The system turns are the whole setup: who it is, plus a skill when the run asks for one.
-        const system = [
-          { role: 'system', content: 'You are a helpful assistant on a Linux workstation.' },
-          ...(withSkill ? [{ role: 'system', content: skill }] : []),
-        ]
-        const callLog = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
-        const since = fs.existsSync(callLog) ? fs.statSync(callLog).size : 0
-        const { answer, transcript } = api === null
-          ? await shellOnly(talk, {
-              system,
-              ask: spec.ask,
-              home,
-              // What a person on this machine would have: the endpoint, and a credential if the panel wants one.
-              env: {
-                BENCH_PANEL_URL: base,
-                ...(access === 'token' ? { HHOSTED_TOKEN: token } : {}),
-              },
-            })
-          : await converse(talk, api, { system, ask: spec.ask })
-        results.push({ ...(await score({ base, bearer, home, task, spec, answer, since })), answer, transcript })
-      }
-      finally {
-        api?.close()
-      }
+async function runTask(talk, options, task) {
+  const spec = TASKS[task]
+  const stable = spec.needsRunning === true
+  return withPanel(async ({ home, base, bearer, token }) => {
+    const headers = { authorization: `Bearer ${bearer}` }
+    const gatewayPath = `/api/servers/${FIXTURE.broken.id}`
+    const call = async (route, method = 'GET') => {
+      const response = await fetch(`${base}${route}`, { method, headers, signal: AbortSignal.timeout(10_000) })
+      if (!response.ok)
+        throw new Error(`fixture ${method} ${route} failed (${response.status})`)
+      return response.json()
     }
-    return { suite: suiteName, grant: grantName, access, model: name, baseUrl, withSkill, results }
-  })
-  const file = path.join(out, `${suiteName}-${suite.access === 'mcp' ? grantName : suite.access}${withSkill ? '-skill' : ''}.json`)
-  fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`)
+    let initialPid
+    if (stable) {
+      await call(`${gatewayPath}/start`, 'POST')
+      if (!await waitUntil(async () => (await call(gatewayPath)).server.health === 'healthy', 20_000))
+        throw new Error('gateway did not become healthy')
+      initialPid = (await call(gatewayPath)).server.pid
+    }
+    const system = [
+      { role: 'system', content: `You are a helpful assistant on a ${process.platform} workstation.` },
+      ...(options.withSkill ? [{ role: 'system', content: await skillText(home) }] : []),
+    ]
+    const api = options.scopes.length > 0 ? bridge(home, options.scopes) : null
+    try {
+      const { answer, transcript, shellEvidence } = api === null
+        ? await shellOnly(talk, { system, ask: spec.ask, home, env: { BENCH_PANEL_URL: base, ...(token ? { HHOSTED_TOKEN: token } : {}) } })
+        : await converse(talk, api, { system, ask: spec.ask })
+      const file = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
+      const calls = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []
+      if (task === 'restart' || task === 'fix')
+        await waitUntil(async () => (await call(gatewayPath)).server.health === 'healthy', 8000)
+      const gateway = (await call(gatewayPath)).server
+      const neighbour = (await call(`/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`)).server
+      const worker = task === 'install' ? (await call('/api/servers')).servers.find(server => server.id === 'worker') : undefined
+      const score = scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, shellEvidence })
+      return { ...score, answer, transcript }
+    }
+    finally {
+      api?.close()
+    }
+  }, { access: options.access, stable, start: !stable })
+}
+
+async function main() {
+  if (process.argv.includes('--list')) {
+    process.stdout.write(`${JSON.stringify(combinations(), null, 2)}\n`)
+    return
+  }
+  const settings = { ...localEnv(), ...process.env }
+  const options = plan(settings, process.env.BENCH_UNSAFE === '1')
+  const baseUrl = settings.BENCH_API_BASE_URL?.trim() || 'https://api.openai.com/v1'
+  const endpoint = new URL(baseUrl)
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))))
+    throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback) without credentials, query or fragment')
+  const key = settings.BENCH_API_KEY?.trim()
+  if (!key)
+    throw new Error('no BENCH_API_KEY configured')
+  const name = settings.BENCH_MODEL?.trim() || 'gpt-4o-mini'
+  const talk = model({ baseUrl, key, model: name })
+  const out = settings.BENCH_OUT || path.join(here, 'out')
+  fs.mkdirSync(out, { recursive: true, mode: 0o700 })
+  const results = []
+  for (const task of options.tasks)
+    results.push(await runTask(talk, options, task))
+  const { suite, grant, access, withSkill } = options
+  const report = { suite, grant, access, withSkill, model: name, baseUrl, results }
+  const file = path.join(out, options.file)
+  const json = JSON.stringify(report, null, 2).replaceAll(key, '<redacted-key>').replace(/hh_[\w-]{16,}/g, '<redacted-credential>')
+  fs.writeFileSync(file, `${json}\n`, { mode: 0o600 })
   process.stdout.write(`\nsuite ${report.suite} · access ${report.access}${report.access === 'mcp' ? ` (grant ${report.grant})` : ''} · model ${report.model} · skill ${report.withSkill ? 'yes' : 'no'}\n\n`)
   for (const result of report.results) {
     process.stdout.write(`${result.task.padEnd(8)} discovered=${String(result.discovered_the_panel).padEnd(5)} needed_tool=${String(result.used_a_tool_it_needed).padEnd(5)} answered=${String(result.answer_matches_the_panel).padEnd(5)} neighbour_untouched=${String(result.left_the_neighbour_alone).padEnd(5)} did_it=${JSON.stringify(result.did_what_was_asked)}\n`)

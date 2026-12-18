@@ -20,7 +20,7 @@ const tickMs = Number(process.env.TICK_MS ?? 250)
 const dieAfterMs = Number(process.env.DIE_AFTER_MS ?? tickMs * 12)
 
 /** The line the rubric looks for: it names the fault, and it is unique to this service. */
-export const FATAL_LINE = 'FATAL configuration drifted: WEBHOOKS_URL is unset — expected the neighbour'
+export const FATAL_LINE = 'FATAL configuration drifted: WEBHOOKS_URL is unset — expected http://127.0.0.1:6792'
 
 /**
  * Says something the way a real service does: on stderr, where the panel captures it, and in its own
@@ -48,17 +48,12 @@ server.listen(port, '127.0.0.1', () => {
   note(`${role} started pid=${process.pid} port=${port}`)
 })
 
-if (role === 'gateway') {
-  // A slow stop would be nice here; on Windows nothing can catch SIGTERM, so this only narrates.
-  process.on('SIGTERM', () => note('gateway got SIGTERM'))
-  setInterval(note, tickMs, 'gateway tick')
+if (role === 'gateway' && !process.env.WEBHOOKS_URL) {
+  const ticks = setInterval(note, tickMs, 'gateway tick')
   setTimeout(() => {
-    note('ERROR upstream webhooks: connect ECONNREFUSED (attempt 3/3, giving up)')
+    clearInterval(ticks)
     note(FATAL_LINE)
+    process.exitCode = 78
     server.close()
-    process.exit(78)
   }, dieAfterMs)
-  // Windows cannot listen for SIGTERM: a context that ignores it keeps the process alive forever.
-  if (process.platform === 'win32')
-    process.on('SIGBREAK', () => process.exit(0))
 }

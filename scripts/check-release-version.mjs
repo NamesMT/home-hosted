@@ -15,7 +15,7 @@ const requested = process.argv[2] ?? ''
  * `server.json` would be published under the previous release's name or entry point. Checked before
  * the bump, against the current `package.json`, and never repaired here — see `--sync-mcp`.
  */
-function checkMcpMetadata() {
+function checkMcpMetadata(sync = false) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   const serverPath = path.join(root, 'server.json')
   if (!fs.existsSync(serverPath)) {
@@ -35,7 +35,7 @@ function checkMcpMetadata() {
     problems.push('package.json has no mcpName')
   else if (pkg.mcpName !== server.name)
     problems.push(`package.json#mcpName (${pkg.mcpName}) does not match server.json#name (${server.name})`)
-  if (server.version !== pkg.version)
+  if (!sync && server.version !== pkg.version)
     problems.push(`server.json#version (${server.version}) is not package.json#version (${pkg.version})`)
   const entries = Array.isArray(server.packages) ? server.packages : []
   if (entries.length !== 1)
@@ -46,40 +46,25 @@ function checkMcpMetadata() {
       problems.push(`the package is published on npm, not ${entry.registryType}`)
     if (entry.identifier !== pkg.name)
       problems.push(`server.json#packages[0].identifier (${entry.identifier}) is not the package name (${pkg.name})`)
-    if (entry.version !== pkg.version)
+    if (!sync && entry.version !== pkg.version)
       problems.push(`server.json#packages[0].version (${entry.version}) is not package.json#version (${pkg.version})`)
     if (entry.transport?.type !== 'stdio')
       problems.push('the package speaks MCP over stdio (the CLI starts it as a subprocess)')
-    const positional = (entry.packageArguments ?? []).filter(argument => argument.type === 'positional').map(argument => argument.value)
-    if (positional[0] !== 'mcp')
-      problems.push('the package argument must be the `mcp` command, which is what starts the server')
+    const args = entry.packageArguments
+    if (!Array.isArray(args) || args.length !== 2 || args[0]?.type !== 'positional' || args[0].value !== 'mcp'
+      || args[1]?.type !== 'named' || args[1].name !== '--scope' || args[1].value !== 'read,logs') {
+      problems.push('the registry must start the read-only bridge: mcp --scope read,logs')
+    }
   }
   if (problems.length > 0) {
-    console.error('[release] server.json and package.json disagree:')
+    console.error(`[release] ${sync ? 'refusing to sync: ' : ''}server.json and package.json disagree:`)
     for (const problem of problems)
       console.error(`[release]   ${problem}`)
     console.error('[release] run `node scripts/check-release-version.mjs --sync-mcp` after bumping, or fix server.json by hand')
     process.exit(1)
   }
-}
-
-/**
- * `--sync-mcp`: after changelogen bumps `package.json`, copy that version into `server.json` so the two
- * can only agree. Writes nothing else, and refuses when the identities disagree — a sync must never
- * paper over a wrong name or entry point.
- */
-function syncMcpVersion() {
-  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  const serverPath = path.join(root, 'server.json')
-  const server = JSON.parse(fs.readFileSync(serverPath, 'utf8'))
-  if (pkg.mcpName !== server.name) {
-    console.error(`[release] refusing to sync: package.json#mcpName (${pkg.mcpName}) is not server.json#name (${server.name})`)
-    process.exit(1)
-  }
-  if (!Array.isArray(server.packages) || server.packages.length !== 1 || server.packages[0].identifier !== pkg.name) {
-    console.error('[release] refusing to sync: server.json must describe this package, alone')
-    process.exit(1)
-  }
+  if (!sync)
+    return
   server.version = pkg.version
   server.packages[0].version = pkg.version
   fs.writeFileSync(serverPath, `${JSON.stringify(server, null, 2)}\n`)
@@ -87,7 +72,7 @@ function syncMcpVersion() {
 }
 
 if (requested === '--sync-mcp') {
-  syncMcpVersion()
+  checkMcpMetadata(true)
   process.exit(0)
 }
 
@@ -105,7 +90,6 @@ function expectReleasedVersion(dispatched) {
     console.error(`[release] package.json says ${released} after the bump, but ${dispatched} was dispatched`)
     process.exit(1)
   }
-  checkMcpMetadata()
   console.log(`[release] ${released} is consistent across package.json and server.json`)
 }
 
@@ -145,7 +129,8 @@ function breakingCommits() {
     log = execFileSync('git', ['log', range, '--format=%s%x00%b%x01'], { cwd: root, encoding: 'utf8' })
   }
   catch {
-    return []
+    console.error('[release] could not inspect pending changes')
+    process.exit(1)
   }
 
   const subjects = []
@@ -153,7 +138,7 @@ function breakingCommits() {
     const [subject = '', body = ''] = entry.split('\x00')
     if (subject.trim().length === 0)
       continue
-    if (/^[a-z]+(?:\([^)]*\))?!:/.test(subject) || /^BREAKING[ -]CHANGE:/m.test(body))
+    if (/^[a-z]+(?:\([^)]*\))?!:/.test(subject.trim()) || /^BREAKING[ -]CHANGE:/m.test(body))
       subjects.push(subject.trim())
   }
   return subjects

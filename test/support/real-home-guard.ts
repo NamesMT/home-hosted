@@ -45,34 +45,8 @@ export interface RealHomeGuard {
 /** The one machine-wide location: the WSL2 temperature helper under the Windows host's `%ProgramData%`. */
 const HOST_PROGRAM_DATA = '/mnt/c/ProgramData/home-hosted'
 
-/**
- * Removes per-file state a killed run left behind (its `afterAll` never ran).
- * Safe here: `globalSetup` runs once, before any worker creates this run's dirs.
- */
-function sweepAbandonedTemp(): void {
-  const prefixes = ['hh-test-programdata-', 'hh-test-home-']
-  let entries: string[]
-  try {
-    entries = fs.readdirSync(os.tmpdir())
-  }
-  catch {
-    return
-  }
-  for (const name of entries) {
-    if (!prefixes.some(prefix => name.startsWith(prefix)))
-      continue
-    const full = path.join(os.tmpdir(), name)
-    try {
-      fs.rmSync(full, { recursive: true, force: true })
-    }
-    catch {
-      // Another run may hold it; leaving it is better than failing the suite over a temp directory.
-    }
-  }
-}
-
+/** Only the worker that created a temporary home may delete it; another run may still use it. */
 export async function setup(): Promise<() => Promise<void>> {
-  sweepAbandonedTemp()
   // `os.homedir()`, not `#src/helpers/paths`: that module resolves at import and must not load in the runner.
   const guarded = [path.join(os.homedir(), '.home-hosted'), HOST_PROGRAM_DATA]
   const before = new Map(guarded.map(dir => [dir, snapshot(dir)]))

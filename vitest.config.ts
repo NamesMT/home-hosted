@@ -90,6 +90,12 @@ export default defineConfig({
       '**/.agents/**',
       '**/.claude/**',
       '**/.dev-state/**',
+      /**
+       * The agent benchmark's matrix boots panels, listens on ports and spends API credit per task.
+       * Excluded unconditionally: a key in `.env.local` must never put it into `check`, `check:fast` or
+       * CI. It has its own config (`vitest.bench.config.ts`) and its own script, `pnpm run bench:matrix`.
+       */
+      'test/bench/**',
     ],
     coverage: {
       // A floor, not a target: it fails the run when a change quietly drops a whole

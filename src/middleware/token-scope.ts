@@ -3,7 +3,8 @@ import type { ApiTokenScope } from '#src/config/secrets'
 import type { AuthIdentity } from '#src/services/auth'
 import { DetailedError } from '@namesmt/utils'
 import { PUBLIC_API_PATHS } from '#src/middleware/auth'
-import { grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
+import { tokenAllows } from '#src/shared/api-scopes'
+import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
 
 /**
  * What an API token needs for each route, declared once and never inside a handler. Scopes are
@@ -16,13 +17,7 @@ export interface TokenScopeRule {
    * `'all'`: the route spans every workspace, so a limited account is refused outright.
    */
   workspaceScoped: boolean | 'path' | 'all'
-  /**
-   * The id of the server this route acts on, when a credential's `servers` narrowing applies to it.
-   * Only start, stop and restart: the three a person grants so an agent may bounce one gateway.
-   */
-  serverScoped?: boolean
-  /** Beyond `scope`, the route also needs `logs`: what a server prints is not its state. */
-  logs?: boolean
+  serverScoped?: true | 'all'
 }
 
 /** Every `/api` route, by `"METHOD /pattern"`. A test walks the spec and fails on any missing here. */
@@ -32,12 +27,12 @@ const RULES: Record<string, TokenScopeRule> = {
   'GET /api/meta': { scope: 'read', workspaceScoped: false },
   'GET /api/events': { scope: 'read', workspaceScoped: false },
   'GET /api/metrics': { scope: 'read', workspaceScoped: false },
-  'GET /api/logs': { scope: 'read', workspaceScoped: true, logs: true },
-  'GET /api/logs/:id': { scope: 'read', workspaceScoped: true, logs: true },
-  'GET /api/logs/:id/download': { scope: 'read', workspaceScoped: true, logs: true },
+  'GET /api/logs': { scope: 'logs', workspaceScoped: true },
+  'GET /api/logs/:id': { scope: 'logs', workspaceScoped: true },
+  'GET /api/logs/:id/download': { scope: 'logs', workspaceScoped: true },
   'GET /api/servers': { scope: 'read', workspaceScoped: true },
   'GET /api/servers/:id': { scope: 'read', workspaceScoped: true },
-  'GET /api/servers/:id/logs': { scope: 'read', workspaceScoped: true, logs: true },
+  'GET /api/servers/:id/logs': { scope: 'logs', workspaceScoped: true },
   'GET /api/servers/:id/stream': { scope: 'read', workspaceScoped: true },
   'GET /api/workspaces': { scope: 'read', workspaceScoped: false },
   'GET /api/settings': { scope: 'read', workspaceScoped: false },
@@ -50,7 +45,7 @@ const RULES: Record<string, TokenScopeRule> = {
   'GET /api/host/temperature': { scope: 'read', workspaceScoped: false },
   'GET /api/auth/session': { scope: 'read', workspaceScoped: false },
   // MCP: each tool call re-enters the API as the caller, and that route's own rule applies there.
-  'POST /api/mcp': { scope: 'read', workspaceScoped: false },
+  'POST /api/mcp': { scope: 'logs', workspaceScoped: false },
   'GET /api/mcp': { scope: 'read', workspaceScoped: false },
   'DELETE /api/mcp': { scope: 'read', workspaceScoped: false },
   // Public routes: listed so the spec walk sees a declaration, skipped by the guard.
@@ -62,7 +57,7 @@ const RULES: Record<string, TokenScopeRule> = {
   'POST /api/servers/:id/stop': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/:id/restart': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/:id/free-port': { scope: 'lifecycle', workspaceScoped: true },
-  'POST /api/servers/:id/deploy': { scope: 'lifecycle', workspaceScoped: true },
+  'POST /api/servers/:id/deploy': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'GET /api/jobs': { scope: 'read', workspaceScoped: true },
   'POST /api/jobs': { scope: 'config', workspaceScoped: true },
   'GET /api/jobs/:id': { scope: 'read', workspaceScoped: true },
@@ -71,12 +66,12 @@ const RULES: Record<string, TokenScopeRule> = {
   'PUT /api/jobs/:id/secrets': { scope: 'config', workspaceScoped: true },
   'POST /api/jobs/:id/run': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/jobs/:id/stop': { scope: 'lifecycle', workspaceScoped: true },
-  'GET /api/jobs/:id/log': { scope: 'read', workspaceScoped: true, logs: true },
+  'GET /api/jobs/:id/log': { scope: 'logs', workspaceScoped: true },
   'GET /api/jobs/:id/runs': { scope: 'read', workspaceScoped: true },
   'GET /api/jobs/:id/runs/:runId': { scope: 'read', workspaceScoped: true },
   'POST /api/servers/:id/clear-logs': { scope: 'lifecycle', workspaceScoped: true },
-  'POST /api/servers/start-all': { scope: 'lifecycle', workspaceScoped: true },
-  'POST /api/servers/stop-all': { scope: 'lifecycle', workspaceScoped: true },
+  'POST /api/servers/start-all': { scope: 'lifecycle', workspaceScoped: true, serverScoped: 'all' },
+  'POST /api/servers/stop-all': { scope: 'lifecycle', workspaceScoped: true, serverScoped: 'all' },
   'POST /api/servers/orphans/:id/stop': { scope: 'lifecycle', workspaceScoped: true },
   'DELETE /api/logs/:id': { scope: 'lifecycle', workspaceScoped: true },
 
@@ -137,76 +132,38 @@ const RULES: Record<string, TokenScopeRule> = {
  * `/api/servers/start-all` is never read as `/api/servers/:id`.
  */
 export function tokenScopesFor(method: string, path: string): ApiTokenScope | null {
-  const rule = ruleFor(method.toUpperCase(), path)
-  return rule === null ? null : rule.scope
+  return ruleFor(method.toUpperCase(), path)?.rule.scope ?? null
 }
 
-function ruleFor(method: string, path: string): TokenScopeRule | null {
-  const key = `${method.toUpperCase()} ${path}`
-  const exact = RULES[key]
-  if (exact !== undefined)
-    return exact
-  // Most segments first, so `/api/servers/:id/secrets` is tried before `/api/servers/:id`.
-  const candidates = Object.entries(RULES)
-    .filter(([candidate]) => candidate.startsWith(`${method.toUpperCase()} `))
-    .sort(([left], [right]) => right.split('/').length - left.split('/').length)
-  for (const [candidate, rule] of candidates) {
-    const pattern = candidate.slice(method.length + 1)
-    if (matches(pattern, path))
-      return rule
+const patterns = Object.entries(RULES).map(([key, rule]) => {
+  const [method, route] = key.split(' ')
+  const segments = route!.split('/')
+  return { method, segments, rule, idIndex: segments.indexOf(':id') }
+})
+
+/** Match once and decode the id as the handler will. Never authorize a different spelling. */
+function ruleFor(method: string, path: string): { rule: TokenScopeRule, id?: string } | null {
+  const exact = RULES[`${method} ${path}`]
+  if (exact !== undefined && !path.includes(':'))
+    return { rule: exact }
+  const got = path.split('/')
+  for (const candidate of patterns) {
+    const { segments, rule, idIndex } = candidate
+    if (candidate.method !== method || segments.length !== got.length)
+      continue
+    if (!segments.every((segment, index) => segment.startsWith(':') ? Boolean(got[index]) : segment === got[index]))
+      continue
+    try {
+      return { rule, id: idIndex === -1 ? undefined : decodeURIComponent(got[idIndex]!) }
+    }
+    catch {
+      return null
+    }
   }
   return null
 }
 
-function matches(pattern: string, path: string): boolean {
-  const want = pattern.split('/')
-  const got = path.split('/')
-  if (want.length !== got.length)
-    return false
-  return want.every((segment, index) => segment.startsWith(':') ? (got[index] ?? '').length > 0 : segment === got[index])
-}
-
-/** The value one `:param` of the matched pattern stands for, read through the same matcher as the rule. */
-function pathParam(method: string, path: string, name: string): string | null {
-  const want = `${method.toUpperCase()} `
-  const candidates = Object.entries(RULES)
-    .filter(([candidate]) => candidate.startsWith(want))
-    .sort(([left], [right]) => right.split('/').length - left.split('/').length)
-  const got = path.split('/')
-  for (const [candidate] of candidates) {
-    const pattern = candidate.slice(want.length).split('/')
-    if (pattern.length !== got.length)
-      continue
-    if (!matches(pattern.join('/'), path))
-      continue
-    const index = pattern.indexOf(`:${name}`)
-    return index === -1 ? null : got[index] ?? null
-  }
-  return null
-}
-
-export function tokenAllows(held: readonly ApiTokenScope[], needed: ApiTokenScope): boolean {
-  if (held.includes('admin'))
-    return true
-  if (held.includes(needed))
-    return true
-  if (needed === 'read')
-    return held.includes('config') || held.includes('lifecycle')
-  if (needed === 'logs')
-    return held.includes('config') || held.includes('lifecycle')
-  return false
-}
-
-/**
- * Whether a credential covers one route. A `logs` route needs `logs` (or `read`, which a `logs`-only
- * credential stands in for) — but not `read` alone: a credential can watch state without reading what
- * the servers print, or read logs without being handed the panel's configuration.
- */
-function allowsRoute(held: readonly ApiTokenScope[], rule: TokenScopeRule): boolean {
-  if (rule.logs !== true)
-    return tokenAllows(held, rule.scope)
-  return tokenAllows(held, 'logs') || held.includes('read') || held.includes('lifecycle')
-}
+export { tokenAllows }
 
 export function declaredTokenScopes(): Array<{ route: string, scope: ApiTokenScope, workspaceScoped: TokenScopeRule['workspaceScoped'] }> {
   return Object.entries(RULES).map(([route, rule]) => ({ route, scope: rule.scope, workspaceScoped: rule.workspaceScoped }))
@@ -219,7 +176,7 @@ export interface TokenScopeGuardDeps {
 
 /**
  * Refuses a token whose scopes do not cover the route, and any undeclared route (fail-closed).
- * Runs after the auth guard; a no-op for sessions and unarmed loopback, since scopes are about tokens.
+ * Runs for both bearer and session accounts. Unarmed loopback has no account.
  */
 export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
   return async (c: Context, next: Next) => {
@@ -236,12 +193,13 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
       await next()
       return
     }
-    const rule = ruleFor(method, path)
-    if (rule === null) {
+    const match = ruleFor(method, path)
+    if (match === null) {
       // The guard runs before routing; an undeclared path answers 404, still fail-closed.
       throw new DetailedError(`no route for ${method} ${path}`, { statusCode: 404, code: 'NOT_FOUND' })
     }
-    if (!allowsRoute(account.scopes, rule)) {
+    const { rule } = match
+    if (!tokenAllows(account.scopes, rule.scope)) {
       throw new DetailedError(
         `this account has the ${account.scopes.join(', ')} scope${account.scopes.length === 1 ? '' : 's'} — ${method} ${path} needs \`${rule.scope}\``,
         { statusCode: 403, code: 'TOKEN_SCOPE', detail: { needed: rule.scope, held: account.scopes } },
@@ -257,8 +215,8 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
         )
       }
       if (rule.workspaceScoped === 'path') {
-        const named = pathParam(method, path, 'id')
-        if (named !== null && !account.workspaces.includes(named)) {
+        const named = match.id
+        if (named === undefined || !account.workspaces.includes(named)) {
           throw new DetailedError(
             `this account is limited to ${account.workspaces.join(', ')} — it cannot act on "${named}"`,
             { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: account.workspaces } },
@@ -279,13 +237,13 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
       }
     }
 
-    // The `servers` narrowing, on the three routes that end a process. The workspace is read the same
-    // way the limit reads it, so the pair checked here is the pair the handler acts on.
-    if (rule.serverScoped === true && account.servers !== undefined) {
+    if (rule.serverScoped !== undefined && account.servers !== undefined) {
+      if (rule.serverScoped === 'all')
+        throw new DetailedError(bulkGrantMessage(), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers } })
       const asked = c.req.query('workspace')
       const workspaceId = asked !== undefined && asked.length > 0 ? asked : deps.defaultWorkspaceId()
-      const serverId = pathParam(method, path, 'id')
-      if (serverId !== null && !grantAllowsServer({ workspaces: account.workspaces, servers: account.servers }, workspaceId, serverId)) {
+      const serverId = match.id
+      if (serverId === undefined || !grantAllowsServer(account, workspaceId, serverId)) {
         throw new DetailedError(
           `${serverGrantMessage(account.servers)} — it cannot touch "${serverId}" in workspace "${workspaceId}"`,
           { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers, id: serverId, workspace: workspaceId } },

@@ -12,7 +12,7 @@
  */
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
-import type { McpContext } from '#src/mcp/protocol'
+import type { McpCallObservation } from '#src/mcp/protocol'
 import type { McpApi } from '#src/mcp/tools'
 import type { AuthIdentity } from '#src/services/auth'
 import type { McpCallLog } from '#src/services/mcp-call-log'
@@ -114,7 +114,7 @@ async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTo
     scopes,
     api: selfApi(self, c, identity),
     // Who called, and how: the pieces a call log needs that only this layer knows.
-    observe: (call: NonNullable<McpContext['observe']> extends (value: infer V) => void ? V : never) => calls?.append({
+    observe: (call: McpCallObservation) => calls?.append({
       via,
       ...(identity.account === undefined ? {} : { account: identity.account.id }),
       ...call,
@@ -175,9 +175,11 @@ export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken' | 'mcpCal
 
 /** The scopes the bridge asked for; absent means every scope, like any other local CLI call. */
 export function localScopes(header: string | undefined): ApiTokenScope[] | null {
-  if (header === undefined || header.trim().length === 0)
+  if (header === undefined)
     return null
   const asked = header.split(',').map(scope => scope.trim()).filter(scope => scope.length > 0)
+  if (asked.length === 0)
+    throw new DetailedError('the scope header needs at least one scope', { statusCode: 400, code: 'INVALID_INPUT' })
   const unknown = asked.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
   if (unknown.length > 0)
     throw new DetailedError(`unknown scope ${unknown.join(', ')}`, { statusCode: 400, code: 'INVALID_INPUT' })

@@ -12,6 +12,7 @@ import type { McpApi, McpTool } from '#src/mcp/tools'
 import type { ApiTokenScope } from '#src/shared/api-scopes'
 import { type } from 'arktype'
 import { MCP_INSTRUCTIONS, MCP_TOOLS, McpApiError } from '#src/mcp/tools'
+import { tokenAllows } from '#src/shared/api-scopes'
 
 /** The header the stdio bridge narrows its scopes with (`home-hosted mcp --scope read`). */
 export const MCP_SCOPE_HEADER = 'x-home-hosted-mcp-scope'
@@ -76,9 +77,7 @@ export interface McpCallObservation {
 
 /** Whether `held` covers `needed` — the same rule the API's scope guard applies. */
 function allows(held: readonly ApiTokenScope[] | null, needed: ApiTokenScope): boolean {
-  if (held === null || held.includes('admin') || held.includes(needed))
-    return true
-  return needed === 'read' && (held.includes('config') || held.includes('lifecycle'))
+  return held === null || tokenAllows(held, needed)
 }
 
 function visibleTools(context: McpContext): McpTool[] {
@@ -207,14 +206,12 @@ async function callTool(params: Record<string, unknown>, context: McpContext): P
 
   const started = Date.now()
   /** One record per dispatched call, whatever the outcome: a refusal is the interesting line. */
-  function record(call: Omit<McpCallObservation, 'tool' | 'durationMs'> & { workspace?: string, id?: string }): void {
+  function record(call: Omit<McpCallObservation, 'tool' | 'durationMs'>): void {
     // Observation is a side channel: a recorder that throws must not change what the tool answered.
     try {
       context.observe?.({
         tool: tool!.name,
         ...call,
-        ...(call.workspace === undefined ? {} : { workspace: call.workspace }),
-        ...(call.id === undefined ? {} : { id: call.id }),
         durationMs: Date.now() - started,
       })
     }

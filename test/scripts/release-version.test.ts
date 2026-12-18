@@ -30,7 +30,7 @@ function git(cwd: string, args: string[]): void {
 }
 
 /** A `server.json` that agrees with `package.json`, so a case can be written by changing one field. */
-function serverJson(options: { name?: string, version?: string, identifier?: string, transport?: string }) {
+function serverJson(options: { name?: string, version?: string, identifier?: string, transport?: string, scope?: string }) {
   return {
     $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
     name: options.name ?? 'io.github.NamesMT/home-hosted',
@@ -40,7 +40,7 @@ function serverJson(options: { name?: string, version?: string, identifier?: str
       identifier: options.identifier ?? 'hh-release-test',
       version: options.version ?? '0.0.0',
       transport: { type: options.transport ?? 'stdio' },
-      packageArguments: [{ type: 'positional', value: 'mcp' }],
+      packageArguments: [{ type: 'positional', value: 'mcp' }, { type: 'named', name: '--scope', value: options.scope ?? 'read,logs' }],
     }],
   }
 }
@@ -118,7 +118,7 @@ describe('check-release-version', () => {
   })
 
   it('refuses a patch while a breaking commit is pending, and takes the same change as a minor', () => {
-    const root = project({ version: '0.7.17', tag: 'v0.7.17', pending: ['feat!: drop node 20'] })
+    const root = project({ version: '0.7.17', tag: 'v0.7.17', pending: ['feat!: drop node 20', 'docs: release notes'] })
 
     const { code, out } = run('0.7.18', root)
     expect(code).toBe(1)
@@ -150,6 +150,7 @@ describe('check-release-version', () => {
       ['name', { name: 'io.github.Other/x' }],
       ['identifier', { identifier: 'someone-else' }],
       ['stdio', { transport: 'sse' }],
+      ['scope', { scope: 'admin' }],
     ]
     for (const [field, mcp] of cases) {
       const root = project({ version: '0.7.17', tag: 'v0.7.17', mcp })

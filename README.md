@@ -213,13 +213,12 @@ machine connects to `POST /api/mcp` with an account's bearer credential instead 
 <details>
 <summary><b>⏱ See it work: a five-minute demo with a throwaway panel</b></summary>
 
-One deliberate failure, one agent, one question — and everything lives in `./demo`, so delete the
-folder and nothing is left behind:
+Choose an unused `./demo` directory and free ports. This panel starts in the background:
 
 ```bash
-npx home-hosted --home ./demo up --port 3999
-npx home-hosted --home ./demo add demo --port 4010 -- node -e "setInterval(() => console.error('demo: cannot reach the database'), 1000)"
-npx home-hosted --home ./demo start demo          # never answers 4010, so it reports unhealthy
+npx home-hosted --home ./demo up --port 6798
+npx home-hosted --home ./demo add demo --port 6791 -- node -e "setInterval(() => console.error('demo: cannot reach the database'), 1000)"
+npx home-hosted --home ./demo start demo          # never answers 6791, so it reports unhealthy
 ```
 
 Hand an agent that panel, **read-only**, and ask it *"What is running, and why is the demo
@@ -236,9 +235,13 @@ A good answer names `demo`, quotes `demo: cannot reach the database`, and offers
 npx home-hosted --home ./demo account create agent --scope read,logs,lifecycle --servers demo
 ```
 
-`--servers demo` keeps every server readable and lets start, stop and restart name **only** `demo`, so
-a healthy neighbour cannot be bounced. That is the grant an agent should get in real use: diagnosis on
-everything, a bounce on what you named.
+This creates a **separate HTTP credential**. It does not change the stdio entry. To use it, configure
+the client for this panel’s trusted HTTPS `/api/mcp` endpoint and supply the bearer through its
+secret store. `--servers demo` narrows direct starts, stops, restarts and deploys, not jobs or
+free-port. See [account limits](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
+
+When done, remove the client entry and run `npx home-hosted --home ./demo down` **before** deleting
+the demo directory.
 
 </details>
 

@@ -3,17 +3,16 @@
  *
  * - `workspaces` — the workspaces the credential may use at all; absent means every one.
  * - `servers` — inside those workspaces, the only server ids it may start, stop or restart. Absent
- *   (`null`) means every server. Present, it applies to every credential acting on a server: a
- *   credential with no names may diagnose but not touch a process.
+ *   (`undefined`) means every server. Present, it applies to every credential acting on a server: a
+ *   credential with no names cannot directly start, stop, restart or deploy a server.
  *
- * A narrowing only ever subtracts. It is checked by the API, on the route a tool or the CLI calls, so a
- * tool can do nothing its caller's credential could not do over HTTP either.
+ * A narrowing only subtracts. HTTP MCP tools re-enter the same API guard as direct requests.
  */
 export interface CredentialGrant {
   /** `undefined`: every workspace this panel has. */
-  workspaces: readonly string[] | undefined
+  workspaces?: readonly string[]
   /** `undefined`: every server. `[]`: none. */
-  servers: readonly string[] | undefined
+  servers?: readonly string[]
 }
 
 /** Whether the grant may act on `serverId` in `workspaceId`; both are read from the request, never from the body. */

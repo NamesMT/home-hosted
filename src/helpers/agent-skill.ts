@@ -17,7 +17,7 @@ export const AGENT_SKILL_NAME = 'home-hosted'
  * The only text a client reads before deciding to load the skill, so it names the situations an agent
  * recognises rather than features. The spec caps it at 1024 characters; every session pays for it.
  */
-export const AGENT_SKILL_DESCRIPTION = 'Run, restart and inspect the long-lived servers on this machine through the home-hosted panel, which already knows what is declared and what is running. Use when asked to start, stop, restart or debug a service, bot, gateway, database or web app; when one is down, unreachable or its port is taken; when choosing a port for something new; or before leaving a process running from a shell. Also use for scheduled jobs, dynamic DNS, reverse proxy routes and backup checks on a home-hosted panel.'
+export const AGENT_SKILL_DESCRIPTION = 'Inspect and control the long-lived servers a home-hosted panel supervises: what is declared, what is running, why one died. Use when asked to start, stop, restart or debug a service, bot, gateway, database or web app; when one is down, unreachable or its port is taken; when choosing a port for something new; or before leaving a process running from a shell. Also for scheduled jobs, dynamic DNS, reverse proxy routes and backups on a home-hosted panel. Works on the panel on this machine (the CLI is named below) and on a panel elsewhere — another host, a container, or a server you only reach over HTTP — whose JSON API the same commands describe.'
 
 /** Replaced in the body by the command that reaches this panel. */
 const HH = '{{hh}}'
@@ -34,6 +34,13 @@ ${HH}
 
 Every command below is written out in full. \`<command> --help\` prints a command's flags; \`--json\`
 prints one document when you read the result programmatically.
+
+**Those commands need to run on the machine holding this panel.** Managing a panel anywhere else
+— another host, a container, a server you only reach over the network — uses the HTTP API instead:
+see [Over HTTP](#over-http-including-a-panel-on-another-machine), near the end. Everything that
+acts on servers, jobs or settings is a route there too; \`up\`, \`down\`, \`service\` and \`migrate\` are
+not — they run the panel itself, and a panel you cannot reach over the network cannot be started
+over it either.
 
 ## Look first
 
@@ -80,14 +87,46 @@ another workspace: add \`--workspace <id>\`.
   \`--secret-env NAME\`, then ask the user to run \`${HH} secret set <id> NAME\`, which prompts without
   echo. \`--stdin\` reads the value from a pipe instead.
 
-## Over HTTP
+## Over HTTP, including a panel on another machine
 
-A script can use the JSON API the CLI and the web UI use: \`GET /api/state\`,
-\`POST /api/servers/<id>/restart?workspace=<id>\`, live server-sent events at \`GET /api/events\`, and
-every route documented at \`GET /openapi/spec.json\`. It needs a credential, printed once by
-\`${HH} account create <name> --scope read,lifecycle\`: \`read\` alone cannot start or stop anything,
-and \`admin\` amounts to a shell on this machine. \`GET /healthz\` needs none and answers \`503\` while
-any server needs attention.
+**The commands above run on the machine that holds this panel**: they read its state through
+\`--home\`. A panel anywhere else — another host, a container, another user, or a server you only reach
+over the network — is managed through its HTTP API instead. The API manages servers and jobs, not
+the panel process itself: \`up\`, \`down\`, \`service\` and \`migrate\` are local commands.
+
+\`\`\`sh
+# The panel's origin. HTTPS only: a credential over plain http is a leaked credential.
+PANEL=https://panel.example.org
+
+# The credential comes from the environment, never from a command line or this conversation.
+# \`hh_api\` sends it on stdin, so it is not visible in \`ps\`, shell history, or a copied command.
+hh_api() {
+  printf 'Authorization: Bearer %s\\n' "$HHOSTED_TOKEN" \\
+    | curl --proto '=https' --fail-with-body -sS -H @- "$@"
+    | curl --proto '=https' --fail-with-body -sS -H @- "$@"
+}
+
+hh_api "$PANEL/api/state"                                  # the workspaces, and which is default
+hh_api "$PANEL/api/servers?workspace=default"              # what is declared and what is running
+hh_api -X POST -d '{}' "$PANEL/api/servers/<id>/restart?workspace=default"
+\`\`\`
+
+- **Where the credential comes from.** Use the client's own enrolled credential when it has one.
+  Otherwise have the user put \`HHOSTED_TOKEN\` in the environment — as \`<account>:<secret>\`, the pair
+  \`account create\` prints — and never ask for it in chat, and never write it into a file or a command.
+- **Look first, change second.** \`GET /api/state\` lists the workspaces, \`GET /api/servers\` one
+  workspace's servers, \`GET /api/servers/<id>\` a single declaration, \`GET /api/servers/<id>/logs\`
+  what it printed. A credential with \`read\` covers all of them and changes nothing.
+- **\`POST /api/servers/<id>/restart\`** (also \`/start\`, \`/stop\`) needs \`lifecycle\` among its scopes.
+  \`read\` alone cannot start or stop anything, and \`admin\` amounts to a shell on that machine.
+- **\`GET /healthz\` is a liveness check, not proof of identity**: any service can answer it. Use it to
+  see whether the panel is up, and rely on the credential and the certificate for trust.
+- **Never guess a workspace.** A server id is unique only inside one, and an omitted \`workspace\`
+  means that panel's default — pass it explicitly, from \`/api/state\`.
+- **Everything else is in \`GET /openapi/spec.json\`**: every route, its request and its response.
+  Live state is \`GET /api/events\` (server-sent events).
+- **A certificate you must not accept.** If the origin is untrusted, stop and tell the user. Never
+  pass \`-k\`/\`--insecure\`, and never fall back to \`http://\` because TLS did not work.
 
 ## Verify the result
 

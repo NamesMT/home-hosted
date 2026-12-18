@@ -1,4 +1,3 @@
-import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { StreamFrame } from '#src/helpers/event-stream'
 import type { ServerConfig } from '#src/shared/contracts'
@@ -19,7 +18,6 @@ import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring 
 import { requestActor } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
-import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
 
@@ -45,32 +43,6 @@ function withWarnings(answer: { server: ServerConfig }): { server: ServerConfig,
 }
 /** `stop-all`'s own query: the workspace (as the merge argument, to stay strict), plus `withPersistent`. */
 const stopAllQuery = lazy(() => type({ 'withPersistent?': booleanParam }).merge(workspaceQuerySchema))
-
-/**
- * A credential granted named servers cannot start or stop a whole workspace: the bulk routes would act
- * on servers its grant never covered. A credential with no narrowing is unaffected.
- */
-function refuseBulkForNarrowedGrant(c: Context): void {
-  const identity = (c.get as (key: string) => unknown)('identity') as { account?: { servers?: string[] } } | undefined
-  if (identity?.account?.servers === undefined)
-    return
-  throw new DetailedError(bulkGrantMessage(), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: identity.account.servers } })
-}
-
-/**
- * A route that can end a process without being one of the three the guard checks (a deploy restarts
- * what it deployed) asks the same question the guard asks, so the narrowing holds wherever it matters.
- */
-function refuseServerOutsideGrant(c: Context, id: string, workspaceId: string): void {
-  const identity = (c.get as (key: string) => unknown)('identity') as { account?: { servers?: string[], workspaces?: string[] } } | undefined
-  const account = identity?.account
-  const servers = account?.servers
-  if (servers === undefined || account === undefined)
-    return
-  if (grantAllowsServer({ workspaces: account.workspaces, servers }, workspaceId, id))
-    return
-  throw new DetailedError(serverGrantMessage(servers), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers, id } })
-}
 
 export function createServersRoute(deps: AppDeps) {
   return appFactory.createApp()
@@ -180,7 +152,6 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        refuseBulkForNarrowedGrant(c)
         // The caller's actor, never `boot`: history says who brought these up.
         await runtime.supervisor.startAll({ actor: requestActor(c, deps.auth) })
         return c.json({ servers: runtime.supervisor.views() })
@@ -197,7 +168,6 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', stopAllQuery),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        refuseBulkForNarrowedGrant(c)
         await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false })
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -393,9 +363,6 @@ export function createServersRoute(deps: AppDeps) {
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
           throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
-
-        // A deploy restarts the entry when it was running, which is a restart the grant must cover.
-        refuseServerOutsideGrant(c, id, runtime.id)
 
         const waiting = c.req.valid('query').wait
         if (waiting === false) {

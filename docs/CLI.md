@@ -46,14 +46,14 @@ as `Authorization: Bearer <id>:<secret>`. Only a hash is stored, so the secret i
 (`HHOSTED_SECRET` sets your own on `create`). `--label` names it for people; `--json` prints the id and
 secret as one document.
 
-`--scope` takes a comma-separated subset of `read`, `lifecycle`, `config`, `proxy`, `admin` (default:
+`--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin` (default:
 all of them), and `-w/--workspace` limits the account to some workspaces (and `--servers`, below, to
 named servers) — what each scope allows:
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
 
-`--servers` is the narrowing an agent needs: the account keeps every server **readable** and may
-start, stop or restart only the ids it names. `--servers ""` lifts it again, `--servers none` leaves
-it in place allowing nothing — so an agent can be told, once, which services are its to bounce.
+`--servers` limits direct start, stop, restart and deploy requests to the ids named in each allowed
+workspace. It also blocks bulk starts and stops. `account edit --servers ""` lifts the limit;
+`--servers none` allows no ids. This does not limit jobs, free-port or configuration writes.
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
@@ -355,13 +355,14 @@ expect.
 - `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,
   crashes, and the last events with who caused each. It leaves out the event's `detail`, because a
   `start` event records the command line; `server_logs` answers *what it printed*.
-- **Every call is recorded.** The panel appends one line per dispatched `tools/call` to
-  `.hh/.logs/mcp-calls.ndjson` (0600, rotated at 5 MiB): when, which channel (`token`, `local`, or
+- **Best-effort call log.** The panel appends one line per dispatched `tools/call` to
+  `.hh/.logs/mcp-calls.ndjson` (0600, rotated at 5 MiB): when, which channel (`token`, `cookie`, `local`, or
   `unarmed` when authentication is off), the account id, the tool, the workspace and id it named, how it
-  ended and how long it took. Never the arguments or the answer — read it to answer *what did that
-  agent do*, which a history event cannot (a refused call leaves no trace there).
+  ended and how long it took. No argument payloads or answers. A refusal can leave a line here even
+  when there is no server history event. A failure to log does not fail the call.
 - **Scopes.** On this machine it acts with every scope, like the rest of the CLI. `--scope` narrows
-  it (`read`, `lifecycle`, `config`); `tools/list` then hides the rest and the API refuses them.
+  it (`logs` for just server and job output; `read` also includes logs; `lifecycle`, `config` for writes).
+  An explicit empty scope is refused; omit the flag for full access.
 - **The panel can be down.** The bridge forwards each message to the running panel and finds it again
   after a restart. While it is down the server still answers discovery and `tools/list`, and a tool
   call says how to start it, so the client does not mark the server broken.

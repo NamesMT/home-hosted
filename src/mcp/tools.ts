@@ -7,6 +7,7 @@
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
+import type { ServerHistory } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
 
@@ -140,27 +141,13 @@ function serverRow(view: ServerViewLike): Record<string, unknown> {
 /** What a change did, answered after the panel has judged it: `restartRequired` is the view's verdict. */
 interface ChangedView { id: string, status?: string, restartRequired?: boolean, warnings?: unknown }
 
-/** A recorded event, as `GET /api/servers/:id` publishes it. `detail` is dropped: see `historyAnswer`. */
-interface HistoryEventLike { ts: number, type: string, runtimeMs?: number, outcome?: string, actor?: string, detail?: string }
-interface HistoryLike {
-  windowMs: number
-  uptimeRatio: number | null
-  restarts: number
-  crashes: number
-  forcedRestarts: number
-  lastCrashAt: number | null
-  lastExitAt: number | null
-  lastRuntimeMs: number | null
-  events: HistoryEventLike[]
-}
-
 /**
  * What an agent is told about a server's past. `detail` is left out on purpose: a `start` event's
  * detail is the command line, and the panel's own rule is that secrets never leave the store — a
  * command's arguments are not a place to guess. The counts and the event types answer "why did it
  * die last night"; `server_logs` answers "what did it say".
  */
-function historyAnswer(id: string, workspaceId: string, history: HistoryLike): ToolResult {
+function historyAnswer(id: string, workspaceId: string, history: ServerHistory): ToolResult {
   const events = history.events.map(event => ({
     at: new Date(event.ts).toISOString(),
     type: event.type,
@@ -168,7 +155,7 @@ function historyAnswer(id: string, workspaceId: string, history: HistoryLike): T
     ...(event.runtimeMs === undefined ? {} : { upMs: event.runtimeMs }),
     ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
   }))
-  const structured = {
+  return data({
     id,
     workspace: workspaceId,
     windowMs: history.windowMs,
@@ -180,8 +167,7 @@ function historyAnswer(id: string, workspaceId: string, history: HistoryLike): T
     lastExitAt: history.lastExitAt === null ? null : new Date(history.lastExitAt).toISOString(),
     lastRuntimeMs: history.lastRuntimeMs,
     events,
-  }
-  return { text: JSON.stringify(structured), structured }
+  })
 }
 
 /**
@@ -244,7 +230,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     input: oneServer,
     run: async (args, api) => {
       const query = { workspace: args.workspace as string | undefined }
-      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query }) as { server: { id: string, workspaceId: string, history: HistoryLike } }
+      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query }) as { server: { id: string, workspaceId: string, history: ServerHistory } }
       return historyAnswer(server.id, server.workspaceId, server.history)
     },
   },
@@ -252,7 +238,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: 'server_logs',
     title: 'Read server logs',
     description: 'The latest lines a server printed (stdout, stderr and the panel\'s own system lines), oldest first. Read this to find out why a server crashed or is unhealthy.',
-    scope: 'read',
+    scope: 'logs',
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'lines?': type('1 <= number.integer <= 2000').describe('how many lines, newest kept; default 100') }).onUndeclaredKey('reject')),
     run: async (args, api) => {
@@ -445,7 +431,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     name: 'job_log',
     title: 'Read a job\'s log',
     description: 'The latest output of a job\'s runs, oldest first.',
-    scope: 'read',
+    scope: 'logs',
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': jobId, 'workspace?': workspace, 'lines?': type('50 <= number.integer <= 5000').describe('how many lines; default 100') }).onUndeclaredKey('reject')),
     run: async (args, api) => {

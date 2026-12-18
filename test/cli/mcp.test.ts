@@ -45,6 +45,7 @@ describe('runBridge', () => {
   it('answers in the order it was asked, even when an early call is slow', async () => {
     const answers = await bridge([
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_server', arguments: { id: 'web' } } },
+      '{bad',
       { jsonrpc: '2.0', id: 2, method: 'ping' },
       { jsonrpc: '2.0', id: 3, method: 'ping' },
     ], async (message) => {
@@ -54,7 +55,7 @@ describe('runBridge', () => {
         await new Promise(resolve => setTimeout(resolve, 50))
       return { status: 200, body: { jsonrpc: '2.0', id, result: { id } } }
     })
-    expect(answers.map(answer => answer.id)).toEqual([1, 2, 3])
+    expect(answers.map(answer => answer.id)).toEqual([1, null, 2, 3])
   })
 
   it('turns a refused channel and an unparsable line into JSON-RPC errors', async () => {
@@ -69,6 +70,8 @@ describe('runBridge', () => {
 describe('mcpScopes and mcpLaunch', () => {
   it('reads --scope, refusing a scope that does not exist', () => {
     expect(mcpScopes(undefined)).toBeNull()
+    for (const empty of ['', '  ', ',,'])
+      expect(mcpScopes(empty)).toMatchObject({ error: expect.any(String) })
     expect(mcpScopes('read, lifecycle,read')).toEqual(['read', 'lifecycle'])
     expect(mcpScopes('read,root')).toEqual({ error: expect.stringContaining('root') })
   })

@@ -19,3 +19,10 @@ export type ApiTokenScope = typeof API_TOKEN_SCOPES[number]
 
 /** Scopes with no per-workspace meaning: granting either grants the whole panel whatever `workspaces` says. */
 export const PANEL_WIDE_SCOPES = ['proxy', 'admin'] as const satisfies readonly ApiTokenScope[]
+
+/** The same cumulative permissions apply at MCP discovery and on the underlying API route. */
+export function tokenAllows(held: readonly ApiTokenScope[], needed: ApiTokenScope): boolean {
+  return held.includes('admin') || held.includes(needed)
+    || (needed === 'logs' && held.includes('read'))
+    || ((needed === 'read' || needed === 'logs') && (held.includes('config') || held.includes('lifecycle')))
+}

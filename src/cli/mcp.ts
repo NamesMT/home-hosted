@@ -30,9 +30,11 @@ export const mcpArgs = {
 
 /** `--scope` as a list, or `null` for every scope. */
 export function mcpScopes(raw: string | undefined): ApiTokenScope[] | null | { error: string } {
-  if (raw === undefined || raw.trim().length === 0)
+  if (raw === undefined)
     return null
   const asked = [...new Set(raw.split(',').map(scope => scope.trim()).filter(scope => scope.length > 0))]
+  if (asked.length === 0)
+    return { error: '--scope needs at least one scope' }
   const unknown = asked.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
   if (unknown.length > 0)
     return { error: `unknown scope ${unknown.join(', ')} — expected any of ${API_TOKEN_SCOPES.join(', ')}` }
@@ -105,7 +107,7 @@ export interface BridgeDeps {
   downMessage: string
 }
 
-/** Serve until stdin closes. Messages are handled concurrently: a start may take minutes. */
+/** Read and answer one line at a time; even a parse error must not overtake a slow start. */
 export async function runBridge(deps: BridgeDeps): Promise<void> {
   const { handleMcpMessage, parseErrorResponse } = await import('#src/mcp/protocol')
   const { McpApiError } = await import('#src/mcp/tools')
@@ -118,13 +120,6 @@ export async function runBridge(deps: BridgeDeps): Promise<void> {
     api: { request: async (): Promise<never> => { throw new McpApiError(deps.downMessage, 503, 'PANEL_NOT_RUNNING') } },
   }
 
-  const pending = new Set<Promise<void>>()
-  /**
-   * One call in flight at a time, so answers leave in the order the questions did. A client that
-   * pipelines can otherwise see a fast `ping` overtake the `start_server` it asked before it — the
-   * answer says minutes are possible, and a model reads its own next step from the one above.
-   */
-  let queue: Promise<void> = Promise.resolve()
   const lines = readline.createInterface({ input: deps.input, crlfDelay: Infinity })
   for await (const line of lines) {
     if (line.trim().length === 0)
@@ -137,39 +132,32 @@ export async function runBridge(deps: BridgeDeps): Promise<void> {
       write(parseErrorResponse())
       continue
     }
-    const job = queue.then(async () => {
-      const answer = await deps.forward(message).catch(() => null)
-      if (answer === null) {
-        const local = await handleMcpMessage(message, offline)
-        if (local !== null)
-          write(local)
-        return
-      }
-      if (answer.status === 202)
-        return
-      const body = answer.body as Record<string, unknown> | null
-      if (body !== null && typeof body === 'object' && 'jsonrpc' in body) {
-        write(body)
-        return
-      }
-      if (Array.isArray(body)) {
-        for (const item of body)
-          write(item)
-        return
-      }
-      // The panel refused the channel itself (a token from a previous run, say): say so as JSON-RPC.
-      const id = (message as { id?: unknown } | null)?.id
-      if (id !== undefined && id !== null) {
-        const text = body !== null && typeof body === 'object' && typeof body.message === 'string' ? body.message : `the panel answered HTTP ${answer.status}`
-        write({ jsonrpc: '2.0', id, error: { code: -32603, message: text } })
-      }
-    })
-    // A failed job is still a finished one: it must not stall the calls queued behind it.
-    queue = job.catch(() => undefined)
-    pending.add(job)
-    void job.finally(() => pending.delete(job))
+    const answer = await deps.forward(message).catch(() => null)
+    if (answer === null) {
+      const local = await handleMcpMessage(message, offline)
+      if (local !== null)
+        write(local)
+      continue
+    }
+    if (answer.status === 202)
+      continue
+    const body = answer.body as Record<string, unknown> | null
+    if (body !== null && typeof body === 'object' && 'jsonrpc' in body) {
+      write(body)
+      continue
+    }
+    if (Array.isArray(body)) {
+      for (const item of body)
+        write(item)
+      continue
+    }
+    // The panel refused the channel itself (a token from a previous run, say): say so as JSON-RPC.
+    const id = (message as { id?: unknown } | null)?.id
+    if (id !== undefined && id !== null) {
+      const text = body !== null && typeof body === 'object' && typeof body.message === 'string' ? body.message : `the panel answered HTTP ${answer.status}`
+      write({ jsonrpc: '2.0', id, error: { code: -32603, message: text } })
+    }
   }
-  await Promise.all(pending)
 }
 
 export const mcpCommand = defineCommand({

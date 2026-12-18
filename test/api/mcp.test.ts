@@ -50,6 +50,16 @@ describe('the remote endpoint, POST /api/mcp', () => {
     expect(listed.body.result.structuredContent.workspaces.map((workspace: { id: string }) => workspace.id).sort()).toEqual(['default', 'staging'])
   })
 
+  it('gives a logs-only credential just the two log tools', async () => {
+    const created = await fixture()
+    const headers = bearer(created, ['logs'])
+    const listed = await rpc(created, headers, 'tools/list')
+    expect(listed.status).toBe(200)
+    expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['server_logs', 'job_log'])
+    const result = await rpc(created, headers, 'tools/call', { name: 'server_logs', arguments: { id: 'web' } })
+    expect(result.body.result.isError).toBe(false)
+  })
+
   it('starts a server with a lifecycle credential, through the supervisor', async () => {
     const created = await fixture()
     const start = vi.spyOn(created.supervisor, 'start')

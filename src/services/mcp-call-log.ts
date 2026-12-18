@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { rotateLog } from '#src/helpers/daemon-log'
+import { ensureStateDir } from '#src/helpers/paths'
 
 /** How one call ended. `ok` ran, `error` was the tool's own `isError` answer, `refused` a JSON-RPC error. */
 export type McpCallOutcome = 'ok' | 'error' | 'refused'
@@ -49,19 +50,8 @@ function safe(value: unknown): string | undefined {
 
 /** One line, keys in a fixed order. `undefined` fields are absent rather than `null`. */
 export function formatCall(record: McpCallRecord): string {
-  const line: Record<string, unknown> = { at: record.at, via: record.via }
-  if (record.account !== undefined)
-    line.account = record.account
-  line.tool = record.tool
-  if (record.workspace !== undefined)
-    line.workspace = record.workspace
-  if (record.id !== undefined)
-    line.id = record.id
-  line.outcome = record.outcome
-  if (record.code !== undefined)
-    line.code = record.code
-  line.durationMs = record.durationMs
-  return `${JSON.stringify(line)}\n`
+  const { at, via, account, tool, workspace, id, outcome, code, durationMs } = record
+  return `${JSON.stringify({ at, via, account, tool, workspace, id, outcome, code, durationMs })}\n`
 }
 
 export interface McpCallLogOptions {
@@ -83,7 +73,7 @@ export class McpCallLog {
       code: safe(record.code),
     }
     try {
-      fs.mkdirSync(path.dirname(this.options.file), { recursive: true, mode: 0o700 })
+      ensureStateDir(path.dirname(this.options.file), 0o700)
       rotateLog(this.options.file)
       fs.appendFileSync(this.options.file, formatCall(full), { encoding: 'utf8', mode: 0o600 })
     }

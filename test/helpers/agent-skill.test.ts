@@ -62,7 +62,9 @@ describe('renderAgentSkill', () => {
 
     const named = [...body.matchAll(/HHCMD ([a-z][a-z-]*)/g)].map(match => match[1]!)
     expect(named.filter(command => !commands.has(command))).toEqual([])
-    const flags = [...new Set([...body.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map(match => match[0]))]
+    // Only the local commands' flags are this CLI's: the remote section's `curl` is another program.
+    const local = body.slice(0, body.indexOf('## Over HTTP'))
+    const flags = [...new Set([...local.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map(match => match[0]))]
     expect(flags.length).toBeGreaterThan(5)
     expect(flags.filter(flag => !cli.includes(flag))).toEqual([])
   })
@@ -77,6 +79,46 @@ describe('renderAgentSkill', () => {
     expect(body).toContain('Docker container')
   })
 
+  /**
+   * The skill is installed on a machine, but the panel it names need not be on that machine: an agent
+   * may be told to manage a panel on another host with no shell there at all. That reader needs an
+   * endpoint, a safe way to present a credential, and to be told what the API cannot do.
+   */
+  it('teaches the remote case: a panel reached over HTTPS, with no shell on its machine', () => {
+    const remote = body.slice(body.indexOf('## Over HTTP'))
+    // When the local commands do not apply, and what the API cannot do.
+    expect(body, 'says the local commands need the panel\'s machine').toMatch(/same machine|on this machine/i)
+    const opening = remote.slice(0, remote.indexOf('```'))
+    // The sentence wraps across lines, so the phrase is matched with the newline it may hold.
+    expect(opening, 'says the API does not manage the panel process').toMatch(/not\s+the panel process/i)
+
+    // A complete remote path: an HTTPS origin, and a read that needs the credential.
+    expect(remote, 'names the origin as a variable').toContain('PANEL=https://')
+    expect(remote, 'sends a bearer credential').toContain('Bearer')
+    expect(remote, 'reads the servers').toContain('/api/servers')
+
+    // The credential must never be put where `ps`, history or a transcript can keep it.
+    expect(remote, 'the credential comes from the environment').toContain('$HHOSTED_TOKEN')
+    expect(remote, 'sent on stdin, not in argv').toContain('-H @-')
+    expect(remote, 'never a literal token assignment').not.toMatch(/TOKEN=['"][^'"]+['"]/)
+    // The header is built from the variable, never `-H 'Authorization: Bearer hh_…'` with a value in it.
+    const headers = remote.split('\n').filter(line => line.includes('Authorization: Bearer'))
+    expect(headers.filter(line => /Bearer\s+(?!%s)[^'"\s]/.test(line))).toEqual([])
+
+    // Transport: HTTPS only, and no flag that would accept an untrusted certificate.
+    expect(remote, 'pins the protocol').toContain('--proto \'=https\'')
+    expect(remote, 'no plain-http example').not.toMatch(/PANEL=http:/)
+    // Naming the flags to forbid them is the point; an actual `curl` carrying one is the violation.
+    const invocations = remote.split('\n').filter(line => /(?:^|\|\s*)curl\s/.test(line))
+    expect(invocations.length, 'the section shows a real curl invocation').toBeGreaterThan(0)
+    expect(invocations.filter(line => /--insecure|(?:^|\s)-k(?:\s|$)/.test(line))).toEqual([])
+
+    // A health check is not an identity.
+    expect(remote, 'healthz is a liveness check').toMatch(/liveness check, not proof of identity/)
+
+    // The remote reader must not be handed a `--home` command: that only works on the panel's machine.
+    expect(remote.match(/HHCMD[^\n]*--home/g), 'no local command in the remote section').toBeNull()
+  })
   it('is one deterministic document ending in a single newline', () => {
     expect(content.endsWith('\n')).toBe(true)
     expect(content.endsWith('\n\n')).toBe(false)

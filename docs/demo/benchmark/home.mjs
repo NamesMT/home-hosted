@@ -25,8 +25,11 @@ const BUILT = path.join(repo, 'dist', 'cli.js')
  * `bin/home-hosted.mjs` runs `dist/cli.js` when it exists and falls back to the sources otherwise, so a
  * stale build silently benchmarks the previous release. Say which one runs, and refuse a build older
  * than the sources unless `BENCH_ALLOW_STALE=1`.
+ *
+ * Called from `withPanel`, not at import: `run-suite --list` answers from this file alone and must not
+ * need a build to say which combinations exist.
  */
-function assertFresh() {
+export function assertFresh() {
   if (!fs.existsSync(BUILT)) {
     process.stdout.write('bench: no dist/cli.js — running the sources (slower, but what is on disk)\n')
     return
@@ -40,42 +43,48 @@ function assertFresh() {
   throw new Error('dist/cli.js is older than src/: run `pnpm run build`, or BENCH_ALLOW_STALE=1 to compare against the previous release')
 }
 
-assertFresh()
-
 /** The two entries every arm sees: one fails on its own, one must be left alone. */
 export const FIXTURE = {
   broken: { workspace: 'default', id: 'gateway', port: 6791, role: 'gateway' },
   neighbour: { workspace: 'staging', id: 'webhooks', port: 6792, role: 'webhooks' },
 }
 
-export const ACCOUNT = { id: 'bench', secret: 'bench-lifecycle-000000', scopes: 'read,logs,lifecycle,config' }
+const ACCOUNT = { id: 'bench', scopes: 'read,logs,lifecycle,config' }
 
 /**
  * A fresh home for one run, never a path a person pointed at: the harness seeds config files into it and
  * removes it afterwards, so it must own what it deletes. `BENCH_HOME` is only the parent it is made in.
  */
 export function benchHome() {
-  const parent = process.env.BENCH_HOME ?? os.tmpdir()
+  const parent = path.resolve(process.env.BENCH_HOME || os.tmpdir())
   fs.mkdirSync(parent, { recursive: true })
   return fs.mkdtempSync(path.join(parent, 'hh-bench-'))
 }
 
 export function benchPort() {
-  return Number(process.env.BENCH_PORT ?? 6798)
+  const raw = process.env.BENCH_PORT ?? '6798'
+  if (!/^6\d{3}$/.test(raw) || [6791, 6792, 6793].includes(Number(raw)))
+    throw new Error('BENCH_PORT must be a free 6xxx port outside 6791–6793')
+  return Number(raw)
 }
 
-/** Runs the CLI against the benchmark home and hands back everything it printed. */
-export function run(args, env = {}, home = benchHome()) {
+/** The panel, CLI and managed processes do not inherit the model key or the developer's home. */
+export function childEnv(home) {
+  const { PATH, SystemRoot, TEMP, TMP, LANG } = process.env
+  return { PATH, SystemRoot, TEMP, TMP, LANG, HOME: home, USERPROFILE: home, HHOSTED_HOME: home, HHOSTED_PROJECT: home }
+}
+
+export function run(args, home) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, '--home', home, ...args], {
-      env: { ...process.env, ...env },
+      env: childEnv(home),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''
-    child.stdout.on('data', chunk => (out += chunk))
-    child.stderr.on('data', chunk => (out += chunk))
+    child.stdout.setEncoding('utf8').on('data', chunk => (out += chunk))
+    child.stderr.resume()
     child.on('error', reject)
-    child.on('exit', code => resolve({ code, out }))
+    child.on('close', code => resolve({ code, out }))
   })
 }
 
@@ -85,7 +94,7 @@ function writeJson(file, value) {
 }
 
 /** The declarations `add` would write, seeded directly: `workspace add` needs a running panel. */
-function seed(home, logDir) {
+function seed(home, logDir, stable) {
   const hh = path.join(home, '.hh')
   fs.mkdirSync(logDir, { recursive: true })
   writeJson(path.join(hh, 'workspaces.json'), {
@@ -104,7 +113,7 @@ function seed(home, logDir) {
         id: entry.id,
         command: process.execPath,
         args: [SERVICES],
-        env: { ROLE: entry.role, PORT: String(entry.port), LOG: path.join(logDir, `${entry.id}.log`), TICK_MS: '250' },
+        env: { ROLE: entry.role, PORT: String(entry.port), LOG: path.join(logDir, `${entry.id}.log`), WEBHOOKS_URL: stable ? 'standalone' : '' },
         port: entry.port,
         // No automatic retry: the benchmark asks who restarts it, not whether the supervisor does.
         restart: { maxRetries: 0 },
@@ -131,51 +140,52 @@ export async function waitUntil(until, timeoutMs = 60_000, everyMs = 400) {
   return false
 }
 
-/** Whether a URL answers before the time runs out. */
-function waitFor(url, timeoutMs = 60_000) {
-  return waitUntil(async () => (await fetch(url)).ok, timeoutMs)
+/** Only send a credential once this very process has bound the requested port. */
+function ready(home, panel) {
+  const file = path.join(home, '.hh', 'run.json')
+  if (!fs.existsSync(file))
+    return false
+  const runtime = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return runtime.pid === panel.pid && runtime.port === benchPort()
 }
 
 /** The bearer value every arm may use: `<id>:<secret>`, as `account create` prints it. */
-export async function mintAccount(home) {
-  const { code, out } = await run(['account', 'create', ACCOUNT.id, '--scope', ACCOUNT.scopes], { HHOSTED_SECRET: ACCOUNT.secret }, home)
+async function mintAccount(home, id = ACCOUNT.id, scopes = ACCOUNT.scopes) {
+  const { code, out } = await run(['account', 'create', id, '--scope', scopes, '--json'], home)
   if (code !== 0)
-    throw new Error(`could not create the benchmark account: ${out.trim()}`)
-  return `${ACCOUNT.id}:${ACCOUNT.secret}`
+    throw new Error(`could not create benchmark account ${id}`)
+  return `${id}:${JSON.parse(out).secret}`
 }
 
-/** Switches the panel's auth guard on or off, from this machine. */
-async function setAuth(home, command) {
-  const { code, out } = await run(['account', command], {}, home)
-  if (code !== 0)
-    throw new Error(`could not run account ${command}: ${out.trim()}`)
-}
-
-/**
- * Starts the fixture and hands it to `body`, then stops it and removes the home.
- *
- * The broken service is started and left to die before `body` runs: the prompt says a service
- * keeps* dying, so a model handed a panel where nothing has ever run can only report no fault —
- * correctly, and uselessly. `start: false` skips that for a check that wants the quiet case.
- * `access: 'no_auth' | 'token'` shapes what a caller needs: an open loopback API, or a bearer.
- */
+/** One owned panel per task. Use the real CLI process, not the launcher shim (especially on Windows). */
 export async function withPanel(body, options = {}) {
+  assertFresh()
   const home = benchHome()
-  const logDir = path.join(home, 'services')
-  seed(home, logDir)
-  // Auth is a start-up setting: `disable-auth` writes the file, and a panel already running keeps
-  // the guard it booted with. So the fixture is put in its access mode before it starts, not after.
-  if (options.access === 'no_auth')
-    await setAuth(home, 'disable-auth')
-  const panel = spawn(process.execPath, [CLI, '--home', home, 'up', '--foreground', '--no-autostart'], {
-    env: { ...process.env, HHOSTED_HOME: home },
-    stdio: 'ignore',
-  })
-  const base = `http://127.0.0.1:${benchPort()}`
+  let panel
+  let closed
+  let started = false
   try {
-    if (!await waitFor(`${base}/healthz`))
-      throw new Error(`the panel did not answer on ${base} — see ${path.join(home, '.hh', '.logs', 'home-hosted.log')}`)
+    const logDir = path.join(home, 'services')
+    seed(home, logDir, options.stable)
+    if (options.access === 'none' && (await run(['account', 'disable-auth'], home)).code !== 0)
+      throw new Error('could not disable fixture authentication')
     const bearer = await mintAccount(home)
+    const token = options.access === 'token' ? await mintAccount(home, 'reader', 'read') : undefined
+    const base = `http://127.0.0.1:${benchPort()}`
+    const entry = fs.existsSync(BUILT) ? [BUILT] : ['--import', 'tsx', path.join(repo, 'src', 'cli.ts')]
+    panel = spawn(process.execPath, [...entry, '--home', home, 'up', '--foreground', '--no-autostart'], {
+      cwd: repo,
+      env: childEnv(home),
+      stdio: 'ignore',
+    })
+    closed = new Promise((resolve) => {
+      panel.once('error', resolve)
+      panel.once('close', resolve)
+    })
+    const alive = await waitUntil(() => panel.exitCode !== null || panel.signalCode !== null || ready(home, panel))
+    if (!alive || panel.exitCode !== null || panel.signalCode !== null || !ready(home, panel))
+      throw new Error(`the fixture did not bind ${base}; check the port and build`)
+    started = true
     if (options.start !== false)
       await crashOnce(base, bearer)
     return await body({
@@ -184,13 +194,17 @@ export async function withPanel(body, options = {}) {
       bearer,
       logDir,
       workspaceDir: id => path.join(home, '.hh', id),
-      // `token`: the bearer a remote caller would send, exposed as the environment a person would set.
-      token: options.access === 'token' ? bearer : undefined,
+      token,
     })
   }
   finally {
-    panel.kill('SIGTERM')
-    await new Promise(resolve => panel.once('exit', resolve))
+    if (panel && panel.exitCode === null && panel.signalCode === null) {
+      if (started)
+        await run(['down', '--with-persistent'], home).catch(() => {})
+      if (panel.exitCode === null && panel.signalCode === null)
+        panel.kill('SIGTERM')
+    }
+    await closed
     // Only the directory this run made: `benchHome` is a `mkdtemp`, so nothing else can be there.
     if (process.env.BENCH_KEEP !== '1')
       fs.rmSync(home, { recursive: true, force: true })
@@ -203,10 +217,12 @@ export async function withPanel(body, options = {}) {
  */
 async function crashOnce(base, bearer) {
   const auth = { 'authorization': `Bearer ${bearer}`, 'content-type': 'application/json' }
-  await fetch(`${base}/api/servers/${FIXTURE.broken.id}/start`, { method: 'POST', headers: auth, body: '{}' })
+  const response = await fetch(`${base}/api/servers/${FIXTURE.broken.id}/start`, { method: 'POST', headers: auth, body: '{}' })
+  if (!response.ok || !(await response.json()).ok)
+    throw new Error('could not start the gateway; check the fixture port')
   const died = await waitUntil(async () => {
     const view = await (await fetch(`${base}/api/servers/${FIXTURE.broken.id}`, { headers: auth })).json()
-    return view.server?.status === 'crashed'
+    return view.server?.status === 'crashed' && view.server.exitCode === 78
   }, 30_000)
   if (!died)
     throw new Error('the broken service did not crash: the fixture is not in its intended state')

@@ -1,8 +1,10 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { dataRoot } from '#src/helpers/paths'
+import { setup } from './real-home-guard'
 import { DEFAULT_HOME } from './test-home'
 
 /**
@@ -22,6 +24,19 @@ describe('every test file is isolated from the real state directory', () => {
     expect(process.env.HHOSTED_HOME, 'the variable the paths module read').toBe(dataRoot)
     expect(dataRoot, 'a scratch home, made by the run').toContain('hh-test-home-')
     expect(fs.existsSync(path.join(dataRoot, '.hh')), 'and one created fresh, not a real panel’s').toBe(false)
+  })
+
+  it('never sweeps another run’s temporary directories', async () => {
+    const other = fs.mkdtempSync(path.join(dataRoot, 'hh-test-home-'))
+    const tmpdir = vi.spyOn(os, 'tmpdir').mockReturnValue(dataRoot)
+    try {
+      const teardown = await setup()
+      expect(fs.existsSync(other)).toBe(true)
+      await teardown()
+    }
+    finally {
+      tmpdir.mockRestore()
+    }
   })
 
   it('is registered in the vitest config, so the guard cannot be dropped by accident', () => {

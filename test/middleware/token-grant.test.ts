@@ -33,6 +33,7 @@ describe('a credential narrowed to named servers', () => {
     const { headers } = grant(created, ['gateway'])
 
     expect((await created.app.request('/api/servers/gateway/restart', { method: 'POST', headers })).status).toBe(200)
+    expect((await created.app.request('/api/servers/%67ateway/restart', { method: 'POST', headers })).status).toBe(200)
     for (const path of ['/api/servers/files/restart', '/api/servers/files/stop', '/api/servers/files/start']) {
       const refused = await created.app.request(path, { method: 'POST', headers })
       expect(refused.status, path).toBe(403)
@@ -56,7 +57,7 @@ describe('a credential narrowed to named servers', () => {
     const { headers } = grant(created, ['gateway'])
     expect((await created.app.request('/api/servers', { headers })).status).toBe(200)
     expect((await created.app.request('/api/servers/files', { headers })).status).toBe(200)
-    // Freeing a port and deploying are not narrowed: they were not granted in the first place.
+    // Freeing a port remains a separate lifecycle capability.
     expect((await created.app.request('/api/servers/files/free-port', { method: 'POST', headers })).status).toBe(200)
   })
 
@@ -96,7 +97,7 @@ describe('a credential narrowed to named servers', () => {
     const created = await fixture()
     const { headers, accountId } = grant(created, ['gateway'])
     created.globalSecrets.updateAccount(accountId, { workspaces: ['default'] })
-    // `webhook` is declared only in staging, a workspace this credential may not use: naming it back
+    // `worker` is declared only in staging, a workspace this credential may not use: naming it back
     // would hand it a map of workspaces it has no business knowing.
     const answer = await created.app.request('/api/servers/worker', { headers })
     expect(answer.status).toBe(404)
