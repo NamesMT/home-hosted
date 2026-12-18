@@ -41,13 +41,21 @@ you could build yourself — <a href="#-bring-your-own-ui-byou">BYOU</a>.</sub>
 
 ## 🤔 Why?
 
-You run a handful of services at home. The usual choices are extremes — 🧟 `tmux` sessions you
-forget about, 📜 a hand-written systemd unit per service, or 🐳 a whole container orchestrator — plus
-😩 the monitoring, the reboots and the day you move to a new machine.
+Running services on a home server or dev box usually forces a bad trade-off:
 
-🙂✨ home-hosted sits in between: declare a server once, and it is started, watched, restarted,
-alerted on, backed up and shown on one page — whether it is a plain command or a `docker compose`
-stack.
+- 🧟 Ad-hoc `tmux` sessions and background processes that die on reboot — or get orphaned between
+  sessions when a coding agent starts them.
+- 📜 Hand-rolled systemd units, plus PM2, plus Caddy and DDNS scripts scattered across `/etc`.
+- 🐳 Heavy orchestrators — Kubernetes, Portainer, a full PaaS panel — that take over the machine when
+  you just want to run a few apps.
+
+🙂✨ home-hosted sits in the sweet spot: cross-platform, one `npx` command, no Docker, and no separate
+Caddy, DDNS or PM2 to babysit. A declared server comes back supervised, HTTPS-routed and backed up,
+and your agents get MCP, skills and OpenAPI to inspect and manage it.
+
+<sub>*Scripts and scheduled jobs too: run them on demand or on a cron, and a failure — a crash, a
+failing probe, a job that did not finish — reaches your webhook or Telegram instead of waiting for
+you to notice.*</sub>
 
 ```text
                    ┌──────────────────────────────────────┐
