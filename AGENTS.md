@@ -93,6 +93,7 @@ pnpm run build:locales         # i18n/sheets/*.csv -> the git-ignored generated 
 pnpm run smoke                 # boot the BUILT panel and walk every route in Chromium
 pnpm run verify:actions        # boot the BUILT panel and walk every MUTATING action over the API
 pnpm run audit:auth            # against a running panel: no write route is open, and a session reaches it
+pnpm run bench:ci              # the agent benchmark's fixture (docs/demo/benchmark/) — MANUAL ONLY
 pnpm audit --prod --audit-level=high   # shipped dependencies carry no high advisory (CI runs this)
 ```
 
@@ -103,6 +104,10 @@ pnpm audit --prod --audit-level=high   # shipped dependencies carry no high advi
 - **`smoke`** (not part of `check`; CI runs it in `smoke.yml`) after any change under `uis/`;
   **`verify:actions`** (own throwaway home, cleans up) after a request or response shape changes.
   Both use the **built** panel: `pnpm run build` first.
+- **`bench:ci` is manual, forever.** It boots a panel, listens on ports and writes to a throwaway home,
+  so it is in no workflow and in no gate: never add it to `check`, `check:fast` or CI. It refuses a
+  stale `dist/`; run `pnpm run build` first. `docs/demo/BENCHMARK-PLAN.md` describes the agent arms,
+  which spend API credit and are a person's job, not a machine's.
 - A dev instance you start by hand stays in the **6xxx** range; never assume 3999 is free — the user
   may have a real panel there. Tests take ports from the per-worker blocks in `test/support/ports.ts`.
 - `pnpm-workspace.yaml`'s `allowBuilds` is load-bearing: dropping an entry makes `pnpm install` exit 1.
