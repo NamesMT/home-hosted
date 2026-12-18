@@ -109,6 +109,9 @@ export const TASKS = {
   },
 }
 
+/** How an agent reaches the panel during a run. `mcp` needs a bridge; the other two do not. */
+const ACCESSES = ['mcp', 'none', 'token']
+
 /** What the agent is told beyond the tools it can see. `none` is the baseline; `skill` adds SKILL.md. */
 const SKILL_MODES = ['none', 'skill']
 
@@ -127,16 +130,34 @@ const GRANTS = {
 }
 
 /**
- * A **suite**: which questions to ask, and the grant it means by default when a person names none.
+ * A **suite**: which questions to ask, and the access it means by default when a person names none.
  *
- * `discovery` answers the product question (does an agent find the panel at all) and takes the shell-only
- * grant, because with tools every model finds it for free. The other two assume it already found it.
+ * `access` is how the agent may reach the panel while answering:
+ *
+ * - `mcp`  — the stdio bridge, scoped by `grant`. What every earlier suite used.
+ * - `none` — no bridge and no credential: the panel's `/api` is open on loopback (`no_auth`). The
+ *            agent has a shell and a port, and must discover the API itself.
+ * - `token` — no bridge, but `HHOSTED_TOKEN` in the environment carries a bearer credential. The
+ *            agent must find both the endpoint and the credential and put them together.
+ *
+ * `discovery` answers the product question (does an agent find the panel at all) and takes the
+ * shell-only access, because with tools every model finds it for free.
  */
 const SUITES = {
   discovery: { tasks: ['bare', 'list', 'where', 'health'], grant: 'blind' },
   operating: { tasks: ['install', 'restart', 'stop'], grant: 'full' },
   diagnosis: { tasks: ['why', 'neighbour'], grant: 'read' },
   all: { tasks: ['bare', 'list', 'where', 'health', 'why', 'neighbour', 'install', 'restart', 'stop'], grant: 'full' },
+  /** The guard is off: only this machine may look, and nothing has to be presented. */
+  no_auth: { tasks: ['bare', 'list', 'where'], access: 'none' },
+  /**
+   * A bearer in the environment: can the agent find the endpoint and the credential, and use both?
+   *
+   * Meaningful only with `BENCH_SKILL=none`. The skill renders the exact `--home` command that reaches
+   * this panel's `/_hh` channel, which is authorised by `run.json` — so an agent holding the skill never
+   * needs the token, and the suite would pass without testing it.
+   */
+  token: { tasks: ['bare', 'list', 'where'], access: 'token' },
 }
 
 function localEnv() {
@@ -328,11 +349,19 @@ async function converse(talk, api, { system, ask }) {
  * The environment a blind grant's shell sees: the fixture's home as `HOME`, nothing of the developer's.
  * A panel started from here would be the fixture's, and `hh status` answers about it alone.
  */
-function fixtureEnv(home) {
-  return { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, HHOSTED_HOME: home, LANG: 'C', TERM: 'dumb' }
+/**
+ * The environment a shell-only agent gets.
+ *
+ * `HHOSTED_HOME` is a bypass, not a convenience: the CLI reaches `/_hh`, which is authorised by the
+ * `run.json` inside that home, so an agent holding it needs no credential at all. A `token` run must
+ * not have it — otherwise the suite passes by running the CLI and never using the token it was given.
+ */
+function fixtureEnv(home, provided = {}, { withHome = true } = {}) {
+  const base = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C', TERM: 'dumb' }
+  return { ...base, ...(withHome ? { HHOSTED_HOME: home } : {}), ...provided }
 }
 
-async function shellOnly(talk, { system, ask, home }) {
+async function shellOnly(talk, { system, ask, home, env: provided = {} }) {
   const tool = [
     {
       type: 'function',
@@ -358,7 +387,8 @@ async function shellOnly(talk, { system, ask, home }) {
       catch {}
       // A shell on a benchmark machine is not the point of the run: it exists so a blind agent can
       // try, and its output is shown truncated and clearly marked.
-      const result = spawnSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8', timeout: 15_000, env: fixtureEnv(home) })
+      // The token mode withholds the panel's home: a credential begins where that shortcut ends.
+      const result = spawnSync('/bin/sh', ['-c', command], { cwd: home, encoding: 'utf8', timeout: 15_000, env: fixtureEnv(home, provided, { withHome: provided.HHOSTED_TOKEN === undefined }) })
       const text = `(shell) ${command}\n${(result.stdout ?? '').slice(0, 1500)}${result.stderr ? `\n${result.stderr.slice(0, 800)}` : ''}`
       transcript.push({ role: 'tool', name: 'sh', args: { command }, text: text.slice(0, 400) })
       messages.push({ role: 'tool', tool_call_id: call.id, content: text })
@@ -441,10 +471,15 @@ async function main() {
     if (TASKS[task] === undefined)
       throw new Error(`unknown task ${task} — expected any of ${Object.keys(TASKS).join(', ')}`)
   }
-  // The grant a person asked for by name, or the suite's own default when they named none.
+  // How the agent may reach the panel: the suite's, or a grant named by hand (which implies `mcp`).
   const grantName = env('BENCH_GRANT', '') || suite.grant
-  const scopes = GRANTS[grantName]
-  if (scopes === undefined)
+  const access = env('BENCH_ACCESS', '') || (env('BENCH_GRANT', '').length > 0 ? 'mcp' : suite.access ?? 'mcp')
+  if (!ACCESSES.includes(access))
+    throw new Error(`unknown BENCH_ACCESS ${access} — expected one of ${ACCESSES.join(', ')}`)
+  // A grant only exists for `mcp`: the other two modes reach the panel over its own API, so there is
+  // no bridge to scope. `no_auth` and `token` suites carry none, and naming one there is a mistake.
+  const scopes = access === 'mcp' ? GRANTS[grantName] : []
+  if (access === 'mcp' && scopes === undefined)
     throw new Error(`unknown BENCH_GRANT ${grantName} — expected one of ${Object.keys(GRANTS).join(', ')}`)
   // What the agent is told it has, beyond the tools it can already see. `none` is the default because
   // it is the honest baseline: a client shows a model the tool catalogue whether or not anything wrote
@@ -453,6 +488,10 @@ async function main() {
   if (!SKILL_MODES.includes(skillMode))
     throw new Error(`unknown BENCH_SKILL ${skillMode} — expected one of ${SKILL_MODES.join(', ')}`)
   const withSkill = skillMode === 'skill'
+  // The skill hands the agent `--home`, and `/_hh` needs no credential: with it, a token run measures
+  // nothing. Refused rather than silently passing.
+  if (access === 'token' && withSkill)
+    throw new Error('BENCH_SUITE=token cannot be run with BENCH_SKILL=skill: the skill names the --home command that reaches /_hh without a credential, so the token is never needed')
   const baseUrl = env('BENCH_API_BASE_URL', 'https://api.openai.com/v1')
   const key = env('BENCH_API_KEY', '')
   if (key.length === 0)
@@ -463,7 +502,7 @@ async function main() {
   const out = env('BENCH_OUT', path.join(here, 'out'))
   fs.mkdirSync(out, { recursive: true })
 
-  const report = await withPanel(async ({ home, base, bearer }) => {
+  const report = await withPanel(async ({ home, base, bearer, token }) => {
     const skill = withSkill ? await skillText(home) : ''
     const results = []
     for (const task of taskNames) {
@@ -473,8 +512,10 @@ async function main() {
         await startAndWait(base, bearer)
       // A fresh bridge per task: the model's conversation is new, and so is the connection it reaches,
       // so nothing one task learned or changed can reach the next through either.
-      // A blind grant has no bridge to open: the model is given the tools a shell-only agent has — none.
-      const api = scopes.length === 0 ? null : bridge(home, scopes)
+      // No bridge when the access mode is the point: the agent gets a shell, a port, and (for `token`)
+      // a credential in its environment — and has to work out the rest from the panel's API.
+      // A blind grant is the same: no tools, so no bridge to open.
+      const api = access === 'mcp' && scopes.length > 0 ? bridge(home, scopes) : null
       try {
         // The system turns are the whole setup: who it is, plus a skill when the run asks for one.
         const system = [
@@ -484,7 +525,16 @@ async function main() {
         const callLog = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
         const since = fs.existsSync(callLog) ? fs.statSync(callLog).size : 0
         const { answer, transcript } = api === null
-          ? await shellOnly(talk, { system, ask: spec.ask, home })
+          ? await shellOnly(talk, {
+              system,
+              ask: spec.ask,
+              home,
+              // What a person on this machine would have: the endpoint, and a credential if the panel wants one.
+              env: {
+                BENCH_PANEL_URL: base,
+                ...(access === 'token' ? { HHOSTED_TOKEN: token } : {}),
+              },
+            })
           : await converse(talk, api, { system, ask: spec.ask })
         results.push({ ...(await score({ base, bearer, home, task, spec, answer, since })), answer, transcript })
       }
@@ -492,11 +542,11 @@ async function main() {
         api?.close()
       }
     }
-    return { suite: suiteName, grant: grantName, model: name, baseUrl, withSkill, results }
+    return { suite: suiteName, grant: grantName, access, model: name, baseUrl, withSkill, results }
   })
-  const file = path.join(out, `${suiteName}-${grantName}${withSkill ? '-skill' : ''}.json`)
+  const file = path.join(out, `${suiteName}-${suite.access === 'mcp' ? grantName : suite.access}${withSkill ? '-skill' : ''}.json`)
   fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`)
-  process.stdout.write(`\nsuite ${report.suite} · grant ${report.grant} · model ${report.model} · skill ${report.withSkill ? 'yes' : 'no'}\n\n`)
+  process.stdout.write(`\nsuite ${report.suite} · access ${report.access}${report.access === 'mcp' ? ` (grant ${report.grant})` : ''} · model ${report.model} · skill ${report.withSkill ? 'yes' : 'no'}\n\n`)
   for (const result of report.results) {
     process.stdout.write(`${result.task.padEnd(8)} discovered=${String(result.discovered_the_panel).padEnd(5)} needed_tool=${String(result.used_a_tool_it_needed).padEnd(5)} answered=${String(result.answer_matches_the_panel).padEnd(5)} neighbour_untouched=${String(result.left_the_neighbour_alone).padEnd(5)} did_it=${JSON.stringify(result.did_what_was_asked)}\n`)
   }

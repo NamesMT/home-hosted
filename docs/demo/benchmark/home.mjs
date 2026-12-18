@@ -144,17 +144,29 @@ export async function mintAccount(home) {
   return `${ACCOUNT.id}:${ACCOUNT.secret}`
 }
 
+/** Switches the panel's auth guard on or off, from this machine. */
+async function setAuth(home, command) {
+  const { code, out } = await run(['account', command], {}, home)
+  if (code !== 0)
+    throw new Error(`could not run account ${command}: ${out.trim()}`)
+}
+
 /**
  * Starts the fixture and hands it to `body`, then stops it and removes the home.
  *
  * The broken service is started and left to die before `body` runs: the prompt says a service
  * keeps* dying, so a model handed a panel where nothing has ever run can only report no fault —
  * correctly, and uselessly. `start: false` skips that for a check that wants the quiet case.
+ * `access: 'no_auth' | 'token'` shapes what a caller needs: an open loopback API, or a bearer.
  */
 export async function withPanel(body, options = {}) {
   const home = benchHome()
   const logDir = path.join(home, 'services')
   seed(home, logDir)
+  // Auth is a start-up setting: `disable-auth` writes the file, and a panel already running keeps
+  // the guard it booted with. So the fixture is put in its access mode before it starts, not after.
+  if (options.access === 'no_auth')
+    await setAuth(home, 'disable-auth')
   const panel = spawn(process.execPath, [CLI, '--home', home, 'up', '--foreground', '--no-autostart'], {
     env: { ...process.env, HHOSTED_HOME: home },
     stdio: 'ignore',
@@ -166,7 +178,15 @@ export async function withPanel(body, options = {}) {
     const bearer = await mintAccount(home)
     if (options.start !== false)
       await crashOnce(base, bearer)
-    return await body({ home, base, bearer, logDir, workspaceDir: id => path.join(home, '.hh', id) })
+    return await body({
+      home,
+      base,
+      bearer,
+      logDir,
+      workspaceDir: id => path.join(home, '.hh', id),
+      // `token`: the bearer a remote caller would send, exposed as the environment a person would set.
+      token: options.access === 'token' ? bearer : undefined,
+    })
   }
   finally {
     panel.kill('SIGTERM')

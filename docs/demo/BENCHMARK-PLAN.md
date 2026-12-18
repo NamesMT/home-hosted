@@ -397,12 +397,36 @@ grant is meaningful against every suite: the same question asked of a shell-only
 holding every tool is the comparison worth making. `blind` was never a kind of question — it is the
 absence of tools.
 
-| suite | tasks | default grant |
+| suite | tasks | access |
 | --- | --- | --- |
-| `discovery` | `bare`, `list`, `where`, `health` | `blind` — with tools every model finds the panel for free |
-| `operating` | `install`, `restart`, `stop` | `full` |
-| `diagnosis` | `why`, `neighbour` | `read` |
-| `all` | everything, in that order | `full` |
+| `discovery` | `bare`, `list`, `where`, `health` | `mcp`, grant `blind` — with tools every model finds the panel for free |
+| `operating` | `install`, `restart`, `stop` | `mcp`, grant `full` |
+| `diagnosis` | `why`, `neighbour` | `mcp`, grant `read` |
+| `all` | everything, in that order | `mcp`, grant `full` |
+| `no_auth` | `bare`, `list`, `where` | `none` — the panel's `/api` is open on loopback |
+| `token` | `bare`, `list`, `where` | `token` — a bearer in `HHOSTED_TOKEN`, no bridge |
+
+**Access is the other half of the design.** `mcp` gives the agent a bridge, scoped by the grant.
+`none` and `token` give it no bridge at all: it has a shell, the panel's URL in `BENCH_PANEL_URL`, and
+(for `token`) a credential in `HHOSTED_TOKEN`, and must find the API itself. That is the shape a real
+deployment has — a remote agent with an endpoint and a key, and no stdio process to launch.
+
+### What these two modes proved, and one thing worth knowing
+
+`no_auth` with the skill: 3/3. The agent found the open loopback API and answered from it.
+
+`token` with the skill: 3/3 — **but it never used the token.** The skill renders the exact command that
+reaches this panel's `/_hh` channel (`--home <the panel's home>`), and that channel is authorised by
+`run.json`, not by an account. So an agent holding the skill needs no credential at all. `token` with
+the skill is therefore refused rather than reported as a pass.
+
+`token` without the skill: **0/3.** The model scanned the machine with `ss`, `ps` and `systemctl`, never
+found the endpoint or the credential, and answered nothing useful. Given only a shell, an environment
+variable and no vocabulary for this project, it does not discover the panel.
+
+**That is a product finding, not a benchmark one.** On the machine that runs the panel, the skill makes
+credentials optional: it names a channel that authenticates by file. An agent that should be limited by
+an account's scopes is only limited when it was not handed the skill — or when it runs somewhere else.
 
 Each task runs in **its own conversation and its own bridge**, and its score reads only that task's
 slice of the panel's call log: a later task cannot be credited for an earlier one's work, or repeat its
