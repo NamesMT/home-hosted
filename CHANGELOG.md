@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.23.3
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.2...v0.23.3)
+
+### 🚀 Enhancements
+
+- **jobs:** Save and run commands on demand without a cron schedule ([e044fc58](https://github.com/NamesMT/home-hosted/commit/e044fc58))
+
+### ✅ Tests
+
+- **jobs:** Check manual job submission in stock UI and resolve lint errors ([5837b096](https://github.com/NamesMT/home-hosted/commit/5837b096))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.23.2
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.1...v0.23.2)
