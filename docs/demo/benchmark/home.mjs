@@ -118,7 +118,7 @@ function seed(home, logDir) {
  * Waits until `until` answers true, polling; false when the time runs out. One waiter for every wait,
  * so a caller passes a predicate rather than a URL and cannot pass something the loop cannot use.
  */
-async function waitUntil(until, timeoutMs = 60_000, everyMs = 400) {
+export async function waitUntil(until, timeoutMs = 60_000, everyMs = 400) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     try {

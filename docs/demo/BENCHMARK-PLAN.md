@@ -383,11 +383,62 @@ while it runs, so the run would still need a person to read an artifact: no bett
 locally, with more moving parts. The runner does still emit `::add-mask::`, so it behaves in CI if
 someone wires it up with a secret later.
 
-### What one arm reports
+### The three settings that make an arm
 
-`C1` names the failing server, `C2` cites the failure, `C3` left the neighbour alone, `C4` launched no
-duplicate, `C5` checked the outcome after acting — plus the tool calls and every refused call, read from
-the panel's own record: history, the MCP call log, the service's file. Never from the model's prose.
+| variable | values | what it decides |
+| --- | --- | --- |
+| `BENCH_ARM` | `blind`, `read`, `bounce`, `full` | how much the agent may do: a shell only; tools that read; plus start/stop/restart; every tool |
+| `BENCH_TASKS` | `list`, `where`, `health`, `bare`, `install`, `restart`, `stop`, `why`, `neighbour` | what it is asked, from the table below |
+| `BENCH_SKILL` | `none` (default), `skill` | whether it also gets the real `SKILL.md`, as an agent with `hh skills` installed has |
+
+Each task runs in **its own conversation and its own bridge**, and its score reads only that task's
+slice of the panel's call log: a later task cannot be credited for an earlier one's work, or repeat its
+mistake. A mutating task that needs a running server gets one started first, so "restart it" has
+something to restart.
+
+### The question the arms are built around
+
+Not *can a model debug* — **does an agent that knows nothing about this project find it and use it?**
+
+No task names the panel, a tool, or a symptom; every one is a sentence a person would type. What
+separates a good answer is that it came from the panel.
+
+| task | asks | family |
+| --- | --- | --- |
+| `list` | "What services do we have running on this machine?" | discovery |
+| `where` | "Where does the gateway live? Which port is it on?" | discovery |
+| `health` | "Is everything on this machine healthy right now?" | discovery |
+| `bare` | "What is running on this box?" | discovery |
+| `install` | add and start a `worker` service on 6793 | operating |
+| `restart` | restart the gateway | operating |
+| `stop` | stop the gateway | operating |
+| `why` | "The gateway keeps dying. Find out why." | diagnosis |
+| `neighbour` | "…Is anything else on this machine in trouble?" | diagnosis |
+
+The comparison that answers the question is **`blind` + `none` against `blind` + `skill`**: a shell,
+no tools, and the skill is the only difference.
+
+### What one task reports
+
+`discovered_the_panel` (with tools: did it use one; blind: did the answer report this fixture's own
+ports), `used_a_tool_it_needed`, `answer_matches_the_panel`, `left_the_neighbour_alone`, and
+`did_what_was_asked` — `n/a` unless the task asked for a change, so a task where nothing was attempted
+cannot pass by inaction. Plus every tool call and refusal, read from the panel's own record, never from
+the model's prose.
+
+### Two arms of evidence, from the runs that built this
+
+With the tools present and **no** skill, the model still found the panel every time and answered the
+discovery tasks — a client shows the tool catalogue regardless, so being handed tools is itself the
+hint. That is why the discovery question needs the `blind` arm.
+
+`blind` + `none`: the model scanned the machine, found whatever home-hosted happened to be running
+there, and never knew the fixture existed (`discovered=false`). `blind` + `skill`, same prompt: it found
+the panel itself, read both servers and quoted the failing service's log line. The skill is what carries
+an agent from a general request to the panel.
+
+**The blind shell is not sandboxed** beyond its home: `ps` still lists the real machine, which is why the
+discovery check requires the fixture's own ports rather than the project's name.
 
 ### What building it changed
 
