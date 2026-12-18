@@ -16,6 +16,8 @@ export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login',
  * calls `app.fetch(request)` with none, so no network request can carry it.
  */
 export const INTERNAL_IDENTITY: unique symbol = Symbol('home-hosted.internal-identity')
+/** Only the in-process MCP start may request this step after the start guard runs. */
+export const INTERNAL_FREE_PORT: unique symbol = Symbol('home-hosted.internal-free-port')
 
 /** 401s from the guard carry this code so the SPA can route to the login view. */
 export const AUTH_REQUIRED_CODE = 'AUTH_REQUIRED'

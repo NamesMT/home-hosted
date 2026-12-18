@@ -245,7 +245,7 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
       const serverId = match.id
       if (serverId === undefined || !grantAllowsServer(account, workspaceId, serverId)) {
         throw new DetailedError(
-          `${serverGrantMessage(account.servers)} — it cannot touch "${serverId}" in workspace "${workspaceId}"`,
+          `${serverGrantMessage(account.servers)} — refused ${method} ${path} in workspace "${workspaceId}"`,
           { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers, id: serverId, workspace: workspaceId } },
         )
       }

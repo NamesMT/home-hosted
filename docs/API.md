@@ -100,7 +100,7 @@ in the same envelope, never the UI's `index.html`.
 | `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
 | `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`). Older panels sent `LOGIN_FAILED` with the same 429 |
 | `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not an API token (this machine passes while authentication is off or has no account) |
-| `TOKEN_SCOPE` | 403 | the API token's scopes do not cover this route, or its workspace limit excludes it — `detail` names what it needed and what it holds |
+| `TOKEN_SCOPE` | 403 | the API token's scopes do not cover this route, or its workspace or server limit excludes it — `detail` names what it needed and what it holds |
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
 | `UNKNOWN_JOB_RUN` | 404 | that job has no run with this id; only its last 50 runs are kept |
 | `JOB_EXISTS` | 409 | a job with that id already exists |
@@ -225,7 +225,7 @@ and `/healthz` operation with its body and responses.
 | `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
 | `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
 | `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
-| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). Scopes are `read`, `lifecycle`, `config`, `proxy`, `admin`, cumulative; `workspaces` limits an account, except for `proxy` and `admin`. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
+| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). See [account scopes and limits](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something). `servers` limits direct starts, stops, restarts and deploys across allowed workspaces; `[]` allows none, `null` on patch lifts the limit. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
 | `POST /api/auth/accounts/me/secret` | change **your own** secret: `{ currentSecret, newSecret }`, both required (a missing `currentSecret` is `400 INVALID_INPUT`, a wrong one `401 CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
 | `GET`/`POST /api/jobs`, `GET`/`PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands run on demand or on a schedule | ✅ |
 | `POST /api/jobs/:id/run` | start a run now: `202 { runId }`. `?wait=true` holds up to 30 s for `200 { runId, run }`; a failed run is still a `200`, its `outcome` is the answer. A run already going is `409 JOB_RUNNING` | ✅ |
@@ -439,8 +439,8 @@ tools over stdio ([CLI.md](./CLI.md#mcp)).
 ```
 
 - **The credential decides.** It sits behind the `/api` guards. `tools/list` offers only the tools its
-  scopes allow, and each call runs the matching `/api` route as that caller, so a workspace limit,
-  validation and history apply exactly as over plain HTTP. `read` reads; `lifecycle` starts, stops,
+  scopes allow, and each call runs the matching `/api` route as that caller, so workspace and server limits,
+  validation and history apply exactly as over plain HTTP. `logs` reads output only; `read` includes logs; `lifecycle` starts, stops,
   frees a port, deploys and runs jobs; `config` declares, changes and removes servers.
 - **One JSON-RPC message per POST, answered with `application/json`.** A notification is `202` with no
   body. No stream and no session: `GET` and `DELETE` are `405 METHOD_NOT_ALLOWED`.

@@ -13,7 +13,7 @@ import { lazy } from '#src/shared/lazy'
 
 /** One call on the API. A non-2xx answer is thrown as an `McpApiError` by the caller's `api`. */
 export interface McpApi {
-  request: (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, options?: { query?: Record<string, string | number | boolean | undefined>, body?: unknown }) => Promise<unknown>
+  request: (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, options?: { query?: Record<string, string | number | boolean | undefined>, body?: unknown, freePortBeforeStart?: boolean }) => Promise<unknown>
 }
 
 export class McpApiError extends Error {
@@ -249,18 +249,13 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'start_server',
     title: 'Start a server',
-    description: 'Start a declared server. It answers once the process is spawned: list_servers then shows `starting` until its port answers and `running` after, with `health: unhealthy` if it never did. `freePort: true` first frees its port from a stale process the panel can identify.',
+    description: 'Start a declared server. It answers once the process is spawned: list_servers then shows `starting` until its port answers and `running` after, with `health: unhealthy` if it never did. `freePort: true` can terminate an unrelated process or Docker container. Verify ownership and ask before using it.',
     scope: 'lifecycle',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'freePort?': type('boolean').describe('free the port first when a stale process holds it') }).onUndeclaredKey('reject')),
     run: async (args, api) => {
       const query = { workspace: args.workspace as string | undefined }
-      if (args.freePort === true) {
-        const freed = action(await api.request('POST', `/api/servers/${enc(args.id as string)}/free-port`, { query }), 'port freed')
-        if (freed.isError === true)
-          return freed
-      }
-      return action(await api.request('POST', `/api/servers/${enc(args.id as string)}/start`, { query }), `${String(args.id)} started`)
+      return action(await api.request('POST', `/api/servers/${enc(args.id as string)}/start`, { query, freePortBeforeStart: args.freePort === true }), `${String(args.id)} started`)
     },
   },
   {
@@ -284,7 +279,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'free_port',
     title: 'Free a server\'s port',
-    description: 'Stop the stale process holding a server\'s port, when the panel can identify it. Refuses a process it cannot identify or one it supervises.',
+    description: 'Release the port. This can kill an unrelated process or stop a Docker container. Verify ownership and ask first. Supervised processes are refused.',
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneServer,
@@ -447,5 +442,5 @@ export const MCP_TOOLS: readonly McpTool[] = [
 export const MCP_INSTRUCTIONS = [
   'home-hosted supervises the long-lived servers on this machine and already knows which exist, their ports and whether they run.',
   'Look before acting: list_servers first. Never start a second copy of a declared server from a shell, nohup, tmux or a hand-written unit, and never kill a supervised process by pid — use the lifecycle tools.',
-  'A new long-lived process is declared with add_server and started with start_server; a reusable command is a job (add_job), never a crontab line. Ask the user before choosing persistent, before removing a server or job, and for any secret value.',
+  'A new long-lived process is declared with add_server and started with start_server; a reusable command is a job (add_job), never a crontab line. Ask the user before choosing persistent, before removing a server or job, and have the user set secrets privately outside chat.',
 ].join(' ')

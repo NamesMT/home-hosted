@@ -26,7 +26,7 @@ import { secretEqual } from '#src/helpers/secret-compare'
 import { appVersion } from '#src/helpers/version'
 import { handleMcpMessage, headerMismatch, httpStatusFor, MCP_SCOPE_HEADER, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
 import { McpApiError } from '#src/mcp/tools'
-import { INTERNAL_IDENTITY } from '#src/middleware/auth'
+import { INTERNAL_FREE_PORT, INTERNAL_IDENTITY } from '#src/middleware/auth'
 import { isLoopbackRequest } from '#src/middleware/loopback'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 import { lazy } from '#src/shared/lazy'
@@ -76,7 +76,7 @@ function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
         method,
         headers,
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-      }, { [INTERNAL_IDENTITY]: identity })
+      }, { [INTERNAL_IDENTITY]: identity, [INTERNAL_FREE_PORT]: options.freePortBeforeStart })
       const text = await response.text()
       let body: unknown = null
       try {

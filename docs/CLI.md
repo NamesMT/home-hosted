@@ -33,7 +33,7 @@ home-hosted account create admin                  # a new account; the secret is
 home-hosted account create monitor --scope read   # a monitor that cannot start or change anything
 home-hosted account ls                            # ids, labels, scopes — never a secret
 home-hosted account edit monitor --disable        # refuse it without deleting it (--enable undoes it)
-home-hosted account edit agent --servers gateway  # may start, stop or restart only `gateway`
+home-hosted account edit agent --servers gateway  # limit direct starts, stops, restarts and deploys
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
 home-hosted account revoke monitor                # immediately; its sessions end too
 home-hosted account reset admin                   # the recovery path when you are locked out
@@ -47,13 +47,14 @@ as `Authorization: Bearer <id>:<secret>`. Only a hash is stored, so the secret i
 secret as one document.
 
 `--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin` (default:
-all of them), and `-w/--workspace` limits the account to some workspaces (and `--servers`, below, to
+all on creation; explicit empty values are refused), and `-w/--workspace` limits the account to some workspaces (and `--servers`, below, to
 named servers) — what each scope allows:
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
 
 `--servers` limits direct start, stop, restart and deploy requests to the ids named in each allowed
 workspace. It also blocks bulk starts and stops. `account edit --servers ""` lifts the limit;
-`--servers none` allows no ids. This does not limit jobs, free-port or configuration writes.
+`--servers none` allows no ids. Select a literal server named `none` in the UI or API. This limit
+does not cover jobs, standalone free-port or configuration writes.
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
@@ -288,7 +289,7 @@ hands it tools.
 ### `skills`
 
 `skills` writes the Agent Skills folder (`agentskills.io`) that tells a coding agent what
-`home-hosted` is and how to drive it. Each action plans first, so running it twice changes nothing.
+`home-hosted` is and how to drive it locally or over HTTPS. Each action plans first, so running it twice changes nothing.
 
 ```bash
 home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
@@ -326,7 +327,7 @@ task matches its description, so it costs one line per session, not a context bl
 that launches its servers as a subprocess. Register it with the entry `--print-config` prints:
 
 ```bash
-home-hosted mcp --print-config              # {"mcpServers": {"home-hosted": {"command": …, "args": […]}}}
+home-hosted mcp --print-config --scope read,logs  # {"mcpServers": {"home-hosted": {"command": …, "args": […]}}}
 home-hosted mcp --print-config --scope read,lifecycle
 ```
 
@@ -346,12 +347,14 @@ Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the t
 expect.
 
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
-  `start_server` (with `freePort`), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
+  `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
   `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`,
   `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change.
+- **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
+  process or stop a Docker container. A later startup failure does not undo the release.
 - `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,
   crashes, and the last events with who caused each. It leaves out the event's `detail`, because a
   `start` event records the command line; `server_logs` answers *what it printed*.

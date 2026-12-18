@@ -195,13 +195,13 @@ Your panel is already running, so this is the whole setup — one command prints
 reads:
 
 ```bash
-home-hosted mcp --print-config --client claude    # .mcp.json, plus the one-line `claude mcp add-json`
-home-hosted mcp --print-config --client codex     # [mcp_servers.home-hosted] for ~/.codex/config.toml
-home-hosted mcp --print-config                    # plain mcpServers JSON, for any other client
+home-hosted mcp --print-config --client claude --scope read,logs  # .mcp.json, plus the one-line `claude mcp add-json`
+home-hosted mcp --print-config --client codex --scope read,logs  # [mcp_servers.home-hosted] for ~/.codex/config.toml
+home-hosted mcp --print-config --scope read,logs                  # plain mcpServers JSON, for any other client
 ```
 
-Paste it into that file and the agent has the tools. Start it with `--scope read,logs` and add
-`lifecycle`, or an account narrowed to named servers, once you trust what it does
+These entries are read-only. Omitting `--scope` grants every tool, including command execution.
+Add `lifecycle` for operations, or use HTTP with an account narrowed to named servers
 ([SECURITY.md](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something)).
 
 Tools for servers, logs, lifecycle and jobs, each a call on the panel's own API. An agent on another
@@ -246,14 +246,19 @@ the demo directory.
 </details>
 
 Everything the panel does goes through one HTTP API — the stock UI is just one client of it. Get a
-credential, then plain HTTP:
+credential, then use the API (loopback shown; use trusted HTTPS remotely). Supply `HHOSTED_TOKEN`
+privately in the environment as `monitor:<secret>` and keep shell tracing off:
 
 ```bash
 home-hosted account create monitor --scope read,lifecycle   # prints the secret once
 
-curl -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/state
-curl -H "Authorization: Bearer monitor:hh_…" -X POST 'http://127.0.0.1:3999/api/servers/gateway/restart?workspace=default'
-curl -N -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/events      # live SSE
+hh_api() {
+  test -n "$HHOSTED_TOKEN" || return 1
+  printf 'Authorization: Bearer %s\n' "$HHOSTED_TOKEN" | curl -q --noproxy 127.0.0.1 -NsS --fail-with-body -H @- -X "$1" "http://127.0.0.1:3999/api/$2"
+}
+hh_api GET state
+hh_api POST 'servers/gateway/restart?workspace=default'
+hh_api GET events      # live SSE
 ```
 
 - **TypeScript:** `import { createClient } from 'home-hosted/client'` — a small client typed from the

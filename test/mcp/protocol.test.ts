@@ -110,14 +110,14 @@ describe('tools/call', () => {
     expect(result.content[0].text).toBe('port 80 is in use (PORT_IN_USE)')
   })
 
-  it('frees the port before starting when asked, and stops at a refused free', async () => {
-    const calls: string[] = []
-    const api = { request: async (method: string, path: string) => {
-      calls.push(`${method} ${path}`)
-      return { ok: !path.endsWith('free-port') || calls.length > 5 }
+  it('submits a single guarded start with the port release requested', async () => {
+    const calls: unknown[] = []
+    const api = { request: async (method: string, path: string, options?: unknown) => {
+      calls.push({ method, path, options })
+      return { ok: false }
     } }
     const { result } = await call('tools/call', { name: 'start_server', arguments: { id: 'web', freePort: true } }, context({ api }))
-    expect(calls).toEqual(['POST /api/servers/web/free-port'])
+    expect(calls).toEqual([{ method: 'POST', path: '/api/servers/web/start', options: { query: {}, freePortBeforeStart: true } }])
     expect(result.isError).toBe(true)
   })
 

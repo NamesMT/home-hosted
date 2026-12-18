@@ -41,6 +41,15 @@ describe('account refuses what a subcommand cannot use', () => {
     expect(list(dir).accounts.map(account => account.id), 'nothing was revoked').toEqual(['admin'])
   })
 
+  it.each(['', ' , '])('refuses an explicit empty scope %j instead of creating an admin', (scope) => {
+    const dir = home()
+    const result = runCli(['account', 'create', 'agent', '--scope', scope, '--json'], { home: dir })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('--scope read')
+    expect(list(dir).accounts).toEqual([])
+  })
+
   it('prints one document for revoke --json', () => {
     const dir = home()
     runCli(['account', 'create', 'admin'], { home: dir })

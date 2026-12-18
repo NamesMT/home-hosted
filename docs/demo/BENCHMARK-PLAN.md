@@ -19,7 +19,8 @@ another free 6xxx port. `BENCH_HOME` selects the parent of a new temporary direc
 - `node docs/demo/benchmark/run-suite.mjs --list` prints the matrix plan without a key, panel or build.
 - For a paid run, copy [the template](./benchmark/.env.example) to `docs/demo/benchmark/.env.local`,
   restrict it to your account and fill in `BENCH_API_BASE_URL`, `BENCH_API_KEY` and `BENCH_MODEL`.
-  Use a trusted HTTPS chat-completions endpoint. Environment variables override the file.
+  Use a trusted HTTPS chat-completions endpoint. Supply the key and URL **together** in this file
+  or **together** in the environment; partial overrides are refused. `BENCH_ENV` selects another file.
 - `pnpm run bench:suite` runs one suite. Start with `BENCH_SUITE=diagnosis` and its default read grant.
 - `pnpm run bench:matrix` runs the listed combinations, not a single task. Both it and any shell or
   write-capable suite require **`BENCH_UNSAFE=1` in the invoking process environment**, not in the file.
@@ -50,12 +51,15 @@ in the token arm does not isolate a same-user shell from the panel files.
 
 The suite writes answers, tool calls, truncated output and scores under `docs/demo/benchmark/out/`
 (`BENCH_OUT` overrides it). The matrix writes JSON and Markdown summaries under `out/matrix/`
-(`BENCH_MATRIX_OUT`). Repeated runs can overwrite earlier reports.
+(`BENCH_MATRIX_OUT`), with task reports in a fresh `run-*` subdirectory. Repeated runs can
+overwrite summaries and standalone suite reports. Interrupted runs can leave processes behind;
+destroy the disposable VM after use.
 
 A successful MCP call counts as discovery. Shell discovery uses a heuristic: a successful command
 returned gateway details, and for the token arm the command referenced the token variable. Neither
-proves how a shell obtained the data. Answer checks are keyword matches; inspect the transcript before
-claiming a diagnosis. Mutations require successful MCP calls on the intended target and a matching
-final state. Shell-only runs cannot prove that MCP criterion. Neighbour history and observed writes
+proves how a shell obtained the data. Answers require relevant successful calls or shell evidence
+and keyword matches. Diagnosis needs `WEBHOOKS_URL`; the neighbour task also checks the stopped
+service in staging. Inspect the transcript before claiming a diagnosis. Mutations require successful
+MCP calls on the intended target and a matching final state, including the expected webhook URL
+for a fix and a healthy worker for installation. Shell-only runs cannot prove that MCP criterion. Neighbour history and observed writes
 catch some unintended changes, not every possible side effect. A passing score is not a security test.
-

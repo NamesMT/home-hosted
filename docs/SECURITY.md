@@ -87,8 +87,9 @@ Both can expose sensitive information that applications print. `config` and `lif
 With `lifecycle`, `--servers gateway` limits direct start, stop, restart and deploy requests to that id
 in each allowed workspace. It blocks bulk starts and stops. Pair it with `--workspace` if the same id
 exists elsewhere. This is **not** a process sandbox: the supervisor can start declared dependencies;
-freeing ports, clearing logs and running jobs are not narrowed. Do not add `config` to a restricted
-operator: configuration changes can stop or replace an entry.
+standalone free-port, clearing logs, stopping orphans and running or stopping jobs are not narrowed.
+Do not add `config` to a restricted operator: configuration changes can stop or replace an entry. Free-port can terminate unrelated
+processes or stop a Docker container. A combined MCP start checks the grant **before** freeing a port.
 
 > [!WARNING]
 > **Scopes are not a boundary against someone holding the credential.** `admin` can do anything the
@@ -103,8 +104,9 @@ result is cached for a few seconds and concurrent callers share one probe. A mon
 (provider, zone and account names) — never a credential value or a certificate key. Give a monitor an
 account limited to the workspaces whose hostnames it may know.
 
-**A workspace limit cannot be stepped around.** An account limited to `default` cannot act on
-`staging`: leaving `?workspace=` out means the default workspace and is checked as such;
+**Workspace limits apply to workspace-scoped routes**, not panel-wide settings or host access.
+On a scoped route, an account limited to `default` cannot act on `staging`. Leaving
+`?workspace=` out means the default workspace and is checked as such;
 `PATCH`/`DELETE /api/workspaces/:id` check the id in the path (creating a workspace and listing the
 registry stay open); and panel-wide reads are narrowed:
 
@@ -119,7 +121,7 @@ registry stay open); and panel-wide reads are narrowed:
 The proxy engine's own settings (`enabled`, ports, `dns01`, certificates) name no workspace, so a
 limit does not reach them.
 
-**Backups are `config`, and refused to a limited account.** An archive carries every workspace's
+**Listing backups needs `read`; downloads and writes need `config`.** An archive carries every workspace's
 secrets and the panel's own `.control-secrets.json` in the clear, so downloading one needs `config`
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
@@ -127,9 +129,9 @@ account `403 TOKEN_SCOPE`.
 ### The MCP server holds no power of its own
 
 `POST /api/mcp` runs each tool as its caller, through the matching `/api` route: the credential's
-scopes and workspace limit decide, and `tools/list` hides what they forbid. `home-hosted mcp` on this
+scopes determine `tools/list`; workspace and server limits apply at call time. `home-hosted mcp` on this
 machine uses the `run.json` channel like the rest of the CLI, so it acts with every scope unless
-`--scope` narrows it. An MCP client asks before each tool call by default; the tools that declare
+`--scope` narrows it. Configure client approval explicitly; the tools that declare
 or change a server or job need `config`, which is command execution.
 
 ## Behind a proxy

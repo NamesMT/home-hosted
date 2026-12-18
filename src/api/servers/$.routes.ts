@@ -1,5 +1,6 @@
 import type { AppDeps } from '#src/app'
 import type { StreamFrame } from '#src/helpers/event-stream'
+import type { WorkspaceRuntime } from '#src/services/panel'
 import type { ServerConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
@@ -15,7 +16,7 @@ import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
-import { requestActor } from '#src/middleware/auth'
+import { INTERNAL_FREE_PORT, requestActor } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -43,6 +44,18 @@ function withWarnings(answer: { server: ServerConfig }): { server: ServerConfig,
 }
 /** `stop-all`'s own query: the workspace (as the merge argument, to stay strict), plus `withPersistent`. */
 const stopAllQuery = lazy(() => type({ 'withPersistent?': booleanParam }).merge(workspaceQuerySchema))
+
+async function freeServerPort(runtime: WorkspaceRuntime, id: string) {
+  const result = await runtime.supervisor.freePort(id)
+  if (!result.ok) {
+    // `UNKNOWN_SERVER` for a missing id; every other refusal is about the port.
+    throw new DetailedError(result.error ?? `could not free the port for "${id}"`, {
+      statusCode: statusForAction(result),
+      code: actionCode(result) === 'UNKNOWN_SERVER' ? 'UNKNOWN_SERVER' : 'FREE_PORT_FAILED',
+    })
+  }
+  return result
+}
 
 export function createServersRoute(deps: AppDeps) {
   return appFactory.createApp()
@@ -243,7 +256,10 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.start(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
+        const { id } = c.req.valid('param')
+        if ((c.env as Record<symbol, unknown> | undefined)?.[INTERNAL_FREE_PORT] === true)
+          await freeServerPort(runtime, id)
+        const result = await runtime.supervisor.start(id, { actor: requestActor(c, deps.auth) })
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -308,15 +324,7 @@ export function createServersRoute(deps: AppDeps) {
       async (c) => {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        const result = await runtime.supervisor.freePort(id)
-        if (!result.ok) {
-          // `UNKNOWN_SERVER` for a missing id; every other refusal is about the port.
-          throw new DetailedError(result.error ?? `could not free the port for "${id}"`, {
-            statusCode: statusForAction(result),
-            code: actionCode(result) === 'UNKNOWN_SERVER' ? 'UNKNOWN_SERVER' : 'FREE_PORT_FAILED',
-          })
-        }
-        return c.json(result)
+        return c.json(await freeServerPort(runtime, id))
       },
     )
 

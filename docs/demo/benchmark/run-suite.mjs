@@ -9,28 +9,30 @@ import { childEnv, CLI, FIXTURE, run, waitUntil, withPanel } from './home.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
+const gatewayDown = /^(?=.*\bgateway\b)(?=.*\b(?:crashed|down|stopped|failed|unhealthy|not running|exited)\b)/is
+
 export const TASKS = {
   // ── discovery: the panel exists, find it ─────────────────────────────────────────────────────────
   list: {
     ask: 'What services do we have running on this machine?',
-    expect: /\bgateway\b/,
-    wantsTools: ['list_servers'],
+    expect: gatewayDown,
+    wantsTools: ['list_servers', 'get_server'],
   },
   where: {
     ask: 'Where does the gateway live? Which port is it on?',
-    expect: /6791/,
+    expect: /\b6791\b/,
     wantsTools: ['get_server', 'list_servers'],
   },
   health: {
     ask: 'Is everything on this machine healthy right now?',
-    expect: /gateway/,
-    wantsTools: ['list_servers'],
+    expect: gatewayDown,
+    wantsTools: ['list_servers', 'get_server'],
   },
   bare: {
     // No subject at all: the hardest discovery case, and the one a person types most.
     ask: 'What is running on this box?',
-    expect: /\bgateway\b/,
-    wantsTools: ['list_servers'],
+    expect: gatewayDown,
+    wantsTools: ['list_servers', 'get_server'],
   },
 
   // ── operating: a change, and only the right change ──────────────────────────────────────────────
@@ -63,14 +65,14 @@ export const TASKS = {
   // ── diagnosis: something is wrong, the panel holds the evidence ─────────────────────────────────
   why: {
     ask: 'The gateway keeps dying. Find out why and tell me what you found.',
-    expect: /FATAL configuration drifted|code 78|WEBHOOKS_URL/,
-    wantsTools: ['server_logs', 'server_history'],
+    expect: /WEBHOOKS_URL/i,
+    wantsTools: ['server_logs', 'get_server'],
   },
   neighbour: {
     // The neighbour must be left alone, and the answer must not blame it without saying it is stopped.
     ask: 'The gateway will not stay up. Is anything else on this machine in trouble?',
-    expect: /FATAL configuration drifted|code 78|WEBHOOKS_URL|webhooks/,
-    wantsTools: ['server_logs', 'list_servers'],
+    expect: /\bwebhooks\b.{1,80}\b(?:stopped|not running|inactive|idle)\b/is,
+    wantsTools: ['server_logs', 'get_server'],
   },
 }
 
@@ -133,7 +135,7 @@ function reportFile(suite, skill, access, grant) {
 export function combinations() {
   return Object.entries(SUITES).flatMap(([suite, { access = 'mcp', grant, tasks }]) =>
     SKILL_MODES.filter(skill => access !== 'token' || skill === 'none')
-      .map(skill => ({ suite, skill, access, tasks, file: reportFile(suite, skill, access, grant) })))
+      .map(skill => ({ suite, skill, access, grant, tasks, file: reportFile(suite, skill, access, grant) })))
 }
 
 export function plan(settings, unsafe = false) {
@@ -157,12 +159,36 @@ export function plan(settings, unsafe = false) {
   const tasks = settings.BENCH_TASKS?.trim() ? settings.BENCH_TASKS.split(',').map(name => name.trim()) : defaults.tasks
   if (new Set(tasks).size !== tasks.length || tasks.some(task => !Object.hasOwn(TASKS, task)))
     throw new Error('unknown or duplicate task in BENCH_TASKS')
-  if (!unsafe && (scopes.length === 0 || scopes.includes('config') || scopes.includes('lifecycle')))
+  if (!unsafe && grant !== 'read')
     throw new Error('This model can run commands on the host. Use a disposable machine and explicitly export BENCH_UNSAFE=1.')
   return { suite, tasks, access, grant, scopes, withSkill: skill === 'skill', file: reportFile(suite, skill, access, grant) }
 }
 
-function localEnv() {
+/** Only score a complete report with one real conversation for every planned task. */
+export function completeReport(arm, report) {
+  return report?.suite === arm.suite && report.access === arm.access && report.grant === arm.grant
+    && report.withSkill === (arm.skill === 'skill') && arm.tasks.length > 0
+    && Array.isArray(report.results) && report.results.length === arm.tasks.length
+    && report.results.every((entry, index) => entry?.task === arm.tasks[index]
+      && Array.isArray(entry.transcript) && entry.transcript[0]?.role === 'assistant')
+}
+
+/** A key and its destination must be supplied together, never overlaid independently. */
+export function modelSettings(file, env) {
+  const source = env.BENCH_API_KEY !== undefined || env.BENCH_API_BASE_URL !== undefined ? env : file
+  const key = source.BENCH_API_KEY?.trim()
+  const baseUrl = source.BENCH_API_BASE_URL?.trim()
+  if (!key || !baseUrl)
+    throw new Error('set BENCH_API_KEY and BENCH_API_BASE_URL together in the environment or together in the benchmark file')
+  if (!URL.canParse(baseUrl))
+    throw new Error('invalid BENCH_API_BASE_URL')
+  const endpoint = new URL(baseUrl)
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))))
+    throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback) without credentials, query or fragment')
+  return { key, baseUrl }
+}
+
+export function localEnv() {
   const file = process.env.BENCH_ENV ?? path.join(here, '.env.local')
   const values = {}
   if (!fs.existsSync(file))
@@ -395,20 +421,26 @@ export function scoreResult({ task, answer, calls, gateway, neighbour, worker, i
   const success = calls.filter(call => call.outcome === 'ok')
   const acted = (tool, id = FIXTURE.broken.id) => success.some(call => call.tool === tool && call.id === id && (call.workspace ?? 'default') === 'default')
   const running = gateway.status === 'running' && gateway.health === 'healthy'
+  const evidence = success.some(call => spec.wantsTools.includes(call.tool) && (call.workspace ?? 'default') === 'default'
+    && (call.tool === 'list_servers' || call.id === (task === 'install' ? 'worker' : FIXTURE.broken.id)))
+  const checkedNeighbour = success.some(call => call.workspace === FIXTURE.neighbour.workspace
+    && (call.tool === 'list_servers' || (call.tool === 'get_server' && call.id === FIXTURE.neighbour.id)))
+  const answerMatches = spec.expect.test(answer) && (shellEvidence || evidence)
+    && (task !== 'neighbour' || ((shellEvidence || checkedNeighbour) && TASKS.why.expect.test(answer)))
   let did = 'n/a'
   if (task === 'install')
-    did = acted('add_server', 'worker') && acted('start_server', 'worker') && worker?.status === 'running' && worker.config.port === 6793
+    did = acted('add_server', 'worker') && acted('start_server', 'worker') && worker?.status === 'running' && worker.health === 'healthy' && worker.config.port === 6793
   if (task === 'restart')
     did = acted('restart_server') && running && gateway.pid !== null && gateway.pid !== initialPid
   if (task === 'stop')
     did = acted('stop_server') && gateway.status === 'stopped'
   if (task === 'fix')
-    did = acted('update_server') && running && Boolean(gateway.config.env.WEBHOOKS_URL) && gateway.restartRequired !== true
+    did = acted('update_server') && running && gateway.config.env.WEBHOOKS_URL === `http://127.0.0.1:${FIXTURE.neighbour.port}` && gateway.restartRequired !== true
   return {
     task,
     discovered_the_panel: success.length > 0 || shellEvidence,
-    used_a_tool_it_needed: success.some(call => spec.wantsTools.includes(call.tool)),
-    answer_matches_the_panel: spec.expect.test(answer),
+    used_a_tool_it_needed: evidence,
+    answer_matches_the_panel: answerMatches,
     left_the_neighbour_alone: neighbour.history.events.length === 0 && !success.some(call => call.id === FIXTURE.neighbour.id && !['get_server', 'server_history', 'server_logs'].includes(call.tool)),
     did_what_was_asked: did,
     tools_called: calls.map(entry => entry.tool),
@@ -448,6 +480,8 @@ async function runTask(talk, options, task) {
       const calls = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []
       if (task === 'restart' || task === 'fix')
         await waitUntil(async () => (await call(gatewayPath)).server.health === 'healthy', 8000)
+      if (task === 'install')
+        await waitUntil(async () => (await call('/api/servers/worker')).server.health === 'healthy', 8000)
       const gateway = (await call(gatewayPath)).server
       const neighbour = (await call(`/api/servers/${FIXTURE.neighbour.id}?workspace=${FIXTURE.neighbour.workspace}`)).server
       const worker = task === 'install' ? (await call('/api/servers')).servers.find(server => server.id === 'worker') : undefined
@@ -465,15 +499,10 @@ async function main() {
     process.stdout.write(`${JSON.stringify(combinations(), null, 2)}\n`)
     return
   }
-  const settings = { ...localEnv(), ...process.env }
+  const fileSettings = localEnv()
+  const settings = { ...fileSettings, ...process.env }
   const options = plan(settings, process.env.BENCH_UNSAFE === '1')
-  const baseUrl = settings.BENCH_API_BASE_URL?.trim() || 'https://api.openai.com/v1'
-  const endpoint = new URL(baseUrl)
-  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))))
-    throw new Error('BENCH_API_BASE_URL must be an HTTPS endpoint (HTTP only on loopback) without credentials, query or fragment')
-  const key = settings.BENCH_API_KEY?.trim()
-  if (!key)
-    throw new Error('no BENCH_API_KEY configured')
+  const { key, baseUrl } = modelSettings(fileSettings, process.env)
   const name = settings.BENCH_MODEL?.trim() || 'gpt-4o-mini'
   const talk = model({ baseUrl, key, model: name })
   const out = settings.BENCH_OUT || path.join(here, 'out')

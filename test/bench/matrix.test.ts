@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -11,7 +12,7 @@ import { describe, expect, it } from 'vitest'
  * credit per task. It is a vitest so a person can run it like anything else — `pnpm run bench:matrix` —
  * and read a test-shaped report, not so CI can.
  *
- *   BENCH_API_BASE_URL=… BENCH_API_KEY=… BENCH_MODEL=… pnpm run bench:matrix
+ *   BENCH_UNSAFE=1 pnpm run bench:matrix  # disposable VM only; configure endpoint/key first
  *
  * Skipped entirely when `BENCH_API_KEY` or `BENCH_MODEL` is absent, so an accidental `vitest run` costs
  * nothing. The suite runner owns the list of combinations (`run-suite.mjs --list`) and refuses the
@@ -34,47 +35,24 @@ interface Outcome {
   error?: string
 }
 
-/**
- * The key and model, from the environment or from the runner's own `.env.local`.
- *
- * A person sets them once, in the file the suite runner already reads; requiring them to be exported
- * into this process as well would make `pnpm run bench:matrix` fail for a setup that works everywhere
- * else. Nothing here is printed.
- */
-function setting(name: string): string {
-  const fromEnv = process.env[name]
-  if (fromEnv !== undefined && fromEnv.trim().length > 0)
-    return fromEnv.trim()
-  const file = path.join(root, 'docs/demo/benchmark/.env.local')
-  if (!fs.existsSync(file))
-    return ''
-  const line = fs.readFileSync(file, 'utf8').split('\n').find(entry => entry.trim().startsWith(`${name}=`))
-  return line === undefined ? '' : line.slice(line.indexOf('=') + 1).trim().replace(/^['"]|['"]$/g, '')
-}
-
-const BENCH_KEY = setting('BENCH_API_KEY')
-const BENCH_MODEL_ID = setting('BENCH_MODEL')
-const configured = BENCH_KEY.length > 0 && BENCH_MODEL_ID.length > 0
-
-/** The combinations the runner says are worth paying for, asked of the runner itself. */
-function combinations(): Combination[] {
-  const listed = spawnSync(process.execPath, [SUITE_RUNNER, '--list'], { cwd: root, encoding: 'utf8' })
-  if (listed.status !== 0)
-    throw new Error(`could not list the combinations: ${listed.stderr}`)
-  return JSON.parse(listed.stdout) as Combination[]
-}
-
+// Importing the runner only defines the plan; no panel or model is started.
+const { combinations, completeReport, localEnv, modelSettings } = await import(pathToFileURL(SUITE_RUNNER).href)
+const fileSettings = localEnv()
+const model = (process.env.BENCH_MODEL ?? fileSettings.BENCH_MODEL)?.trim()
+const configured = Boolean(model && (process.env.BENCH_API_KEY !== undefined || process.env.BENCH_API_BASE_URL !== undefined || fileSettings.BENCH_API_KEY?.trim()))
 const outcomes: Outcome[] = []
 
 describe.skipIf(!configured)('the benchmark matrix', () => {
   it('runs every combination the runner offers, and writes a summary', () => {
-    const plans = combinations()
+    const plans: Combination[] = combinations()
     expect(plans.length, 'the runner offered no combinations').toBeGreaterThan(0)
     // Consent before the loop, not inside it: a run that stops halfway has already spent credit and
     // left panels behind. `BENCH_UNSAFE=1` is what a person sets to say "this machine is disposable".
     if (process.env.BENCH_UNSAFE !== '1')
       throw new Error('the benchmark runs a shell and boots panels: set BENCH_UNSAFE=1 to run the matrix')
-    fs.mkdirSync(OUT, { recursive: true })
+    const { key, baseUrl } = modelSettings(fileSettings, process.env)
+    fs.mkdirSync(OUT, { recursive: true, mode: 0o700 })
+    const runDir = fs.mkdtempSync(path.join(OUT, 'run-'))
     for (const plan of plans) {
       // A fresh process per combination: no module cache, no state, nothing carried over.
       const result = spawnSync(process.execPath, [SUITE_RUNNER], {
@@ -82,8 +60,9 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
         encoding: 'utf8',
         env: {
           ...process.env,
-          BENCH_API_KEY: BENCH_KEY,
-          BENCH_MODEL: BENCH_MODEL_ID,
+          BENCH_API_KEY: key,
+          BENCH_API_BASE_URL: baseUrl,
+          BENCH_MODEL: model,
           // Neutralised, not inherited: a `BENCH_GRANT`/`BENCH_ACCESS` left in the shell would silently
           // override the combination being measured.
           BENCH_GRANT: '',
@@ -91,15 +70,15 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
           BENCH_SUITE: plan.suite,
           BENCH_TASKS: '',
           BENCH_SKILL: plan.skill,
-          BENCH_OUT: OUT,
+          BENCH_OUT: runDir,
         },
         timeout: 20 * 60_000,
       })
       const label = `${plan.suite}+${plan.skill}`
       // The plan names its own report file, so two combinations can never be read as one another.
-      const report = result.status === 0 ? findReport(plan.file) : null
-      if (report === null) {
-        const why = result.status === 0 ? 'no report written' : `${result.stderr ?? ''}`.trim().split('\n').filter(Boolean).at(-1) ?? 'failed'
+      const report = result.status === 0 ? findReport(path.join(runDir, plan.file)) : null
+      if (report === null || !completeReport(plan, report)) {
+        const why = result.status === 0 ? 'missing, incomplete or mismatched report' : `${result.stderr ?? ''}`.trim().split('\n').filter(Boolean).at(-1) ?? 'failed'
         outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, passed: 0, total: 0, error: why })
         process.stdout.write(`${label.padEnd(22)} ERROR  ${why.slice(0, 120)}\n`)
         continue
@@ -143,8 +122,7 @@ function passes(task: TaskScore): boolean {
 }
 
 /** The report one combination wrote at the exact path the plan named, or `null`. */
-function findReport(file: string): { results: unknown[] } | null {
-  const full = path.join(OUT, file)
+function findReport(full: string): { results: unknown[] } | null {
   if (!fs.existsSync(full))
     return null
   return JSON.parse(fs.readFileSync(full, 'utf8')) as { results: unknown[] }
@@ -156,7 +134,7 @@ function writeSummary(): void {
   const lines = ['| suite | skill | passed | tasks |', '| --- | --- | --- | --- |']
   for (const outcome of outcomes) {
     const cells = Object.entries(outcome.tasks)
-      .map(([name, task]) => `${name} ${task.discovered && task.answered && task.neighbour && task.did !== false ? '✓' : '✗'}`)
+      .map(([name, task]) => `${name} ${passes(task) ? '✓' : '✗'}`)
       .join(', ')
     const score = outcome.error === undefined ? `${outcome.passed}/${outcome.total}` : `error: ${outcome.error}`
     lines.push(`| ${outcome.suite} | ${outcome.skill} | ${score} | ${cells} |`)

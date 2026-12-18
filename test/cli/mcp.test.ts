@@ -1,5 +1,7 @@
 import type { BridgeDeps } from '#src/cli/mcp'
+import fs from 'node:fs'
 import path from 'node:path'
+import process from 'node:process'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { mcpClient, mcpClientConfig, mcpLaunch, mcpScopes, runBridge } from '#src/cli/mcp'
@@ -68,6 +70,16 @@ describe('runBridge', () => {
 })
 
 describe('mcpScopes and mcpLaunch', () => {
+  it('keeps every paste-ready README config read-only', () => {
+    const readme = fs.readFileSync(path.join(process.cwd(), 'README.md'), 'utf8')
+    const examples = readme.split('\n').filter(line => line.includes('mcp --print-config'))
+    expect(examples.length).toBeGreaterThan(0)
+    for (const line of examples) {
+      const scopes = mcpScopes(/--scope (\S+)/.exec(line)?.[1])
+      expect(scopes, line).toEqual(['read', 'logs'])
+    }
+  })
+
   it('reads --scope, refusing a scope that does not exist', () => {
     expect(mcpScopes(undefined)).toBeNull()
     for (const empty of ['', '  ', ',,'])

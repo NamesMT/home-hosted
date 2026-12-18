@@ -45,6 +45,9 @@ yarn-error.log*
 # local env files
 .env.*.ignored
 
+# Private model answers, shell output and benchmark summaries
+/docs/demo/benchmark/out/
+
 # turbo
 .turbo
 

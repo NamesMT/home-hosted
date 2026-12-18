@@ -110,7 +110,9 @@ describe('renderAgentSkill', () => {
     expect(remote, 'no plain-http example').not.toMatch(/PANEL=http:/)
     // Naming the flags to forbid them is the point; an actual `curl` carrying one is the violation.
     const invocations = remote.split('\n').filter(line => /(?:^|\|\s*)curl\s/.test(line))
-    expect(invocations.length, 'the section shows a real curl invocation').toBeGreaterThan(0)
+    expect(invocations, 'one complete pipeline, no dangling pipe or duplicate request').toHaveLength(1)
+    expect(invocations[0]).toMatch(/printf .*\| curl -q .* -H @- /)
+    expect(remote).not.toContain('workspace=default')
     expect(invocations.filter(line => /--insecure|(?:^|\s)-k(?:\s|$)/.test(line))).toEqual([])
 
     // A health check is not an identity.

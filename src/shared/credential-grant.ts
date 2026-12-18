@@ -2,9 +2,8 @@
  * What a credential may act on. Two narrowings, both optional and independent of `scopes`:
  *
  * - `workspaces` — the workspaces the credential may use at all; absent means every one.
- * - `servers` — inside those workspaces, the only server ids it may start, stop or restart. Absent
- *   (`undefined`) means every server. Present, it applies to every credential acting on a server: a
- *   credential with no names cannot directly start, stop, restart or deploy a server.
+ * - `servers` — only direct starts, stops, restarts and deploys. A list blocks bulk starts and
+ *   stops; it does not restrict reads, jobs, configuration changes or standalone port releases.
  *
  * A narrowing only subtracts. HTTP MCP tools re-enter the same API guard as direct requests.
  */
@@ -34,13 +33,11 @@ export function nameList(names: readonly string[]): string {
  * in a workspace at once, so a grant that names servers cannot honestly cover them.
  */
 export function bulkGrantMessage(): string {
-  return 'this credential may start, stop or restart only the servers it names, so it cannot start or stop every server at once — name each one (`home-hosted account edit <id> --servers ""` lifts the grant)'
+  return 'this credential has a server limit — request each permitted server individually instead of starting or stopping all servers'
 }
 
-/** The sentence a refused start, stop or restart answers with: what it may act on, and what to change. */
+/** A refusal names the boundary, not a command to remove it on a possibly different panel. */
 export function serverGrantMessage(named: readonly string[]): string {
-  if (named.length === 0)
-    return 'this credential may start, stop or restart no server: it was granted none — add server ids to its grant (`home-hosted account edit <id> --servers <ids>`)'
-  const allow = '(`home-hosted account edit <id> --servers <ids>`)'
-  return `this credential may start, stop or restart only ${nameList(named)} — add this id to its grant if you mean it ${allow}`
+  const allowed = named.length === 0 ? 'no server' : `only ${nameList(named)}`
+  return `this credential may start, stop, restart or deploy ${allowed}`
 }

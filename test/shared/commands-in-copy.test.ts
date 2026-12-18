@@ -17,14 +17,6 @@ const COPY_SOURCES = /\.(?:vue|ts)$/
 
 const PNPM_SCRIPT = /\bpnpm (?:run\s+)?([a-z][\w:-]*)/g
 
-/**
- * A guard aimed at the panel's own source. `src/shared` is bundled into the UIs and loaded before
- * `--home` applies, so one file there names the account command without a home: a credential narrowed
- * to servers is refused by API code that cannot build a CLI invocation, and the CLI is the one place
- * asked to change it. It is named here so the exemption is a decision, not an accident.
- */
-const HOME_FREE_HINTS = new Set(['src/shared/credential-grant.ts'])
-
 function uiSources(): string[] {
   const files: string[] = []
   for (const ui of uiNames()) {
@@ -83,8 +75,6 @@ describe('commands printed in the UI', () => {
       const relative = path.relative(repoRoot, file).replaceAll('\\', '/')
       /** Exemptions are named, not inferred: `src/shared` cannot import `cli/io`, and `cli/io.ts` is `invocation()` itself. */
       if (relative === 'src/cli/io.ts' || relative === 'src/cli/import-plan.ts')
-        continue
-      if (HOME_FREE_HINTS.has(relative))
         continue
       // A script generated for a Windows host, where the panel's own `invocation()` would be wrong. Not a hint.
       if (relative === 'src/providers/wsl-temperature.ts')

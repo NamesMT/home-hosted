@@ -12,8 +12,9 @@ does not know either field: `logs` is read as `read`, and a `servers` limit is i
 account would keep working, with more access than it was given, so revoke it first and re-create it
 once you are back on a release that understands the grant.
 
-**`home-hosted mcp --scope ''` is now refused.** An empty value used to mean *no narrowing*, which
-silently exposed every tool; write `--scope read` (or the scopes you mean) instead.
+**Explicit empty `--scope` is now refused by `mcp`, `account create` and `account edit`.**
+It used to expose every tool or create an all-scopes account; on edit it was ignored. Pass
+`--scope read` (or the scopes you mean). Omit the flag only for the documented default.
 
 ## 0.22.0
 

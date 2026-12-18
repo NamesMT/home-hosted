@@ -1,5 +1,5 @@
 import type { Fixture } from '../api/fixture'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeFixture, makeView } from '../api/fixture'
 
 const fixtures: Fixture[] = []
@@ -84,13 +84,37 @@ describe('a credential narrowed to named servers', () => {
     expect((await created.app.request('/api/servers/start-all', { method: 'POST', headers: grant(created, undefined).headers })).status).toBe(200)
   })
 
+  it('authorizes an MCP start before freeing its port, even with an omitted workspace', async () => {
+    const created = await fixture()
+    const free = vi.spyOn(created.supervisor, 'freePort')
+    const start = vi.spyOn(created.supervisor, 'start')
+    const invoke = async (id: string, headers: Record<string, string>) => (await created.app.request('/api/mcp', {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_server', arguments: { id, freePort: true } } }),
+    })).json()
+    const { headers } = grant(created, ['gateway'])
+    expect(await invoke('files', headers)).toMatchObject({ result: { isError: true } })
+    expect(await invoke('gateway', grant(created, ['gateway'], 'read').headers)).toMatchObject({ result: { isError: true } })
+    const other = grant(created, ['gateway'])
+    created.globalSecrets.updateAccount(other.accountId, { workspaces: ['staging'] })
+    expect(await invoke('gateway', other.headers)).toMatchObject({ result: { isError: true } })
+    expect(free).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+    expect(await invoke('gateway', headers)).toMatchObject({ result: { isError: false } })
+    expect(free).toHaveBeenCalledBefore(start)
+    free.mockResolvedValueOnce({ ok: false, port: null, terminated: [], forced: [], skipped: [], free: false })
+    expect(await invoke('gateway', headers)).toMatchObject({ result: { isError: true } })
+    expect(start).toHaveBeenCalledTimes(1)
+  })
+
   it('cannot deploy a server outside the grant, which would restart it', async () => {
     const created = await fixture()
     const { headers } = grant(created, ['gateway'])
     // `files` declares no deploy, so a refusal here is the grant's, not NO_DEPLOY's.
     const refused = await created.app.request('/api/servers/files/deploy', { method: 'POST', headers })
     expect(refused.status).toBe(403)
-    expect(await refused.json()).toMatchObject({ code: 'TOKEN_SCOPE', detail: { id: 'files' } })
+    expect(await refused.json()).toMatchObject({ code: 'TOKEN_SCOPE', detail: { id: 'files' }, message: expect.stringContaining('deploy') })
   })
 
   it('is told only about the workspaces it may use when an id is elsewhere', async () => {

@@ -17,7 +17,7 @@ export function passwordWarning(password: string): string | null {
 const idArg = { type: 'positional', required: false, description: 'the account id' } as const
 const scopeArg = { type: 'string', description: `comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` } as const
 const workspaceArg = { type: 'string', alias: 'w', description: 'limit it to these workspaces (comma-separated)' } as const
-const serversArg = { type: 'string', description: 'limit its start, stop and restart to these server ids (comma-separated; "none" allows none, "" lifts it)' } as const
+const serversArg = { type: 'string', description: 'limit its start, stop, restart and deploy to these server ids (comma-separated; "none" allows none, "" lifts it)' } as const
 const labelArg = { type: 'string', description: 'a human label, defaults to the id' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
 
@@ -44,7 +44,7 @@ function workspacesOf(raw: unknown): string[] | undefined {
 
 /**
  * What `--servers` asks for, in the three states the narrowing has. `none` — the word, alone — is an
- * empty grant, because a server id cannot be spelled that way in the picker either; `""` is a clear;
+ * empty grant; use the UI or API to select a literal server named `none`. `""` is a clear;
  * a list is those ids. Absent is `undefined`: leave it as it is.
  *
  * `none` exists because `""` already means *lift the grant* (`edit` reads it the same way `-w ""`
@@ -348,9 +348,11 @@ export const accountCommand = defineCommand({
 
 /** The scopes a `--scope` flag names, or `null` for "every scope". */
 function parseScopes(raw: unknown): string[] | null {
-  if (typeof raw !== 'string' || raw.trim().length === 0)
+  if (raw === undefined)
     return null
-  const wanted = raw.split(',').map(scope => scope.trim()).filter(scope => scope.length > 0)
+  const wanted = typeof raw === 'string' ? raw.split(',').map(scope => scope.trim()).filter(Boolean) : []
+  if (wanted.length === 0)
+    fail('--scope needs at least one scope, for example `--scope read`')
   const unknown = wanted.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
   if (unknown.length > 0)
     fail(`unknown scope${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')} — expected any of ${API_TOKEN_SCOPES.join(', ')}`)
