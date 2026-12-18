@@ -9,7 +9,7 @@ gh workflow run release.yml -f version=<version>     # -f dry-run=true to rehear
 
 `release.yml` runs the macOS/Windows suite (`cross-platform.yml`) at that commit, the browser pass
 (`pnpm run smoke`), lint/types/tests, builds the CLI and every UI zip, lets changelogen write the
-changelog and bump `package.json`, tags `v<version>`, creates the GitHub release with the UI zips
+changelog and bump `package.json`, tags `v<version>`, validates the notes before pushing the commit and tag together, creates the GitHub release with the UI zips
 attached, and publishes to npm through trusted publishing (OIDC, no token). A package's first-ever
 publish has to be done by hand: npm offers trusted publishing only for an existing package.
 `npm publish` exiting 0 is the answer; the registry can take ten minutes to show it, so do not poll.

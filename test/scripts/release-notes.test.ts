@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -19,14 +18,14 @@ afterEach(() => {
  * the order they appear in the document (which is newest-first, as the real file is).
  */
 function project(options: { version: string, sections: Array<{ version: string, body: string }> }): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-notes-'))
+  const dir = fs.mkdtempSync(path.join(repo, '.hh-notes-'))
   roots.push(dir)
   fs.cpSync(path.join(repo, 'scripts'), path.join(dir, 'scripts'), { recursive: true })
   fs.mkdirSync(path.join(dir, '.agentDocs'), { recursive: true })
 
   fs.writeFileSync(
     path.join(dir, 'CHANGELOG.md'),
-    `# Changelog\n\n## v${options.version.split('.')[0]}.${options.version.split('.')[1]}.${options.version.split('.')[2]}\n\n### Fixes\n\n- something\n\n## v0.13.0\n\n- older\n`,
+    `# Changelog\n\n## v${options.version}\n\n### Fixes\n\n- something\n\n## v0.13.0\n\n- older\n`,
   )
 
   const upgrading = ['# Upgrading', '']
@@ -51,6 +50,28 @@ const THREE = [
 ]
 
 describe('release-notes carries every pending migration', () => {
+  it('omits later prereleases and the stable release from a preview', () => {
+    const dir = project({
+      version: '1.0.0-rc.2',
+      sections: [
+        { version: '1.0.0', body: 'Stable only' },
+        { version: '1.0.0-rc.10', body: 'Later preview' },
+        { version: '1.0.0-rc.2', body: 'Current preview' },
+        { version: '1.0.0-rc.1', body: 'Earlier preview' },
+      ],
+    })
+    const body = notes(dir, '1.0.0-rc.2')
+    expect(body).toMatch(/Earlier preview[\s\S]+Current preview/)
+    expect(body).not.toContain('Later preview')
+    expect(body).not.toContain('Stable only')
+  })
+
+  it('rejects empty notes even when upgrade instructions exist', () => {
+    const dir = project({ version: '1.0.0', sections: THREE })
+    fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '## v1.0.0\n \n## v0.9.0\nOld')
+    expect(() => notes(dir, '1.0.0')).toThrow(/empty CHANGELOG/)
+  })
+
   it('includes all earlier sections, not only the one whose number matches', () => {
     const dir = project({ version: '0.16.0', sections: THREE })
     const body = notes(dir, '0.16.0')

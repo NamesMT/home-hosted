@@ -9,10 +9,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import semver from 'semver'
 
 const version = (process.argv[2] ?? '').trim().replace(/^v/, '')
-// Validated, so the version is safe to build a RegExp from below.
-if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Z.-]+)?$/i.test(version)) {
+if (semver.valid(version) !== version) {
   console.error(`usage: release-notes.mjs <version>   (e.g. 0.7.18 or 0.7.18-rc.1)`)
   process.exit(1)
 }
@@ -40,10 +40,11 @@ if (end === -1)
 
 const changelog = lines.slice(start + 1, end).join('\n').trim()
 
-/**
- * Every `.agentDocs/UPGRADING.md` section at or below `version`, oldest first, compared numerically.
- * All of them, not just the matching one: a release may ship sections written for several versions.
- */
+if (!changelog) {
+  console.error(`[release] empty CHANGELOG.md section for ${version}`)
+  process.exit(1)
+}
+
 function migrationsTo(version) {
   const upgrading = path.join(fileURLToPath(new URL('..', import.meta.url)), '.agentDocs', 'UPGRADING.md')
   if (!fs.existsSync(upgrading))
@@ -55,34 +56,13 @@ function migrationsTo(version) {
     .filter(entry => entry.matched !== null)
     .map(entry => ({ index: entry.index, version: entry.matched[1] }))
 
-  const triples = text => text.split('.').slice(0, 3).map(part => Number.parseInt(part, 10))
-  const target = triples(version)
-  const earlier = headings.filter((heading) => {
-    const candidate = triples(heading.version)
-    for (let index = 0; index < 3; index += 1) {
-      if (candidate[index] !== target[index])
-        return candidate[index] < target[index]
-    }
-    // Equal triples: the version being released, whose own section belongs in the body.
-    return true
-  })
-
-  return earlier
-    .map((heading) => {
-      const next = headings.find(other => other.index > heading.index)
-      const body = source.slice(heading.index + 1, next === undefined ? source.length : next.index).join('\n').trim()
-      return { version: heading.version, body }
-    })
-    .filter(entry => entry.body.length > 0)
-    .sort((left, right) => {
-      const a = triples(left.version)
-      const b = triples(right.version)
-      for (let index = 0; index < 3; index += 1) {
-        if (a[index] !== b[index])
-          return a[index] - b[index]
-      }
-      return 0
-    })
+  return headings
+    .map((heading, index) => ({
+      version: heading.version,
+      body: source.slice(heading.index + 1, headings[index + 1]?.index).join('\n').trim(),
+    }))
+    .filter(entry => entry.body && semver.valid(entry.version) && semver.lte(entry.version, version))
+    .sort((left, right) => semver.compare(left.version, right.version))
 }
 
 const migrations = migrationsTo(version)

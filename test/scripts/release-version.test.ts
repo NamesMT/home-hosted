@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -131,7 +130,7 @@ describe('check-release-version', () => {
     const version = [...original.matchAll(/^## v(\d+\.\d+\.\d+)/gm)][0]?.[1]
     expect(version, 'the changelog must have at least one released version').toBeDefined()
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-notes-'))
+    const dir = fs.mkdtempSync(path.join(repo, '.hh-notes-'))
     try {
       fs.cpSync(path.join(repo, 'scripts'), path.join(dir, 'scripts'), { recursive: true })
       const body = original.replace(/\r\n|\r/g, '\n')
