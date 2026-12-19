@@ -69,6 +69,32 @@ async function makeService(options: {
 const crash: NotificationEvent = { serverId: 'web', label: 'Web', reason: 'crash', detail: 'gave up' }
 
 describe('notification policy', () => {
+  /**
+   * A held state change (a flap inside its cooldown) parks a timer. It must not park the caller, and it
+   * must not quiet a different server: the cooldown key carries the server id.
+   */
+  it('settles a dispatch while a state change is held, and still sends another server', async () => {
+    const service = await makeService({ telegram: { enabled: true, chatId: '1', cooldownMs: 120_000 }, token: 'token' })
+    const sent: string[] = []
+    stubApi('token', 'sendMessage', async (...args: unknown[]) => {
+      sent.push(String(args[1]))
+    })
+
+    await service.dispatch({ serverId: 'web', label: 'Web', reason: 'unhealthy', detail: 'slow' })
+    // Within the window: the opposite state change is held for the timer rather than sent.
+    await service.dispatch({ serverId: 'web', label: 'Web', reason: 'recovered', detail: 'ok' })
+    await flush()
+
+    // A different server is a different cooldown key, so its crash goes out at once.
+    const settled = await Promise.race([
+      service.dispatch({ serverId: 'api', label: 'Api', reason: 'crash', detail: 'gave up' }),
+      new Promise(resolve => setTimeout(resolve, 2000, 'hung')),
+    ])
+    expect(settled, 'dispatch must settle while another event is held').not.toBe('hung')
+    await flush()
+    expect(sent.some(text => text.includes('Api'))).toBe(true)
+  })
+
   it('stays silent while notifications are switched off', async () => {
     const service = await makeService({ telegram: { enabled: false, chatId: '1' }, token: 'token' })
     expect(service.shouldNotify(crash)).toBe(false)
