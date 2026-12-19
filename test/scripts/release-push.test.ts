@@ -56,14 +56,20 @@ function repository(): { remote: string, work: string } {
   dirs.push(root)
   const remote = path.join(root, 'remote.git')
   git(root, 'init', '-q', '--bare', remote)
+  // The step pushes `refs/heads/main` by name, so the clone's branch is renamed rather than guessed:
+  // a clone takes the name from the remote's HEAD, which a bare repo created here does not have.
   const work = path.join(root, 'work')
   git(root, 'clone', '-q', remote, work)
+  git(work, 'checkout', '-q', '-B', 'main')
   git(work, 'config', 'user.email', 'test@example.invalid')
   git(work, 'config', 'user.name', 'test')
   fs.writeFileSync(path.join(work, 'a'), 'a\n')
   git(work, 'add', 'a')
   git(work, 'commit', '-qm', 'base')
   git(work, 'push', '-q', 'origin', 'HEAD:main')
+  // Point the bare remote's HEAD at the branch it now has, so a later clone lands on it by name
+  // instead of guessing `master` and arriving with no `main`.
+  git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main')
   return { remote, work }
 }
 
@@ -97,6 +103,10 @@ describe('release.yml push step', () => {
     dirs.push(other)
     git(other, 'clone', '-q', remote, 'clone')
     const clone = path.join(other, 'clone')
+    // Whatever branch the remote actually has, checked out as `main` from that exact tip: the local
+    // name is not guaranteed to be `main` on every platform.
+    const remoteBranch = git(remote, 'symbolic-ref', '--short', 'HEAD')
+    git(clone, 'checkout', '-q', '-B', 'main', `origin/${remoteBranch}`)
     git(clone, 'config', 'user.email', 'test@example.invalid')
     git(clone, 'config', 'user.name', 'test')
     fs.writeFileSync(path.join(clone, 'untested'), 'x\n')
