@@ -16,8 +16,10 @@ import { SecretsStore } from '#src/config/secrets'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceError } from '#src/config/workspaces'
 import { UNKNOWN_SERVER } from '#src/helpers/action-result'
+import { rotateLog } from '#src/helpers/daemon-log'
 import { logger } from '#src/helpers/logger'
 import {
+  daemonLogPath,
   dataRoot,
   ensureStateDir,
   projectDir,
@@ -84,6 +86,7 @@ export interface PanelServiceOptions {
   autostart: boolean
 }
 
+const LOG_ROTATE_INTERVAL_MS = 60 * 60 * 1000
 const TICK_MS = 1000
 
 /**
@@ -94,6 +97,8 @@ export class PanelService {
   private readonly runtimes = new Map<string, WorkspaceRuntime>()
   /** Workspaces a `remove()` has reserved but not yet dropped, counted by the last-one check. */
   private readonly removing = new Set<string>()
+  /** When the panel last checked its own log size: rotation is hourly, not per tick. */
+  private lastLogRotateAt = 0
   private readonly timer: NodeJS.Timeout
   private disposed = false
   private ticking = false
@@ -690,6 +695,12 @@ export class PanelService {
     for (const runtime of this.workspaces()) {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)
+    }
+    // A long-running panel must not grow its own log without bound: `up` rotates once, so a panel
+    // that only ever restarts rarely would never reach that check. Hourly is enough for a 5 MB cap.
+    if (now - this.lastLogRotateAt >= LOG_ROTATE_INTERVAL_MS) {
+      this.lastLogRotateAt = now
+      rotateLog(daemonLogPath)
     }
     // A certificate arriving or expiring changes what the proxy serves; the store read is cached.
     const proxy = this.options.proxy()
