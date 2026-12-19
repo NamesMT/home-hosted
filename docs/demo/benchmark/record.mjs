@@ -1,16 +1,10 @@
-// A typed record the model fills instead of hoping a screen reads its prose correctly.
-//
-// The answer screen has to infer which service a sentence is about, whether a word is negated and
-// which of two contradictory clauses wins. That is parsing, and every attempt at it accepted a wrong
-// answer or rejected a right one. A record removes the guesswork: the model states the facts, and the
-// grader compares them with the fixture's own.
+// A typed record the model fills instead of hoping a screen reads its prose correctly. Parsing prose
+// for subject, negation and contradictory clauses accepted wrong answers and rejected right ones; a
+// record leaves only the comparison.
 
 import { FIXTURE } from './home.mjs'
 
-/**
- * The record each informational task asks for. `null` means the task is an action, whose evidence is
- * what it did to the panel rather than what it said.
- */
+/** The keys each informational task asks for; an action task is absent, graded by what it did. */
 export const RECORD_FIELDS = {
   where: ['workspace', 'id', 'port'],
   list: ['gateway', 'webhooks'],
@@ -20,7 +14,7 @@ export const RECORD_FIELDS = {
   neighbour: ['cause', 'webhooks'],
 }
 
-/** The states a service may be reported in. Fewer than the panel has: a record must be unambiguous. */
+/** Fewer states than the panel has: a record must be unambiguous. */
 const STATES = new Set(['running', 'crashed', 'stopped', 'unknown'])
 
 /** The fixture's own truth, so a change to it changes the grader with it. */
@@ -30,9 +24,8 @@ export const TRUTH = {
 }
 
 /**
- * The last fenced `home-hosted-record` block in an answer, parsed, or null when the answer carries
- * none. A model that ignores the instruction is a format failure, not a wrong fact, and the caller
- * reports the two separately.
+ * The last fenced json block in an answer, or null when there is none. Ignoring the instruction is a
+ * format failure rather than a wrong fact, and the caller reports the two separately.
  */
 export function recordOf(answer) {
   const blocks = [...String(answer).matchAll(/```json[ \t]*\n([\s\S]*?)```/g)]
@@ -73,9 +66,7 @@ function port(value) {
  */
 export function recordMatches(task, record) {
   const fields = RECORD_FIELDS[task]
-  if (fields === undefined)
-    return false
-  if (record === null)
+  if (fields === undefined || record === null)
     return false
   for (const field of fields) {
     const value = record[field]

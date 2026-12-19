@@ -132,9 +132,8 @@ close its answer with one fenced `json` block holding exactly the facts the task
 ```
 
 [record.mjs](benchmark/record.mjs) holds the keys each task asks for and compares them with the
-fixture's own truth, so a wrong port fails however convincing the prose beside it is. A missing key
-fails too: the record exists so the model commits. A state may be said the everyday ways —
-`crashed`/`exited`, `stopped`/`not started`.
+fixture's own truth, so a wrong port fails however convincing the prose beside it is, and a missing key
+fails because the record exists so the model commits.
 
 - **Action tasks** are graded by what they did to the panel, never by a record.
 - **A saved sweep without records still replays**: the flag travels with each entry, and an entry that
