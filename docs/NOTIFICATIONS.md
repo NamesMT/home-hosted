@@ -123,7 +123,10 @@ unreachable URL is visible rather than silently swallowing alerts.
 process cannot flood one destination and one destination's window never silences another. Its box
 edits **seconds**; `0` turns the throttle off.
 
+- The window lives in the panel's memory, so restarting the panel starts a new one: the first
+alert after a start is always sent.
 - A failed send does not start the window, so the next alert still goes out.
 - A state change inside the window is not lost: if a server goes unhealthy, recovers and goes unhealthy
   again, the state it ends in is sent when the window closes. A flap that ends where it began stays
   one message.
+
