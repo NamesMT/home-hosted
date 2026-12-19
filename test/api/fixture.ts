@@ -15,6 +15,7 @@ import { SecretsStore } from '#src/config/secrets'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceError, WorkspaceRegistry } from '#src/config/workspaces'
+import { missingServer } from '#src/helpers/action-result'
 import { ddnsProvider } from '#src/providers/ddns'
 import { AcmeChallengeService } from '#src/services/acme-challenge'
 import { AuthService } from '#src/services/auth'
@@ -161,9 +162,10 @@ function emptySupervisor(
     getState: () => ({}) as never,
     startAll: async () => {},
     stopAll: async () => {},
-    start: async () => ({ ok: true }),
-    stop: async () => ({ ok: true }),
-    restart: async () => ({ ok: true }),
+    // The real supervisor refuses an undeclared id here; a stub that always succeeds hides the 404 shape.
+    start: async (id: string) => lookup?.(id) === undefined ? missingServer(id) : { ok: true },
+    stop: async (id: string) => lookup?.(id) === undefined ? missingServer(id) : { ok: true },
+    restart: async (id: string) => lookup?.(id) === undefined ? missingServer(id) : { ok: true },
     clearLogs: () => {},
     logLines: () => [],
     freePort: async () => ({ ok: true, port: null, terminated: [], forced: [], skipped: [], free: true }),
