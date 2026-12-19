@@ -5,10 +5,12 @@ import {
   controlSchema,
   defaultsSchema,
   hostSchema,
+  jobPatchSchema,
   logsSchema,
   notificationsSchema,
   proxyConfigSchema,
   proxyPatchSchema,
+  serverPatchSchema,
   settingsPatchSchema,
   tlsSchema,
   workspaceSettingsPatchSchema,
@@ -76,6 +78,30 @@ describe('a nested patch group mirrors its base schema', () => {
       for (const key of nested)
         expect(covered.has(key), `${container}.${key} has no pair in the list above, so nothing checks it against its base schema`).toBe(true)
     }
+  })
+
+  /**
+   * ArkType keeps a default through `.partial()`, so a patch field declared `= value` would overwrite
+   * a stored setting nobody sent. Comparing key sets does not see that; the JSON schema does.
+   */
+  it.each([
+    ['server', serverPatchSchema],
+    ['job', jobPatchSchema],
+    ['settings', settingsPatchSchema],
+    ['workspace settings', workspaceSettingsPatchSchema],
+  ])('no %s patch field carries a default', (_name, schema) => {
+    const defaulted: string[] = []
+    const walk = (props: Props | undefined, path: string): void => {
+      for (const [key, value] of Object.entries(props ?? {})) {
+        if (value === undefined || typeof value !== 'object')
+          continue
+        if ('default' in value)
+          defaulted.push(`${path}${key}`)
+        walk(value.properties, `${path}${key}.`)
+      }
+    }
+    walk(properties(schema), '')
+    expect(defaulted).toEqual([])
   })
 
   it('the proxy patch covers every proxy config field', () => {
