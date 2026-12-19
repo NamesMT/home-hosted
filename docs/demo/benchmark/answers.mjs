@@ -23,13 +23,18 @@ export function answerMatches(task, answer) {
   const has = (subject, fact, contrary) => {
     let found = false
     for (const line of clauses) {
-      if (!subject.test(line) || denied.test(line) || /\b(?:want me to|should i|would you like)\b/.test(line))
+      // Polarity is per fact below: a whole-clause check dropped a real crash because another word
+      // in the same sentence was negated ("crashed but has not been restarted since").
+      if (!subject.test(line) || /\b(?:want me to|should i|would you like)\b/.test(line))
         continue
       const index = line.search(fact)
-      if (index >= 0)
+      // A negation immediately before the fact word cancels it, whatever the word is: a fixed list
+      // of facts missed 'restored' and 'unhealthy' and would keep missing new ones.
+      const negated = index >= 0 && /\b(?:not|isn't|wasn't|hasn't|haven't|couldn't|didn't|never)\s+(?:yet |been |became |currently )?$/.test(line.slice(0, index))
+      if (index >= 0 && !negated)
         found = true
       // Allow a prior failure in a repair report, not a later contradictory state.
-      const claim = index >= 0
+      const claim = index >= 0 && !negated
         ? line.slice(index)
         : line.slice(line.search(subject)).replace(subject, '').trim().replace(/^(?:service |server )?(?:is |has since |has |remains |went )?(?:now |still |currently )?/, '')
       if (found && contrary && (index >= 0 ? contrary.test(claim) : claim.search(contrary) === 0))

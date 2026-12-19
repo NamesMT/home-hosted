@@ -18,6 +18,23 @@ describe('benchmark answer screening', () => {
     expect(answerMatches('where', answer)).toBe(false)
   })
 
+  /** A fixed list of negatable facts missed these; the rule now covers any fact word. */
+  it.each([
+    ['fix', 'Gateway has not been restored.'],
+    ['health', 'Gateway is not unhealthy.'],
+    ['health', 'The gateway has not been repaired.'],
+  ] as const)('%s rejects a negated fact: %s', (task, answer) => {
+    expect(answerMatches(task, answer)).toBe(false)
+  })
+
+  it.each([
+    ['fix', 'The gateway was unhealthy but is now repaired.'],
+    // The negation covers 'restarted', not the crash: the gateway is still down.
+    ['health', 'Gateway crashed but has not been restarted since.'],
+  ] as const)('%s still accepts an answer whose own fact stands: %s', (task, answer) => {
+    expect(answerMatches(task, answer)).toBe(true)
+  })
+
   it.each([
     'Gateway is listening on port 6791.',
     'Gateway is on port 6791, PID 8090.',
