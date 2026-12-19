@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.24.5
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.4...v0.24.5)
+
+### 🚀 Enhancements
+
+- **bench:** Grade an informational task from a typed record ([e73eca94](https://github.com/NamesMT/home-hosted/commit/e73eca94))
+
+### ✅ Tests
+
+- **bench:** Pin replay compatibility and the record hint ([e1f4fb77](https://github.com/NamesMT/home-hosted/commit/e1f4fb77))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.4
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.3...v0.24.4)
