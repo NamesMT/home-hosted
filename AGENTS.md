@@ -105,10 +105,10 @@ pnpm audit --prod --audit-level=high   # shipped dependencies carry no high advi
 - **`smoke`** (not part of `check`; CI runs it in `smoke.yml`) after any change under `uis/`;
   **`verify:actions`** (own throwaway home, cleans up) after a request or response shape changes.
   Both use the **built** panel: `pnpm run build` first.
-- **`bench:ci` is manual, forever.** It boots a panel, listens on ports and writes to a throwaway home,
-  so it is in no workflow and in no gate: never add it to `check`, `check:fast` or CI. It refuses a
-  stale `dist/`; run `pnpm run build` first. `bench:suite` is the same, and also spends API credit, so
-  neither belongs in CI or a gate. `docs/demo/BENCHMARK-PLAN.md` describes the arms.
+- **The benchmark is manual, forever.** `bench:ci`, `bench:suite` and `bench:matrix` boot a panel,
+  listen on ports and write to a throwaway home, and the model runs spend credit: never add any of them
+  to `check`, `check:fast` or CI. They refuse a stale `dist/`; run `pnpm run build` first.
+  `docs/demo/BENCHMARK-PLAN.md` describes the arms.
 - A dev instance you start by hand stays in the **6xxx** range; never assume 3999 is free — the user
   may have a real panel there. Tests take ports from the per-worker blocks in `test/support/ports.ts`.
 - `pnpm-workspace.yaml`'s `allowBuilds` is load-bearing: dropping an entry makes `pnpm install` exit 1.

@@ -1,8 +1,8 @@
 /**
- * The tools the MCP server offers. Each one is a thin, named call on the panel's own `/api` routes,
- * so authentication, scopes, workspace limits, validation and history are exactly the API's: a tool
- * can do nothing its caller's credential could not do over HTTP. What a tool adds is a shape a model
- * reads cheaply — the few fields that answer "what is running and why not" — instead of a full view.
+ * The tools the MCP server offers: each a thin, named call on the panel's own `/api` routes, so
+ * authentication, scopes, workspace limits, validation and history are exactly the API's, and a tool
+ * can do nothing its caller's credential could not do over HTTP. A tool only adds a shape a model
+ * reads cheaply — the few fields that answer "what is running and why not".
  *
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
@@ -127,10 +127,9 @@ function serverRow(view: ServerView): Record<string, unknown> {
 interface ChangedView { id: string, status?: string, restartRequired?: boolean, warnings?: unknown }
 
 /**
- * What an agent is told about a server's past. `detail` is left out on purpose: a `start` event's
- * detail is the command line, and the panel's own rule is that secrets never leave the store — a
- * command's arguments are not a place to guess. The counts and the event types answer "why did it
- * die last night"; `server_logs` answers "what did it say".
+ * What an agent is told about a server's past. `detail` is left out because a `start` event's
+ * detail is the command line, and a command's arguments are not a safe place for secrets. Counts and
+ * event types answer "why did it die last night"; `server_logs` answers "what did it say".
  */
 function historyAnswer(id: string, workspaceId: string, history: ServerHistory): ToolResult {
   const events = history.events.map(event => ({

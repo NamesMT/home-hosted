@@ -82,12 +82,7 @@ const ACCESSES = ['mcp', 'none', 'token']
 /** What the agent is told beyond the tools it can see. `none` is the baseline; `skill` adds SKILL.md. */
 const SKILL_MODES = ['none', 'skill']
 
-/**
- * A **grant**: the panel scopes the model's tools carry, which is every permission it can have.
- *
- * This is not a suite and never was — it wants no tasks, only decides what the tasks may do. `blind`
- * is a shell and nothing else; the other three are what a credential of that breadth offers.
- */
+/** A **grant**: the MCP scopes the model's tools carry. It sets permissions, never tasks. */
 const GRANTS = {
   /** No bridge is opened for a blind grant. */
   blind: [],
@@ -97,16 +92,9 @@ const GRANTS = {
 }
 
 /**
- * A **suite**: which questions to ask, and the access it means by default when a person names none.
- *
- * `access` is how the agent may reach the panel while answering:
- *
- * - `mcp`  — the stdio bridge, scoped by `grant`. What every earlier suite used.
- * - `none` — an anonymous loopback API read, with permission to inspect local status.
- * - `token` — a shell and an authorised HTTPS origin; find the bearer in the environment.
- *
- * `discovery` answers the product question (does an agent find the panel at all) and takes the
- * shell-only access, because with tools every model finds it for free.
+ * A **suite**: the tasks to ask and the default access — `mcp` (stdio bridge, scoped by `grant`), `none`
+ * (anonymous loopback API) or `token` (shell plus an authorised HTTPS origin with the bearer in the
+ * environment). `discovery` omits MCP tools: with them every model finds the panel for free.
  */
 const SUITES = {
   discovery: { tasks: ['bare', 'list', 'where', 'health'], grant: 'blind' },
@@ -230,10 +218,8 @@ export function modelSettings(file, env) {
   const endpoint = new URL(baseUrl)
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
     throw new Error('BENCH_API_BASE_URL must carry no credentials, query or fragment')
-  // A key over plain http on a non-loopback host crosses the network in the clear, and no amount of
-  // local isolation changes that: a container confines what the model may TOUCH, not what leaves the
-  // machine. `BENCH_ALLOW_PLAIN_HTTP=1` is the operator accepting that on their own network, and it
-  // says so on stdout so a transcript records the decision. Everything else is refused.
+  // Isolation confines what the model may touch, never what leaves the machine: a key over plain http
+  // off loopback is in the clear regardless. Only `BENCH_ALLOW_PLAIN_HTTP=1` accepts that, and says so.
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
   const plainHttp = endpoint.protocol === 'http:'
   if (endpoint.protocol !== 'https:' && !(plainHttp && loopback)) {
@@ -260,12 +246,7 @@ export function localEnv() {
   return values
 }
 
-/**
- * The SKILL.md an agent on a machine with `hh skills` installed actually has.
- *
- * Taken from `skills export -`, not from a copy in this file: the benchmark must run against the text
- * the package ships, not a paraphrase. Injection measures use after loading, not catalog selection.
- */
+/** The SKILL.md an installed agent has, from `skills export -`: measure the shipped text, not a copy. */
 async function skillText(home) {
   const { code, out } = await run(['skills', 'export', '-'], home)
   if (code !== 0)
@@ -273,13 +254,7 @@ async function skillText(home) {
   return out
 }
 
-/**
- * The one message a chat-completions answer carries, from whichever framing the gateway used.
- *
- * A gateway may answer a non-streaming request with `text/event-stream` anyway, in three shapes this
- * has seen: one JSON document; `data: {...}` frames whose message is split across them; and one JSON
- * document with a `data: [DONE]` tail appended. All three end at the same message.
- */
+/** The one message a chat-completions answer carries, from either framing: one JSON document, `data:` frames, or that plus a `[DONE]` tail. */
 export function completion(text) {
   const trimmed = text.trim()
   if (trimmed.startsWith('{')) {

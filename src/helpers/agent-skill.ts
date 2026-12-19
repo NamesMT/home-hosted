@@ -1,13 +1,10 @@
 /**
  * The agent skill `home-hosted` ships: an Agent Skills folder (agentskills.io) whose catalog entry
- * names the panel, so a coding agent asked to run or restart a server reaches for the panel that
- * already supervises it instead of starting a second copy.
- *
- * Render the invocation once as a prefix: repeating a long absolute path crowds out the actual
- * instructions. Keep the exact `--home` for authorised local operators, because a skill that
- * says `hh status` on a machine where `hh` is not on the agent's PATH, or where the panel lives in a
- * non-default home, sends the agent to a command that fails or to a panel that is not there.
- * `test/helpers/agent-skill.test.ts` checks every command and flag it names against `src/cli.ts`.
+ * names the panel, so an agent asked to run or restart a server reaches for the panel that already
+ * supervises it. The invocation is rendered once as a prefix — a repeated absolute path crowds out
+ * the instructions — and keeps the exact `--home`, so it never names a command that is not on the
+ * agent's PATH or a panel that is not there. `test/helpers/agent-skill.test.ts` checks every command
+ * and flag it names against `src/cli.ts`.
  */
 
 /** The skill's folder name and its frontmatter `name`: the spec requires the two to agree. */
@@ -209,11 +206,9 @@ export function frontmatterOf(content: string): string | null {
 }
 
 /**
- * One indented `metadata.<key>` value from a `SKILL.md`, or `null` when it is absent or empty.
- *
- * A targeted scan rather than a YAML parser: one string is needed, and a hand-edited file a strict
- * parser rejects should still be recognised and replaced. No overlapping quantifiers, because the
- * file is not the panel's to trust.
+ * One indented `metadata.<key>` value from a `SKILL.md`, or `null` when absent or empty. A targeted
+ * scan, not YAML: a hand-edited file a strict parser rejects must still be recognised and replaced, so
+ * no overlapping quantifiers either — the file is not the panel's to trust.
  */
 export function skillMetadata(content: string, key: 'version' | 'home'): string | null {
   const frontmatter = frontmatterOf(content)

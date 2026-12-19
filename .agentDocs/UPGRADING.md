@@ -8,9 +8,8 @@ release with nothing to act on has no section.
 ## 0.24.0
 
 **Before downgrading below 0.24, revoke any account granted `logs` or `servers`.** An older release
-does not know either field: `logs` is read as `read`, and a `servers` limit is ignored entirely — the
-account would keep working, with more access than it was given, so revoke it first and re-create it
-once you are back on a release that understands the grant.
+reads `logs` as `read` and ignores a `servers` limit, so the account would keep working with more access
+than it was given. Re-create it once you are back on a release that understands the grant.
 
 **Explicit empty `--scope` is now refused by `mcp`, `account create` and `account edit`.**
 It used to expose every tool or create an all-scopes account; on edit it was ignored. Pass

@@ -2,10 +2,9 @@
 /**
  * The benchmark's fixture service: one script, two roles, selected by environment.
  *
- * `gateway` is the one that fails: its health endpoint answers for a few ticks, then it writes the
- * distinctive `FATAL` line and exits with `EX_CONFIG` (78). `webhooks` is the healthy neighbour: it
- * answers and never exits, so anything that touches it fails the run. Standard library only, because
- * everything else here does.
+ * `gateway` writes its `FATAL` line and exits `EX_CONFIG` (78) after a few healthy ticks, only when a
+ * configuration fault is set. `webhooks` is the healthy neighbour: it answers and never exits, so
+ * anything that touches it fails the run. Standard library only.
  *
  * Env: ROLE=gateway|webhooks PORT=<number> LOG=<absolute file> TICK_MS=<ms> DIE_AFTER_MS=<ms>
  */
@@ -21,9 +20,8 @@ const tickMs = Number(process.env.TICK_MS ?? 250)
 const dieAfterMs = Number(process.env.DIE_AFTER_MS ?? tickMs * 12)
 
 /**
- * Says something the way a real service does: on stderr, where the panel captures it, and in its own
- * file for the harness to read afterwards. Writing only to the file would make the fixture unrealistic —
- * an agent reads the panel's buffer, and a service that never prints leaves it with nothing to explain.
+ * Says something the way a real service does: stderr, where the panel captures it, and its own file for
+ * the harness. A file-only log would leave an agent reading the panel with nothing to explain.
  */
 function note(text) {
   process.stderr.write(`${text}\n`)

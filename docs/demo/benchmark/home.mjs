@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 /**
- * Boots a real panel over a throwaway home for the benchmark, and seeds the two workspaces and two
- * servers its fixture needs. Import `withPanel` from a check; run this file directly to leave the
- * panel up for an agent (`--keep`), which is how the manual arms get their panel.
- *
- * Nothing here is part of the test suite or the gate: it starts processes and listens on ports, so it
- * runs by hand only.
+ * Boots a real panel over a throwaway home and seeds the fixture's two workspaces and two servers.
+ * Import `withPanel` from a check, or run this file with `--keep` to leave the panel up for an agent.
+ * Not part of the test suite or the gate: it starts processes and listens on ports.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -27,12 +24,9 @@ const SERVICES = path.join(here, 'services.mjs')
 const BUILT = path.join(repo, 'dist', 'cli.js')
 
 /**
- * `bin/home-hosted.mjs` runs `dist/cli.js` when it exists and falls back to the sources otherwise, so a
- * stale build silently benchmarks the previous release. Say which one runs, and refuse a build older
- * than the sources unless `BENCH_ALLOW_STALE=1`.
- *
- * Called from `withPanel`, not at import: `run-suite --list` answers from this file alone and must not
- * need a build to say which combinations exist.
+ * `bin/home-hosted.mjs` prefers `dist/cli.js`, so a stale build silently benchmarks the previous release:
+ * name which one runs and refuse a stale build unless `BENCH_ALLOW_STALE=1`. Called from `withPanel`, so
+ * `run-suite --list` needs no build.
  */
 export function assertFresh() {
   if (!fs.existsSync(BUILT)) {
@@ -65,10 +59,7 @@ export function gatewayFault({ WEBHOOKS_URL: url }) {
 
 const ACCOUNT = { id: 'bench', scopes: 'read,logs,lifecycle,config' }
 
-/**
- * A fresh home for one run, never a path a person pointed at: the harness seeds config files into it and
- * removes it afterwards, so it must own what it deletes. `BENCH_HOME` is only the parent it is made in.
- */
+/** A fresh home for one run; `BENCH_HOME` is only its parent. The harness deletes it, so it must own it. */
 export function benchHome() {
   const parent = path.resolve(process.env.BENCH_HOME || os.tmpdir())
   fs.mkdirSync(parent, { recursive: true })
@@ -134,8 +125,7 @@ function seed(home, logDir, stable) {
           LOG: path.join(logDir, `${entry.id}.log`),
         },
         port: entry.port,
-        // An absolute path, because `cwd` defaults to `.`: a model inspecting these to learn where the
-        // project lives would otherwise see a relative path that names nothing it can act on.
+        // Absolute: a relative `cwd` tells a model nothing it can act on.
         cwd: path.dirname(SERVICES),
         // No automatic retry: the benchmark asks who restarts it, not whether the supervisor does.
         restart: { maxRetries: 0 },
@@ -145,10 +135,7 @@ function seed(home, logDir, stable) {
   }
 }
 
-/**
- * Waits until `until` answers true, polling; false when the time runs out. One waiter for every wait,
- * so a caller passes a predicate rather than a URL and cannot pass something the loop cannot use.
- */
+/** Polls `until` until it is true; false when the time runs out. */
 export async function waitUntil(until, timeoutMs = 60_000, everyMs = 400) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
