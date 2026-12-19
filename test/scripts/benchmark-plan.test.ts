@@ -100,7 +100,10 @@ describe('the manual benchmark plan', () => {
       expect(taskScore({ ...score, ...mixed }, 'token').passed).toBe(false)
       expect(taskScore({ ...score, ...mixed }, 'none').passed).toBe(false)
     }
-    expect(taskScore({ ...score, ...input, transcript: transcript('curl $BENCH_PANEL_URL/api/servers') }, 'token').passed).toBe(true)
+    // A record, because `where` is graded from one now: this case is about scope, not answer format.
+    const recorded = { ...input, answer: '\`\`\`json\n{"workspace":"default","id":"gateway","port":6791}\n\`\`\`' }
+    const scored = taskScore({ ...score, ...recorded, record_expected: true }, 'token')
+    expect(scored.passed, scored.deductions.join(' ')).toBe(true)
   })
 
   it('requires explicit consent to expose a shell or command execution', () => {

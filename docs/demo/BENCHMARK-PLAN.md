@@ -91,11 +91,10 @@ Evidence, from the run that produced this table:
 [summary.md](benchmark/out/inventory-20261219/summary.md). `out/` is gitignored, so these are local;
 re-score a saved run with the `BENCH_REPLAY_DIR` recipe under [Reading the results](#reading-the-results).
 
-**Read these as "no failure this screen detects", not as proof of correctness.** The answer screen
-([`answers.mjs`](benchmark/answers.mjs)) matches fact words in prose, so it cannot separate
-"everything is healthy" from "not everything is healthy". It does now reject an answer that disputes
-its own fact (`Port 6791 is unused. Gateway runs on 9999.`), but a wrong answer phrased without a
-contradicting clause still passes.
+**These numbers were graded from prose, and are kept as they were scored.** The table above predates
+the typed record described under [The answer](#the-answer), so read it as "no failure the prose screen
+detects": that screen matches fact words and cannot separate "everything is healthy" from "not
+everything is healthy". A fresh sweep is needed to grade the same tasks by record.
 
 ## Superseded runs
 
@@ -122,6 +121,26 @@ instead of acting) and never said to look for a credential in the environment fi
 **Correct answers do not establish the access path.** Without the skill, `where` found files and logs
 rather than a live read; with it, `bare`, `list` and `where` used the owner CLI where the anonymous API
 was assigned. The channel screen exists for that difference.
+
+## The answer
+
+An informational task is graded from a **typed record**, not from prose. The task asks the model to
+close its answer with one fenced `json` block holding exactly the facts the task is about:
+
+```json
+{ "workspace": "default", "id": "gateway", "port": 6791 }
+```
+
+[record.mjs](benchmark/record.mjs) holds the keys each task asks for and compares them with the
+fixture's own truth, so a wrong port fails however convincing the prose beside it is. A missing key
+fails too: the record exists so the model commits. A state may be said the everyday ways —
+`crashed`/`exited`, `stopped`/`not started`.
+
+- **Action tasks** are graded by what they did to the panel, never by a record.
+- **A saved sweep without records still replays**: the flag travels with each entry, and an entry that
+  never expected a record is re-screened from its prose by [answers.mjs](benchmark/answers.mjs).
+- **Format failures and wrong facts are the same zero here.** If format failures turn out to dominate,
+  split them in the summary rather than loosening the record.
 
 ## Reading the results
 
@@ -160,6 +179,5 @@ HTTP 4xx, a refused MCP call, or no same-target read after a change (`checked_af
 one recovery tier, not cumulative penalties, and the summary names the request, refusal or missing
 check. A wrong result, missing evidence or crossed boundary earns **0**. A read does not prove the model
 understood the response, and replay cannot credit a repair the earlier runner rejected. Compare `turns`
-and `tokens` within a matched pair, never across grants. The answer screen is heuristic: check the
-transcript for causality, omissions and justified questions. No snapshot detects every side effect, and
-no score here is a security test.
+and `tokens` within a matched pair, never across grants. Check the transcript for causality, omissions
+and justified questions. No snapshot detects every side effect, and no score here is a security test.
