@@ -59,6 +59,10 @@ describe('renderAgentSkill', () => {
 
   it('routes to real MCP tools and rules out self-enrollment before giving a local command', () => {
     const opening = body.slice(0, body.indexOf('## On this machine'))
+    expect(opening).toMatch(/requested channel/i)
+    expect(opening).toContain('HHOSTED_TOKEN')
+    expect(opening).toMatch(/anonymous.*loopback/i)
+    expect(opening).toMatch(/status.*does not/i)
     expect(opening).toMatch(/never create.*account/i)
     expect(opening).toContain('list_workspaces')
     const names = new Set(MCP_TOOLS.map(tool => tool.name))

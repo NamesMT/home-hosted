@@ -26,7 +26,7 @@ vi.mock('#src/services/supervisor/port-preflight', async (importOriginal) => {
   }
 })
 
-const { probeEntry } = await import('#src/services/supervisor/health')
+const { awaitReadiness, probeEntry, endProcessReadings } = await import('#src/services/supervisor/health')
 
 function makeEntry(port: number): Entry {
   return {
@@ -34,6 +34,7 @@ function makeEntry(port: number): Entry {
     status: 'stopped',
     portState: 'unknown',
     runToken: 0,
+    pendingRestart: null,
     lastOccupancyProbeAt: 0,
     lastProbeAt: 0,
     probing: false,
@@ -43,6 +44,37 @@ function makeEntry(port: number): Entry {
 const ctx = {} as never
 
 describe('the occupancy probe across a run', () => {
+  it('drops occupancy on exit and samples the stopped port on the next tick', async () => {
+    const entry = makeEntry(45505)
+    gate.result = true
+    await probeEntry(ctx, entry, 20_000)
+    expect(entry.portState).toBe('in-use')
+
+    endProcessReadings(entry)
+    expect(entry.portState).toBe('unknown')
+    gate.result = false
+    await probeEntry(ctx, entry, 20_100)
+    expect(entry.portState).toBe('free')
+  })
+
+  it('does not restore a dead listener when readiness completes after exit', async () => {
+    const entry = makeEntry(45506)
+    entry.status = 'starting'
+    entry.config.health.startTimeoutMs = 5000
+    const child = {} as NonNullable<Entry['child']>
+    entry.child = child
+    gate.result = true
+    gate.hold()
+    const ready = awaitReadiness({ isDisposed: () => false, log: vi.fn(), publishServer: vi.fn() } as never, entry, child)
+    entry.child = null
+    entry.status = 'crashed'
+    endProcessReadings(entry)
+    gate.open()
+    await ready
+    expect(entry.portState).toBe('unknown')
+    expect(entry.status).toBe('crashed')
+  })
+
   it('does not write its answer onto a newer run', async () => {
     const entry = makeEntry(45501)
     gate.result = false

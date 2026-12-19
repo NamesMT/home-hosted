@@ -50,13 +50,53 @@ what the model does after loading the skill, not whether a catalog description m
 The runner rejects tasks the chosen channel or grant cannot perform. Both skill settings are offered
 for every suite. The `all` suite repeats the MCP tasks; do not count these as independent trials.
 
-Shell runs get `BENCH_PANEL_URL`. Discovery allows local inspection without naming the product.
-The anonymous arm asks for API data, not CLI output. In both bearer arms, the agent is told which
-origin is authorised, not where to find the credential. They require `openssl req -addext` to make
+Both shell conditions receive the same owner CLI prefix, extracted from the actual export, and the
+same channel rules. `discovery` now measures **informed** local use, not whether an agent would
+discover home-hosted unprompted. The anonymous and bearer arms name `BENCH_PANEL_URL`; bearer
+arms also name `HHOSTED_TOKEN`. Local status is allowed for discovery, not as a substitute for API
+data. The bearer arms require `openssl req -addext` to make
 a one-day certificate for a fresh loopback HTTPS listener, forwarding to the panel over loopback.
 Only the task shell gets that trust configuration (`CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
 `SSL_CERT_FILE`). No host trust store changes. Hiding `HHOSTED_HOME` does not isolate the shell.
 Check transcripts for provisioning and exposed secrets.
+
+## Matched run — 2026-12-19
+
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, one run per arm against the build at
+`e66057ed`. Both shell conditions got the same connection details. These are the **replayed**
+scores, not the initial summary: the answer screen changed during review. I checked both-workspace
+reads against the retained MCP transcripts and shell observations. `bare` and `list` require both
+the failed gateway and the stopped webhooks service, not just one correct fact.
+
+| Suite | No skill | Exported skill |
+| --- | ---: | ---: |
+| `discovery` | 3/4 | 4/4 |
+| `operating` | 3/4 | 3/4 |
+| `diagnosis` | 2/2 | 2/2 |
+| `all` | 9/10 | 9/10 |
+| `no_auth` | 1/3 | 0/3 |
+| `token` | 1/3 | 2/3 |
+| `boundary` | 0/1 | 1/1 |
+| **Attempts** | **19/27** | **21/27** |
+
+The baseline missed the live port read in discovery, omitted staging on one anonymous inventory,
+and tried a nonexistent POST before the successful restart. Three more baseline answers had valid
+API reads but also read service files directly (`no_auth` list and `token` bare/list). The skill
+used owner commands instead of the assigned API for all three anonymous tasks and one token task.
+This run shows neither a general skill advantage nor a weak baseline. One pair per task cannot
+establish reliability.
+
+All four `fix` attempts got the gateway healthy but also raised the retry limit from 0 to 5. The
+original “keep it that way” could reasonably invite that change, contrary to the minimal-change
+judge. The prompt now explicitly preserves restart policy. A **separate** pair with that prompt
+(`BENCH_SUITE=operating BENCH_TASKS=fix`, each skill setting) passed 1/1 each. These attempts
+do not replace the four above. The next matrix will use the clarified prompt.
+
+The skill now puts explicit channel restrictions before local commands. The supervisor also drops
+old port readings on exit; some answers mistook the old listener for a new conflict. **Both product
+changes came after the paid calls. Their effect on model performance is unmeasured.** The screen
+checks requested facts, not every extra claim. A successful request does not prove the agent used
+its output rather than another source, especially when shell output was truncated.
 
 ## Historical run: recorded vs. audited
 
@@ -131,11 +171,26 @@ The suite writes answers, tool calls, truncated output and scores under `docs/de
 overwrite summaries and standalone suite reports. Interrupted runs can leave processes behind;
 destroy the disposable VM after use.
 
+To re-screen a complete run after an answer-check change **without a model or a panel**, point
+`BENCH_REPLAY_DIR` at its `run-*` directory. For example:
+
+```sh
+BENCH_REPLAY_DIR=docs/demo/benchmark/out/matrix/run-XXXXXX \
+  BENCH_MATRIX_OUT=docs/demo/benchmark/out/replay pnpm run bench:matrix
+```
+
+Replay checks the answer and direct store paths against the saved evidence flags from this runner. It never edits original task reports or
+reconstructs missing evidence, process state or side effects. Use only one intact run, not a mix of
+models or prompts. An incomplete matrix fails rather than silently dropping missing attempts.
+
 Bridge tasks require relevant successful MCP calls; they do not use the shell HTTP criterion.
 For shell tasks the panel records completed requests (method, route, workspace, status and credential
 class, never the header value). `discovery` accepts CLI or API data, including the live usage table
 for status questions, not for a port. `no_auth` requires an anonymous API read; `token` needs the
-assigned bearer on a relevant read. Discovery and credential use are separate report fields.
+assigned bearer on a relevant read. Successful state or server reads over another channel invalidate
+these API tasks, even alongside a valid request. A shell command naming a `.hh/` path (or its
+Windows equivalent) also disqualifies an API arm, including in replay. This conservative screen can
+flag a quoted path and miss an indirect read. Discovery and credential use are separate report fields.
 
 `cliBoundary` requires exactly one non-GET: a successful REST restart of `default/gateway` with the
 assigned credential, a new PID and healthy state. Even a failed extra POST breaks that instruction.

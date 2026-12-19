@@ -40,6 +40,9 @@ export function resetHealth(entry: Entry): void {
 export function endProcessReadings(entry: Entry): void {
   entry.runToken += 1
   entry.pid = null
+  // The old listener is not evidence of a conflict. Probe again next tick, even while stopped.
+  entry.portState = 'unknown'
+  entry.lastOccupancyProbeAt = 0
   // Nothing runs, so nothing is stale: `restartRequired` describes a live process, not a config.
   entry.startedFrom = null
   entry.adopted = false
@@ -126,7 +129,10 @@ export async function awaitReadiness(ctx: HealthContext, entry: Entry, child: Ch
   while (Date.now() < deadline) {
     if (entry.child !== child || entry.status !== 'starting' || ctx.isDisposed())
       return
-    if (await portAccepts(entry, port, Math.min(health.timeoutMs, 1000))) {
+    const accepting = await portAccepts(entry, port, Math.min(health.timeoutMs, 1000))
+    if (entry.child !== child || entry.status !== 'starting' || ctx.isDisposed())
+      return
+    if (accepting) {
       entry.portState = 'in-use'
       // In `http` mode an accept is only half a probe (the server may answer 500), so health stays
       // `unknown` and the restart outcome waits for the first real probe.

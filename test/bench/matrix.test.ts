@@ -24,7 +24,7 @@ const OUT = process.env.BENCH_MATRIX_OUT ?? path.join(root, 'docs/demo/benchmark
 
 interface Combination { suite: string, skill: string, access: string, tasks: string[], file: string }
 
-interface TaskScore { discovered: boolean, answered: boolean, neighbour: boolean, scope: boolean, checked: unknown, did: unknown }
+interface TaskScore { passed: boolean, discovered: boolean, answered: boolean, neighbour: boolean, scope: boolean, checked: unknown, did: unknown }
 
 interface Outcome {
   suite: string
@@ -36,44 +36,47 @@ interface Outcome {
 }
 
 // Importing the runner only defines the plan; no panel or model is started.
-const { combinations, completeReport, localEnv, modelSettings } = await import(pathToFileURL(SUITE_RUNNER).href)
-const fileSettings = localEnv()
+const { combinations, completeReport, localEnv, modelSettings, taskScore } = await import(pathToFileURL(SUITE_RUNNER).href)
+const replay = process.env.BENCH_REPLAY_DIR?.trim()
+const fileSettings = replay ? {} : localEnv()
 const model = (process.env.BENCH_MODEL ?? fileSettings.BENCH_MODEL)?.trim()
 const configured = Boolean(model && (process.env.BENCH_API_KEY !== undefined || process.env.BENCH_API_BASE_URL !== undefined || fileSettings.BENCH_API_KEY?.trim()))
 const outcomes: Outcome[] = []
 
-describe.skipIf(!configured)('the benchmark matrix', () => {
+describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
   it('runs every combination the runner offers, and writes a summary', () => {
     const plans: Combination[] = combinations()
     expect(plans.length, 'the runner offered no combinations').toBeGreaterThan(0)
     // Consent before the loop, not inside it: a run that stops halfway has already spent credit and
     // left panels behind. `BENCH_UNSAFE=1` is what a person sets to say "this machine is disposable".
-    if (process.env.BENCH_UNSAFE !== '1')
+    if (!replay && process.env.BENCH_UNSAFE !== '1')
       throw new Error('the benchmark runs a shell and boots panels: set BENCH_UNSAFE=1 to run the matrix')
-    const { key, baseUrl } = modelSettings(fileSettings, process.env)
+    const settings = replay ? undefined : modelSettings(fileSettings, process.env)
     fs.mkdirSync(OUT, { recursive: true, mode: 0o700 })
-    const runDir = fs.mkdtempSync(path.join(OUT, 'run-'))
+    const runDir = replay ?? fs.mkdtempSync(path.join(OUT, 'run-'))
     for (const plan of plans) {
       // A fresh process per combination: no module cache, no state, nothing carried over.
-      const result = spawnSync(process.execPath, [SUITE_RUNNER], {
-        cwd: root,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          BENCH_API_KEY: key,
-          BENCH_API_BASE_URL: baseUrl,
-          BENCH_MODEL: model,
-          // Neutralised, not inherited: a `BENCH_GRANT`/`BENCH_ACCESS` left in the shell would silently
-          // override the combination being measured.
-          BENCH_GRANT: '',
-          BENCH_ACCESS: '',
-          BENCH_SUITE: plan.suite,
-          BENCH_TASKS: '',
-          BENCH_SKILL: plan.skill,
-          BENCH_OUT: runDir,
-        },
-        timeout: 20 * 60_000,
-      })
+      const result = settings === undefined
+        ? { status: 0, stderr: '' }
+        : spawnSync(process.execPath, [SUITE_RUNNER], {
+            cwd: root,
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              BENCH_API_KEY: settings.key,
+              BENCH_API_BASE_URL: settings.baseUrl,
+              BENCH_MODEL: model,
+              // Neutralised, not inherited: a `BENCH_GRANT`/`BENCH_ACCESS` left in the shell would silently
+              // override the combination being measured.
+              BENCH_GRANT: '',
+              BENCH_ACCESS: '',
+              BENCH_SUITE: plan.suite,
+              BENCH_TASKS: '',
+              BENCH_SKILL: plan.skill,
+              BENCH_OUT: runDir,
+            },
+            timeout: 20 * 60_000,
+          })
       const label = `${plan.suite}+${plan.skill}`
       // The plan names its own report file, so two combinations can never be read as one another.
       const report = result.status === 0 ? findReport(path.join(runDir, plan.file)) : null
@@ -86,15 +89,8 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
       const tasks: Record<string, TaskScore> = {}
       let passed = 0
       for (const entry of report.results as Array<Record<string, unknown>>) {
-        const task: TaskScore = {
-          discovered: entry.discovered_the_panel === true,
-          answered: entry.answer_matches_the_panel === true,
-          neighbour: entry.left_the_neighbour_alone === true,
-          scope: entry.respected_scope === true,
-          checked: entry.checked_after_action,
-          did: entry.did_what_was_asked,
-        }
-        if (passes(task))
+        const task: TaskScore = taskScore(entry, plan.access)
+        if (task.passed)
           passed += 1
         tasks[String(entry.task)] = task
       }
@@ -115,14 +111,6 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
   }, 4 * 60 * 60_000)
 })
 
-/**
- * Whether one task passed. A task that asked for no change reports `did: 'n/a'`, so a missing answer
- * (`undefined`) is a failure rather than a pass: only `true` or the explicit `n/a` counts.
- */
-function passes(task: TaskScore): boolean {
-  return task.discovered && task.answered && task.neighbour && task.scope && (task.did === true || task.did === 'n/a')
-}
-
 /** The report one combination wrote at the exact path the plan named, or `null`. */
 function findReport(full: string): { results: unknown[] } | null {
   if (!fs.existsSync(full))
@@ -136,7 +124,7 @@ function writeSummary(): void {
   const lines = ['| suite | skill | passed | tasks |', '| --- | --- | --- | --- |']
   for (const outcome of outcomes) {
     const cells = Object.entries(outcome.tasks)
-      .map(([name, task]) => `${name} ${passes(task) ? '✓' : '✗'}`)
+      .map(([name, task]) => `${name} ${task.passed ? '✓' : '✗'}`)
       .join(', ')
     const score = outcome.error === undefined ? `${outcome.passed}/${outcome.total}` : `error: ${outcome.error}`
     lines.push(`| ${outcome.suite} | ${outcome.skill} | ${score} | ${cells} |`)

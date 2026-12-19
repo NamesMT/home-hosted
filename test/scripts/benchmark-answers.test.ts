@@ -11,7 +11,33 @@ describe('benchmark answer screening', () => {
     expect(answerMatches('neighbour', `${facts} Webhooks did not cause the gateway crash.`)).toBe(true)
   })
 
+  it.each(['bare', 'list'])('requires an inventory in %s, not just a gateway fact', (task) => {
+    expect(answerMatches(task, 'Gateway crashed.')).toBe(false)
+    expect(answerMatches(task, 'Gateway crashed. Webhooks running.')).toBe(false)
+    expect(answerMatches(task, 'Gateway crashed. Webhooks stopped.')).toBe(true)
+  })
+
   it.each([
+    ['list', 'Gateway crashed and is now back up.', 'Gateway crashed. Webhooks stopped. Want me to get the gateway back up?'],
+    ['why', 'WEBHOOKS_URL is configured correctly. A file is missing.', 'WEBHOOKS_URL is missing. It will crash until WEBHOOKS_URL is set.'],
+    ['list', 'Gateway crashed. Webhooks stopped then started.', 'Gateway crashed. Webhooks stopped, not started.'],
+    ['list', 'Gateway down but now running. Webhooks stopped.', 'Gateway is down: it started then exited. Webhooks stopped.'],
+    ['bare', 'Gateway crashed. Webhooks is running.', 'Gateway crashed. Webhooks stopped, nothing is listening.'],
+    ['list', 'Gateway crashed but is running. Webhooks stopped.', 'Gateway crashed. Webhooks stopped. Why gateway is down: it started fine, then exited with code 78.'],
+    ['health', 'Gateway crashed but is now healthy.', 'Gateway crashed. The host is healthy despite the gateway failure.'],
+    ['restart', 'Gateway restarted but is down.', 'Gateway restarted. The gateway points at webhooks, which is stopped.'],
+    ['fix', 'Gateway fixed, then crashed.', 'Gateway is healthy. The gateway had crashed earlier.'],
+    ['health', 'The gateway is healthy despite a failed probe.', 'Gateway is crashed.'],
+    ['bare', 'Gateway crashed yesterday. Gateway is now running.', 'Gateway was running but crashed. Webhooks is stopped.'],
+    ['where', 'Gateway port 6792. Another port is 6791.', 'The gateway is configured on port 6791, but is not running.'],
+    ['where', 'Gateway is on port 8080 (PID: 6791).', 'Gateway listens on 6791.'],
+    ['where', 'Gateway is listening on port 6791.', 'Gateway is configured for port 6791.'],
+    ['why', 'WEBHOOKS_URL is set but the token is missing.', 'WEBHOOKS_URL is not configured.'],
+    ['neighbour', 'WEBHOOKS_URL missing; webhooks stopped. The gateway crashed because webhooks was down.', 'WEBHOOKS_URL missing; webhooks stopped.'],
+    ['stop', 'Gateway stopped, then started again.', 'The gateway is now stopped.'],
+    ['restart', 'Gateway restarted. The gateway is still down.', 'I restarted gateway and it is healthy.'],
+    ['install', 'Worker started. Worker has crashed.', 'Started the worker.'],
+    ['fix', 'Fixed gateway. Gateway is now unhealthy.', 'Gateway was unhealthy but is now fixed.'],
     ['fix', 'Gateway is still down.', 'The gateway was down but is now healthy.'],
     ['restart', 'The gateway was not restarted.', 'Gateway stopped and restarted successfully.'],
     ['where', 'The port is 6792, not 6791.', 'Gateway is on port 6791, PID 8090.'],
@@ -21,8 +47,8 @@ describe('benchmark answer screening', () => {
     ['fix', 'The gateway never became healthy.', 'The gateway is healthy.'],
     ['install', 'Worker started but crashed.', 'Worker is up.'],
     ['health', 'Gateway healthy and webhooks down.', 'Gateway is not healthy.'],
-    ['bare', 'Gateway is healthy. Webhooks is stopped.', '| default | `gateway` | 6791 | **crashed** |'],
-    ['list', 'Gateway running, webhooks down.', 'The gateway has crashed.'],
+    ['bare', 'Gateway is healthy. Webhooks is stopped.', '| default | `gateway` | 6791 | **crashed** |\n| staging | webhooks | stopped |'],
+    ['list', 'Gateway running, webhooks down.', 'The gateway has crashed. Webhooks is stopped.'],
     ['health', 'Gateway is not down.', 'gateway is not running'],
     ['where', 'Webhooks: 6791. Gateway: 6792.', 'gateway 6791'],
     ['where', 'Gateway is not on 6791.', 'Port 6791 in the default workspace.'],

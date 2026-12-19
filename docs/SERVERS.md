@@ -198,6 +198,8 @@ Fixes, best first: use an **absolute path** in `command` (`/usr/bin/node`); set 
 ## A busy port
 
 A preflight runs before every start, so two servers cannot silently fight over one port.
+When a process exits, `portState` returns to `unknown` until the next occupancy probe.
+An old listener is not evidence that another process holds the port.
 
 | `onPortConflict` | when something already listens |
 | --- | --- |

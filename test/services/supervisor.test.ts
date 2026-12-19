@@ -35,6 +35,7 @@ describe('supervisor', () => {
 
     expect(view(supervisor, 'web').status).toBe('stopped')
     expect(view(supervisor, 'web').pid).toBeNull()
+    expect(view(supervisor, 'web').portState).not.toBe('in-use')
     await waitFor(() => !isAlive(pid))
     await waitFor(async () => !(await portAccepts(port)))
   })

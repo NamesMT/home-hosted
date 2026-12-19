@@ -296,6 +296,8 @@ enrolled tools and also covers the local owner CLI and the HTTPS API.
 
 `skills` writes the Agent Skills folder (`agentskills.io`) that tells a coding agent what
 `home-hosted` is and how to drive it locally or over HTTPS. Each action plans first, so running it twice changes nothing.
+The skill tells agents to use the requested channel for reads and changes. Permission to check
+local status does not grant owner access. This guidance does not restrict a shell.
 
 ```bash
 home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
