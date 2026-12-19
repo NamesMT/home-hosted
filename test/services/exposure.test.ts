@@ -67,7 +67,8 @@ describe('control panel exposure', () => {
 
   it('tells the person a command that exists', () => {
     const reason = checkExposure(control('lan', { enabled: true }), false).blockedReason!
-    expect(reason).toMatch(/`home-hosted( --home \S+)? account create admin`/)
+    // The hint carries whichever state flags were chosen, so allow them between the program and the command.
+    expect(reason).toMatch(/`home-hosted(?: --(?:home|project) \S+)* account create admin`/)
     expect(reason, 'a repository script is not a command a user has').not.toContain('pnpm run')
     expect(reason, 'set-password was removed with the password model').not.toContain('set-password')
   })

@@ -2,6 +2,7 @@ import process from 'node:process'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bold, cyan, dim, green, heading, invocation, isTty, paint, style } from '#src/cli/io'
+import { shellQuote } from '#src/helpers/shell'
 
 const original = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
 
@@ -267,10 +268,12 @@ describe('invocation', () => {
   const originalArgv = process.argv[1]
   const originalOverride = process.env.HHOSTED_INVOCATION
   const originalHome = process.env.HHOSTED_HOME
+  const originalProject = process.env.HHOSTED_PROJECT
 
   /** Clears the per-file `HHOSTED_HOME`, so "the bare command" is the assertion rather than an accident. */
   beforeEach(() => {
     delete process.env.HHOSTED_HOME
+    delete process.env.HHOSTED_PROJECT
   })
 
   afterEach(() => {
@@ -283,6 +286,17 @@ describe('invocation', () => {
       delete process.env.HHOSTED_HOME
     else
       process.env.HHOSTED_HOME = originalHome
+    if (originalProject === undefined)
+      delete process.env.HHOSTED_PROJECT
+    else
+      process.env.HHOSTED_PROJECT = originalProject
+  })
+
+  it('carries both state flags, each quoted, so a pasted hint reaches the same state', () => {
+    process.argv[1] = '/home/u/.npm/_npx/abc123/node_modules/.bin/home-hosted'
+    process.env.HHOSTED_HOME = '/tmp/a b'
+    process.env.HHOSTED_PROJECT = '/tmp/c d'
+    expect(invocation()).toBe(`npx home-hosted --home ${shellQuote('/tmp/a b')} --project ${shellQuote('/tmp/c d')}`)
   })
 
   it('names `npx` when the entry is a package-manager cache', () => {

@@ -21,13 +21,17 @@ export const style = { bold, dim, green }
 
 /**
  * How this process was invoked, so a hint names a command the person can run (`npx` leaves no
- * `home-hosted` on PATH). Carries `--home` whenever one was chosen, so a pasted hint reaches the same
- * state. `HHOSTED_INVOCATION` overrides the program, never the state.
+ * `home-hosted` on PATH). Carries `--home` and `--project` whenever either was chosen, so a pasted
+ * hint reaches the same state. `HHOSTED_INVOCATION` overrides the program, never the state.
  */
 export function invocation(): string {
-  const program = invocationProgram()
-  const home = process.env.HHOSTED_HOME?.trim()
-  return home === undefined || home.length === 0 ? program : `${program} --home ${shellQuote(home)}`
+  const parts = [invocationProgram()]
+  for (const [name, value] of [['--home', process.env.HHOSTED_HOME], ['--project', process.env.HHOSTED_PROJECT]] as const) {
+    const chosen = value?.trim()
+    if (chosen !== undefined && chosen.length > 0)
+      parts.push(`${name} ${shellQuote(chosen)}`)
+  }
+  return parts.join(' ')
 }
 
 /**

@@ -28,7 +28,9 @@ describe('account secret', () => {
     const created = runCli(['account', 'create', 'teammate', '--scope', 'read'], { home })
     expect(created.status, created.stderr).toBe(0)
     expect(created.stdout, 'the generated secret is shown').toMatch(/hh_[\w-]+/)
-    expect(created.stdout).toContain(`--home ${quotedHome} account`)
+    // The hint carries both state flags, so assert the home is quoted and present rather than adjacent.
+    expect(created.stdout).toContain(`--home ${quotedHome}`)
+    expect(created.stdout).toMatch(/account secret teammate`/)
 
     const listed = runCli(['account', 'ls'], { home })
     expect(listed.stdout).toContain('teammate')
