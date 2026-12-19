@@ -50,7 +50,8 @@ function win32Quote(value: string): string {
 }
 
 describe('shell quoting', () => {
-  it('quotes for POSIX with single quotes, escaping an embedded one', () => {
+  /** The real branch is the platform's, so this asserts the POSIX shape only where that is what runs. */
+  it.skipIf(process.platform === 'win32')('quotes for POSIX with single quotes, escaping an embedded one', () => {
     expect(shellQuote('/tmp/a b')).toBe(`'/tmp/a b'`)
     expect(shellQuote(`/tmp/it's`)).toBe(`'/tmp/it'\\''s'`)
   })
