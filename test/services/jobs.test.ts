@@ -165,6 +165,10 @@ describe('the run history', () => {
       return next
     })()
     expect(again.runs('slow')[0]?.outcome).toBe('interrupted')
+    // The run never ended in this process, so it has no end time — but it is still the job's last run,
+    // and a Jobs page that hides it shows an older run as if nothing had happened since.
+    const entry = again.viewOf('slow')
+    expect(entry?.last?.outcome).toBe('interrupted')
     await restart()
   })
 

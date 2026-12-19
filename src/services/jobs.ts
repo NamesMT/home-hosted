@@ -419,8 +419,11 @@ export class JobsService {
 
   private history(id: string): Pick<JobEntryView, 'last' | 'lastRunAt' | 'lastExitCode'> {
     const last = this.ledger.latestFinished(id)
-    if (last === null || last.endedAt === null)
+    if (last === null)
       return {}
+    // A run the panel never saw end has no end time. It is still the job's last run, and hiding it made
+    // the Jobs page show an older one as if the crash had not happened.
+    const ended = last.endedAt
     return {
       last: {
         runId: last.runId,
@@ -428,10 +431,9 @@ export class JobsService {
         exitCode: last.exitCode,
         signal: last.signal,
         startedAt: last.startedAt,
-        endedAt: last.endedAt,
-        durationMs: last.endedAt - last.startedAt,
+        ...(ended === null ? {} : { endedAt: ended, durationMs: ended - last.startedAt }),
       },
-      lastRunAt: last.endedAt,
+      ...(ended === null ? {} : { lastRunAt: ended }),
       lastExitCode: last.exitCode,
     }
   }

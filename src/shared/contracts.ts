@@ -306,13 +306,13 @@ export const jobEntryViewSchema = lazy(() => type({
   'current?': type({ runId: 'string', startedAt: 'number', trigger: jobTriggerSchema }).onUndeclaredKey('ignore'),
   /** The latest finished run. */
   'last?': type({
-    runId: 'string',
-    outcome: jobOutcomeSchema,
-    exitCode: 'number | null',
-    signal: 'string | null',
-    startedAt: 'number',
-    endedAt: 'number',
-    durationMs: 'number',
+    'runId': 'string',
+    'outcome': jobOutcomeSchema,
+    'exitCode': 'number | null',
+    'signal': 'string | null',
+    'startedAt': 'number',
+    'endedAt?': 'number',
+    'durationMs?': 'number',
   }).onUndeclaredKey('ignore'),
   /** Why this entry of the jobs file cannot run; the rest of the file still does. */
   'problem?': 'string',

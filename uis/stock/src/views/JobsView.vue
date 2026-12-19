@@ -244,9 +244,10 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
             <td class="py-2.5 pr-2 text-2xs max-sm:block max-sm:py-1 max-sm:pl-4">
               <span class="text-faint sm:hidden">{{ t('jobs.last') }} · </span>
               <span v-if="job.last === undefined" class="text-faint">{{ t('jobs.neverRan') }}</span>
-              <span v-else class="inline-flex flex-wrap items-center gap-1" :title="formatDateTime(job.last.endedAt)">
+              <span v-else class="inline-flex flex-wrap items-center gap-1" :title="job.last.endedAt === undefined ? '' : formatDateTime(job.last.endedAt)">
                 <ToneBadge :tone="outcomeTone(job.last.outcome)">{{ outcomeText(job.last.outcome) }}</ToneBadge>
-                <span class="text-faint">{{ formatDuration(job.last.durationMs) }}</span>
+                <!-- A run the panel never saw end has no duration. -->
+                <span v-if="job.last.durationMs !== undefined" class="text-faint">{{ formatDuration(job.last.durationMs) }}</span>
                 <span v-if="job.last.outcome === 'failed' && job.last.exitCode !== null" class="text-faint">{{ t('jobs.exitCode', { code: job.last.exitCode }) }}</span>
               </span>
             </td>

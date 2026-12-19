@@ -214,7 +214,8 @@ function next(job: JobRow): string {
               <template v-if="job.last">
                 <span class="chip" :class="`chip--${outcomeChip(job.last.outcome).tone}`">{{ outcomeChip(job.last.outcome).text }}</span>
                 <span class="faint label">
-                  {{ formatDuration(job.last.durationMs) }}
+                  <template v-if="job.last.durationMs !== undefined">{{ formatDuration(job.last.durationMs) }}</template>
+                  <template v-else>no end time</template>
                   <template v-if="job.last.exitCode !== null && job.last.exitCode !== 0"> · exit {{ job.last.exitCode }}</template>
                 </span>
               </template>
