@@ -50,7 +50,8 @@ describe('configWatch', () => {
   it('sees an external write, reported as a path or as a name', async () => {
     const file = await makeFile()
     let calls = 0
-    const watch = new ConfigWatch({ file, onChange: () => calls++, debounceMs: 20, pollMs: 0 })
+    // Polls as well: macOS does not guarantee `fs.watch` fires for a plain overwrite, which made this flaky.
+    const watch = new ConfigWatch({ file, onChange: () => calls++, debounceMs: 20, pollMs: 50 })
     watch.start()
 
     try {
