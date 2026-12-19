@@ -211,6 +211,25 @@ describe('cloudflare', () => {
     expect(calls.some(call => call.url.includes('/zones?name=')), 'no walk when the cache holds').toBe(false)
   })
 
+  /**
+   * A rejected token cannot be fixed by trying again. Without the flag the panel calls the provider and
+   * pings the notification channel on every interval, while docs/DDNS.md promises the row is stopped.
+   */
+  it('marks a rejected token as permanent, so the hostname stops retrying', async () => {
+    const { fetch } = recorder(() => json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, 403))
+    const result = await updater(cloudflareProvider)(record(), { credentials: { apiToken: 'revoked' }, fetch })
+    expect(result).toMatchObject({ ok: false, permanent: true })
+  })
+
+  it('leaves a transport failure retryable', async () => {
+    const { fetch } = recorder(() => {
+      throw new Error('ECONNRESET')
+    })
+    const result = await updater(cloudflareProvider)(record(), { credentials: { apiToken: 'tok' }, fetch })
+    expect(result).toMatchObject({ ok: false })
+    expect(result.ok ? undefined : result.permanent).toBeFalsy()
+  })
+
   it('reports an already-current record without writing', async () => {
     const { fetch, calls } = recorder((url) => {
       if (url.includes('/zones?name='))

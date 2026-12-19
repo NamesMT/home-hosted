@@ -19,12 +19,22 @@ function authHeaders(credentials: Record<string, string>): Record<string, string
   return null
 }
 
+/** Cloudflare answers these for a bad token, a forbidden zone or a malformed record: retrying cannot help. */
+const PERMANENT_STATUS: ReadonlySet<number> = new Set([400, 401, 403])
+
+/** A failure raised before the record write, carrying whether trying again could help. */
+class CloudflareFailure extends Error {
+  constructor(message: string, readonly permanent: boolean) {
+    super(message)
+  }
+}
+
 async function call<T>(
   path: string,
   headers: Record<string, string>,
   context: DdnsContext,
   init: RequestInit = {},
-): Promise<{ data: CloudflareEnvelope<T> | null, status: number, error: string | null }> {
+): Promise<{ data: CloudflareEnvelope<T> | null, status: number, error: string | null, permanent: boolean }> {
   try {
     const response = await context.fetch(`${API}${path}`, {
       ...init,
@@ -37,16 +47,22 @@ async function call<T>(
       parsed = JSON.parse(text) as CloudflareEnvelope<T>
     }
     catch {
-      return { data: null, status: response.status, error: `cloudflare answered ${response.status}: ${text.slice(0, 200)}` }
+      return { data: null, status: response.status, error: `cloudflare answered ${response.status}: ${text.slice(0, 200)}`, permanent: PERMANENT_STATUS.has(response.status) }
     }
     if (!response.ok || parsed.success !== true) {
       const detail = (parsed.errors ?? []).map(entry => `${entry.code} ${entry.message}`).join('; ')
-      return { data: parsed, status: response.status, error: detail.length > 0 ? detail : `HTTP ${response.status}` }
+      return {
+        data: parsed,
+        status: response.status,
+        error: detail.length > 0 ? detail : `HTTP ${response.status}`,
+        permanent: PERMANENT_STATUS.has(response.status),
+      }
     }
-    return { data: parsed, status: response.status, error: null }
+    return { data: parsed, status: response.status, error: null, permanent: false }
   }
   catch (error) {
-    return { data: null, status: 0, error: errorMessage(error) }
+    // A transport failure is worth retrying; only the provider answering "no" is not.
+    return { data: null, status: 0, error: errorMessage(error), permanent: false }
   }
 }
 
@@ -66,15 +82,15 @@ async function resolveZone(
       return { id: cached, name: host }
     // A network failure is not evidence the id is wrong.
     if (confirmed.status === 0)
-      throw new Error(confirmed.error ?? 'could not reach Cloudflare')
+      throw new CloudflareFailure(confirmed.error ?? 'could not reach Cloudflare', false)
   }
 
   const labels = host.split('.')
   for (let index = 0; index <= labels.length - 2; index++) {
     const candidate = labels.slice(index).join('.')
-    const { data, error } = await call<CloudflareZone[]>(`/zones?name=${encodeURIComponent(candidate)}&per_page=1`, headers, context)
+    const { data, error, permanent } = await call<CloudflareZone[]>(`/zones?name=${encodeURIComponent(candidate)}&per_page=1`, headers, context)
     if (error !== null || data === null)
-      throw new Error(error ?? 'could not look up the zone')
+      throw new CloudflareFailure(error ?? 'could not look up the zone', permanent)
     const zone = data.result[0]
     if (zone !== undefined)
       return zone
@@ -88,14 +104,14 @@ async function findRecord(
   headers: Record<string, string>,
   context: DdnsContext,
   cached: string | undefined,
-): Promise<{ record: CloudflareRecord | null, error: string | null }> {
+): Promise<{ record: CloudflareRecord | null, error: { message: string, permanent: boolean } | null }> {
   if (cached !== undefined) {
     const fetched = await call<CloudflareRecord>(`/zones/${zoneId}/dns_records/${cached}`, headers, context)
     if (fetched.error === null && fetched.data !== null)
       return { record: fetched.data.result, error: null }
     // A cached id the provider no longer knows is dropped; the list is the truth.
     if (fetched.status !== 404 && fetched.status !== 400)
-      return { record: null, error: fetched.error }
+      return { record: null, error: fetched.error === null ? null : { message: fetched.error, permanent: fetched.permanent } }
   }
 
   const listed = await call<CloudflareRecord[]>(
@@ -104,7 +120,7 @@ async function findRecord(
     context,
   )
   if (listed.error !== null)
-    return { record: null, error: listed.error }
+    return { record: null, error: { message: listed.error, permanent: listed.permanent } }
   const match = (listed.data?.result ?? []).find(entry => entry.id !== undefined)
   return { record: match ?? null, error: null }
 }
@@ -131,18 +147,18 @@ export const cloudflareProvider: DdnsProvider = {
   async update(record: DdnsRecord, context: DdnsContext): Promise<DdnsResult> {
     const headers = authHeaders(context.credentials)
     if (headers === null)
-      return failed('cloudflare needs an API token (or the legacy email + global key)')
+      return failed('cloudflare needs an API token (or the legacy email + global key)', true)
 
     try {
       const zone = await resolveZone(record.host, headers, context, record.cache?.zoneId)
       if (zone === null)
-        return failed(`cloudflare does not have a zone for ${record.host}`)
+        return failed(`cloudflare does not have a zone for ${record.host}`, true)
 
       // A proxied record must be on automatic TTL; a TTL of 1 means automatic.
       const ttl = record.proxied ? 1 : record.ttl
       const found = await findRecord(zone.id, record, headers, context, record.cache?.recordId)
       if (found.error !== null)
-        return failed(found.error)
+        return failed(found.error.message, found.error.permanent)
 
       const existing = found.record
       if (existing !== null
@@ -160,12 +176,13 @@ export const cloudflareProvider: DdnsProvider = {
         ? await call<CloudflareRecord>(`/zones/${zone.id}/dns_records`, headers, context, { method: 'POST', body })
         : await call<CloudflareRecord>(`/zones/${zone.id}/dns_records/${existing.id}`, headers, context, { method: 'PATCH', body })
       if (written.error !== null)
-        return failed(written.error)
+        return failed(written.error, written.permanent)
 
       return { ...succeeded(`set ${record.host} ${record.type} to ${record.ip}`, true), cache: { ...cache, recordId: written.data?.result?.id ?? existing?.id } }
     }
     catch (error) {
-      return failed(errorMessage(error))
+      // A classified failure keeps its verdict; anything else is treated as retryable.
+      return failed(errorMessage(error), error instanceof CloudflareFailure ? error.permanent : false)
     }
   },
 
