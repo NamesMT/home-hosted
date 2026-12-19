@@ -70,6 +70,13 @@ describe('the handshake, in both eras', () => {
 })
 
 describe('tools/list', () => {
+  it('distinguishes a repair from changing policy before a patch', async () => {
+    const { result } = await call('tools/list')
+    const update = result.tools.find((tool: { name: string }) => tool.name === 'update_server')
+    expect(update.description).toMatch(/retry policy.*requested recovery/i)
+    expect(update.description).toMatch(/autostart.*persistence.*explicit/i)
+  })
+
   it('flags manual job execution as potentially destructive', async () => {
     const { result } = await call('tools/list')
     const run = result.tools.find((tool: { name: string }) => tool.name === 'run_job')

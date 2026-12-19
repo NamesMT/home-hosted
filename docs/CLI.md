@@ -208,6 +208,11 @@ When the live panel reports `authRequired: false`, `status` replaces the login h
 remote access or remove session requirements on account operations. `status --json` omits
 `authRequired` if the live setting is unknown.
 
+When the panel answers, `status` also shows how to list services. In JSON, `inventory.api` is
+the path to read on your authorised origin (`GET /api/state` lists visible workspaces and their
+servers). `inventory.spec` points to the OpenAPI contract. `inventory.cliAccess` is `owner`:
+local `ls` and `show` do not use an API token’s limits.
+
 `status --json` always carries `running` and `liveness`:
 
 | `liveness` | Means |
@@ -297,7 +302,8 @@ enrolled tools and also covers the local owner CLI and the HTTPS API.
 `skills` writes the Agent Skills folder (`agentskills.io`) that tells a coding agent what
 `home-hosted` is and how to drive it locally or over HTTPS. Each action plans first, so running it twice changes nothing.
 The skill tells agents to use the requested channel for reads and changes. Permission to check
-local status does not grant owner access. This guidance does not restrict a shell.
+local status does not grant owner access. For REST it starts with the visible inventory, including
+on anonymous loopback. This guidance does not restrict a shell.
 
 ```bash
 home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
@@ -364,7 +370,8 @@ expect.
   `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
-  it is `true`, never on every change.
+  it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
+  routine repair. It asks for explicit approval before changing autostart or persistence.
 - **Verify the result.** After start, restart or deploy, check `get_server` for status and health.
   Start and restart acknowledge the request, not readiness. A deploy can succeed even if its restart
   is refused. `stop_server` names dependents still running. After `run_job`, match the returned `runId`

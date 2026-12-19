@@ -65,6 +65,9 @@ describe('renderAgentSkill', () => {
     expect(opening).toMatch(/status.*does not/i)
     expect(opening).toMatch(/never create.*account/i)
     expect(opening).toContain('list_workspaces')
+    expect(opening).toContain('workspaces[].servers[]')
+    expect(opening).toContain('curl -q')
+    expect(opening).toMatch(/owner.*`ls`.*`show`/)
     const names = new Set(MCP_TOOLS.map(tool => tool.name))
     for (const [, name] of body.matchAll(/`([a-z]+_[a-z]+)`/g))
       expect(names.has(name!), name).toBe(true)
@@ -92,6 +95,8 @@ describe('renderAgentSkill', () => {
       expect(body).toContain(`GET ${route}`)
       expect(api).toContain(route.replace('<id>', ':id'))
     }
+    expect(body).toContain('/api/servers/<id>/logs?limit=')
+    expect(api).toContain('/api/servers/:id/logs?limit=')
     expect(body).toContain('applyError')
     expect(body).toContain('Docker container')
   })

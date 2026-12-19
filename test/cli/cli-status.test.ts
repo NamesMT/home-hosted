@@ -79,6 +79,7 @@ describe('status against a running panel', () => {
   it('sends no exitedCleanly while the panel runs', () => {
     const parsed = JSON.parse(runCli(['status', '--home', home, '--json']).stdout) as { running: boolean, exitedCleanly?: boolean, authRequired?: boolean }
     expect(parsed.authRequired).toBe(true)
+    expect(parsed).toMatchObject({ inventory: { api: '/api/state', cliAccess: 'owner' } })
     expect(parsed.running).toBe(true)
     expect('exitedCleanly' in parsed, 'nothing has exited').toBe(false)
   })
@@ -147,7 +148,11 @@ describe('status against a running panel', () => {
     expect(off.status, off.stderr).toBe(0)
     const json = JSON.parse(runCli(['status', '--json']).stdout)
     expect(json.authRequired).toBe(false)
+    expect(json.inventory).toEqual({ api: '/api/state', spec: '/openapi/spec.json', cliAccess: 'owner' })
     const text = runCli(['status']).stdout
+    expect(text).toContain(`GET ${json.inventory.api}`)
+    expect(text).toContain(`GET ${json.inventory.spec}`)
+    expect(text).toContain('owner')
     expect(text).toMatch(/url [^\n]+\n {2}access .*\/api.*no credential needed/)
     expect(text).not.toMatch(/^ {2}login /m)
     const access = /^ {2}access (.+)$/m.exec(text)![1]!.trim()

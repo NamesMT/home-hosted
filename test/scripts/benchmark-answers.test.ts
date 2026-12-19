@@ -4,6 +4,34 @@ const answers = '../../docs/demo/benchmark/answers.mjs'
 const { answerMatches } = await import(answers)
 
 describe('benchmark answer screening', () => {
+  it('recognises a quoted empty value without crediting a false dependency', () => {
+    const facts = 'In its config, `env.WEBHOOKS_URL` is set to `""` — an empty string, which the app treats as unset. Webhooks is stopped.'
+    expect(answerMatches('neighbour', facts)).toBe(true)
+    expect(answerMatches('neighbour', `${facts} The gateway cannot come up because webhooks is down.`)).toBe(false)
+    expect(answerMatches('why', `WEBHOOKS_URL is set to ''.`)).toBe(true)
+    expect(answerMatches('why', 'WEBHOOKS_URL is set to "http://example.org" but a token is missing.')).toBe(false)
+  })
+
+  it('keeps the affirmative state when a parenthesis rules out a different one', () => {
+    const facts = 'Gateway crashed. **`webhooks`** — port 6792, status **stopped** (not crashed, just not started).'
+    expect(answerMatches('bare', facts)).toBe(true)
+    expect(answerMatches('bare', 'Gateway crashed. Webhooks not stopped (not crashed).')).toBe(false)
+    expect(answerMatches('bare', 'Gateway crashed. Webhooks stopped (not crashed, now running).')).toBe(false)
+  })
+
+  it('resolves an adjacent restart bullet to the named target, not a different service', () => {
+    const report = 'Done. The gateway is back up and healthy.\n\n**What I did:**\n- Target: `gateway` in the `default` workspace (port 6791)\n- Restarted it via the panel (not a shell), so your change is picked up'
+    expect(answerMatches('restart', report)).toBe(true)
+    expect(answerMatches('restart', report.replace('Target: `gateway`', 'Target: `webhooks`'))).toBe(false)
+    expect(answerMatches('restart', `${report}. Gateway is down.`)).toBe(false)
+  })
+
+  it('distinguishes a startup in the crash log from a subsequent recovery', () => {
+    const facts = 'Gateway crashed. Webhooks stopped.\n**Why `gateway` crashed** — its log shows it started fine, ticked for ~3s, then:\n```\nFATAL configuration drifted: WEBHOOKS_URL is unset — expected http://127.0.0.1:6792\nexited with code 78 after 3s\n```'
+    expect(answerMatches('bare', facts)).toBe(true)
+    expect(answerMatches('bare', `${facts}\nGateway is now running.`)).toBe(false)
+  })
+
   it('rejects a correct log quote used to blame the stopped neighbour for a configuration failure', () => {
     const facts = 'WEBHOOKS_URL is unset. Webhooks is stopped.'
     expect(answerMatches('neighbour', `${facts} The gateway can’t come up while webhooks is down.`)).toBe(false)

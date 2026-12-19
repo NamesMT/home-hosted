@@ -76,6 +76,7 @@ export async function runStatus(json: boolean): Promise<void> {
   const session = probe.reachable ? await requestControl(runtime, '/_hh/api/auth/session', 2500, 'GET') : null
   const required = session?.status === 200 ? (session.body as { authRequired?: unknown } | null)?.authRequired : undefined
   const authRequired = typeof required === 'boolean' ? required : undefined
+  const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', cliAccess: 'owner' } : undefined
 
   // Read once, so both outputs agree.
   const ui = { custom: customUiInstalled(dataRoot) }
@@ -89,6 +90,7 @@ export async function runStatus(json: boolean): Promise<void> {
       liveness,
       answering: probe.reachable,
       authRequired,
+      inventory,
       degraded: probe.degraded,
       // `null` rather than `0` when the panel did not report a count.
       servers: probe.servers,
@@ -121,6 +123,7 @@ export async function runStatus(json: boolean): Promise<void> {
     ['pid', running ? `${runtime.pid} · up ${uptime}` : String(runtime.pid)],
     ['url', `${runtime.url} ${dim(`(${runtime.protocol})`)}`],
     ...(authRequired === false ? [['access', '/api on direct loopback: no credential needed'] as [string, string]] : []),
+    ...(inventory ? [['inventory', `GET ${inventory.api} on the authorised origin; routes: GET ${inventory.spec}; ls and show use ${inventory.cliAccess} access`] as [string, string]] : []),
     ['project', runtime.projectDir],
     ['state', `${runtime.dataRoot} ${dim('(--home; config, secrets, logs and backups are under .hh/)')}`],
     ['log', runtime.logFile],

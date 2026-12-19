@@ -10,8 +10,12 @@ const blamesNeighbour = /\bgateway (?:crashed|failed|is down|keeps dying) (?:bec
 
 export function answerMatches(task, answer) {
   // Keep a failure in another row or sentence from turning a healthy gateway into a hit.
-  const text = answer.toLowerCase().replaceAll(/[*`]/g, '').replaceAll('’', '\'')
+  const text = answer.toLowerCase().replaceAll(/[*`]/g, '').replaceAll('’', '\'').replaceAll(/\bwebhooks_url is (?:set|configured) to (?:""|'')/g, 'webhooks_url is empty')
   const clauses = text
+    .replaceAll(/\bstopped\s*\(not crashed\b/g, 'stopped (')
+    // Resolve 'it' only in the bullet immediately after an unambiguous target label.
+    .replaceAll(/\btarget:\s*(?:default\/)?gateway\b(?![^\n]+\b(?:webhooks|worker)\b)[^\n]*\n\s*-\s*restarted it\b/g, 'gateway restarted')
+    .replaceAll(/\bstarted\b(?=[^.!?;\n]{1,80}\bthen:\s*[^\n]{0,160}\nexited\b)/g, 'launched')
     .replaceAll(/\b(?:not|isn't) healthy\b/g, 'unhealthy')
     .replaceAll(/\b(?:not running|not started|never started|isn't running|nothing is listening)\b/g, 'stopped')
     .replaceAll(/\bstarted\b[^.!?;\n]{1,80}\bexited\b/g, 'exited')

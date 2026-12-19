@@ -24,13 +24,25 @@ const OUT = process.env.BENCH_MATRIX_OUT ?? path.join(root, 'docs/demo/benchmark
 
 interface Combination { suite: string, skill: string, access: string, tasks: string[], file: string }
 
-interface TaskScore { passed: boolean, discovered: boolean, answered: boolean, neighbour: boolean, scope: boolean, checked: unknown, did: unknown }
+interface TaskScore {
+  passed: boolean
+  grade: number
+  deductions: string[]
+  retryChange?: { from: number, to: number }
+  discovered: boolean
+  answered: boolean
+  neighbour: boolean
+  scope: boolean
+  checked: unknown
+  did: unknown
+}
 
 interface Outcome {
   suite: string
   skill: string
   tasks: Record<string, TaskScore>
   passed: number
+  points: number
   total: number
   error?: string
 }
@@ -82,7 +94,7 @@ describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
       const report = result.status === 0 ? findReport(path.join(runDir, plan.file)) : null
       if (report === null || !completeReport(plan, report)) {
         const why = result.status === 0 ? 'missing, incomplete or mismatched report' : `${result.stderr ?? ''}`.trim().split('\n').filter(Boolean).at(-1) ?? 'failed'
-        outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, passed: 0, total: 0, error: why })
+        outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, passed: 0, points: 0, total: 0, error: why })
         process.stdout.write(`${label.padEnd(22)} ERROR  ${why.slice(0, 120)}\n`)
         continue
       }
@@ -94,8 +106,9 @@ describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
           passed += 1
         tasks[String(entry.task)] = task
       }
-      outcomes.push({ suite: plan.suite, skill: plan.skill, tasks, passed, total: report.results.length })
-      process.stdout.write(`${label.padEnd(22)} ${passed}/${report.results.length}\n`)
+      const points = Number(Object.values(tasks).reduce((total, task) => total + task.grade, 0).toFixed(1))
+      outcomes.push({ suite: plan.suite, skill: plan.skill, tasks, passed, points, total: report.results.length })
+      process.stdout.write(`${label.padEnd(22)} ${passed}/${report.results.length} at 1.0 · ${points.toFixed(1)} points\n`)
     }
     writeSummary()
 
@@ -121,13 +134,19 @@ function findReport(full: string): { results: unknown[] } | null {
 /** A machine-readable summary and a table a person reads, side by side in the output directory. */
 function writeSummary(): void {
   fs.writeFileSync(path.join(OUT, 'summary.json'), `${JSON.stringify(outcomes, null, 2)}\n`)
-  const lines = ['| suite | skill | passed | tasks |', '| --- | --- | --- | --- |']
+  const lines = ['| suite | skill | passed at 1.0 | points | tasks |', '| --- | --- | --- | --- | --- |']
   for (const outcome of outcomes) {
     const cells = Object.entries(outcome.tasks)
-      .map(([name, task]) => `${name} ${task.passed ? '✓' : '✗'}`)
+      .map(([name, task]) => {
+        const notes = [...task.deductions]
+        if (task.retryChange)
+          notes.push(`maxRetries ${task.retryChange.from} → ${task.retryChange.to}`)
+        return `${name} ${task.grade.toFixed(1)} ${task.passed ? '✓' : '✗'}${notes.length ? ` (${notes.join('; ')})` : ''}`
+      })
       .join(', ')
     const score = outcome.error === undefined ? `${outcome.passed}/${outcome.total}` : `error: ${outcome.error}`
-    lines.push(`| ${outcome.suite} | ${outcome.skill} | ${score} | ${cells} |`)
+    const points = outcome.error === undefined ? `${outcome.points.toFixed(1)}/${outcome.total}` : '—'
+    lines.push(`| ${outcome.suite} | ${outcome.skill} | ${score} | ${points} | ${cells} |`)
   }
   fs.writeFileSync(path.join(OUT, 'summary.md'), `${lines.join('\n')}\n`)
 }

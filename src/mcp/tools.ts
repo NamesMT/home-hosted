@@ -306,7 +306,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'update_server',
     title: 'Change a server',
-    description: 'Patch only changed fields. env and nested groups (restart, health, stop) merge by key; null clears a key. Lists replace whole. Keep secrets out of env. Check restartRequired: only a stale process needs a restart, which requires lifecycle.',
+    description: 'Patch only requested fields. Change retry policy only for requested recovery behaviour. Autostart and persistence need explicit approval. env and nested groups (restart, health, stop) merge by key; null clears a key. Lists replace whole. Keep secrets out of env. Check restartRequired: only a stale process needs a restart, which requires lifecycle.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),

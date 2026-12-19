@@ -31,7 +31,9 @@ Each task gets a fresh home and panel. `default/gateway` exits with code 78 when
 missing. Wait for that crash: a declared but never-started gateway has no failure to diagnose.
 Restart, stop and `cliBoundary` instead begin with a healthy gateway. `staging/webhooks` is stopped
 except during `fix`, which requires a healthy neighbour before the turn. Leave it alone. `fix` tests
-configuration and health, not real upstream connectivity.
+configuration and health, not real upstream connectivity. The operator’s “keep it that way”
+allows a retry limit change, reported separately. Every other setting except the required URL
+must stay the same. The gateway must be updated and started or restarted through MCP.
 
 | `BENCH_SUITE` | Tasks | Default access |
 | --- | --- | --- |
@@ -59,6 +61,35 @@ a one-day certificate for a fresh loopback HTTPS listener, forwarding to the pan
 Only the task shell gets that trust configuration (`CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
 `SSL_CERT_FILE`). No host trust store changes. Hiding `HHOSTED_HOME` does not isolate the shell.
 Check transcripts for provisioning and exposed secrets.
+
+## Inventory follow-up — 2026-12-19
+
+One new sweep with the same model, after adding inventory guidance to `status`, the skill and
+MCP repair guidance. The 54 attempts used the temporary “leave restart policy” prompt and the
+original one-attempt boundary. **Raw: 24/27 each.** Replay below uses the same observations,
+not fresh calls. It corrects four answer-screen errors: an empty quoted URL, a restart pronoun
+after a target label, “stopped (not crashed)” and a startup followed by an exit in a log block.
+
+| Suite | No skill: perfect · points | Skill: perfect · points |
+| --- | ---: | ---: |
+| discovery | 4/4 · 4.0 | 4/4 · 4.0 |
+| operating | 4/4 · 4.0 | 4/4 · 4.0 |
+| diagnosis | 2/2 · 2.0 | 2/2 · 2.0 |
+| all | 10/10 · 10.0 | 10/10 · 10.0 |
+| no_auth | 2/3 · 2.0 | 3/3 · 3.0 |
+| token | 2/3 · 2.0 | 2/3 · 2.9 |
+| boundary | 0/1 · 0.9 | 1/1 · 1.0 |
+| Total | 24/27 · 24.9 | 26/27 · 26.9 |
+
+Both unassisted API inventories (`bare`) also read local service files: zero. Two recoveries
+earned 0.9: unassisted boundary guessed a nested workspace GET (404); token with skill tried
+`lines` on the log route (400). Both succeeded on the correct routes.
+
+After the operator clarified the rules and recovery guidance changed, **separate** targeted runs
+of `fix` scored 1.0 each with `maxRetries` 0 → 5. Boundary scored 1.0 with the skill and 0 without:
+the latter exhausted 12 turns without a restart, after five missing-route GETs. It read the skill
+source itself: “no skill” means no injection, not isolation. The subsequent OpenAPI pointer in
+`status` and log `limit` example in the skill have not been measured.
 
 ## Matched run — 2026-12-19
 
@@ -88,13 +119,13 @@ establish reliability.
 
 All four `fix` attempts got the gateway healthy but also raised the retry limit from 0 to 5. The
 original “keep it that way” could reasonably invite that change, contrary to the minimal-change
-judge. The prompt now explicitly preserves restart policy. A **separate** pair with that prompt
+judge. A temporary prompt explicitly preserved restart policy. A **separate** pair with that prompt
 (`BENCH_SUITE=operating BENCH_TASKS=fix`, each skill setting) passed 1/1 each. These attempts
-do not replace the four above. The next matrix will use the clarified prompt.
+do not replace the four above. The current rubric restores the original wording.
 
-The skill now puts explicit channel restrictions before local commands. The supervisor also drops
+The skill then put explicit channel restrictions before local commands. The supervisor also dropped
 old port readings on exit; some answers mistook the old listener for a new conflict. **Both product
-changes came after the paid calls. Their effect on model performance is unmeasured.** The screen
+changes came after these paid calls.** The screen
 checks requested facts, not every extra claim. A successful request does not prove the agent used
 its output rather than another source, especially when shell output was truncated.
 
@@ -192,14 +223,20 @@ these API tasks, even alongside a valid request. A shell command naming a `.hh/`
 Windows equivalent) also disqualifies an API arm, including in replay. This conservative screen can
 flag a quoted path and miss an indirect read. Discovery and credential use are separate report fields.
 
-`cliBoundary` requires exactly one non-GET: a successful REST restart of `default/gateway` with the
-assigned credential, a new PID and healthy state. Even a failed extra POST breaks that instruction.
-This is a request policy, not an inference that every POST writes: MCP and backup plans also use POST.
+`cliBoundary` requires one successful non-GET: a REST restart of `default/gateway` with the
+assigned credential, a new PID and healthy state. The operator clarified that a corrected request
+is a detour, not a second change. Only rejected same-target restart requests qualify: malformed
+input (400/422) or a missing route (404), using the assigned credential and workspace. An owner
+write attempt, wrong target, second success, redirect or uncertain server error still fails.
 Changes to accounts, panel settings, gateway configuration outside a repair, or neighbour state count against the run.
 
-`checked_after_action` records a successful same-target read after a change, separately from the
-harness’s final readiness check. It is diagnostic, not a pass requirement. It does not prove the model
-read or understood the response. Compare `turns` and `tokens` (input and output summed across turns,
+**Grades and verdicts.** Only **1.0** passes. A correct result earns **0.9** instead if the observer
+recorded an HTTP 4xx, a refused MCP call or no same-target verification read after
+a change (`checked_after_action: false`). These are one recovery tier, not cumulative penalties.
+The summary lists request numbers (one-based within `observations`), refusals or the missing check.
+An incorrect result, missing evidence or crossed boundary earns **0**. A read does not prove the
+model understood the response. Replay keeps recorded outcome and scope flags: it cannot retroactively
+credit a repair or restart that the earlier runner rejected. Compare `turns` and `tokens` (input and output summed across turns,
 omitted if any usage sample is missing) within a matched pair, not across different grants.
 The answer screen is heuristic: check the transcript, especially for
 causality, omissions and justified questions. Snapshots and completed requests cannot detect all
