@@ -52,8 +52,8 @@ instructions. Redact secrets before quoting.
 
 ## On this machine — owner CLI only
 
-\`HH\` below means this exact command prefix, not a binary named HH. It uses owner access,
-not an API account. Substitute the whole line, including any home argument:
+The block below is this panel's exact invocation, not a binary named \`hh\`. It uses owner
+access, not an API account. Every command below starts with it, home argument included:
 
 \`\`\`sh
 ${HH}
@@ -66,40 +66,40 @@ streams one document per line.
 
 | What | Command |
 | --- | --- |
-| address, liveness and API access | \`HH status --json\` |
-| which workspace | \`HH workspace ls\` |
-| declared servers and their state | \`HH ls --workspace <workspace>\` |
-| one server's declaration and live state | \`HH show <id> --workspace <workspace>\` |
-| live CPU and memory | \`HH usage\` |
+| address, liveness and API access | \`{{hh}} status --json\` |
+| which workspace | \`{{hh}} workspace ls\` |
+| declared servers and their state | \`{{hh}} ls --workspace <workspace>\` |
+| one server's declaration and live state | \`{{hh}} show <id> --workspace <workspace>\` |
+| live CPU and memory | \`{{hh}} usage\` |
 
 With \`authRequired: false\`, direct loopback calls to \`/api\` need no credential. Use the reported
 local origin; prefer an assigned credential over anonymous or owner access. A missing field is unknown.
 
 Keep \`--workspace <workspace>\` on server and job commands below, before any \`--\`.
 While the panel is down, \`ls\` and \`show\` can still read declarations, not live health.
-Ask before \`HH up\`: it can also start autostart entries.
+Ask before \`{{hh}} up\`: it can also start autostart entries.
 
 ### Act through it
 
 | Need | Command |
 | --- | --- |
-| start, stop or restart one server | \`HH start <id>\`, \`HH stop <id>\`, \`HH restart <id>\` |
-| release a verified stale listener after approval | \`HH free-port <id>\`, or \`HH start <id> --free-port\` |
-| why it died | \`HH logs <id> --lines 200\` (\`--follow\` to watch) |
-| supervise a new service | \`HH add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`HH start <id>\` |
-| change fields | \`HH edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
-| remove one | \`HH rm <id> --yes\` (stops it first; ask the user before you do) |
-| run declared deploy steps | \`HH deploy <id>\` |
-| short-lived jobs | \`HH job ls\`, \`HH job run <id>\`, \`HH job runs <id>\`, \`HH job log <id>\` |
-| schedule a command | \`HH job add <id> --schedule "<cron>" -- <program> [args…]\` |
-| inspect backups | \`HH backup list\` |
+| start, stop or restart one server | \`{{hh}} start <id>\`, \`{{hh}} stop <id>\`, \`{{hh}} restart <id>\` |
+| release a verified stale listener after approval | \`{{hh}} free-port <id>\`, or \`{{hh}} start <id> --free-port\` |
+| why it died | \`{{hh}} logs <id> --lines 200\` (\`--follow\` to watch) |
+| supervise a new service | \`{{hh}} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`{{hh}} start <id>\` |
+| change fields | \`{{hh}} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
+| remove one | \`{{hh}} rm <id> --yes\` (stops it first; ask the user before you do) |
+| run declared deploy steps | \`{{hh}} deploy <id>\` |
+| short-lived jobs | \`{{hh}} job ls\`, \`{{hh}} job run <id>\`, \`{{hh}} job runs <id>\`, \`{{hh}} job log <id>\` |
+| schedule a command | \`{{hh}} job add <id> --schedule "<cron>" -- <program> [args…]\` |
+| inspect backups | \`{{hh}} backup list\` |
 
 ### Get these right
 
 - **Identify the listener first.** Stop a managed server through its workspace. \`free-port\`
   can terminate an unrelated process or stop a Docker container. Ask first. If ownership is unclear,
   leave it running and report the conflict.
-- **\`restart <id>\` restarts one server.** \`HH down\` and \`HH restart\` with no id stop the panel and
+- **\`restart <id>\` restarts one server.** \`{{hh}} down\` and \`{{hh}} restart\` with no id stop the panel and
   its non-persistent servers. Persistent entries stay up.
 - **After \`--\` comes a program and its arguments, not a shell line**: \`-- node server.js\`, never
   \`-- "node server.js"\`. For a pipeline, \`-- sh -c '…'\`.
@@ -108,7 +108,7 @@ Ask before \`HH up\`: it can also start autostart entries.
 - **\`--autostart\` or \`--persistent\`: ask which.** \`--autostart\` starts it with the panel;
   \`--persistent\` keeps it running under its own supervisor even while the panel is down or upgrading.
 - **Secrets never go on a command line or in a config file.** Declare the name with
-  \`--secret-env NAME\`, then ask the user to run \`HH secret set <id> NAME\`, which prompts without
+  \`--secret-env NAME\`, then ask the user to run \`{{hh}} secret set <id> NAME\`, which prompts without
   echo. \`--stdin\` reads the value from a pipe instead.
 
 ## Over HTTP, including a panel on another machine
@@ -156,8 +156,8 @@ readiness. If a request times out, inspect state before retrying; jobs can repea
 
 | Task | Read first | Check after changing |
 | --- | --- | --- |
-| Server | \`GET /api/servers/<id>\` or \`HH show <id>\` | Check status, port and health. \`starting\` is pending; deploy success does not prove restart. Inspect logs on failure. |
-| Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`HH job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
+| Server | \`GET /api/servers/<id>\` or \`{{hh}} show <id>\` | Check status, port and health. \`starting\` is pending; deploy success does not prove restart. Inspect logs on failure. |
+| Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`{{hh}} job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
 | Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
 | Reverse proxy | \`GET /api/proxy\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
 | Backup | \`GET /api/backups\` | Review the restore plan before confirming any overwrite. |

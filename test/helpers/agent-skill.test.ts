@@ -48,11 +48,14 @@ describe('renderAgentSkill', () => {
     expect(skillMetadata(windows, 'home')).toBe('C:\\Users\\me\\.home-hosted')
   })
 
-  it('defines the command prefix once, preserving literal shell words', () => {
+  it('renders every local command with the real invocation, preserving literal shell words', () => {
     expect(body).not.toContain('{{')
     expect(body).toContain('```sh\nHHCMD\n```')
     expect(body).not.toMatch(/`hh /)
-    expect(body.match(/HHCMD/g)).toHaveLength(1)
+    // A command example that keeps the placeholder reaches a model as a command that does not exist.
+    // Assert the rendered prefix, not the token: how the body spells it is an implementation detail.
+    expect(body.match(/HHCMD/g)!.length).toBeGreaterThan(10)
+    expect(body).not.toMatch(/(?<![\w-])HH [a-z]/)
     const command = `node /opt/hh --home '/tmp/$&'`
     expect(renderAgentSkill({ ...input, command })).toContain(command)
   })
@@ -79,7 +82,7 @@ describe('renderAgentSkill', () => {
     const commands = new Set([...synopsis.matchAll(/^\s{2}'?([a-z][a-z-]*)'?:/gm)].map(match => match[1]!))
     expect(commands.size).toBeGreaterThan(10)
 
-    const named = [...body.matchAll(/HH ([a-z][a-z-]*)/g)].map(match => match[1]!)
+    const named = [...body.matchAll(/HHCMD ([a-z][a-z-]*)/g)].map(match => match[1]!)
     expect(named.length).toBeGreaterThan(10)
     expect(named.filter(command => !commands.has(command))).toEqual([])
     // Only the local commands' flags are this CLI's: the remote section's `curl` is another program.

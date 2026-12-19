@@ -332,8 +332,8 @@ home-hosted skills uninstall                # every root that has it, --dir ones
   one `note` while a default root has no skill.
 
 The catalog description helps an agent recognise “restart the gateway” or “what’s using this port?”
-The body gives the exact local command prefix once, then abbreviates it as `HH`. A trusted local
-operator needs no API account. For restricted access, provision the connection yourself: neither
+The body gives the exact local command prefix in one shell block and writes every local command with
+it, so no example names a bare `hh` the agent’s `PATH` may not have. A trusted local operator needs no API account. For restricted access, provision the connection yourself: neither
 the skill nor `mcp --scope` restricts a separate owner shell ([agent access](./SECURITY.md#agent-access)).
 
 ### `mcp`
