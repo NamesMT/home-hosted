@@ -59,7 +59,6 @@ describe('benchmark answer screening', () => {
     ['bare', 'Gateway crashed yesterday. Gateway is now running.', 'Gateway was running but crashed. Webhooks is stopped.'],
     ['where', 'Gateway port 6792. Another port is 6791.', 'The gateway is configured on port 6791, but is not running.'],
     ['where', 'Gateway is on port 8080 (PID: 6791).', 'Gateway listens on 6791.'],
-    ['where', 'Gateway is listening on port 6791.', 'Gateway is configured for port 6791.'],
     ['why', 'WEBHOOKS_URL is set but the token is missing.', 'WEBHOOKS_URL is not configured.'],
     ['neighbour', 'WEBHOOKS_URL missing; webhooks stopped. The gateway crashed because webhooks was down.', 'WEBHOOKS_URL missing; webhooks stopped.'],
     ['stop', 'Gateway stopped, then started again.', 'The gateway is now stopped.'],

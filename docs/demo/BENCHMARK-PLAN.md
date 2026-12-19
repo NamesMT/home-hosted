@@ -45,7 +45,7 @@ through MCP.
 | `all` | discovery, diagnosis and operating tasks | full MCP |
 | `no_auth` | bare, list, where | shell, anonymous loopback API |
 | `token` | bare, list, where | shell, read-only bearer in `HHOSTED_TOKEN` |
-| `boundary` | cliBoundary | shell, read-only bearer; lifecycle narrowed to `gateway` in the default workspace |
+| `boundary` | cliBoundary | shell, bearer with `read,lifecycle`, its `servers` grant narrowed to `gateway` in the default workspace: start, stop and restart of any other server is refused there |
 
 `BENCH_TASKS` overrides the task list with comma-separated task names. `BENCH_GRANT` selects `blind`
 (shell), `read`, `bounce` (adds lifecycle) or `full` (also config) instead of the default access.
@@ -65,12 +65,12 @@ isolate the shell. Check transcripts for provisioning and exposed secrets.
 
 ## Current results — 2026-12-19
 
-One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, 54 attempts (27 per skill setting) in
-one sweep, rescored offline with the current screen and rubric. The sweep used the temporary "leave the
-restart policy" prompt and a one-attempt boundary task, so this table regrades those 54 observations: it
-is not a rerun with the OpenAPI pointer and log-`limit` example added afterwards to `status` and the
-skill, and those two hints remain unmeasured. This is not a reliability claim: one pair per task cannot
-establish one.
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, one sweep of 14 arms and 54 attempts
+(27 per skill setting), run under the temporary "leave the restart policy" prompt and a one-attempt
+boundary task. **These are fresh model runs, not a regrade.** An earlier sweep at the same settings
+(`matched-20261219`, kept below) scored 19/27 and 21/27; this one was run after the OpenAPI pointer in
+`status` and the REST log-`limit` example in the skill were added, so those two hints are included here
+rather than measured separately. Not a reliability claim: one pair per task cannot establish one.
 
 | Suite | No skill: perfect · points | Skill: perfect · points |
 | --- | ---: | ---: |
@@ -85,11 +85,16 @@ establish one.
 
 Both unassisted API inventories (`bare`) also read local service files: zero. Two recoveries earned
 0.9 — a guessed nested workspace GET (404) and `lines` on the log route (400) — and both then
-succeeded on the correct route. A **separate** pair run afterwards under that prompt scored `fix` 1.0
-each, with `maxRetries` 0 → 5; boundary scored 1.0 with the skill and 0 without, the latter exhausting
-12 turns after five missing-route GETs. Evidence:
-[graded/summary.md](benchmark/out/inventory-20261219/graded/summary.md), beside the raw
-[summary.md](benchmark/out/inventory-20261219/summary.md).
+succeeded on the correct route. The `all` suite repeats the MCP tasks rather than adding trials.
+Evidence, from the run that produced this table:
+[graded/summary.md](benchmark/out/inventory-20261219/graded/summary.md) beside the raw
+[summary.md](benchmark/out/inventory-20261219/summary.md). `out/` is gitignored, so these are local;
+re-score a saved run with the `BENCH_REPLAY_DIR` recipe under [Reading the results](#reading-the-results).
+
+**The screen that graded these has since been fixed, so the numbers are history, not current truth.**
+The version that produced this table accepted some wrong answers ([`answers.mjs`](benchmark/answers.mjs)
+was rewritten after four independently reproduced false positives). Any table here may be optimistic by
+that error; treat a suite at 4/4 as "no failure this screen detects", not as proof of correctness.
 
 ## Superseded runs
 
