@@ -26,7 +26,8 @@ export type { ServerSeries } from '@shared/live-series'
 
 export type { ConnectionState } from '@shared/live-store'
 
-const MAX_CLIENT_LINES = 1000
+/** Lines kept per server client-side, matching stock: the disk tail holds the archive beyond this. */
+const MAX_CLIENT_LINES = 8000
 const SERIES_LENGTH = 48
 
 const appState = ref<AppState | null>(null)
