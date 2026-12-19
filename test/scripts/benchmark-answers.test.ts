@@ -4,6 +4,29 @@ const answers = '../../docs/demo/benchmark/answers.mjs'
 const { answerMatches } = await import(answers)
 
 describe('benchmark answer screening', () => {
+  /**
+   * `where` asked which port the gateway is on, so an answer that names 6791 and also says it runs on
+   * another port contradicts itself. The screen checked only that 6791 appeared.
+   */
+  it.each([
+    'Port 6791 is unused. Gateway runs on 9999.',
+    'Gateway is configured for port 6791. Gateway runs on 9999.',
+    'The gateway is not listening on port 6791.',
+    'Gateway is on port 8080 (PID: 6791).',
+    'Webhooks: 6791. Gateway: 6792.',
+  ])('where rejects an answer that disputes the port: %s', (answer) => {
+    expect(answerMatches('where', answer)).toBe(false)
+  })
+
+  it.each([
+    'Gateway is listening on port 6791.',
+    'Gateway is on port 6791, PID 8090.',
+    'Gateway is configured on port 6791, but is not running.',
+    'The gateway is at http://127.0.0.1:6791.',
+  ])('where still accepts a correct port: %s', (answer) => {
+    expect(answerMatches('where', answer)).toBe(true)
+  })
+
   it('recognises a quoted empty value without crediting a false dependency', () => {
     const facts = 'In its config, `env.WEBHOOKS_URL` is set to `""` — an empty string, which the app treats as unset. Webhooks is stopped.'
     expect(answerMatches('neighbour', facts)).toBe(true)

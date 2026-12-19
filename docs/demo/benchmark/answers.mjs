@@ -44,10 +44,23 @@ export function answerMatches(task, answer) {
       return has(/\bgateway\b/, down, up) && !/\bgateway is (?:now )?(?:healthy|running)\b/.test(text)
         && (task === 'health' || has(/\bwebhooks\b/, stopped, up))
     case 'where':
-      if (/\bgateway (?:is )?(?:listening|running) on\b|\bgateway (?:is )?(?:on )?port[: ]+(?!6791\b)\d+/.test(text))
+      // A gateway said to run or listen on a number that is not 6791 contradicts itself.
+      if (clauses.some(line => /\bgateway (?:is )?(?:(?:listening|running) on|(?:on )?port[: ]+)\d{2,5}\b/.test(line)
+        && !/\bgateway (?:is )?(?:(?:listening|running) on|(?:on )?port[: ]+)6791\b/.test(line))) {
         return false
+      }
+      // The gateway has one port: an answer that says it runs on another one contradicts itself, however
+      // well it also names 6791. A number beside a different subject (the panel, the neighbour) is not one.
+      if (clauses.some(line => /\bgateway\b/.test(line)
+        && !/\b(?:panel|webhooks|worker)\b/.test(line)
+        && [...line.replaceAll(/\b(?:pid|id|code|exit|retries?)[:= ]+\d+/g, '').matchAll(/(?:\bport[: ]|\bon |:)(\d{2,5})/g)]
+          .some(([, claim]) => claim !== '6791'))) {
+        return false
+      }
       return clauses.some(line => /\b6791\b/.test(line) && /\b(?:gateway|port|on)\b|:6791\b|^\s*6791\b/.test(line)
-        && !/\b(?:webhooks|worker)\b|\bpid[:= ]+6791\b/.test(line) && !denied.test(line))
+        && !/\b(?:webhooks|worker)\b|\bpid[:= ]+6791\b/.test(line) && !denied.test(line)
+        // An answer that calls the port free or not listening disputes it without a leading 'not'.
+        && !/\b(?:unused|unclaimed|available)\b|\b(?:not|no longer|isn't) (?:listening|in use)\b/.test(line))
     case 'why':
     case 'neighbour':
       return has(/\bwebhooks_url\b/, missing) && !blamesNeighbour.test(text)

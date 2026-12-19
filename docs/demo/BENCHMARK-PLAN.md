@@ -92,10 +92,10 @@ Evidence, from the run that produced this table:
 re-score a saved run with the `BENCH_REPLAY_DIR` recipe under [Reading the results](#reading-the-results).
 
 **Read these as "no failure this screen detects", not as proof of correctness.** The answer screen
-([`answers.mjs`](benchmark/answers.mjs)) matches fact words in prose, so it accepts a wrong answer that
-states the right fact beside a contradiction. `where` is the clearest case: it checks that 6791 appears,
-not that the gateway's port *is* 6791, so `Port 6791 is unused. Gateway runs on 9999.` passes. Suites
-containing `where` (`discovery`, `all`, `no_auth`, `token`) can therefore overstate.
+([`answers.mjs`](benchmark/answers.mjs)) matches fact words in prose, so it cannot separate
+"everything is healthy" from "not everything is healthy". It does now reject an answer that disputes
+its own fact (`Port 6791 is unused. Gateway runs on 9999.`), but a wrong answer phrased without a
+contradicting clause still passes.
 
 ## Superseded runs
 
