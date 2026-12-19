@@ -132,6 +132,8 @@ describe('the docs name the dev ports the script really binds', () => {
     const docs = [
       'README.md',
       'CONTRIBUTING.md',
+      // AGENTS.md states the dev command, so it is one of the docs that can drift from the script.
+      'AGENTS.md',
       ...fs.readdirSync(path.join(root, 'docs')).filter(name => name.endsWith('.md')).map(name => `docs/${name}`),
     ]
     for (const file of docs) {
