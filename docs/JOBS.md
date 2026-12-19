@@ -68,7 +68,9 @@ number, a range `1-5`, a list `1,15`, a step `*/15` or `0-30/10`; month and week
 | `0 3 * * 1` | every Monday at 03:00 |
 | `0 3 1 * *` | on the 1st of every month at 03:00 |
 
-A wall-clock time that happens twice when the clocks go back runs once.
+A wall-clock time that happens twice when the clocks go back runs once. One the clocks skip when
+they go forward does not run that day: `30 2 * * *` in a zone that jumps 02:00 to 03:00 misses the
+spring change, so pick a time outside the gap for work that must happen daily.
 
 </details>
 
