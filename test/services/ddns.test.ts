@@ -305,15 +305,16 @@ describe('a pass that overlaps a save or a forced run', () => {
 })
 
 describe('a permanent provider refusal', () => {
-  async function noip(reply: string): Promise<{ service: DdnsService, updates: () => number, config: DdnsConfig, credentials: Record<string, Record<string, string>> }> {
+  async function noip(reply: string): Promise<{ service: DdnsService, updates: () => number, notify: ReturnType<typeof vi.fn>, config: DdnsConfig, credentials: Record<string, Record<string, string>> }> {
     const dir = await tempDir()
     let updates = 0
+    const notify = vi.fn()
     const config = baseConfig({ accounts: [{ id: 'ip', provider: 'noip' }], domains: [{ host: 'home.example.com', account: 'ip', types: ['A'] }] })
     const credentials: Record<string, Record<string, string>> = { ip: { username: 'me', password: 'wrong' } }
     const service = new DdnsService({
       getConfig: () => config,
       getCredentials: id => credentials[id] ?? null,
-      notifications: { notify: vi.fn() } as unknown as NotificationService,
+      notifications: { notify } as unknown as NotificationService,
       statePath: path.join(dir, 'ddns.json'),
       fetchImpl: async (url) => {
         if (url.includes('ipify.org'))
@@ -322,7 +323,7 @@ describe('a permanent provider refusal', () => {
         return new Response(reply)
       },
     })
-    return { service, updates: () => updates, config, credentials }
+    return { service, updates: () => updates, notify, config, credentials }
   }
 
   it('stops retrying badauth until the credentials change or a check is asked for', async () => {
@@ -345,6 +346,21 @@ describe('a permanent provider refusal', () => {
     service.refresh()
     await service.run()
     expect(updates(), 'a save lifts the stop').toBe(4)
+  })
+
+  /**
+   * A stopped row is not re-attempted, so a pass that only skipped it changed nothing and must not
+   * re-announce: otherwise a wrong credential pings the chat on every interval.
+   */
+  it('announces a stop once, not on every pass that skips it', async () => {
+    const { service, updates, notify } = await noip('badauth')
+    await service.run()
+    expect(notify, 'the first refusal is worth one message').toHaveBeenCalledTimes(1)
+
+    for (let pass = 0; pass < 4; pass += 1)
+      await service.run()
+    expect(updates(), 'the provider is not called again').toBe(1)
+    expect(notify, 'a skipped pass reports nothing new').toHaveBeenCalledTimes(1)
   })
 
   it('keeps retrying a transient refusal', async () => {
