@@ -146,10 +146,14 @@ export class JobStore {
   }
 }
 
+/**
+ * What must change for the file to be re-read. `ctimeMs` is included because some filesystems keep
+ * `mtime` to the second, where a same-size rewrite in the same second would otherwise be invisible.
+ */
 function statKey(file: string): string {
   try {
     const stats = fs.statSync(file)
-    return `${stats.mtimeMs}:${stats.size}`
+    return `${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}`
   }
   catch {
     return 'missing'
