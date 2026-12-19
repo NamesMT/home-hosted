@@ -1,6 +1,40 @@
 # Changelog
 
 
+## v0.24.3
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.2...v0.24.3)
+
+### 🩹 Fixes
+
+- **bench:** Reject a `where` answer that disputes its own port ([ba6cf5db](https://github.com/NamesMT/home-hosted/commit/ba6cf5db))
+- **cli:** Quote a Windows path for cmd, and carry --project in hints ([74e1c8c4](https://github.com/NamesMT/home-hosted/commit/74e1c8c4))
+- Match Docker's compose file order, and list --client in mcp help ([eff77327](https://github.com/NamesMT/home-hosted/commit/eff77327))
+- **ui:** Keep a lifecycle value when its box is cleared, not zero ([31803dd9](https://github.com/NamesMT/home-hosted/commit/31803dd9))
+- **noc:** Keep the same client-side log depth as stock ([6a626505](https://github.com/NamesMT/home-hosted/commit/6a626505))
+- **panel:** Rotate the panel's own log while it runs ([b15e5e17](https://github.com/NamesMT/home-hosted/commit/b15e5e17))
+- **config:** Notice a rewrite that keeps the same size and second ([db7d7c92](https://github.com/NamesMT/home-hosted/commit/db7d7c92))
+- **bench:** Cancel only the negated fact, not the whole sentence ([a32af438](https://github.com/NamesMT/home-hosted/commit/a32af438))
+
+### 📖 Documentation
+
+- **bench:** Describe the screen's limit instead of a fix it did not get ([1488ec07](https://github.com/NamesMT/home-hosted/commit/1488ec07))
+- **cli:** State the server id rule the schema enforces ([b924719e](https://github.com/NamesMT/home-hosted/commit/b924719e))
+- **jobs:** Say what the spring-forward gap does to a schedule ([b40dacb8](https://github.com/NamesMT/home-hosted/commit/b40dacb8))
+
+### ✅ Tests
+
+- **api:** Let the test double refuse an undeclared id ([3d3d8a13](https://github.com/NamesMT/home-hosted/commit/3d3d8a13))
+- **docker:** Pin the compose file order ([7859f797](https://github.com/NamesMT/home-hosted/commit/7859f797))
+- **shared:** Fail when a patch field grows a default ([b09eca01](https://github.com/NamesMT/home-hosted/commit/b09eca01))
+- **docs:** Guard the dev ports AGENTS.md states ([29bdc486](https://github.com/NamesMT/home-hosted/commit/29bdc486))
+- **shell:** Assert the POSIX quoting shape only where it runs ([a910458c](https://github.com/NamesMT/home-hosted/commit/a910458c))
+- **watch:** Poll for the external write, as its sibling already does ([1e30a0ad](https://github.com/NamesMT/home-hosted/commit/1e30a0ad))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.2
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.1...v0.24.2)
