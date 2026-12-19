@@ -21,27 +21,29 @@ const stop = defineModel<StopConfig>('stop', { required: true })
 /**
  * NumberField speaks `number | null`; stored config never carries null here.
  *
- * A cleared, non-nullable field reads as `NaN`, not `null` (`readNumber`), so `??`
- * alone let it through: the saved payload then failed schema validation with
- * "maxRetries must be a number (was NaN)" and the whole form could not be saved.
- * Fall back rather than storing a value no schema accepts.
+ * A cleared field reads as `NaN`, not `null` (`readNumber`), so the payload would fail
+ * validation. Keep the value the field held rather than substituting a floor: a zero grace
+ * period would kill the process outright, which is not what clearing a box means.
  */
-function required(get: () => number, set: (value: number) => void, fallback = 0) {
+function required(get: () => number, set: (value: number) => void) {
   return computed<number | null>({
     get,
-    set: value => set(value === null || Number.isNaN(value) ? fallback : value),
+    set: (value) => {
+      if (value !== null && !Number.isNaN(value))
+        set(value)
+    },
   })
 }
 
 const maxRetries = required(() => restart.value.maxRetries, value => (restart.value.maxRetries = value))
 const baseDelayMs = required(() => restart.value.baseDelayMs, value => (restart.value.baseDelayMs = value))
-const factor = required(() => restart.value.factor, value => (restart.value.factor = value), 1)
+const factor = required(() => restart.value.factor, value => (restart.value.factor = value))
 const maxDelayMs = required(() => restart.value.maxDelayMs, value => (restart.value.maxDelayMs = value))
 const resetAfterMs = required(() => restart.value.resetAfterMs, value => (restart.value.resetAfterMs = value))
 
-const intervalMs = required(() => health.value.intervalMs, value => (health.value.intervalMs = value), 500)
-const timeoutMs = required(() => health.value.timeoutMs, value => (health.value.timeoutMs = value), 100)
-const unhealthyThreshold = required(() => health.value.unhealthyThreshold, value => (health.value.unhealthyThreshold = value), 1)
+const intervalMs = required(() => health.value.intervalMs, value => (health.value.intervalMs = value))
+const timeoutMs = required(() => health.value.timeoutMs, value => (health.value.timeoutMs = value))
+const unhealthyThreshold = required(() => health.value.unhealthyThreshold, value => (health.value.unhealthyThreshold = value))
 const forceRestartAfterMs = required(() => health.value.forceRestartAfterMs, value => (health.value.forceRestartAfterMs = value))
 const startTimeoutMs = required(() => health.value.startTimeoutMs, value => (health.value.startTimeoutMs = value))
 const expectStatus = computed<number | null>({
@@ -52,7 +54,7 @@ const expectStatus = computed<number | null>({
     else health.value.http.expectStatus = value
   },
 })
-const expectStatusBelow = required(() => health.value.http.expectStatusBelow, value => (health.value.http.expectStatusBelow = value), 400)
+const expectStatusBelow = required(() => health.value.http.expectStatusBelow, value => (health.value.http.expectStatusBelow = value))
 
 const graceMs = required(() => stop.value.graceMs, value => (stop.value.graceMs = value))
 
