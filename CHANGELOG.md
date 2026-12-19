@@ -1,6 +1,29 @@
 # Changelog
 
 
+## v0.24.4
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.3...v0.24.4)
+
+### 🩹 Fixes
+
+- **noc:** Keep a job edit while the panel keeps publishing state ([eb2bd9c1](https://github.com/NamesMT/home-hosted/commit/eb2bd9c1))
+- **jobs:** Show the run the panel never saw end ([718cb565](https://github.com/NamesMT/home-hosted/commit/718cb565))
+- **ddns:** Stop retrying a Cloudflare refusal that retrying cannot fix ([23f0c363](https://github.com/NamesMT/home-hosted/commit/23f0c363))
+
+### 📖 Documentation
+
+- **notify:** Say the throttling window starts fresh after a restart ([bd9f0c60](https://github.com/NamesMT/home-hosted/commit/bd9f0c60))
+
+### ✅ Tests
+
+- **notify:** Pin that a held state change neither blocks nor silences others ([c3afdb82](https://github.com/NamesMT/home-hosted/commit/c3afdb82))
+- **ddns:** Pin that a stopped hostname is announced once, not per pass ([4111aa4a](https://github.com/NamesMT/home-hosted/commit/4111aa4a))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.3
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.2...v0.24.3)
