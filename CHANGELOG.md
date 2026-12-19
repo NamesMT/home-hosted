@@ -1,6 +1,27 @@
 # Changelog
 
 
+## v0.24.2
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.1...v0.24.2)
+
+### 🩹 Fixes
+
+- **skill:** Render the real command prefix in every example ([a2711f79](https://github.com/NamesMT/home-hosted/commit/a2711f79))
+- **release:** Publish only the commit the gate tested ([de00d478](https://github.com/NamesMT/home-hosted/commit/de00d478))
+
+### 📖 Documentation
+
+- **bench:** Say what the results actually are ([89c47bca](https://github.com/NamesMT/home-hosted/commit/89c47bca))
+
+### ✅ Tests
+
+- **release:** Make the push fixture independent of the default branch ([00b8fe91](https://github.com/NamesMT/home-hosted/commit/00b8fe91))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.0...v0.24.1)
