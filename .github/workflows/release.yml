@@ -139,19 +139,30 @@ jobs:
       - name: Push the commit and the tag
         if: ${{ inputs.dry-run != true && inputs.dry-run != 'true' }}
         run: |
-          # Hooks and build steps can leave the tree non-empty, and someone may have pushed
-          # while this ran: autostash the leftovers, replay the release commit, then push.
-          git status --porcelain || true
-          for attempt in 1 2 3; do
-            git push --atomic origin HEAD "refs/tags/$TAG" && exit 0
-            echo "push rejected (attempt $attempt) — rebasing on origin/main"
-            git fetch --quiet origin main
-            git rebase --autostash --quiet origin/main
-            # the rebase rewrote the release commit, so the tag has to follow it
-            git tag -f -a "$TAG" -m "$TAG"
-          done
-          echo "could not push the release commit" >&2
-          exit 1
+          # Everything above checked a specific commit: the suite, the build and the browser pass ran
+          # against $GITHUB_SHA, and changelogen added exactly one commit on top of it. If main moved
+          # while this ran, replaying the release commit on the newer main would publish work nobody
+          # tested under a tag that claims it was. So it is never reconciled here: the release aborts
+          # and a person dispatches again on the current main.
+          set -eu
+          # A tag nobody named must never ride along on this push, whatever the runner is configured with.
+          git config --local push.followTags false
+          EXPECTED="$GITHUB_SHA"
+          ACTUAL="$(git rev-parse HEAD^)"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::the release commit was built on $ACTUAL, not on the dispatched commit $EXPECTED"
+            exit 1
+          fi
+          # The tag must name the commit about to be pushed, not `HEAD` that a rebase could later move.
+          if [ "$(git rev-list -n1 "$TAG")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$TAG does not point at the release commit"
+            exit 1
+          fi
+          # One push, both refs, all or nothing: a tag with no matching main can never exist.
+          if ! git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$TAG:refs/tags/$TAG"; then
+            echo "::error::main moved during the release; nothing was pushed. Dispatch release.yml again for $VERSION from the current main."
+            exit 1
+          fi
 
       - name: Create the GitHub release with the UI bundles
         if: ${{ inputs.dry-run != true && inputs.dry-run != 'true' }}
