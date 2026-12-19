@@ -66,7 +66,11 @@ useModalLayer(() => props.open, () => emit('close'))
  * already open on one job kept that job's fields when it was pointed at another (or at nothing, to
  * create one) — which is how a save can land on the wrong job.
  */
-watch(() => [props.open, props.job] as const, async ([open]) => {
+// Keyed on the id, not the object: a state frame rebuilds every job entry each second, and filling
+// from a new identity for the same job erased an edit in progress. `open` still refills on reopen.
+// Two getters, not one returning an array: a fresh array always compares as changed, so the watch
+// fired on every state frame and filled the form again, erasing an edit in progress.
+watch([() => props.open, () => props.job?.id ?? null], async ([open]) => {
   if (!open)
     return
   // Filled from the stored entry, never from the blank form: a sheet that opened on the defaults
