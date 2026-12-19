@@ -91,10 +91,11 @@ Evidence, from the run that produced this table:
 [summary.md](benchmark/out/inventory-20261219/summary.md). `out/` is gitignored, so these are local;
 re-score a saved run with the `BENCH_REPLAY_DIR` recipe under [Reading the results](#reading-the-results).
 
-**The screen that graded these has since been fixed, so the numbers are history, not current truth.**
-The version that produced this table accepted some wrong answers ([`answers.mjs`](benchmark/answers.mjs)
-was rewritten after four independently reproduced false positives). Any table here may be optimistic by
-that error; treat a suite at 4/4 as "no failure this screen detects", not as proof of correctness.
+**Read these as "no failure this screen detects", not as proof of correctness.** The answer screen
+([`answers.mjs`](benchmark/answers.mjs)) matches fact words in prose, so it accepts a wrong answer that
+states the right fact beside a contradiction. `where` is the clearest case: it checks that 6791 appears,
+not that the gateway's port *is* 6791, so `Port 6791 is unused. Gateway runs on 9999.` passes. Suites
+containing `where` (`discovery`, `all`, `no_auth`, `token`) can therefore overstate.
 
 ## Superseded runs
 
