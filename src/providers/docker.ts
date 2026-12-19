@@ -24,7 +24,8 @@ const DOCKER_CACHE_MS = 10_000
  * one batched call serves every docker-backed entry and its reading is reused for ten seconds.
  */
 
-const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml']
+// Docker's own order: compose.yaml, compose.yml, then the legacy pair (yml before yaml).
+const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
 
 /** A compose global option before the subcommand, whose value is the next word. */
 const COMPOSE_VALUE_FLAGS = new Set(['-p', '--project-name', '-f', '--file', '--project-directory', '--env-file', '--profile', '--ansi', '--progress', '--parallel'])

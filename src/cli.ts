@@ -235,6 +235,7 @@ const MCP_SECTION: OptionSection = {
   lines: [
     ['--scope <scopes>', 'what the tools may do: read, logs, lifecycle, config (default: all); tools/list hides the rest'],
     ['--print-config', 'print the {"mcpServers": …} entry an MCP client needs, with absolute paths'],
+    ['--client <name>', 'with --print-config: json, claude or codex, the shape that client reads'],
   ],
 }
 
