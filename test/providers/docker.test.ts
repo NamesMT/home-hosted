@@ -488,6 +488,22 @@ describe('findComposeFile', () => {
     expect(findComposeFile(dir)).toEqual([path.join(dir, 'compose.yaml')])
   })
 
+  /** Docker's legacy order is `docker-compose.yml` before `docker-compose.yaml`; a swap silently finds nothing. */
+  it.each([
+    ['docker-compose.yaml'],
+    ['docker-compose.yml'],
+    ['compose.yml'],
+  ])('finds a project whose only compose file is %s', (name) => {
+    const dir = project({ [name]: '' })
+    expect(findComposeFile(dir)).toEqual([path.join(dir, name)])
+  })
+
+  /** Both legacy names present: Docker's order prefers `.yml`, so a swap would answer the wrong file. */
+  it('prefers docker-compose.yml over docker-compose.yaml when both exist', () => {
+    const dir = project({ 'docker-compose.yml': '', 'docker-compose.yaml': '' })
+    expect(findComposeFile(dir)).toEqual([path.join(dir, 'docker-compose.yml')])
+  })
+
   it('answers nothing for a directory tree with no compose file', () => {
     expect(findComposeFile(project({}))).toEqual([])
   })
