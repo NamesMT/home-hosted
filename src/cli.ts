@@ -298,7 +298,7 @@ const SERVICE_SECTION: OptionSection = {
 const ADD_SECTION: OptionSection = {
   heading: 'Arguments for add',
   lines: [
-    ['<id>', 'the new server id: lowercase letters, digits, - and _'],
+    ['<id>', 'the new server id: lowercase letters, digits, - and _, starting with a letter or digit'],
     ['-- <command> [args…]', 'the command it runs, after a bare --'],
     ['--port <n>', 'the port it listens on'],
     ['--cwd <dir>', 'its working directory (relative: to --project)'],

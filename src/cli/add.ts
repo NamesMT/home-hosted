@@ -12,7 +12,7 @@ import { errorMessage } from '#src/shared/error-message'
  */
 
 export const addArgs = {
-  id: { type: 'positional', required: false, description: 'the new server id (a-z, 0-9, - and _)' },
+  id: { type: 'positional', required: false, description: 'the new server id (a-z, 0-9, - and _, starting with a letter or digit)' },
   port: { type: 'string', description: 'the port it listens on' },
   cwd: { type: 'string', description: 'its working directory' },
   workspace: { type: 'string', alias: 'w', description: 'the workspace to add it to (default: the default workspace)' },

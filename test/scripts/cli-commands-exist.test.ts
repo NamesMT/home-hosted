@@ -161,6 +161,33 @@ describe('the docs name the dev ports the script really binds', () => {
   })
 })
 
+/**
+ * The server id rule is stated in help text and in docs/SERVERS.md. The schema is the authority, so
+ * both must mention its start rule: without it "-web" reads as legal and is refused.
+ */
+describe('every statement of the server id rule matches the schema', () => {
+  it('names the same rule in help, docs and the schema', () => {
+    const schema = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts.ts'), 'utf8')
+    // The server entry's own id, not the workspace's: anchored on the property so a second schema cannot win.
+    const pattern = /^ {2}id: '\/(\^\[[^/]+)\/',$/m.exec(schema)?.[1]
+    expect(pattern, 'the server id pattern must be readable, or this scan proves nothing').toBeDefined()
+    // The pattern demands a leading alphanumeric; every statement of the rule must say so.
+    expect(pattern!.replace(/^\^/, '').startsWith('[a-z0-9]'), 'the schema still starts ids with a letter or digit').toBe(true)
+
+    const statements: Array<[string, string]> = [
+      ['src/cli.ts', fs.readFileSync(path.join(root, 'src', 'cli.ts'), 'utf8')],
+      ['src/cli/add.ts', fs.readFileSync(path.join(root, 'src', 'cli', 'add.ts'), 'utf8')],
+      ['docs/SERVERS.md', fs.readFileSync(path.join(root, 'docs', 'SERVERS.md'), 'utf8')],
+    ]
+    const offenders = statements
+      .flatMap(([file, source]) => source.split('\n')
+        .map((line, index) => ({ file, line, index }))
+        .filter(({ line }) => /lowercase letters, digits|a-z, 0-9/.test(line) && !/starting with a letter or digit/.test(line))
+        .map(({ file, index }) => `${file}:${index + 1} states the id rule without its start rule`))
+    expect(offenders).toEqual([])
+  })
+})
+
 describe('a documented sample entry uses fields the schema has', () => {
   function entryFields(): Set<string> {
     const source = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts.ts'), 'utf8')

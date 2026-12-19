@@ -36,7 +36,7 @@ cluster mode) is reported by name, and a compose stack becomes one entry.
 
 | field | what it does |
 | --- | --- |
-| `id`, `label` | `id` is lowercase letters, digits, `-` and `_`, unique within the workspace; `label` is the display name (defaults to the id) |
+| `id`, `label` | `id` is lowercase letters, digits, `-` and `_`, starting with a letter or digit, and unique within the workspace; `label` is the display name (defaults to the id) |
 | `command`, `args`, `cwd` | what to run. **`command` is a program, not a command line** — it is spawned with no shell, so write `"command": "node", "args": ["server.js"]`, not `"node server.js"`. `cwd` defaults to `.`. [Placeholders](#placeholders) expand in `args`, `env`, `dataEnvs`, `backupPaths` and the hook args; `command`, `cwd` and `envFile` are literal, so `cwd: "~/app"` is not your home directory |
 | `enabled` | `true` (default). `false` keeps the entry but refuses to start it, stops it if running, and leaves a disabled `persistent` entry unattached at boot |
 | `autostart` | `false` (default). `true` starts it when the panel comes `up` |
