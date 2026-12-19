@@ -1,6 +1,31 @@
 # Changelog
 
 
+## v0.24.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.0...v0.24.1)
+
+### 🚀 Enhancements
+
+- **bench:** An explicit way to run against a plain-http endpoint, and what a full run showed ([8dd2ebbc](https://github.com/NamesMT/home-hosted/commit/8dd2ebbc))
+
+### 🩹 Fixes
+
+- Tell an agent it may not enrol itself, and mean it in the tools ([5e3cc0b9](https://github.com/NamesMT/home-hosted/commit/5e3cc0b9))
+- **bench:** Every suite that installs the skill now scores 100% ([08d2062a](https://github.com/NamesMT/home-hosted/commit/08d2062a))
+- **bench:** Measure the channel, and stop rewarding the wrong one ([93e6dd21](https://github.com/NamesMT/home-hosted/commit/93e6dd21))
+- Make the benchmark screen answers, and let status say what access it has ([e66057ed](https://github.com/NamesMT/home-hosted/commit/e66057ed))
+- Give an agent the shape of the API, and grade a detour instead of failing it ([170688d8](https://github.com/NamesMT/home-hosted/commit/170688d8))
+
+### 📖 Documentation
+
+- **bench:** Report the matched run, and stop a stopped port looking taken ([aa88b5f4](https://github.com/NamesMT/home-hosted/commit/aa88b5f4))
+- Cut the benchmark report back to what a reader needs ([fb2055ed](https://github.com/NamesMT/home-hosted/commit/fb2055ed))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.23.3...v0.24.0)
