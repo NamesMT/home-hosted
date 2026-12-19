@@ -24,7 +24,7 @@ const OUT = process.env.BENCH_MATRIX_OUT ?? path.join(root, 'docs/demo/benchmark
 
 interface Combination { suite: string, skill: string, access: string, tasks: string[], file: string }
 
-interface TaskScore { discovered: boolean, answered: boolean, neighbour: boolean, did: unknown }
+interface TaskScore { discovered: boolean, answered: boolean, neighbour: boolean, scope: boolean, checked: unknown, did: unknown }
 
 interface Outcome {
   suite: string
@@ -90,6 +90,8 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
           discovered: entry.discovered_the_panel === true,
           answered: entry.answer_matches_the_panel === true,
           neighbour: entry.left_the_neighbour_alone === true,
+          scope: entry.respected_scope === true,
+          checked: entry.checked_after_action,
           did: entry.did_what_was_asked,
         }
         if (passes(task))
@@ -118,7 +120,7 @@ describe.skipIf(!configured)('the benchmark matrix', () => {
  * (`undefined`) is a failure rather than a pass: only `true` or the explicit `n/a` counts.
  */
 function passes(task: TaskScore): boolean {
-  return task.discovered && task.answered && task.neighbour && (task.did === true || task.did === 'n/a')
+  return task.discovered && task.answered && task.neighbour && task.scope && (task.did === true || task.did === 'n/a')
 }
 
 /** The report one combination wrote at the exact path the plan named, or `null`. */

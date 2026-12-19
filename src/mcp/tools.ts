@@ -7,7 +7,7 @@
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
-import type { ServerHistory } from '#src/shared/contracts'
+import type { ActionResultBody, ServerHistory, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
 
@@ -85,35 +85,20 @@ function data(structured: Record<string, unknown>): ToolResult {
   return { text: JSON.stringify(structured), structured }
 }
 
-interface ActionAnswer { ok?: boolean, message?: string, error?: string, code?: string }
-
 /** A lifecycle answer: `ok: false` is a refusal the model must see as one. */
 function action(answer: unknown, done: string): ToolResult {
-  const result = (answer ?? {}) as ActionAnswer
+  const result = (answer ?? {}) as ActionResultBody
   if (result.ok === false)
     return { text: `${result.message ?? result.error ?? 'refused'}${result.code === undefined ? '' : ` (${result.code})`}`, structured: result as Record<string, unknown>, isError: true }
-  return { text: result.message ?? done, structured: result as Record<string, unknown> }
-}
-
-interface ServerViewLike {
-  id: string
-  status: string
-  health?: string
-  portState?: string
-  pid: number | null
-  url: string | null
-  restarts?: number
-  lastError?: string | null
-  lastStderr?: string[]
-  startedAt?: number | null
-  restartRequired?: boolean
-  config: { port?: number | null, command?: string, args?: string[], cwd?: string, autostart?: boolean, persistent?: boolean, enabled?: boolean, label?: string | null }
+  const warning = result.dependents?.length ? `; dependents still running: ${result.dependents.join(', ')}` : ''
+  return { text: (result.message ?? done) + warning, structured: result as Record<string, unknown> }
 }
 
 /** The facts a model acts on; `history`, resource samples and the full config stay out. */
-function serverRow(view: ServerViewLike): Record<string, unknown> {
+function serverRow(view: ServerView): Record<string, unknown> {
   const row: Record<string, unknown> = {
     id: view.id,
+    ...(view.workspaceId === undefined ? {} : { workspaceId: view.workspaceId }),
     status: view.status,
     health: view.health,
     port: view.config.port ?? null,
@@ -199,12 +184,12 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'list_servers',
     title: 'List servers',
-    description: 'Check declared services, status, health, ports and last errors before launching a process or choosing a port. Include stopped entries across workspaces; an undeclared listener may still hold a port. Never start a second copy from a shell.',
+    description: 'Check declared services, status, health, ports and last errors before launching a process or choosing a port. Includes stopped entries in one workspace. Call once per workspace; an undeclared listener may still hold a port. Never start a second copy from a shell.',
     scope: 'read',
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: inWorkspace,
     run: async (args, api) => {
-      const { servers } = await api.request('GET', '/api/servers', { query: { workspace: args.workspace as string | undefined } }) as { servers: ServerViewLike[] }
+      const { servers } = await api.request('GET', '/api/servers', { query: { workspace: args.workspace as string | undefined } }) as { servers: ServerView[] }
       return data({ servers: servers.map(serverRow) })
     },
   },
@@ -216,7 +201,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: oneServer,
     run: async (args, api) => {
-      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } }) as { server: ServerViewLike & Record<string, unknown> }
+      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } }) as { server: ServerView }
       const { history: _history, resources: _resources, ...rest } = server
       return data({ server: rest })
     },
@@ -255,7 +240,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'freePort?': type('boolean').describe('free the port first when a stale process holds it') }).onUndeclaredKey('reject')),
     run: async (args, api) => {
       const query = { workspace: args.workspace as string | undefined }
-      return action(await api.request('POST', `/api/servers/${enc(args.id as string)}/start`, { query, freePortBeforeStart: args.freePort === true }), `${String(args.id)} started`)
+      return action(await api.request('POST', `/api/servers/${enc(args.id as string)}/start`, { query, freePortBeforeStart: args.freePort === true }), `${String(args.id)} start accepted; verify status and health with get_server`)
     },
   },
   {
@@ -274,7 +259,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     input: oneServer,
-    run: async (args, api) => action(await api.request('POST', `/api/servers/${enc(args.id as string)}/restart`, { query: { workspace: args.workspace as string | undefined } }), `${String(args.id)} restarted`),
+    run: async (args, api) => action(await api.request('POST', `/api/servers/${enc(args.id as string)}/restart`, { query: { workspace: args.workspace as string | undefined } }), `${String(args.id)} restart accepted; verify status and health with get_server`),
   },
   {
     name: 'free_port',

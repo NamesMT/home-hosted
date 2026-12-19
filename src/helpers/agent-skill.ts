@@ -62,11 +62,14 @@ streams one document per line.
 
 | What | Command |
 | --- | --- |
-| is the panel up, at which address | \`HH status\` |
+| address, liveness and API access | \`HH status --json\` |
 | which workspace | \`HH workspace ls\` |
 | declared servers and their state | \`HH ls --workspace <workspace>\` |
 | one server's declaration and live state | \`HH show <id> --workspace <workspace>\` |
 | live CPU and memory | \`HH usage\` |
+
+With \`authRequired: false\`, direct loopback calls to \`/api\` need no credential. Use the reported
+local origin; prefer an assigned credential over anonymous or owner access. A missing field is unknown.
 
 Keep \`--workspace <workspace>\` on server and job commands below, before any \`--\`.
 While the panel is down, \`ls\` and \`show\` can still read declarations, not live health.
@@ -109,12 +112,9 @@ Ask before \`HH up\`: it can also start autostart entries.
 Use the user-confirmed HTTPS origin for this credential. The API manages servers and jobs, not
 the panel process itself: \`up\`, \`down\`, \`service\` and \`migrate\` are local commands.
 
-**Check the environment before you look for anything else.** A credential may already be waiting:
-run \`test -n \"$HHOSTED_TOKEN\" && echo set\` first — it costs one command and it is the difference
-between finding the panel and spending ten calls scanning the machine. The variable holds
-\`<account>:<secret>\`. If it is unset, the variable you want may be named for this deployment instead,
-so list the names you were given (\`env | cut -d= -f1 | grep -i hh\`) before concluding nothing is
-configured. Never print the value: keep shell tracing off, and never ask for it in chat.
+**Check for an assigned credential first.** Run \`test -n "$HHOSTED_TOKEN" && echo set\`. It holds
+\`<account>:<secret>\`. Check deployment-specific variable names with \`env | cut -d= -f1 | grep -i hh\`.
+Keep tracing off. Never print a secret or ask for it in chat.
 
 \`\`\`sh
 # Set PANEL to the confirmed origin first (example: PANEL=https://panel.example.org).

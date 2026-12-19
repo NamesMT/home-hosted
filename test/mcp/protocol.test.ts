@@ -103,6 +103,19 @@ describe('tools/list', () => {
 })
 
 describe('tools/call', () => {
+  it('keeps the resolved workspace on rows even when the caller omitted it', async () => {
+    const api = { request: async () => ({ servers: [{ id: 'web', workspaceId: 'staging', status: 'stopped', pid: null, url: null, config: {} }] }) }
+    const { result } = await call('tools/call', { name: 'list_servers', arguments: {} }, context({ api }))
+    expect(JSON.parse(result.content[0].text).servers[0]).toMatchObject({ id: 'web', workspaceId: 'staging' })
+  })
+
+  it.each(['start_server', 'restart_server'])('does not present %s acceptance as readiness', async (name) => {
+    const api = { request: async () => ({ ok: true }) }
+    const { result } = await call('tools/call', { name, arguments: { id: 'web' } }, context({ api }))
+    expect(result.content[0].text).toMatch(/web.*accepted.*get_server/)
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
   it('returns a tool\'s answer as text and structured content', async () => {
     const api = { request: async () => ({ servers: [{ id: 'web', status: 'running', health: 'healthy', pid: 7, url: 'http://127.0.0.1:1', config: { port: 1 } }] }) }
     const { result } = await call('tools/call', { name: 'list_servers', arguments: {} }, context({ api }))

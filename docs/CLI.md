@@ -203,6 +203,11 @@ home-hosted <version>
   login      default / k7mq-x2pd-9fh  (only while the first-run secret is in use)
 ```
 
+When the live panel reports `authRequired: false`, `status` replaces the login hint with
+`access` beside the URL: `/api on direct loopback: no credential needed`. This does not grant
+remote access or remove session requirements on account operations. `status --json` omits
+`authRequired` if the live setting is unknown.
+
 `status --json` always carries `running` and `liveness`:
 
 | `liveness` | Means |
@@ -349,7 +354,8 @@ Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the t
 expect.
 
 - **Discovery** recommends tools in the current scope. Start with `list_workspaces` and pass the
-  chosen workspace explicitly. With `logs` alone, supply the workspace and id yourself.
+  chosen workspace explicitly. Call `list_servers` once per workspace; rows include the resolved
+  `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
   `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`,
@@ -358,7 +364,8 @@ expect.
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change.
 - **Verify the result.** After start, restart or deploy, check `get_server` for status and health.
-  A deploy can succeed even if its restart is refused. After `run_job`, match the returned `runId`
+  Start and restart acknowledge the request, not readiness. A deploy can succeed even if its restart
+  is refused. `stop_server` names dependents still running. After `run_job`, match the returned `runId`
   to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.

@@ -11,7 +11,7 @@ export const statusArgs = {
 } as const
 
 export async function runStatus(json: boolean): Promise<void> {
-  const { configuredPanelAddress, isLiveLiveness, probeRuntime, readRuntime, runtimeLiveness } = await import('#src/helpers/daemon')
+  const { configuredPanelAddress, isLiveLiveness, probeRuntime, readRuntime, requestControl, runtimeLiveness } = await import('#src/helpers/daemon')
   const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
   const { hhDir: dataRoot, workspaceDir, workspacesPath } = await import('#src/helpers/paths')
   const { readLastStop } = await import('#src/helpers/last-stop')
@@ -72,6 +72,10 @@ export async function runStatus(json: boolean): Promise<void> {
   const liveness = await runtimeLiveness(runtime)
   const running = isLiveLiveness(liveness)
   const probe = running ? await probeRuntime(runtime) : { reachable: false, degraded: false, servers: null }
+  // A disk edit may still be pending or refused. Only advertise what this listener reports.
+  const session = probe.reachable ? await requestControl(runtime, '/_hh/api/auth/session', 2500, 'GET') : null
+  const required = session?.status === 200 ? (session.body as { authRequired?: unknown } | null)?.authRequired : undefined
+  const authRequired = typeof required === 'boolean' ? required : undefined
 
   // Read once, so both outputs agree.
   const ui = { custom: customUiInstalled(dataRoot) }
@@ -84,6 +88,7 @@ export async function runStatus(json: boolean): Promise<void> {
       running,
       liveness,
       answering: probe.reachable,
+      authRequired,
       degraded: probe.degraded,
       // `null` rather than `0` when the panel did not report a count.
       servers: probe.servers,
@@ -115,6 +120,7 @@ export async function runStatus(json: boolean): Promise<void> {
     ...serverLines(table).map(line => ['', line] as [string, string]),
     ['pid', running ? `${runtime.pid} · up ${uptime}` : String(runtime.pid)],
     ['url', `${runtime.url} ${dim(`(${runtime.protocol})`)}`],
+    ...(authRequired === false ? [['access', '/api on direct loopback: no credential needed'] as [string, string]] : []),
     ['project', runtime.projectDir],
     ['state', `${runtime.dataRoot} ${dim('(--home; config, secrets, logs and backups are under .hh/)')}`],
     ['log', runtime.logFile],
@@ -122,7 +128,7 @@ export async function runStatus(json: boolean): Promise<void> {
     ['serverlogs', fs.existsSync(serverLogsDir) ? `${serverLogsDir} (one file per server: <id>.log)` : serverLogsDir],
     ['ui', ui.custom ? `custom — ${uiLabel} (revert with \`${invocation()} ui-revert\`)` : 'stock'],
   ]
-  const initial = await firstRunPasswordState()
+  const initial = authRequired === false ? null : await firstRunPasswordState()
   if (initial?.kind === 'recorded')
     rows.push(['login', `${initial.account} / ${paint('33', initial.password)} ${dim('(the first-run secret — set your own in Global settings → Accounts)')}`])
   else if (initial?.kind === 'unrecorded')

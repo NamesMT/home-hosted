@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { renderAgentSkill } from '#src/helpers/agent-skill'
 import { smokeHome, smokeRunner } from '../support/cli-smoke'
 import { testPort } from '../support/ports'
 
@@ -76,7 +77,8 @@ describe('status against a running panel', () => {
   })
 
   it('sends no exitedCleanly while the panel runs', () => {
-    const parsed = JSON.parse(runCli(['status', '--home', home, '--json']).stdout) as { running: boolean, exitedCleanly?: boolean }
+    const parsed = JSON.parse(runCli(['status', '--home', home, '--json']).stdout) as { running: boolean, exitedCleanly?: boolean, authRequired?: boolean }
+    expect(parsed.authRequired).toBe(true)
     expect(parsed.running).toBe(true)
     expect('exitedCleanly' in parsed, 'nothing has exited').toBe(false)
   })
@@ -138,5 +140,21 @@ describe('status against a running panel', () => {
     finally {
       fs.rmSync(logsDir, { recursive: true, force: true })
     }
+  })
+
+  it('explains anonymous loopback access beside the URL, in JSON and in the docs', () => {
+    const off = runCli(['account', 'disable-auth'])
+    expect(off.status, off.stderr).toBe(0)
+    const json = JSON.parse(runCli(['status', '--json']).stdout)
+    expect(json.authRequired).toBe(false)
+    const text = runCli(['status']).stdout
+    expect(text).toMatch(/url [^\n]+\n {2}access .*\/api.*no credential needed/)
+    expect(text).not.toMatch(/^ {2}login /m)
+    const access = /^ {2}access (.+)$/m.exec(text)![1]!.trim()
+    const skill = renderAgentSkill({ home, command: 'hh', version: 'test' })
+    const docs = fs.readFileSync(path.join(import.meta.dirname, '../../docs/CLI.md'), 'utf8')
+    expect(docs).toContain(access)
+    for (const doc of [docs, skill])
+      expect(doc).toContain(`authRequired: ${String(json.authRequired)}`)
   })
 })

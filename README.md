@@ -375,7 +375,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | command | |
 | --- | --- |
 | `home-hosted up` / `down` / `restart [<id>]` | start the panel detached; stop it and everything it started; restart it, or one server |
-| `home-hosted status` | running? where? how many servers up? every path |
+| `home-hosted status` | running? where? how many servers up? paths and local API access |
 | `home-hosted add <id> -- <command…>` / `ls` | declare a server, or list them — with the panel up or down |
 | `home-hosted show` / `edit <id> --set key=value` / `rm <id>` | read, change any field of, or remove a server — with the panel up or down |
 | `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |

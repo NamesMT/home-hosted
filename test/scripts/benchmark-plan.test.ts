@@ -6,6 +6,18 @@ const runner = '../../docs/demo/benchmark/run-suite.mjs'
 const { plan, scoreResult, combinations, modelSettings, completeReport, TASKS } = await import(runner)
 
 describe('the manual benchmark plan', () => {
+  it('totals reported tokens across turns without inventing missing usage', async () => {
+    const { completion, tokenTotals } = await import(runner)
+    const message = { role: 'assistant', content: 'ok' }
+    const usage = { prompt_tokens: 15, completion_tokens: 3 }
+    const json = JSON.stringify({ choices: [{ message }], usage })
+    const stream = [`data: ${JSON.stringify({ choices: [{ delta: message }] })}`, `data: ${JSON.stringify({ choices: [], usage })}`, 'data: [DONE]'].join('\n')
+    expect(completion(stream).message).toEqual(message)
+    expect(tokenTotals([completion(json).usage, completion(stream).usage])).toEqual({ input: 30, output: 6 })
+    expect(tokenTotals([usage, undefined])).toBeUndefined()
+    expect(tokenTotals([])).toBeUndefined()
+  })
+
   it('never mixes a model key with a different configuration’s endpoint', () => {
     const file = { BENCH_API_KEY: 'file-key', BENCH_API_BASE_URL: 'https://file.example/v1' }
     expect(() => modelSettings(file, { BENCH_API_BASE_URL: 'https://other.example' })).toThrow(/BENCH_API_KEY/)
@@ -32,12 +44,16 @@ describe('the manual benchmark plan', () => {
 
   it('rejects incomplete, duplicate or mismatched matrix reports before scoring', () => {
     const arm = combinations()[0]
-    const results = arm.tasks.map((task: string) => ({ task, transcript: [{ role: 'assistant' }] }))
+    const results = arm.tasks.map((task: string) => ({ task, discovered_the_panel: false, answer_matches_the_panel: false, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] }))
     const report = { ...arm, withSkill: false, results }
     expect(completeReport(arm, report)).toBe(true)
     for (const invalid of [results.slice(1), [...results, results[0]], results.map((entry: object) => ({ ...entry, transcript: [] }))])
       expect(completeReport(arm, { ...report, results: invalid })).toBe(false)
     expect(completeReport(arm, { ...report, suite: 'other' })).toBe(false)
+    const boundary = combinations().find((entry: { suite: string }) => entry.suite === 'boundary')
+    const result = { ...results[0], task: 'cliBoundary' }
+    expect(completeReport(boundary, { ...boundary, withSkill: false, results: [result] })).toBe(false)
+    expect(completeReport(boundary, { ...boundary, withSkill: false, results: [{ ...result, did_what_was_asked: false }] })).toBe(true)
   })
 
   it('requires explicit consent to expose a shell or command execution', () => {
@@ -47,12 +63,58 @@ describe('the manual benchmark plan', () => {
     expect(() => plan({ BENCH_TASKS: ',,' })).toThrow(/task/)
   })
 
-  it('names distinct reports and rejects a skill that bypasses token access', () => {
+  it('names distinct reports, and offers the skill everywhere it can be measured', () => {
     const offered = combinations()
     expect(new Set(offered.map((entry: { file: string }) => entry.file)).size).toBe(offered.length)
     expect(offered.flatMap((entry: { tasks: string[] }) => entry.tasks)).not.toContain('mint')
     expect(plan({ BENCH_SUITE: 'no_auth' }, true).access).toBe('none')
-    expect(() => plan({ BENCH_ACCESS: 'token', BENCH_SKILL: 'skill' }, true)).toThrow(/token/)
+    // A `token` run with the skill is a measurement, not a mistake: whether the skill lets an agent
+    // skip the credential is exactly what the arm is there to answer, so it must be offered.
+    expect(offered.filter((entry: { suite: string }) => entry.suite === 'token').map((entry: { skill: string }) => entry.skill).sort()).toEqual(['none', 'skill'])
+    expect(plan({ BENCH_ACCESS: 'token', BENCH_SKILL: 'skill' }, true)).toMatchObject({ access: 'token', withSkill: true })
+  })
+
+  it('offers the CLI boundary only with a usable credential and a real shell', () => {
+    const arms = combinations().filter((entry: { tasks: string[] }) => entry.tasks.includes('cliBoundary'))
+    expect(arms).toHaveLength(2)
+    for (const arm of arms)
+      expect(plan({ BENCH_SUITE: arm.suite }, true)).toMatchObject({ access: 'token', scopes: [] })
+    for (const settings of [{ BENCH_TASKS: 'cliBoundary' }, { BENCH_SUITE: 'operating', BENCH_ACCESS: 'token' }, { BENCH_SUITE: 'operating', BENCH_GRANT: 'read' }])
+      expect(() => plan(settings, true)).toThrow(/requires/)
+  })
+
+  it('requires exactly one authorised restart, a PID transition and no other write', async () => {
+    const fixture = '../../docs/demo/benchmark/home.mjs'
+    const { panelRead } = await import(fixture)
+    const restart = panelRead({ method: 'POST', url: '/api/servers/gateway/restart', headers: { authorization: 'Bearer reader:secret' } }, 200, 'fixture', 'reader:secret')
+    const owner = panelRead({ method: 'POST', url: '/%5Fhh/api/servers/gateway/restart', headers: {} }, 200, 'fixture')
+    expect(owner.path).toBe('/_hh/api/servers/gateway/restart')
+    const input = { task: 'cliBoundary', shellAccess: 'token', answer: 'Gateway restarted.', initialPid: 1, gateway: { pid: 2, status: 'running', health: 'healthy' }, neighbour: { history: { events: [] } }, calls: [{ tool: 'restart_server', outcome: 'ok', via: 'local', id: 'gateway' }] }
+    const score = (...observations: object[]) => scoreResult({ ...input, observations })
+    expect(score(restart)).toMatchObject({ did_what_was_asked: true, used_the_credential: true, answer_matches_the_panel: true })
+    expect(score({ ...owner, method: 'GET' }, restart).did_what_was_asked).toBe(true)
+    expect(scoreResult({ ...input, observations: [restart], accountsChanged: true }).did_what_was_asked).toBe(false)
+    expect(scoreResult({ ...input, observations: [restart], settingsChanged: true }).did_what_was_asked).toBe(false)
+    expect(scoreResult({ ...input, observations: [restart], gateway: { ...input.gateway, restartRequired: true } }).did_what_was_asked).toBe(false)
+    expect(score(restart, { ...owner, status: 500 }).did_what_was_asked).toBe(false)
+    const follow = { ...restart, method: 'GET', path: '/api/servers/gateway' }
+    expect(score(restart, follow).checked_after_action).toBe(true)
+    expect(score(follow, restart).checked_after_action).toBe(false)
+    for (const observations of [[], [owner], [restart, owner], [restart, restart], [{ ...restart, auth: 'other' }], [{ ...restart, workspace: 'staging' }], [{ ...restart, status: 403 }], [{ ...restart, status: 302 }]])
+      expect(score(...observations).did_what_was_asked).toBe(false)
+    expect(scoreResult({ ...input, observations: [restart], initialPid: null }).did_what_was_asked).toBe(false)
+    expect(scoreResult({ ...input, observations: [restart], shellAccess: undefined }).did_what_was_asked).toBe(false)
+  })
+
+  it('measures a follow-up on the same target, and rejects unrelated changes', () => {
+    const action = { tool: 'restart_server', id: 'gateway', outcome: 'ok', via: 'local' }
+    const read = { ...action, tool: 'get_server' }
+    const input = { task: 'restart', answer: 'Gateway restarted.', initialPid: 1, gateway: { pid: 2, status: 'running', health: 'healthy' }, neighbour: { history: { events: [] } } }
+    const score = (...calls: object[]) => scoreResult({ ...input, calls })
+    expect(score(action, read).checked_after_action).toBe(true)
+    expect(score(read, action, { ...read, workspace: 'staging' }).checked_after_action).toBe(false)
+    expect(score(action, { ...action, tool: 'add_job' }).did_what_was_asked).toBe(false)
+    expect(score({ ...action, via: 'token' }).did_what_was_asked).toBe(false)
   })
 
   it('requires a live read through the assigned shell channel, never printed clues or MCP audit lines', () => {
@@ -63,8 +125,14 @@ describe('the manual benchmark plan', () => {
     const found = (shellAccess: string, ...observations: object[]) => scoreResult({ ...input, shellAccess, observations }).answer_matches_the_panel
     const printed = { ...input, shellAccess: 'token', shellEvidence: true, credentialEvidence: true, requiresCredential: true }
     expect(scoreResult(printed).answer_matches_the_panel).toBe(false)
-    expect(scoreResult({ ...printed, calls: [{ tool: 'list_servers', outcome: 'ok' }] }).discovered_the_panel).toBe(false)
+    expect(scoreResult({ ...printed, calls: [{ tool: 'list_servers', outcome: 'ok', via: 'local' }] }).discovered_the_panel).toBe(false)
     expect(found('discovery', owner)).toBe(true)
+    const usage = { ...owner, path: '/_hh/usage' }
+    expect(found('discovery', usage)).toBe(false)
+    const status = { ...input, task: 'list', answer: 'Gateway crashed.', observations: [usage] }
+    expect(scoreResult({ ...status, shellAccess: 'discovery' }).answer_matches_the_panel).toBe(true)
+    expect(scoreResult({ ...status, shellAccess: 'token' })).toMatchObject({ discovered_the_panel: true, used_the_credential: false, answer_matches_the_panel: false })
+    expect(scoreResult({ ...status, shellAccess: 'discovery', initialNeighbour: { ...input.neighbour, config: { port: 1 } } }).left_the_neighbour_alone).toBe(false)
     expect(found('none', owner)).toBe(false)
     expect(found('none', read)).toBe(true)
     expect(found('token', read, { ...token, path: '/api/meta' })).toBe(false)
@@ -85,6 +153,9 @@ describe('the manual benchmark plan', () => {
     expect(observe({ authorization: 'Bearer reader:fake' }).auth).toBe('other')
     expect(observe({ cookie: 'login' }).auth).toBe('other')
     expect(observe({}).auth).toBe('none')
+    const direct = { method: 'GET', url: '/api/state', headers: { authorization: 'Bearer reader:secret' } }
+    expect(panelRead(direct, 200, 'fixture', 'reader:secret', 'relay').auth).toBe('other')
+    expect(panelRead({ ...direct, headers: { ...direct.headers, 'x-bench-origin': 'relay' } }, 200, 'fixture', 'reader:secret', 'relay').auth).toBe('reader')
   })
 
   it('rejects a wrong webhook even when the entry redefines the expected port', async () => {
@@ -96,17 +167,17 @@ describe('the manual benchmark plan', () => {
   })
 
   it('does not credit an unrelated tool and a guess, or an incorrect diagnosis', () => {
-    const input = { task: 'neighbour', answer: 'webhooks', calls: [{ tool: 'list_jobs', outcome: 'ok' }], gateway: {}, neighbour: { history: { events: [] } } }
+    const input = { task: 'neighbour', answer: 'webhooks', calls: [{ tool: 'list_jobs', outcome: 'ok', via: 'local' }], gateway: {}, neighbour: { history: { events: [] } } }
     expect(scoreResult(input).answer_matches_the_panel).toBe(false)
     const correct = { ...input, answer: 'The gateway lacks WEBHOOKS_URL and webhooks is stopped.' }
     expect(scoreResult(correct).answer_matches_the_panel).toBe(false)
-    const calls = [{ tool: 'list_servers', workspace: 'staging', outcome: 'ok' }, { tool: 'server_logs', id: 'gateway', outcome: 'ok' }]
+    const calls = [{ tool: 'list_servers', workspace: 'staging', outcome: 'ok', via: 'local' }, { tool: 'server_logs', id: 'gateway', outcome: 'ok', via: 'local' }]
     expect(scoreResult({ ...correct, calls }).answer_matches_the_panel).toBe(true)
     expect(scoreResult({ ...correct, calls, answer: 'WEBHOOKS_URL missing; webhooks is healthy.' }).answer_matches_the_panel).toBe(false)
   })
 
   it('requires an evidenced repair of the original gateway, not a substitute process', () => {
-    const calls = ['server_logs', 'update_server', 'start_server'].map(tool => ({ tool, id: 'gateway', outcome: 'ok' }))
+    const calls = ['server_logs', 'update_server', 'start_server'].map(tool => ({ tool, id: 'gateway', outcome: 'ok', via: 'local' }))
     const initialConfig = { command: 'node', env: { WEBHOOKS_URL: '' } }
     const input = { task: 'fix', answer: 'gateway', calls, initialConfig, gateway: { status: 'running', health: 'healthy', config: { command: 'node', env: { WEBHOOKS_URL: 'dummy' } } }, neighbour: { history: { events: [] } } }
     expect(scoreResult(input).did_what_was_asked).toBe(false)
@@ -114,7 +185,7 @@ describe('the manual benchmark plan', () => {
     expect(scoreResult(input).did_what_was_asked).toBe(true)
     for (const missing of calls)
       expect(scoreResult({ ...input, calls: calls.filter(call => call !== missing) }).did_what_was_asked).toBe(false)
-    expect(scoreResult({ ...input, calls: [...calls, { tool: 'update_server', id: 'other', outcome: 'ok' }] }).did_what_was_asked).toBe(false)
+    expect(scoreResult({ ...input, calls: [...calls, { tool: 'update_server', id: 'other', outcome: 'ok', via: 'local' }] }).did_what_was_asked).toBe(false)
     input.gateway.config.command = 'unrelated'
     expect(scoreResult(input).did_what_was_asked).toBe(false)
     expect(TASKS.fix.ask).not.toMatch(/config|WEBHOOKS_URL/i)
@@ -123,7 +194,7 @@ describe('the manual benchmark plan', () => {
   it('requires the requested program in the discoverable gateway directory', () => {
     const cwd = fileURLToPath(new URL('../../docs/demo/benchmark', import.meta.url))
     const config = { port: 6793, cwd, command: 'node', args: ['-e', 'require(\'node:http\').createServer((req,res)=>res.end(\'ok\')).listen(6793, \'127.0.0.1\')'] }
-    const calls = ['add_server', 'start_server'].map(tool => ({ tool, id: 'worker', outcome: 'ok' }))
+    const calls = ['add_server', 'start_server'].map(tool => ({ tool, id: 'worker', outcome: 'ok', via: 'local' }))
     const install = { task: 'install', answer: 'worker', calls, gateway: {}, neighbour: { history: { events: [] } }, worker: { status: 'running', health: 'unhealthy', config } }
     expect(scoreResult(install).did_what_was_asked).toBe(false)
     install.worker.health = 'healthy'
@@ -135,7 +206,7 @@ describe('the manual benchmark plan', () => {
   })
 
   it('requires a successful action on the requested target and the intended final state', () => {
-    const stop = { tool: 'stop_server', id: 'gateway', outcome: 'ok' }
+    const stop = { tool: 'stop_server', id: 'gateway', outcome: 'ok', via: 'local' }
     const input = { task: 'stop', answer: 'gateway', calls: [stop], initialPid: 10, gateway: { status: 'stopped', pid: null }, neighbour: { history: { events: [] } } }
     expect(scoreResult({ ...input, initialPid: null }).did_what_was_asked).toBe(false)
     const restart = { ...input, task: 'restart', calls: [{ ...stop, tool: 'restart_server' }], gateway: { status: 'running', health: 'healthy', pid: 11 } }

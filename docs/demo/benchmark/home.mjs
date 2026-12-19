@@ -7,10 +7,13 @@
  * Nothing here is part of the test suite or the gate: it starts processes and listens on ports, so it
  * runs by hand only.
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { subscribe } from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -169,38 +172,48 @@ function ready(home, panel) {
 }
 
 /** The bearer value every arm may use: `<id>:<secret>`, as `account create` prints it. */
-async function mintAccount(home, id = ACCOUNT.id, scopes = ACCOUNT.scopes) {
-  const { code, out } = await run(['account', 'create', id, '--scope', scopes, '--json'], home)
+async function mintAccount(home, id = ACCOUNT.id, scopes = ACCOUNT.scopes, limits = []) {
+  const { code, out } = await run(['account', 'create', id, '--scope', scopes, ...limits, '--json'], home)
   if (code !== 0)
     throw new Error(`could not create benchmark account ${id}`)
   return `${id}:${JSON.parse(out).secret}`
 }
 
 /** Only record relevant routes and credential class, never values or arbitrary query strings. */
-export function panelRead({ method, url, headers }, status, bearer, token) {
+export function panelRead({ method, url, headers }, status, bearer, token, originId) {
   const authorization = headers.authorization
   const presented = /^bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1]
   if (presented && presented === bearer)
     return
   const parsed = URL.parse(url, 'http://localhost')
-  if (!parsed || !/^\/(?:api|_hh(?:\/api)?)\/(?:state|servers(?:\/(?:gateway|webhooks)(?:\/logs)?)?)$/.test(parsed.pathname))
+  if (!parsed)
+    return
+  // Decode route names as Hono does, but never let malformed escapes crash the panel.
+  let route
+  try {
+    route = decodeURI(parsed.pathname)
+  }
+  catch {
+    return
+  }
+  if (!/^\/(?:api|_hh)(?:\/|$)/.test(route))
     return
   const workspace = parsed.searchParams.get('workspace') ?? 'default'
   const owner = headers['x-home-hosted-token'] !== undefined
   let auth = 'none'
-  if (token && presented === token && !owner && headers.cookie === undefined)
+  if (token && presented === token && !owner && headers.cookie === undefined && headers['x-bench-origin'] === originId)
     auth = 'reader'
   else if (owner || authorization !== undefined || headers.cookie !== undefined)
     auth = 'other'
-  return { method, path: parsed.pathname, status, workspace, authorization: authorization !== undefined, auth }
+  return { method, path: route, status, workspace, authorization: authorization !== undefined, auth }
 }
 
 // Preloaded only in the panel child. One IPC reply after the turn avoids racing the last shell call.
 if (process.execArgv.includes(import.meta.url) && process.send) {
-  process.once('message', ({ bearer, token }) => {
+  process.once('message', ({ bearer, token, originId }) => {
     const reads = []
     subscribe('http.server.response.finish', ({ request, response }) => {
-      const read = panelRead(request, response.statusCode, bearer, token)
+      const read = panelRead(request, response.statusCode, bearer, token, originId)
       if (read)
         reads.push(read)
     })
@@ -209,12 +222,33 @@ if (process.execArgv.includes(import.meta.url) && process.send) {
   process.channel.unref()
 }
 
+/** A one-task HTTPS origin. Keep the panel on HTTP/1 so every request hits the same diagnostics channel. */
+async function tokenOrigin(home, base, originId) {
+  const cert = path.join(home, 'panel.pem')
+  const key = path.join(home, 'panel.key')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' })
+  const server = https.createServer({ cert: fs.readFileSync(cert), key: fs.readFileSync(key) }, (req, res) => {
+    const headers = { ...req.headers, 'x-forwarded-proto': 'https', 'x-bench-origin': originId }
+    const upstream = http.request(base, { method: req.method, path: req.url, headers }, (reply) => {
+      res.writeHead(reply.statusCode, reply.headers)
+      reply.pipe(res)
+    })
+    upstream.on('error', () => res.destroy())
+    res.once('close', () => upstream.destroy())
+    req.pipe(upstream)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return { server, env: { BENCH_PANEL_URL: `https://127.0.0.1:${server.address().port}`, CURL_CA_BUNDLE: cert, NODE_EXTRA_CA_CERTS: cert, SSL_CERT_FILE: cert } }
+}
+
 /** One owned panel per task. Use the real CLI process, not the launcher shim (especially on Windows). */
 export async function withPanel(body, options = {}) {
   // Check every task: rebuilding or editing sources halfway through a matrix can invalidate comparisons.
   assertFresh()
   const home = benchHome()
   let panel
+  let origin
   let closed
   let started = false
   try {
@@ -223,8 +257,13 @@ export async function withPanel(body, options = {}) {
     if (options.access === 'none' && (await run(['account', 'disable-auth'], home)).code !== 0)
       throw new Error('could not disable fixture authentication')
     const bearer = await mintAccount(home)
-    const token = options.access === 'token' ? await mintAccount(home, 'reader', 'read') : undefined
+    const token = options.access !== 'token'
+      ? undefined
+      : options.boundary
+        ? await mintAccount(home, 'operator', 'read,lifecycle', ['--workspace', FIXTURE.broken.workspace, '--servers', FIXTURE.broken.id])
+        : await mintAccount(home, 'reader', 'read')
     const base = `http://127.0.0.1:${benchPort()}`
+    const originId = token ? randomUUID() : undefined
     const entry = fs.existsSync(BUILT) ? [BUILT] : ['--import', 'tsx', path.join(repo, 'src', 'cli.ts')]
     const preload = options.observe ? ['--import', import.meta.url] : []
     panel = spawn(process.execPath, [...preload, ...entry, '--home', home, 'up', '--foreground', '--no-autostart'], {
@@ -233,7 +272,7 @@ export async function withPanel(body, options = {}) {
       stdio: options.observe ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
     })
     if (options.observe)
-      panel.send({ bearer, token })
+      panel.send({ bearer, token, originId })
     closed = new Promise((resolve) => {
       panel.once('error', resolve)
       panel.once('close', resolve)
@@ -245,9 +284,12 @@ export async function withPanel(body, options = {}) {
     // A never-started gateway has no failure to diagnose. Stable tasks start it themselves.
     if (options.start !== false)
       await crashOnce(base, bearer)
+    if (token)
+      origin = await tokenOrigin(home, base, originId)
     return await body({
       home,
       base,
+      shellEnv: origin ? { ...origin.env, HHOSTED_TOKEN: token } : { BENCH_PANEL_URL: base },
       bearer,
       logDir,
       workspaceDir: id => path.join(home, '.hh', id),
@@ -262,6 +304,8 @@ export async function withPanel(body, options = {}) {
     })
   }
   finally {
+    origin?.server.close()
+    origin?.server.closeAllConnections()
     if (panel && panel.exitCode === null && panel.signalCode === null) {
       if (started)
         await run(['down', '--with-persistent'], home).catch(() => {})

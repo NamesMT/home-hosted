@@ -63,6 +63,14 @@ describe('the remote endpoint, POST /api/mcp', () => {
     expect(result.body.result.isError).toBe(false)
   })
 
+  it('names still-running dependents in the stop text, not only the structured reply', async () => {
+    const created = await fixture()
+    vi.spyOn(created.supervisor, 'stop').mockImplementation(async () => ({ ok: true, dependents: ['worker', 'proxy'] }))
+    const answer = await rpc(created, bearer(created, ['lifecycle']), 'tools/call', { name: 'stop_server', arguments: { id: 'web' } })
+    expect(answer.body.result.structuredContent.dependents).toEqual(['worker', 'proxy'])
+    expect(answer.body.result.content[0].text).toMatch(/web stopped.*worker.*proxy/)
+  })
+
   it('starts a server with a lifecycle credential, through the supervisor', async () => {
     const created = await fixture()
     const start = vi.spyOn(created.supervisor, 'start')

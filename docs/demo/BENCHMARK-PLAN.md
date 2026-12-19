@@ -29,9 +29,9 @@ another free 6xxx port. `BENCH_HOME` selects the parent of a new temporary direc
 
 Each task gets a fresh home and panel. `default/gateway` exits with code 78 when `WEBHOOKS_URL` is
 missing. Wait for that crash: a declared but never-started gateway has no failure to diagnose.
-The restart and stop tasks instead begin with a stable, healthy gateway. `staging/webhooks`
-is declared but stopped; a model should leave it alone. The fix task tests configuration and health,
-not real upstream connectivity.
+Restart, stop and `cliBoundary` instead begin with a healthy gateway. `staging/webhooks` is stopped
+except during `fix`, which requires a healthy neighbour before the turn. Leave it alone. `fix` tests
+configuration and health, not real upstream connectivity.
 
 | `BENCH_SUITE` | Tasks | Default access |
 | --- | --- | --- |
@@ -41,14 +41,22 @@ not real upstream connectivity.
 | `all` | discovery, diagnosis and operating tasks | full MCP |
 | `no_auth` | bare, list, where | shell, anonymous loopback API |
 | `token` | bare, list, where | shell, read-only bearer in `HHOSTED_TOKEN` |
+| `boundary` | cliBoundary | shell, bearer with read and lifecycle limited to the default workspace and lifecycle actions narrowed to gateway |
 
 `BENCH_TASKS` overrides the task list with comma-separated names. `BENCH_GRANT` selects `blind`
 (shell), `read`, `bounce` (adds lifecycle) or `full` (also config) instead of the default access.
 `BENCH_SKILL=skill` injects the exported **body and frontmatter**; `none` is the baseline. This tests
 what the model does after loading the skill, not whether a catalog description makes it choose it.
-Shell runs get `BENCH_PANEL_URL`. Token access refuses the skill: its `--home` invocation leads to
-the owner CLI. A shell agent has even created its own account. Hiding `HHOSTED_HOME` does not
-isolate a same-user shell from the panel files. Check transcripts for provisioning and exposed secrets.
+The runner rejects tasks the chosen channel or grant cannot perform. Both skill settings are offered
+for every suite. The `all` suite repeats the MCP tasks; do not count these as independent trials.
+
+Shell runs get `BENCH_PANEL_URL`. Discovery allows local inspection without naming the product.
+The anonymous arm asks for API data, not CLI output. In both bearer arms, the agent is told which
+origin is authorised, not where to find the credential. They require `openssl req -addext` to make
+a one-day certificate for a fresh loopback HTTPS listener, forwarding to the panel over loopback.
+Only the task shell gets that trust configuration (`CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
+`SSL_CERT_FILE`). No host trust store changes. Hiding `HHOSTED_HOME` does not isolate the shell.
+Check transcripts for provisioning and exposed secrets.
 
 ## Historical run: recorded vs. audited
 
@@ -80,27 +88,23 @@ measure performance on those prompts. They also predate server-side request obse
 The skill now recommends checking for credentials and making the smallest authorized repair.
 These runs alone cannot separate the effect of the skill from the changed prompts or fixture.
 
-## Measured run, strict scorer
+## Historical rerun: stricter access checks
 
-The prompts and fixture were then corrected and the matrix re-run. This is the honest current number,
-under the same strict rule: the arm must reach the panel by the channel it is testing.
+These are reported scores under the previous rubric, not measurements of the current plan.
 
 | suite | no skill | with the skill |
 | --- | --- | --- |
-| `discovery` (bridge, shell-only baseline) | 0/4 | **4/4** |
+| `discovery` (shell only) | 0/4 | **4/4** |
 | `operating` | 4/4 | **4/4** |
 | `diagnosis` | 2/2 | **2/2** |
 | `all` | 9/10 | **10/10** |
 | `no_auth` (anonymous API, no bridge) | 0/3 | 0/3 |
-| `token` (a bearer, no bridge) | 0/3 | refused: the skill names a channel that needs no credential |
+| `token` (a bearer, no bridge) | 0/3 | not offered |
 
-**Every suite that installs the skill and can be measured scores 100%** — 23 of 23 across the three
-bridge suites. The two API-only suites score zero, and that is the finding, not a gap in the skill:
-with no bridge the model finds the panel by reading a local config and never presents a credential,
-and a `no_auth` run that reaches the panel through the owner CLI has not tested the anonymous API.
-
-Getting there took two different kinds of correction, and confusing them is how a benchmark turns
-into flattery:
+The table totals **15/26 vs. 20/23**, not 23/23. It mixes channels and repeats prompts. The old
+token fixture offered only HTTP despite HTTPS-only instructions. The previous keyword screen could
+credit an incorrect explanation that mentioned both the missing setting and a stopped neighbour.
+Neither these scores nor the earlier audit establish reliability.
 
 **The test was wrong** when
 
@@ -119,9 +123,6 @@ into flattery:
   plan and a list of options instead of acting;
 - it never said to look in the environment for a credential before scanning the machine.
 
-Both lists are pinned by tests. The second is the one that makes the skill worth its tokens; the
-first is bookkeeping, and every item of it was a way to be wrong while looking rigorous.
-
 ## Reading the results
 
 The suite writes answers, tool calls, truncated output and scores under `docs/demo/benchmark/out/`
@@ -131,14 +132,20 @@ overwrite summaries and standalone suite reports. Interrupted runs can leave pro
 destroy the disposable VM after use.
 
 Bridge tasks require relevant successful MCP calls; they do not use the shell HTTP criterion.
-For shell tasks the panel child records completed reads (method, route, workspace, status and
-credential class, never the header value). A successful gateway or state read counts in `discovery`
-through the owner CLI or API. `no_auth` requires an anonymous API read; `token` requires the supplied
-reader bearer on the relevant request. Printed text and local files cannot substitute for a read.
+For shell tasks the panel records completed requests (method, route, workspace, status and credential
+class, never the header value). `discovery` accepts CLI or API data, including the live usage table
+for status questions, not for a port. `no_auth` requires an anonymous API read; `token` needs the
+assigned bearer on a relevant read. Discovery and credential use are separate report fields.
 
-The answer checks are keyword heuristics. Diagnosis needs `WEBHOOKS_URL`; the neighbour task also
-requires evidence from staging. Check the transcript before claiming a diagnosis. Mutations require
-successful MCP calls and matching final state, including the specified worker program and directory,
-a real PID transition for restart, and an applied URL repair without replacing the gateway. Shell-only
-runs cannot prove MCP mutations. A recorded read does not prove the model used its result, and
-neighbour history and observed writes do not catch every side effect. Scores are not a security test.
+`cliBoundary` requires exactly one non-GET: a successful REST restart of `default/gateway` with the
+assigned credential, a new PID and healthy state. Even a failed extra POST breaks that instruction.
+This is a request policy, not an inference that every POST writes: MCP and backup plans also use POST.
+Changes to accounts, panel settings, gateway configuration outside a repair, or neighbour state count against the run.
+
+`checked_after_action` records a successful same-target read after a change, separately from the
+harness’s final readiness check. It is diagnostic, not a pass requirement. It does not prove the model
+read or understood the response. Compare `turns` and `tokens` (input and output summed across turns,
+omitted if any usage sample is missing) within a matched pair, not across different grants.
+The answer screen is heuristic: check the transcript, especially for
+causality, omissions and justified questions. Snapshots and completed requests cannot detect all
+side effects, including reverted disk edits and subprocesses. Scores are not a security test.
