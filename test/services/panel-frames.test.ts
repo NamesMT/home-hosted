@@ -30,7 +30,7 @@ describe('panelService', () => {
 
       runtime.store.updateNotifications({ destinations: [{ kind: 'webhook', id: 'hook', url: 'https://ntfy.sh/a', useOwnSettings: true, onCrash: false }] })
       panel.notifyStateChange()
-      await new Promise(resolve => setTimeout(resolve, 200))
+      await waitFor(() => frames.length > before)
 
       expect(frames.length, 'a policy-only edit published no frame').toBeGreaterThan(before)
       expect(frames.at(-1)?.workspaces[0]?.notifications.destinations?.[0]).toMatchObject({ id: 'hook', onCrash: false })
@@ -60,14 +60,14 @@ describe('panelService', () => {
       const before = frames.length
       orphans = [{ serverId: 'gone', pid: 4242, startedAt: 1 }]
       panel.notifyStateChange()
-      await new Promise(resolve => setTimeout(resolve, 200))
+      await waitFor(() => frames.length > before)
       expect(frames.length, 'a new orphan published no frame').toBeGreaterThan(before)
       expect(frames.at(-1)?.workspaces[0]?.orphans).toEqual(orphans)
 
       const after = frames.length
       orphans = []
       panel.notifyStateChange()
-      await new Promise(resolve => setTimeout(resolve, 200))
+      await waitFor(() => frames.length > after)
       expect(frames.length, 'a cleared orphan published no frame').toBeGreaterThan(after)
       expect(frames.at(-1)?.workspaces[0]?.orphans).toEqual([])
     }
@@ -92,7 +92,7 @@ describe('panelService', () => {
       const before = frames.length
       secrets.setApiToken('hh_a-token-minted-in-another-tab')
       panel.notifyStateChange()
-      await new Promise(resolve => setTimeout(resolve, 200))
+      await waitFor(() => frames.length > before)
       expect(frames.length, 'a minted token published no frame').toBeGreaterThan(before)
       expect(frames.at(-1)?.control.auth.apiTokenSet).toBe(true)
     }
@@ -400,7 +400,8 @@ describe('panelService', () => {
       }, null, 2))
 
       await waitFor(() => runtime.store.servers.some(server => server.id === 'auto'))
-      await new Promise(resolve => setTimeout(resolve, 400))
+      // The claim is "nothing starts them": give the panel's own timer a tick to prove it never does.
+      await new Promise(resolve => setTimeout(resolve, 1200))
       expect(panel.serverViews().every(view => view.status === 'stopped')).toBe(true)
     }
     finally {
@@ -437,7 +438,8 @@ describe('panelService', () => {
       await panel.dispose()
 
       panel.notifyStateChange()
-      await new Promise(resolve => setTimeout(resolve, 200))
+      // A disposed panel publishes nothing; waiting for a change that must not happen is the point.
+      await new Promise(resolve => setTimeout(resolve, 300))
       expect(frames.length).toBe(settled)
     }
     finally {
@@ -561,7 +563,6 @@ describe('the state frame a UI actually reads', () => {
       expect((await ui.install(zip, 'noc-console', 'v1')).ok).toBe(true)
       panel.notifyStateChange()
       await waitFor(() => frames.length > 0)
-      await new Promise(resolve => setTimeout(resolve, 300))
       const before = frames.length
       const firstMeta = ui.status().meta
 

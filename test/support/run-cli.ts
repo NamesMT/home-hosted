@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -37,6 +37,40 @@ export function cliArgv(args: string[], home?: string): [executable: string, ...
     ...(home === undefined ? [] : ['--home', home]),
     ...args,
   ]
+}
+
+/**
+ * The same run, awaited instead of blocked. Required whenever the child must talk to a stub panel
+ * living in this process: `spawnSync` would freeze the event loop that answer depends on.
+ */
+export function runCliAsync(args: string[], options: CliRunOptions = {}): Promise<CliRun> {
+  const [executable, ...argv] = cliArgv(args, options.home)
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, argv, {
+      cwd: root,
+      env: {
+        ...process.env,
+        ...(options.home === undefined ? {} : { HHOSTED_HOME: options.home }),
+        ...options.env,
+      },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk
+    })
+    child.once('error', reject)
+    child.once('close', (status) => {
+      const out = plain(stdout)
+      const err = plain(stderr)
+      resolve({ status, stdout: out, stderr: err, output: `${out}${err}` })
+    })
+  })
 }
 
 /** Runs `home-hosted <args>` and returns what it printed. A non-zero exit is data, not a throw. */

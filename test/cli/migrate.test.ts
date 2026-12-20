@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
-import { smokeRunner } from '../support/cli-smoke'
+import { runCli } from '../support/run-cli'
 
 const dirs: string[] = []
 
@@ -21,10 +21,6 @@ function homeWithState(): { home: string, settings: string } {
   fs.writeFileSync(path.join(hh, 'workspaces.json'), `${JSON.stringify({ workspaces: [{ id: 'default', label: 'Default' }] }, null, 2)}\n`)
   fs.writeFileSync(path.join(hh, 'default', 'servers.config.json'), `${JSON.stringify({ servers: [] }, null, 2)}\n`)
   return { home, settings }
-}
-
-function runCli(home: string, args: string[]): { status: number | null, stdout: string, stderr: string } {
-  return smokeRunner(home)(args)
 }
 
 function homeNeedingRestamp(): { home: string, settings: string } {
@@ -46,7 +42,7 @@ describe('migrate --dry-run', () => {
     const { home, settings } = homeWithState()
     const before = fs.readFileSync(settings, 'utf8')
 
-    const result = runCli(home, ['migrate', '--dry-run'])
+    const result = runCli(['migrate', '--dry-run'], { home })
 
     expect(result.stdout).toContain('nothing was written (--dry-run)')
     expect(fs.readFileSync(settings, 'utf8'), 'the file it reported skipping').toBe(before)
@@ -57,7 +53,7 @@ describe('migrate --dry-run', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-migrate-empty-'))
     dirs.push(home)
 
-    const result = runCli(home, ['migrate', '--dry-run'])
+    const result = runCli(['migrate', '--dry-run'], { home })
 
     expect(result.status, 'an empty home is a refusal, not a crash').not.toBe(0)
     expect(`${result.stdout}${result.stderr}`).toContain('no home-hosted state to migrate')
@@ -68,7 +64,7 @@ describe('migrate --dry-run', () => {
     const { home, settings } = homeWithState()
     const before = fs.readFileSync(settings, 'utf8')
 
-    runCli(home, ['migrate', '--yes'])
+    runCli(['migrate', '--yes'], { home })
 
     expect(fs.readFileSync(settings, 'utf8'), 'a real run stamps the file').not.toBe(before)
   })
@@ -76,7 +72,7 @@ describe('migrate --dry-run', () => {
   it('describes the restamps it would make, and counts them', () => {
     const { home } = homeNeedingRestamp()
 
-    const result = runCli(home, ['migrate', '--dry-run'])
+    const result = runCli(['migrate', '--dry-run'], { home })
 
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout, 'the plan named no work').toContain('would be stamped')
@@ -85,8 +81,8 @@ describe('migrate --dry-run', () => {
   })
 
   it('agrees with the real run about how many files it touches', () => {
-    const dry = runCli(homeNeedingRestamp().home, ['migrate', '--dry-run'])
-    const real = runCli(homeNeedingRestamp().home, ['migrate', '--yes'])
+    const dry = runCli(['migrate', '--dry-run'], { home: homeNeedingRestamp().home })
+    const real = runCli(['migrate', '--yes'], { home: homeNeedingRestamp().home })
 
     const count = (text: string): number => Number(/(\d+) file\(s\)/.exec(text)?.[1] ?? -1)
 
@@ -98,7 +94,7 @@ describe('migrate --dry-run', () => {
     const { home, settings } = homeNeedingRestamp()
     const before = fs.readFileSync(settings, 'utf8')
 
-    const result = runCli(home, ['migrate', '--yes'])
+    const result = runCli(['migrate', '--yes'], { home })
 
     expect(result.status, result.stderr).toBe(0)
     expect(fs.readFileSync(`${settings}.bak`, 'utf8'), 'the backup must be the pre-run file').toBe(before)
@@ -122,7 +118,7 @@ describe('migrate summary', () => {
   it('counts the files it lifted, and does not claim there was nothing to migrate', () => {
     const { home } = homeNeedingMigration()
 
-    const result = runCli(home, ['migrate', '--yes'])
+    const result = runCli(['migrate', '--yes'], { home })
 
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).not.toContain('nothing to migrate')
@@ -133,9 +129,9 @@ describe('migrate summary', () => {
 
   it('still says so when a second run really has nothing to do', () => {
     const { home } = homeNeedingMigration()
-    runCli(home, ['migrate', '--yes'])
+    runCli(['migrate', '--yes'], { home })
 
-    const second = runCli(home, ['migrate', '--yes'])
+    const second = runCli(['migrate', '--yes'], { home })
 
     expect(second.status, second.stderr).toBe(0)
     expect(second.stdout).toContain('nothing to migrate')

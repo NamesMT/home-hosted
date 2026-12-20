@@ -21,7 +21,7 @@ export const dataRoot = resolveDataRoot()
  * The directory home-hosted was started from; relative entry paths resolve against it.
  * `HHOSTED_PROJECT` pins it explicitly.
  */
-export function resolveProjectDir(): string {
+function resolveProjectDir(): string {
   const override = process.env.HHOSTED_PROJECT
   if (override !== undefined && override.length > 0)
     return path.resolve(override)
@@ -81,7 +81,7 @@ export const uiDir = path.join(hhDir, '.ui')
 
 // ----------------------------------------------------------------- reverse proxy
 
-export const proxyDir = path.join(hhDir, '.proxy')
+const proxyDir = path.join(hhDir, '.proxy')
 /** The engine binary the panel installed, plus the record of what it installed. */
 export const proxyBinDir = path.join(proxyDir, 'bin')
 /** The engine's own data and configuration directories, pinned away from `$HOME`. */

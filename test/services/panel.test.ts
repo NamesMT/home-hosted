@@ -266,21 +266,40 @@ describe('panelService', () => {
   })
 
   it('never runs two panel ticks at once', async () => {
+    // The guard is in the interval callback, so drive that callback rather than waiting four seconds
+    // for the real one: only `setInterval` is intercepted, so the tick's own work still runs on real async.
+    const realSetInterval = setInterval
+    let armed: (() => void) | null = null
+    vi.stubGlobal('setInterval', (fn: () => void, ms?: number) => {
+      if (ms === 1000)
+        armed = fn
+      return realSetInterval(fn, ms)
+    })
     const { panel, dispose } = await makeHarness()
     try {
+      expect(armed, 'the panel must arm one tick interval').not.toBeNull()
+
       let running = 0
       let most = 0
-      vi.spyOn(panel as unknown as { tick: () => Promise<void> }, 'tick').mockImplementation(async () => {
+      // A slow tick: the callback fires again while this one is still pending, which the guard drops.
+      vi.spyOn(panel as unknown as { tick: () => Promise<void> }, 'tick').mockImplementation(() => {
         running += 1
         most = Math.max(most, running)
-        await new Promise(resolve => setTimeout(resolve, 2500))
-        running -= 1
+        return new Promise<void>(resolve => setTimeout(resolve, 250)).then(() => {
+          running -= 1
+        })
       })
-      await new Promise(resolve => setTimeout(resolve, 4000))
-      expect(most).toBe(1)
+
+      armed!()
+      armed!()
+      armed!()
+      await new Promise(resolve => setTimeout(resolve, 400))
+
+      expect(most, 'a second tick must wait for the first').toBe(1)
     }
     finally {
       await dispose()
+      vi.unstubAllGlobals()
     }
   })
 

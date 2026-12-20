@@ -21,8 +21,6 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'migrate': new Set(),
   'init': new Set(),
   'nanny': new Set(),
-  'set-password': new Set(['passwordLengthVerdict']),
-  'set-token': new Set(),
   'setup-temp': new Set(['flagProblem', 'sourceFromFlags', 'clearTemperatureSource', 'setupTempArgs']),
   // `skills` takes the home directory and the skill to write as arguments (`runSkills(flags, context)`,
   // `refreshSkillsOnUp(context)`), so neither reads `os.homedir()` itself; `skillsCommand` does.
@@ -68,6 +66,58 @@ function testFiles(): string[] {
   walk(path.join(root, 'test'))
   return found
 }
+
+describe('the pure-symbol table covers the files that exist', () => {
+  /** Every `src/cli/*.ts` module, as the table and `ALWAYS_PURE` name them. */
+  function cliModules(): string[] {
+    return fs.readdirSync(path.join(root, 'src', 'cli'))
+      .filter(name => name.endsWith('.ts'))
+      .map(name => name.slice(0, -3))
+  }
+
+  it('names no module that has been renamed or removed', () => {
+    const listed = [...Object.keys(PURE_SYMBOLS), ...ALWAYS_PURE]
+    const missing = listed.filter(module => !fs.existsSync(path.join(root, 'src', 'cli', `${module}.ts`)))
+    // A stale entry is not a hole in the guard (an unknown module is treated as state-touching), but it
+    // is a signal that nobody re-read this table while the CLI was being split up.
+    expect(missing, 'a listed module that no longer exists').toEqual([])
+  })
+
+  it('accounts for every module, so a new one is classified rather than silently defaulting', () => {
+    const classified = new Set([...Object.keys(PURE_SYMBOLS), ...ALWAYS_PURE])
+    const unclassified = cliModules().filter(module => !classified.has(module))
+    /**
+     * Each of these is deliberately unclassified: it either acts on state through `#src/helpers/paths`
+     * or was never given a pure half. The guard treats them as state-touching, which is the safe default.
+     * Listing them here means a *newly added* module fails this test until someone decides.
+     */
+    const known = new Set([
+      'account',
+      'args',
+      'backup-offline',
+      'import',
+      'import-plan',
+      'import-write',
+      'io',
+      'job',
+      'job-config',
+      'nearest',
+      'offline-store',
+      'panel-api',
+      'run-deploy',
+      'secret',
+      'server-config',
+      'token',
+      'ui-revert',
+      'ui-switch',
+      'ui-update',
+      'usage',
+      'workspace',
+    ])
+    expect(unclassified.filter(module => !known.has(module)), 'a new CLI module needs a decision here').toEqual([])
+    expect([...known].filter(module => !cliModules().includes(module)), 'and this list must not go stale').toEqual([])
+  })
+})
 
 describe('a CLI command is only called in-process against an isolated home', () => {
   it('requires HHOSTED_HOME in any test that imports a state-touching command symbol', () => {

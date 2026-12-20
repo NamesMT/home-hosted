@@ -1,14 +1,12 @@
 import type net from 'node:net'
-import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import process from 'node:process'
-import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { runCliAsync } from '../support/run-cli'
+import { writeRunRecord } from '../support/run-record'
 
-const root = fileURLToPath(new URL('../..', import.meta.url))
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-start-settle-'))
 
 afterAll(() => {
@@ -18,23 +16,7 @@ afterAll(() => {
 const servers: http.Server[] = []
 
 function runCli(args: string[]): Promise<{ status: number | null, stdout: string, stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', path.join(root, 'src', 'cli.ts'), ...args], {
-      cwd: root,
-      env: { ...process.env, HHOSTED_HOME: home, HHOSTED_PROJECT: home },
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk
-    })
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk
-    })
-    child.once('close', status => resolve({ status, stdout, stderr }))
-  })
+  return runCliAsync(args, { env: { HHOSTED_HOME: home, HHOSTED_PROJECT: home } })
 }
 
 afterEach(async () => {
@@ -64,24 +46,7 @@ async function panel(action: { status: number, body: unknown }, readBack: { stat
 }
 
 function writeRuntime(url: string): void {
-  const address = new URL(url)
-  const file = path.join(home, '.hh', 'run.json')
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify({
-    version: '0.11.0',
-    pid: process.pid,
-    url,
-    probeUrl: url,
-    protocol: 'http',
-    port: Number(address.port),
-    bindHost: '127.0.0.1',
-    startedAt: Date.now(),
-    projectDir: home,
-    dataRoot: home,
-    configPath: path.join(home, '.hh', 'default', 'servers.config.json'),
-    logFile: path.join(home, '.hh', '.logs', 'home-hosted.log'),
-    token: 'local-token',
-  }, null, 2)}\n`)
+  writeRunRecord(home, url, { version: '0.11.0' })
 }
 
 describe('start reports what actually happened', () => {
