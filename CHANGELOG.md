@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.24.7
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.6...v0.24.7)
+
+### 🚀 Enhancements
+
+- **bench:** Grade partial work, and measure a panel reached only over HTTP ([703543ee](https://github.com/NamesMT/home-hosted/commit/703543ee))
+
+### 📖 Documentation
+
+- **bench:** Record the 16-arm matrix and the graded scale ([a3d03ccb](https://github.com/NamesMT/home-hosted/commit/a3d03ccb))
+- **bench:** Trim the results prose ([971418c6](https://github.com/NamesMT/home-hosted/commit/971418c6))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.6
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.5...v0.24.6)
