@@ -85,22 +85,18 @@ attempts, graded from the **typed record**. One attempt per task, so not a relia
 `discovery` 3.4 → 4.0, `no_auth` 1.0 → 3.0, `api` 1.9 → 3.0. It makes no difference to `all`, whose MCP
 tool list already names every route, and `diagnosis`, which both arms pass outright.
 
-**A right answer can still fall short.** Several rejected attempts had a record that matched the
-fixture; they fell short on the route taken to it, which only the channel checks see. Under the graded
-scale those earn **0.5** (job done, route imperfect) rather than nothing; a crossed boundary still
-earns zero.
+**A right answer can still fall short.** Several rejected attempts had a record that matched the fixture
+and fell short only on the route to it, which the channel checks see. Those earn **0.5**; a crossed
+boundary still earns zero. Two `operating` attempts lost to the answer screen although the action took
+effect — the case the graded scale exists for.
 
-**The `fix` task changed `maxRetries`** (0 → 5) and is still scored as a pass, as the plan allows for a
-retry-policy change. Two `operating` attempts lost to the answer screen although the action took
-effect, which is the partial-credit case the graded scale exists for.
+**The `fix` task changed `maxRetries`** (0 → 5) and still counts as a pass, as the plan allows.
 
 **A remote agent has no local path to fall back on.** The `api` arm gives the model one `http` tool and
-no shell, so the CLI and `.hh` are out of reach by construction:
-
-Without the skill the model guesses routes (`/api/services`, `/api/status`) and reaches
-`GET /api/state` only after a long detour — 15 failed requests in one attempt alone; with it, every
-request is right. This is the clearest evidence that the skill earns its place: it is worth nothing to
-an agent that already has the panel's shell and decisive to one that has only the API.
+no shell. Without the skill it guesses routes (`/api/services`, `/api/status`) and reaches
+`GET /api/state` only after a long detour — 15 failed requests in one attempt alone. With it, every
+request is right. The skill is worth nothing to an agent holding the panel's shell and decisive to one
+that has only the API.
 
 Evidence: `out/final-matrix/summary.md` (gitignored, so local). Re-score with the `BENCH_REPLAY_DIR`
 recipe.
