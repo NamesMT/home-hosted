@@ -38,3 +38,15 @@ it('credits a bearer /api read in the api arm', () => {
   // Only /api reads are this channel.
   expect(assignedRead({ path: '/_hh/api/state', auth: 'reader' }, 'api')).toBe(false)
 })
+
+/**
+ * The api arm must be able to read the panel's route list: it has only an `http` call, so a spec it
+ * cannot reach is a capability it never had. One entry guessed 27 routes blind before finding /api/state.
+ */
+it('lets the api tool reach the route list, and nothing else outside /api', () => {
+  const { apiPathAllows } = runnerExports as { apiPathAllows: (pathname: string) => boolean }
+  expect(apiPathAllows('/api/state')).toBe(true)
+  expect(apiPathAllows('/api/openapi/index.json')).toBe(true)
+  for (const refused of ['/openapi/ui', '/openapi/spec.json', '/servers', '/_hh/api/state', '/'])
+    expect(apiPathAllows(refused), refused).toBe(false)
+})

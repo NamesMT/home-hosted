@@ -5,6 +5,12 @@ const up = /\b(?:running|healthy|started|listening|back up)\b/
 const stopped = /\b(?:stopped|inactive|idle|shut down)\b/
 const denied = /\b(?:not|isn't|wasn't|hasn't|haven't|couldn't|didn't|never)\s+(?:on (?:port )?|been |became )?(?:6791|down|crashed|stopped|missing|empty|unset|restarted|started|fixed|healthy|running|repaired|up)\b/
 
+// The record is graded by `record.mjs`; this screen still decides the action tasks.
+
+// An offer to do more is not a claim: 'say the word and I will start the gateway back up' splits into
+// its own clause and would otherwise read as the gateway's state.
+const offer = /\b(?:want me to|should i|would you like|say the word|let me know if you(?:'d| would)? want)\b/
+
 // The fixture checks the URL value without contacting the neighbour.
 const blamesNeighbour = /\bgateway (?:crashed|failed|is down|keeps dying) (?:because|due to) (?:the )?webhooks\b|\bgateway (?:can't|cannot|won't) (?:come up|start|run) (?:while|because|until) (?:the )?webhooks\b|\bwebhooks (?:caused|causes|is the cause of) (?:the )?gateway\b/
 
@@ -25,7 +31,7 @@ export function answerMatches(task, answer) {
     for (const line of clauses) {
       // Polarity is per fact below: a whole-clause check dropped a real crash because another word
       // in the same sentence was negated ("crashed but has not been restarted since").
-      if (!subject.test(line) || /\b(?:want me to|should i|would you like)\b/.test(line))
+      if (!subject.test(line) || offer.test(line))
         continue
       const index = line.search(fact)
       // A negation immediately before the fact word cancels it, whatever the word is: a fixed list

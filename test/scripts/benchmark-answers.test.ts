@@ -31,6 +31,10 @@ describe('benchmark answer screening', () => {
     ['fix', 'The gateway was unhealthy but is now repaired.'],
     // The negation covers 'restarted', not the crash: the gateway is still down.
     ['health', 'Gateway crashed but has not been restarted since.'],
+    // An offer splits off before the verb and then reads as the gateway's state: this shape rejected a
+    // real saved answer that had done the work.
+    ['stop', 'The gateway is stopped. When you are done, just say the word and I will start the gateway back up.'],
+    ['stop', 'The gateway is stopped. Let me know if you would want it started again.'],
   ] as const)('%s still accepts an answer whose own fact stands: %s', (task, answer) => {
     expect(answerMatches(task, answer)).toBe(true)
   })

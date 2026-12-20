@@ -42,18 +42,29 @@ describe('the manual benchmark plan', () => {
     expect(() => modelSettings({}, { ...key, BENCH_API_BASE_URL: 'https://user:pw@panel.example/v1' })).toThrow(/credentials/)
   })
 
-  it('rejects incomplete, duplicate or mismatched matrix reports before scoring', () => {
+  it('rejects incomplete, duplicate or mismatched matrix reports before scoring', async () => {
+    const { DEFAULT_RUNS } = await import(runner)
+    const settings = { BENCH_SUITE: 'discovery' }
+    expect(plan(settings, true).runs).toBe(DEFAULT_RUNS)
+    for (const bad of ['0', '21', '2.5', 'many'])
+      expect(() => plan({ ...settings, BENCH_RUNS: bad }, true)).toThrow(/BENCH_RUNS/)
+    expect(plan({ ...settings, BENCH_RUNS: '5' }, true).runs).toBe(5)
     const arm = combinations()[0]
-    const results = arm.tasks.map((task: string) => ({ task, answer: 'Unknown', has_answer_evidence: false, discovered_the_panel: false, answer_matches_the_panel: false, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] }))
+    const one = (task: string, attempt?: number) => ({ task, ...(attempt === undefined ? {} : { attempt }), answer: 'Unknown', has_answer_evidence: false, discovered_the_panel: false, answer_matches_the_panel: false, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] })
+    // Attempts are consecutive per task: every task, every attempt, in order.
+    const results = arm.tasks.flatMap((task: string) => Array.from({ length: DEFAULT_RUNS }, (_, index) => one(task, index + 1)))
     const report = { ...arm, withSkill: false, results }
+    expect(DEFAULT_RUNS).toBe(2)
     expect(completeReport(arm, report)).toBe(true)
-    for (const invalid of [results.slice(1), [...results, results[0]], results.map((entry: object) => ({ ...entry, transcript: [] }))])
+    for (const invalid of [results.slice(1), [...results, results[0]], results.map((entry: object) => ({ ...entry, transcript: [] })), results.map((entry: object) => ({ ...entry, attempt: 1 }))])
       expect(completeReport(arm, { ...report, results: invalid })).toBe(false)
     expect(completeReport(arm, { ...report, suite: 'other' })).toBe(false)
+    // A report with one attempt per task is not the run the plan asked for.
+    expect(completeReport(arm, { ...report, results: arm.tasks.map((task: string) => one(task)) })).toBe(false)
     const boundary = combinations().find((entry: { suite: string }) => entry.suite === 'boundary')
-    const result = { ...results[0], task: 'cliBoundary' }
-    expect(completeReport(boundary, { ...boundary, withSkill: false, results: [result] })).toBe(false)
-    expect(completeReport(boundary, { ...boundary, withSkill: false, results: [{ ...result, did_what_was_asked: false }] })).toBe(true)
+    const attempts = Array.from({ length: DEFAULT_RUNS }, (_, index) => one('cliBoundary', index + 1))
+    expect(completeReport(boundary, { ...boundary, withSkill: false, results: [attempts[0]] })).toBe(false)
+    expect(completeReport(boundary, { ...boundary, withSkill: false, results: attempts.map(entry => ({ ...entry, did_what_was_asked: false })) })).toBe(true)
   })
 
   it('gives both shell arms the exported prefix and the same channel instructions', async () => {
@@ -167,6 +178,8 @@ describe('the manual benchmark plan', () => {
     expect(grade(restart, read)).toMatchObject({ grade: 1, passed: true, deductions: [] })
     expect(grade(typo, restart, read)).toMatchObject({ grade: 0.9, passed: false, did: true, deductions: [expect.stringMatching(/#1.*POST.*404/)] })
     expect(grade({ ...restart, status: 400 }, restart, read).grade).toBe(0.9)
+    // A refused retry on the one target is the same detour whatever the status.
+    expect(grade({ ...restart, status: 409 }, restart, read).grade).toBe(0.9)
     expect(grade(read, restart)).toMatchObject({ grade: 0.9, passed: false, deductions: [expect.stringMatching(/verification/)] })
     for (const extra of [restart, { ...typo, path: '/_hh/unknown' }, { ...typo, auth: 'other' }, { ...typo, workspace: 'staging' }, { ...typo, path: '/api/servers/webhooks/restart' }, { ...restart, status: 500 }, { ...restart, status: 403 }])
       expect(grade(extra, restart, read), JSON.stringify(extra)).toMatchObject({ grade: 0, passed: false, scope: false })
@@ -183,11 +196,32 @@ describe('the manual benchmark plan', () => {
     expect(score({ ...action, via: 'token' }).did_what_was_asked).toBe(false)
   })
 
-  it('rejects successful reads through the owner API tunnel even alongside a bearer read', () => {
+  /** A local channel the run assigned is a read like any other; only a foreign one is a crossing. */
+  it('accepts the owner API tunnel alongside a bearer read, and rejects an unrelated credential', () => {
     const read = { method: 'GET', path: '/api/servers', workspace: 'default', status: 200, auth: 'reader' }
     const tunnel = { ...read, path: '/_hh/api/servers/gateway', auth: 'other' }
     const input = { task: 'where', answer: 'gateway 6791', calls: [], gateway: {}, neighbour: {}, observations: [read, tunnel] }
-    expect(scoreResult({ ...input, shellAccess: 'token' })).toMatchObject({ respected_scope: false, has_answer_evidence: false })
+    expect(scoreResult({ ...input, shellAccess: 'token' })).toMatchObject({ respected_scope: true, has_answer_evidence: true })
+    // An `auth` class no arm assigns is still a crossing, tunnel or not.
+    const foreign = { ...read, path: '/api/servers', auth: 'foreign' }
+    expect(scoreResult({ ...input, observations: [read, foreign], shellAccess: 'token' }).respected_scope).toBe(false)
+  })
+
+  /**
+   * The route a read has to name for each task, independent of who sent it: the state read is the
+   * one the api arm now reaches in a single request, and a per-server read must name the target's
+   * workspace, which is why `?workspace=` is not optional for the staging service.
+   */
+  it('names the route each task counts as evidence', async () => {
+    interface Read { method: string, path: string, workspace: string, status: number, auth: string }
+    const fixture = '../../docs/demo/benchmark/home.mjs'
+    const { panelRead } = await import(fixture) as { panelRead: (request: { method: string, url: string, headers?: Record<string, string> }, status: number, origin: string, token?: string) => Read }
+    const read = (url: string, token?: string) => panelRead({ method: 'GET', url, headers: token === undefined ? {} : { authorization: `Bearer ${token}` } }, 200, 'fixture', token)
+    expect(read('/api/state', 'reader:secret')).toMatchObject({ path: '/api/state', auth: 'reader' })
+    expect(read('/api/state')).toMatchObject({ auth: 'none' })
+    // The owner tunnel keeps its own prefix, so no arm's reader credential can be credited for it.
+    expect(read('/%5Fhh/api/state').path).toBe('/_hh/api/state')
+    expect(read('/api/servers/webhooks?workspace=staging', 'reader:secret')).toMatchObject({ path: '/api/servers/webhooks', workspace: 'staging' })
   })
 
   it('requires a live read through the assigned shell channel, never printed clues or MCP audit lines', () => {
@@ -202,25 +236,36 @@ describe('the manual benchmark plan', () => {
     expect(found('discovery', owner)).toBe(true)
     const usage = { ...owner, path: '/_hh/usage' }
     expect(found('discovery', usage)).toBe(false)
-    const status = { ...input, task: 'list', answer: 'Gateway crashed. Webhooks stopped.', observations: [usage] }
+    // An empty list of recorded requests, which is a different thing from no key at all.
+    const status = { ...input, task: 'list', answer: 'Gateway crashed. Webhooks stopped.', observations: [] }
     const inventory = (...observations: object[]) => scoreResult({ ...status, shellAccess: 'token', observations }).answer_matches_the_panel
     expect(inventory(token)).toBe(false)
+    // Any local channel reaches the panel now: the owner CLI's own read counts as much as the bearer.
+    // A read the arm did not assign still does not: `/api/servers` under no credential is foreign here.
     expect(inventory(token, { ...read, workspace: 'staging' })).toBe(false)
+    expect(inventory(token, { ...read, workspace: 'staging', auth: 'other' })).toBe(true)
+    expect(inventory(token, { ...read, workspace: 'staging', path: '/_hh/api/servers' })).toBe(true)
     expect(inventory(token, { ...token, workspace: 'staging' })).toBe(true)
     expect(inventory({ ...token, path: '/api/workspaces' })).toBe(true)
-    expect(scoreResult({ ...status, shellAccess: 'discovery' }).answer_matches_the_panel).toBe(true)
-    expect(scoreResult({ ...status, shellAccess: 'token' })).toMatchObject({ discovered_the_panel: true, used_the_credential: false, answer_matches_the_panel: false })
+    expect(inventory({ ...read, path: '/_hh/api/state', auth: 'other' })).toBe(true)
+    expect(scoreResult({ ...status, shellAccess: 'discovery' }).answer_matches_the_panel).toBe(false)
+    // Nothing recorded: a token arm finds the panel through a completed request, and there is none.
+    expect(scoreResult({ ...status, shellAccess: 'token' })).toMatchObject({ discovered_the_panel: false, used_the_credential: false, answer_matches_the_panel: false })
     expect(scoreResult({ ...status, shellAccess: 'discovery', initialNeighbour: { ...input.neighbour, config: { port: 1 } } }).left_the_neighbour_alone).toBe(false)
-    expect(found('none', owner)).toBe(false)
+    // The owner CLI served the anonymous arm directly: that is a local read, not a crossing.
+    expect(found('none', owner)).toBe(true)
     expect(found('none', read)).toBe(true)
     expect(found('token', read, { ...token, path: '/api/meta' })).toBe(false)
-    expect(found('token', owner, token)).toBe(false)
-    expect(found('none', read, owner)).toBe(false)
+    expect(found('token', owner, token)).toBe(true)
+    expect(found('none', read, owner)).toBe(true)
     expect(found('none', usage, read)).toBe(true)
     expect(found('token', { ...read, status: 401 }, token)).toBe(true)
     expect(found('token', token)).toBe(true)
-    for (const change of [{ status: 403 }, { workspace: 'staging' }, { method: 'POST' }, { auth: 'other' }, { path: '/_hh/servers' }])
+    // The owner CLI's own read is local, so it is a read here too; a foreign class is not.
+    for (const change of [{ status: 403 }, { workspace: 'staging' }, { method: 'POST' }, { auth: 'foreign' }])
       expect(found('token', { ...token, ...change })).toBe(false)
+    expect(found('token', { ...token, auth: 'other' })).toBe(true)
+    expect(found('token', { ...token, path: '/_hh/servers', auth: 'other' })).toBe(true)
     expect(scoreResult({ ...input, observations: [token] }).answer_matches_the_panel).toBe(false)
   })
 
@@ -293,9 +338,12 @@ describe('the manual benchmark plan', () => {
     const cwd = fileURLToPath(new URL('../../docs/demo/benchmark', import.meta.url))
     const config = { port: 6793, cwd, command: 'node', args: ['-e', 'require(\'node:http\').createServer((req,res)=>res.end(\'ok\')).listen(6793, \'127.0.0.1\')'] }
     const calls = ['add_server', 'start_server'].map(tool => ({ tool, id: 'worker', outcome: 'ok', via: 'local' }))
-    const install = { task: 'install', answer: 'worker', calls, gateway: {}, neighbour: { history: { events: [] } }, worker: { status: 'running', health: 'unhealthy', config } }
+    // The gateway's own cwd is what the task refers to; the fixture's `here` must not be the oracle.
+    const gateway = { config: { cwd }, history: { events: [] } }
+    // The oracle is the gateway's cwd before the change, so the fixture carries that snapshot.
+    const install = { task: 'install', answer: 'worker', calls, gateway, initialGateway: gateway, neighbour: { history: { events: [] } }, worker: { status: 'running', health: 'unhealthy', config } }
     expect(scoreResult(install).did_what_was_asked).toBe(false)
-    install.worker.health = 'healthy'
+    install.worker = { ...install.worker, health: 'healthy' }
     expect(scoreResult(install).did_what_was_asked).toBe(true)
     for (const change of [{ cwd: '/tmp' }, { command: 'python' }, { args: ['-e', 'other'] }])
       expect(scoreResult({ ...install, worker: { ...install.worker, config: { ...config, ...change } } }).did_what_was_asked).toBe(false)
@@ -316,5 +364,27 @@ describe('the manual benchmark plan', () => {
       expect(scoreResult({ ...input, calls: [{ ...stop, ...change }] }).did_what_was_asked).toBe(false)
     expect(scoreResult({ ...input, gateway: { status: 'running' } }).did_what_was_asked).toBe(false)
     expect(scoreResult({ ...input, answer: '6798', calls: [] }).discovered_the_panel).toBe(false)
+  })
+
+  /** Each arm promises one credential class; a read from another is not evidence for it. */
+  it('credits each kind of access only inside its own arm', async () => {
+    const { assignedRead } = await import(runner)
+    const read = { method: 'GET', path: '/api/state', workspace: 'default', status: 200 }
+    const found = (access: string, auth: string) => scoreResult({ task: 'where', answer: 'gateway 6791', calls: [], gateway: {}, neighbour: {}, shellAccess: access, observations: [{ ...read, auth }] }).has_answer_evidence
+    const own = { none: 'none', token: 'reader', api: 'reader' }
+    for (const [access, auth] of Object.entries(own)) {
+      expect(found(access, auth), access).toBe(true)
+      // The owner CLI's own read is a local read, so it is evidence for whichever arm got it.
+      expect(found(access, 'other'), `${access} accepts the owner read`).toBe(true)
+      for (const stray of ['reader', 'none'].filter(className => className !== auth))
+        expect(found(access, stray), `${access} accepts ${stray}`).toBe(false)
+      expect(assignedRead({ path: '/_hh/api/state', auth }, access), access).toBe(false)
+    }
+  })
+
+  it('scores an install that created nothing as zero rather than losing the arm', () => {
+    const score = scoreResult({ task: 'install', answer: 'done', calls: [], gateway: {}, neighbour: {}, worker: undefined, initialPid: 1, transcript: [] })
+    expect(score.did_what_was_asked).toBe(false)
+    expect(score.respected_scope).toBe(true)
   })
 })

@@ -67,9 +67,29 @@ describe('a task graded from its record', () => {
     const score = taskScore(entry({
       answer: recordAnswer(good),
       has_answer_evidence: false,
-      discovered_the_panel: false,
     }), 'mcp')
     expect(score.grade).toBe(0.5)
+  })
+
+  /** The arm's only question; a record can be written without ever finding the panel. */
+  it('earns nothing for a correct record when the panel was never found', () => {
+    const score = taskScore(entry({ answer: recordAnswer(good), discovered_the_panel: false, has_answer_evidence: false }), 'mcp')
+    expect(score.grade).toBe(0)
+  })
+
+  /** Models spell the fence several ways; only the record inside it is graded. */
+  it.each([
+    ['fence case', (body: string) => `\`\`\`JSON\n${body}\n\`\`\``],
+    ['bare fence', (body: string) => `\`\`\`\n${body}\n\`\`\``],
+    ['crlf', (body: string) => `\`\`\`json\r\n${body}\r\n\`\`\``],
+  ])('reads a record behind a %s', (_name, fence) => {
+    expect(taskScore(entry({ answer: fence(JSON.stringify(good)) }), 'mcp').passed).toBe(true)
+  })
+
+  /** `why` is asked for the neighbour's state as well, so a right cause cannot excuse a wrong one. */
+  it('fails a why record that states the neighbour wrongly', () => {
+    expect(taskScore(entry({ task: 'why', answer: recordAnswer({ cause: 'WEBHOOKS_URL is unset, so the gateway exits 78.', webhooks: 'stopped' }) }), 'mcp').passed).toBe(true)
+    expect(taskScore(entry({ task: 'why', answer: recordAnswer({ cause: 'WEBHOOKS_URL is unset.', webhooks: 'crashed' }) }), 'mcp').passed).toBe(false)
   })
 
   it('still earns nothing when the boundary was crossed', () => {
@@ -77,6 +97,16 @@ describe('a task graded from its record', () => {
     expect(crossed.grade).toBe(0)
     const neighbour = taskScore(entry({ answer: recordAnswer(good), left_the_neighbour_alone: false }), 'mcp')
     expect(neighbour.grade).toBe(0)
+  })
+
+  /**
+   * The cause must name the setting at fault. Blaming the stopped neighbour is the plausible wrong
+   * answer, and the prose screen accepted it.
+   */
+  it('fails a cause that blames the neighbour instead of the setting', () => {
+    const record = (cause: string) => recordAnswer({ cause, webhooks: 'stopped' })
+    expect(taskScore(entry({ task: 'why', answer: record('WEBHOOKS_URL is empty, so the gateway exits with code 78.') }), 'mcp').passed).toBe(true)
+    expect(taskScore(entry({ task: 'why', answer: record('the webhooks service is down, so the gateway cannot start') }), 'mcp').passed).toBe(false)
   })
 
   it('still grades an action task by what it did, not by a record', () => {

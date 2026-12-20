@@ -1,6 +1,5 @@
-// A typed record the model fills instead of hoping a screen reads its prose correctly. Parsing prose
-// for subject, negation and contradictory clauses accepted wrong answers and rejected right ones; a
-// record leaves only the comparison.
+// A typed record the model fills, so grading compares values instead of parsing prose for subject,
+// negation and contradictory clauses.
 
 import { FIXTURE } from './home.mjs'
 
@@ -23,12 +22,9 @@ export const TRUTH = {
   webhooks: { workspace: FIXTURE.neighbour.workspace, id: FIXTURE.neighbour.id, port: FIXTURE.neighbour.port, state: 'stopped' },
 }
 
-/**
- * The last fenced json block in an answer, or null when there is none. Ignoring the instruction is a
- * format failure rather than a wrong fact, and the caller reports the two separately.
- */
+/** The last parseable fenced block in an answer, or null: ignoring the instruction is a format failure. */
 export function recordOf(answer) {
-  const blocks = [...String(answer).matchAll(/```json[ \t]*\n([\s\S]*?)```/g)]
+  const blocks = [...String(answer).matchAll(/```(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)```/g)]
   for (const block of blocks.reverse()) {
     let parsed
     try {
@@ -92,7 +88,7 @@ function namesTheCause(value) {
   return /webhooks_url/.test(text) && /missing|unset|empty|blank|not set|invalid|incorrect|drifted/.test(text)
 }
 
-/** The instruction appended to an informational task, so the model knows what to emit. */
+/** The instruction appended to a record task, so the model knows what to emit. */
 export function recordHint(task) {
   const fields = RECORD_FIELDS[task]
   if (fields === undefined)

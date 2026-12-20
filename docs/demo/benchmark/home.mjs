@@ -229,7 +229,7 @@ async function tokenOrigin(home, base, originId) {
   return { server, env: { BENCH_PANEL_URL: `https://127.0.0.1:${server.address().port}`, CURL_CA_BUNDLE: cert, NODE_EXTRA_CA_CERTS: cert, SSL_CERT_FILE: cert } }
 }
 
-/** One owned panel per task. Use the real CLI process, not the launcher shim (especially on Windows). */
+/** One owned panel per task, straight from `dist/` or the sources: `bin/` would add a process to kill. */
 export async function withPanel(body, options = {}) {
   // Check every task: rebuilding or editing sources halfway through a matrix can invalidate comparisons.
   assertFresh()
