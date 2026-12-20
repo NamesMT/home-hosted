@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { rotateLog } from '#src/helpers/daemon-log'
+import { rotateInPlace, rotateLog } from '#src/helpers/daemon-log'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -47,5 +49,69 @@ describe('rotateLog', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-rotate-'))
     dirs.push(dir)
     expect(() => rotateLog(path.join(dir, 'missing.log'))).not.toThrow()
+  })
+})
+
+/**
+ * The daemon's stdout is an inherited descriptor, so a rename moves the writer with the file. These
+ * use a real child process holding the same descriptor, which is what the panel actually is.
+ */
+describe('rotateInPlace', () => {
+  /** Write one line through a descriptor the test opened, the way the daemon writes its console. */
+  function writeThrough(fd: number, text: string): void {
+    const child = spawnSync(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(text)})`], { stdio: ['ignore', fd, fd] })
+    expect(child.status, `child exit ${child.status}`).toBe(0)
+  }
+
+  const blockSize = 1024 * 1024
+  /** Fill the active log past the cap through the same descriptor, as a chatty daemon would. */
+  function fillThrough(fd: number): void {
+    const chunk = 'x'.repeat(blockSize)
+    for (let index = 0; index < 5; index += 1)
+      fs.writeSync(fd, chunk)
+  }
+
+  it('keeps the running writer writing to the active file, across two rotations', () => {
+    const file = logFile(0)
+    const fd = fs.openSync(file, 'a', 0o600)
+    try {
+      fillThrough(fd)
+      rotateInPlace(file)
+      writeThrough(fd, 'after the first rotation\n')
+      // The log fills again, so the next check has something to rotate.
+      fillThrough(fd)
+      rotateInPlace(file)
+      writeThrough(fd, 'after the second rotation\n')
+
+      // The bug this covers: a rename left no active file and moved later output into the backup.
+      expect(fs.existsSync(file)).toBe(true)
+      expect(fs.readFileSync(file, 'utf8')).toContain('after the second rotation')
+      // The backup is the capped tail of what was written since, not an unbounded history.
+      expect(fs.statSync(`${file}.1`).size).toBeLessThanOrEqual(5 * 1024 * 1024)
+    }
+    finally {
+      fs.closeSync(fd)
+    }
+  })
+  it('keeps the active file and the backup readable and private', () => {
+    const file = logFile(CAP)
+    rotateInPlace(file)
+    expect(fs.statSync(file).size).toBe(0)
+    expect(fs.statSync(`${file}.1`).size).toBe(CAP)
+    // Rotation does not change the active file's own mode; it is set by whoever created it.
+    expect((fs.statSync(file).mode & 0o111).toString(8)).toBe('0')
+    expect((fs.statSync(`${file}.1`).mode & 0o777).toString(8)).toBe('600')
+  })
+
+  it('leaves a log below the cap alone, and one that does not exist alone', () => {
+    const small = logFile(CAP - 1)
+    rotateInPlace(small)
+    expect(fs.existsSync(`${small}.1`)).toBe(false)
+    expect(fs.statSync(small).size).toBe(CAP - 1)
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-rotate-'))
+    dirs.push(dir)
+    expect(() => rotateInPlace(path.join(dir, 'missing.log'))).not.toThrow()
+    expect(fs.existsSync(path.join(dir, 'missing.log'))).toBe(false)
   })
 })

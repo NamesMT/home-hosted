@@ -161,6 +161,8 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
     fail(`refusing to start: ${exposure}`)
 
   ensureStateDir(path.dirname(daemonLogPath))
+  // Before the daemon opens it, so a rename is still safe: no descriptor holds this file yet. A later
+  // rotation comes from the running panel, which must truncate in place instead (rotateInPlace).
   rotateLog(daemonLogPath)
   // `0600`: on a first boot the daemon's stderr carries the generated secret.
   const log = fs.openSync(daemonLogPath, 'a', 0o600)

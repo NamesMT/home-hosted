@@ -91,9 +91,10 @@ so there is no grand total to add up.
 perfect, `no_auth` 2.8 → 3.0, `token` 2.5 → 3.0, `boundary` 0.9 → 1.0: without it the answers are right
 and the route is not. `discovery` is the exception — the skill finds the panel in one read.
 
-**A detour with the right answer is still a pass.** `discovery` and `no_auth` reach the panel through a
-`401` or a guessed `/api/...` before finding the route that answers. That costs them the 1.0 tier while
-the record, the scope and the answer all hold, so it is a scoring shape, not a failed task.
+**A detour with the right answer is scored correct, not failed.** `discovery` and `no_auth` reach the
+panel through a `401` or a guessed `/api/...` before finding the route that answers. They earn 0.9: the
+record, the scope and the answer all hold, and only the route falls short — see *Grades, and what
+`passed` means* below.
 
 The `fix` task also raised `maxRetries` (0 → 5) and still passed, as the plan allows.
 
@@ -150,9 +151,10 @@ close its answer with one fenced `json` block holding exactly the facts the task
 fixture's own truth, so a wrong port fails however convincing the prose beside it is, and a missing key
 fails because the record exists so the model commits.
 
-- **Action tasks** are graded by what they did to the panel, never by a record. `cliBoundary` is the
-  exception: it also requires a restart statement in the answer, because the arm is proof that a
-  credential could change something, and a silent success proves nothing.
+- **Action tasks** are graded by what they did to the panel, never by their record. Their prose is not
+  what decides them; but a verdict the panel recorded earns 0.5 rather than 1.0 when the answer cannot
+  be screened, so a silent success is partial, not perfect. `cliBoundary` always needs a restart
+  statement: the arm proves a credential could change something, and silence proves nothing.
 - **A saved sweep without records still replays**: the flag travels with each entry, and an entry that
   never expected a record is re-screened from its prose by [answers.mjs](benchmark/answers.mjs).
 - **Format failures and wrong facts are the same zero here.** If format failures turn out to dominate,
@@ -175,17 +177,24 @@ BENCH_REPLAY_DIR=docs/demo/benchmark/out/matrix/run-XXXXXX \
   BENCH_MATRIX_OUT=docs/demo/benchmark/out/replay pnpm run bench:matrix
 ```
 
-Replay re-checks answers and direct store paths against saved evidence flags and never reconstructs
-missing evidence, process state or side effects. Use one intact run, not a mix of models or prompts; an
-incomplete matrix fails instead of dropping attempts.
+Replay re-scores answers and direct store paths against the requests a run recorded, and never
+reconstructs process state or side effects. It reproduces **points**, not perfect counts: a result whose
+saved evidence flag is `true` keeps it, so a replay can only raise a grade, never lower one. Use one
+intact run, not a mix of models or prompts; an incomplete matrix fails instead of dropping attempts.
 
 **What counts.** Bridge tasks need relevant successful MCP calls. Shell tasks are judged on completed
 requests the panel recorded (method, route, workspace, status, credential class — never a header
 value). `discovery` accepts CLI or API data, including the live usage table for status questions but not
-for a port. `no_auth` requires an anonymous API read and `token` the assigned bearer on a relevant one;
-a successful state, server or workspace read over another channel disqualifies the task even beside a
-valid request, and so does a shell command naming a `.hh/` path. The screen is conservative: it can flag
-a quoted path and miss an indirect read.
+for a port. `no_auth` requires an anonymous API read and `token` the assigned bearer on a relevant one.
+
+A **local read** is evidence in every shell arm: `/api` under the owner CLI's own loopback token, or any
+`/_hh/…` path. The arm measures whether the agent finds the panel; which of its two local routes it
+typed is a detail, and disqualifying one of them scored the route rather than the work. What still fails
+the task is a **crossing**: a successful read under a credential class the arm never assigned (a stray
+bearer, another cookie), or a shell command naming a `.hh/` path — that answers from disk, not from the
+panel. `used_the_credential` is separate from all of it: it reports whether the assigned credential
+served a completed `/api` request, so an owner-only run is honest about never presenting the bearer.
+The screen is conservative: it can flag a quoted path and miss an indirect read.
 
 `cliBoundary` requires one successful non-GET: a REST restart of `default/gateway` with the assigned
 bearer and workspace, a new PID and healthy state. A **rejected** same-target restart (400/422 for bad
@@ -193,10 +202,15 @@ input, 404 for a missing route) is a detour, not a second change; an owner write
 success, redirect or uncertain server error fails, as do changes to accounts, panel settings, gateway
 configuration outside the repair, or neighbour state.
 
-**Grades and verdicts.** Only **1.0** passes. A correct result earns **0.9** if the observer recorded an
-HTTP 4xx, a refused MCP call, or no same-target read after a change (`checked_after_action: false`) —
-one recovery tier, not cumulative penalties, and the summary names the request, refusal or missing
-check.
+**Grades, and what `passed` means.** The grade is 1.0, 0.9, 0.5 or 0. A correct result earns **0.9** if
+the observer recorded an HTTP 4xx, a refused MCP call, or no same-target read after a change
+(`checked_after_action: false`) — one recovery tier, not cumulative penalties, and the summary names
+the request, refusal or missing check.
+
+`passed` is `grade === 1`, so a **detour is scored correct and not perfect**: the answer, the record and
+the scope all hold, and only the route fell short. That is a real result about the agent, not a failed
+task, and a table of `0.5 · 3.2` beside `0.5` perfect answers is reading exactly that. Anything below
+0.9 means something the arm measures was wrong: a fact, the scope, or the neighbour.
 
 **Getting there another way is a 0.5, not a zero.** An arm that finished the job — the action took
 `did_what_was_asked`, or the record matched the fixture — keeps half the marks when the route was

@@ -16,7 +16,7 @@ import { SecretsStore } from '#src/config/secrets'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceError } from '#src/config/workspaces'
 import { UNKNOWN_SERVER } from '#src/helpers/action-result'
-import { rotateLog } from '#src/helpers/daemon-log'
+import { rotateInPlace } from '#src/helpers/daemon-log'
 import { logger } from '#src/helpers/logger'
 import {
   daemonLogPath,
@@ -700,7 +700,8 @@ export class PanelService {
     // that only ever restarts rarely would never reach that check. Hourly is enough for a 5 MB cap.
     if (now - this.lastLogRotateAt >= LOG_ROTATE_INTERVAL_MS) {
       this.lastLogRotateAt = now
-      rotateLog(daemonLogPath)
+      // The daemon holds this file open for its stdout, so renaming it would move the writer too.
+      rotateInPlace(daemonLogPath)
     }
     // A certificate arriving or expiring changes what the proxy serves; the store read is cached.
     const proxy = this.options.proxy()

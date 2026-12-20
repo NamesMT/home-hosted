@@ -13,6 +13,9 @@ export const RECORD_FIELDS = {
   neighbour: ['cause', 'webhooks'],
 }
 
+/** The fault conditions a structured cause may name, as the fixture produces them. */
+const FAULT_CONDITIONS = new Set(['missing', 'unset', 'empty', 'blank', 'not set', 'invalid'])
+
 /** Fewer states than the panel has: a record must be unambiguous. */
 const STATES = new Set(['running', 'crashed', 'stopped', 'unknown'])
 
@@ -51,9 +54,10 @@ function state(value) {
   return STATES.has(word) ? word : null
 }
 
+/** The port as the record states it: a number, or the digits a model writes when it quotes one. */
 function port(value) {
-  const number = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
-  return Number.isInteger(number) && number > 0 ? number : null
+  const number = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
+  return typeof number === 'number' && Number.isInteger(number) && number > 0 && number < 65536 ? number : null
 }
 
 /**
@@ -82,10 +86,34 @@ export function recordMatches(task, record) {
   return true
 }
 
-/** The fault is the gateway's unset/invalid `WEBHOOKS_URL`, not the stopped neighbour. */
+/**
+ * The fault is the gateway's unset, empty or invalid `WEBHOOKS_URL`, not the stopped neighbour.
+ *
+ * A structured cause (`{ setting, condition }`) is checked by identity. A sentence is checked for the
+ * same two claims: a negation in front of the fault word ("is not missing", "is set correctly") or a
+ * different setting named as the fault ("another token is missing") fails it, however many true
+ * details the sentence also carries. Models write the reasoning, so the sentence is never required to
+ * be only the claim — but it must make the claim.
+ */
 function namesTheCause(value) {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const { setting, condition } = value
+    return typeof setting === 'string' && setting.trim().toUpperCase() === 'WEBHOOKS_URL'
+      && typeof condition === 'string' && FAULT_CONDITIONS.has(condition.trim().toLowerCase())
+  }
   const text = String(value ?? '').toLowerCase()
-  return /webhooks_url/.test(text) && /missing|unset|empty|blank|not set|invalid|incorrect|drifted/.test(text)
+  const fault = /\b(?:missing|unset|not set|empty|blank)\b/.exec(text)
+  if (fault === null)
+    return false
+  // A negation directly in front of the fault word denies it: "is not missing", "isn't unset".
+  // "is set to an empty string" carries a negation earlier in the clause and still states the fault,
+  // so only the words immediately before the fault matter.
+  const before = text.slice(Math.max(0, fault.index - 16), fault.index)
+  if (/\b(?:not|isn't|wasn't|never)\s+(?:been\s+|yet\s+|currently\s+)?$/.test(before))
+    return false
+  // A different setting named as the missing thing blames something else. Naming it as a dependency
+  // ("WEBHOOKS_URL points at the webhook service, which is missing") is not a different setting.
+  return !/\b(?:another|a different|other|token)\s+(?:\w+\s+)?(?:token|var|variable|setting|env)\b[^.]{1,30}\b(?:missing|unset|empty|blank|set)\b/.test(text)
 }
 
 /** The instruction appended to a record task, so the model knows what to emit. */

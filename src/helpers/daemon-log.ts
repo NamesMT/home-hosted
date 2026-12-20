@@ -19,6 +19,58 @@ export function rotateLog(file: string): void {
 }
 
 /**
+ * Rotate a log an inherited descriptor still writes to: copy the tail aside and truncate in place.
+ *
+ * Truncating keeps the inode, so a running writer continues into the active file. Renaming cannot:
+ * on POSIX an open descriptor follows the inode into the backup, and on Windows the rename fails
+ * outright while the handle is open. The copy is bounded, read in blocks, because the unreadable
+ * middle of a runaway log is worth less than rotation that keeps working.
+ */
+export function rotateInPlace(file: string, keepBytes = LOG_ROTATE_BYTES): void {
+  let handle: number
+  try {
+    handle = fs.openSync(file, 'r+')
+  }
+  catch {
+    // No active file: nothing to rotate, and creating one would hide the caller's mistake.
+    return
+  }
+
+  try {
+    const size = fs.fstatSync(handle).size
+    if (size < LOG_ROTATE_BYTES)
+      return
+    const from = Math.max(0, size - keepBytes)
+    // Write then chmod: `mode` only applies when the file is created, and a backup left at 0644 would
+    // publish whatever a first boot put on stderr.
+    fs.writeFileSync(`${file}.1`, readRange(handle, from, size - from))
+    fs.chmodSync(`${file}.1`, 0o600)
+    // Truncate, never unlink: an unlinked inode keeps taking writes nobody can read.
+    fs.ftruncateSync(handle, 0)
+  }
+  finally {
+    fs.closeSync(handle)
+  }
+}
+
+/** A byte range of an open file, read in blocks so a huge log never has to fit in memory at once. */
+function readRange(handle: number, start: number, length: number): Buffer {
+  const block = Math.min(length, 1024 * 1024)
+  const buffer = Buffer.alloc(block)
+  const chunks: Buffer[] = []
+  let offset = start
+  while (offset < start + length) {
+    const want = Math.min(block, start + length - offset)
+    const read = fs.readSync(handle, buffer, 0, want, offset)
+    if (read === 0)
+      break
+    chunks.push(Buffer.from(buffer.subarray(0, read)))
+    offset += read
+  }
+  return Buffer.concat(chunks)
+}
+
+/**
  * The last `lines` lines, or `''`. Split on the trailing newline, or the empty last element counts
  * as a line.
  */

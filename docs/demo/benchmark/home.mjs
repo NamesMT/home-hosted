@@ -187,11 +187,16 @@ export function panelRead({ method, url, headers }, status, bearer, token, origi
     return
   const workspace = parsed.searchParams.get('workspace') ?? 'default'
   const owner = headers['x-home-hosted-token'] !== undefined
+  const assigned = token !== undefined && presented === token && headers.cookie === undefined && headers['x-bench-origin'] === originId
+  // Three classes, and a fourth for anything the benchmark never handed out: a stray bearer or another
+  // cookie must never be read as the owner channel the panel itself trusts.
   let auth = 'none'
-  if (token && presented === token && !owner && headers.cookie === undefined && headers['x-bench-origin'] === originId)
+  if (assigned && !owner)
     auth = 'reader'
-  else if (owner || authorization !== undefined || headers.cookie !== undefined)
-    auth = 'other'
+  else if (owner || route.startsWith('/_hh/'))
+    auth = 'owner'
+  else if (authorization !== undefined || headers.cookie !== undefined)
+    auth = 'foreign'
   return { method, path: route, status, workspace, authorization: authorization !== undefined, auth }
 }
 

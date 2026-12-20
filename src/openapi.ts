@@ -110,74 +110,40 @@ function liftNamedSchemas(spec: Record<string, unknown>, rendered: Record<string
  * `/openapi/ui` needs no session, so a UI author can read it before logging in.
  */
 export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
+  // One document, one configuration. The index derives from it: a second `generateSpecs` call with
+  // its own metadata shared this cache, so whichever route a client asked for first decided the
+  // security schemes, tags and servers every later client saw.
   let spec: Record<string, unknown> | undefined
+  // Shared, so two requests racing on a cold cache build one document rather than two.
+  let building: Promise<Record<string, unknown>> | undefined
+  const documentFor = (c: Context): Promise<Record<string, unknown>> => {
+    if (spec !== undefined)
+      return Promise.resolve(spec)
+    building ??= (async () => {
+      try {
+        const generated = await generateSpecs(app, canonicalConfig(), c)
+        spec = finishSpec(generated as unknown as Record<string, unknown>, await renderNamedSchemas())
+        return spec
+      }
+      finally {
+        // A failed build must not be cached: the next request has to be able to try again.
+        building = undefined
+      }
+    })()
+    return building
+  }
+
   return appFactory.createApp()
     .get(
       `${PREFIX}/spec.json`,
       async (c) => {
-        spec ??= finishSpec(await generateSpecs(app, {
-        // The `400` as this API's own envelope (`ErrorEnvelope`, rendered from `apiErrorSchema`),
-        // replacing hono-openapi's injected `{ success, error, data }` default.
-          defaultValidationErrorResponse: {
-            description: ERROR_RESPONSES[400].description,
-            content: ERROR_BODY,
-          },
-          documentation: {
-            info: {
-              title: 'home-hosted',
-              version: appVersion(),
-              description: 'Control plane for the processes you host at home: servers, logs, vitals, backups and settings.',
-            },
-            tags: [
-              { name: 'panel', description: 'Snapshot, health and the local shutdown channel' },
-              { name: 'servers', description: 'The processes being supervised' },
-              { name: 'jobs', description: 'Commands run on demand or on a schedule — their own file, store and runs' },
-              { name: 'logs', description: 'Live and persisted logs' },
-              { name: 'mcp', description: 'The Model Context Protocol server: the panel\'s tools for an AI client' },
-              { name: 'workspaces', description: 'The ownership boundary: one scope per setup' },
-              { name: 'backups', description: 'Archives of config, secrets, TLS and data paths' },
-              { name: 'auth', description: 'Sessions and the panel accounts' },
-              { name: 'notifications', description: 'Telegram delivery and webhook destinations' },
-              { name: 'ddns', description: 'Dynamic DNS accounts and hostnames' },
-              { name: 'proxy', description: 'The reverse proxy: engine, routes and certificates' },
-              { name: 'tls', description: 'The panel certificate' },
-            ],
-            // Both credentials a `/api` route accepts: the bearer token and the UI's session cookie.
-            components: {
-              securitySchemes: {
-                bearerAuth: {
-                  type: 'http',
-                  scheme: 'bearer',
-                  description: `\`<id>:<secret>\` for a panel account, from \`${invocation()} account create\`. It never expires until the secret is rotated or the account revoked.`,
-                },
-                sessionCookie: {
-                  type: 'apiKey',
-                  in: 'cookie',
-                  name: 'hh_session',
-                  description: 'The session cookie `POST /api/auth/login` sets — what the served UI sends. A cookie-authenticated write must be same-origin; the session-only routes need this rather than a token.',
-                },
-                localToken: {
-                  type: 'apiKey',
-                  in: 'header',
-                  name: 'x-home-hosted-token',
-                  description: 'The local control channel: the token in `run.json`, from a loopback caller only.',
-                },
-              },
-            },
-            security: [{ bearerAuth: [] }, { sessionCookie: [] }],
-            servers: [{ url: '/', description: 'This panel' }],
-          },
-        }, c) as unknown as Record<string, unknown>, await renderNamedSchemas())
-        return c.json(spec)
+        return c.json(await documentFor(c))
       },
     )
-    // The path list alone. Order matters as much as size: a tool cuts the text, and `/_hh` sorted first.
+    // The path list alone, derived from that same document: `/api` first because a tool cuts the text,
+    // then the rest, then `/_hh`, which a remote caller cannot use; alphabetical within each group.
     .get(`${PREFIX}/index.json`, async (c) => {
-      const document = (spec ??= finishSpec(await generateSpecs(app, {
-        defaultValidationErrorResponse: { description: ERROR_RESPONSES[400].description, content: ERROR_BODY },
-        documentation: { info: { title: 'home-hosted', version: appVersion(), description: '' }, tags: [], components: {}, security: [] },
-      }, c) as unknown as Record<string, unknown>, await renderNamedSchemas())) as { paths?: Record<string, Record<string, unknown>> }
-      // `/api` first, then the rest, then `/_hh`, which a remote caller cannot use; alphabetical within each.
+      const document = await documentFor(c) as { paths?: Record<string, Record<string, unknown>> }
       const rank = (path: string): number => (path.startsWith('/api/') ? 0 : path.startsWith('/_hh/') ? 2 : 1)
       const listed = Object.entries(document.paths ?? {})
         .map(([path, methods]) => ({ path, methods: Object.keys(methods).filter(method => method !== 'parameters').map(method => method.toUpperCase()).sort() }))
@@ -195,6 +161,63 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
     .get(`${SHIM_PREFIX}/spec.json`, c => shimTo(c, 'spec.json'))
     .get(`${SHIM_PREFIX}/index.json`, c => shimTo(c, 'index.json'))
     .get(`${SHIM_PREFIX}/ui`, c => shimTo(c, 'ui'))
+}
+
+/** The document's description: one place, because the index and the spec must never disagree. */
+function canonicalConfig(): Parameters<typeof generateSpecs>[1] {
+  return {
+    // The `400` as this API's own envelope (`ErrorEnvelope`, rendered from `apiErrorSchema`),
+    // replacing hono-openapi's injected `{ success, error, data }` default.
+    defaultValidationErrorResponse: {
+      description: ERROR_RESPONSES[400].description,
+      content: ERROR_BODY,
+    },
+    documentation: {
+      info: {
+        title: 'home-hosted',
+        version: appVersion(),
+        description: 'Control plane for the processes you host at home: servers, logs, vitals, backups and settings.',
+      },
+      tags: [
+        { name: 'panel', description: 'Snapshot, health and the local shutdown channel' },
+        { name: 'servers', description: 'The processes being supervised' },
+        { name: 'jobs', description: 'Commands run on demand or on a schedule — their own file, store and runs' },
+        { name: 'logs', description: 'Live and persisted logs' },
+        { name: 'mcp', description: 'The Model Context Protocol server: the panel\'s tools for an AI client' },
+        { name: 'workspaces', description: 'The ownership boundary: one scope per setup' },
+        { name: 'backups', description: 'Archives of config, secrets, TLS and data paths' },
+        { name: 'auth', description: 'Sessions and the panel accounts' },
+        { name: 'notifications', description: 'Telegram delivery and webhook destinations' },
+        { name: 'ddns', description: 'Dynamic DNS accounts and hostnames' },
+        { name: 'proxy', description: 'The reverse proxy: engine, routes and certificates' },
+        { name: 'tls', description: 'The panel certificate' },
+      ],
+      // Both credentials a `/api` route accepts: the bearer token and the UI's session cookie.
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            description: `\`<id>:<secret>\` for a panel account, from \`${invocation()} account create\`. It never expires until the secret is rotated or the account revoked.`,
+          },
+          sessionCookie: {
+            type: 'apiKey',
+            in: 'cookie',
+            name: 'hh_session',
+            description: 'The session cookie `POST /api/auth/login` sets — what the served UI sends. A cookie-authenticated write must be same-origin; the session-only routes need this rather than a token.',
+          },
+          localToken: {
+            type: 'apiKey',
+            in: 'header',
+            name: 'x-home-hosted-token',
+            description: 'The local control channel: the token in `run.json`, from a loopback caller only.',
+          },
+        },
+      },
+      security: [{ bearerAuth: [] }, { sessionCookie: [] }],
+      servers: [{ url: '/', description: 'This panel' }],
+    },
+  }
 }
 
 /** Routes answered without any credential: the guard's own list, plus the liveness probe. */
@@ -250,11 +273,15 @@ export function finishSpec(spec: Record<string, unknown>, rendered: Record<strin
         responses['411'] ??= { description: 'A chunked body without a `Content-Length` (`LENGTH_REQUIRED`)' }
         responses['413'] ??= { description: 'The body is larger than this route accepts (`PAYLOAD_TOO_LARGE`, or `UPLOAD_TOO_LARGE` for an upload)' }
       }
+      /** A `const: false` parameter is a key the route refuses by name: a promise it never keeps. */
+      const refused = (parameter: { schema?: unknown }): boolean => (parameter.schema as { const?: unknown } | undefined)?.const === false
+      if (Array.isArray(operation.parameters)) {
+        operation.parameters = (operation.parameters as Array<{ schema?: unknown }>).filter(parameter => !refused(parameter))
+      }
+      // A route that only refuses the key never resolves a workspace, so it can never answer
+      // UNKNOWN_WORKSPACE: `/api/state` is panel-wide, and its refusal is a 400 that says so.
       const parameters = (operation.parameters ?? []) as Array<{ name?: string, in?: string, schema?: unknown }>
-      // A route that only refuses the key (a `const: false` schema) never resolves a workspace, so it can
-      // never answer UNKNOWN_WORKSPACE; `/api/state` is panel-wide and documents the key for that reason.
-      const narrowing = parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace'
-        && (parameter.schema as { const?: unknown } | undefined)?.const !== false)
+      const narrowing = parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace')
       if (narrowing) {
         const existing = responses['404']
         if (existing === undefined)
