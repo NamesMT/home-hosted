@@ -15,8 +15,8 @@ import { ERROR_CODES } from '#src/shared/error-codes'
 import { lazy } from '#src/shared/lazy'
 import { credentialOf, credentialRefusals } from '#src/shared/meta'
 
-/** Panel-wide, so it takes no query keys and refuses any (a `?workspace=` would promise narrowing). */
-const stateQuery = lazy(() => type({}).onUndeclaredKey('reject'))
+/** Panel-wide: `?workspace=` stays declared but refused, so the message can say so and the spec agrees. */
+const stateQuery = lazy(() => type({ 'workspace?': type.unit(false).describe('panel-wide: drop ?workspace= and read every workspace from this one snapshot') }).onUndeclaredKey('reject'))
 
 /** The SSE `event:` names, derived per request: computing them builds `lazy()` schemas. */
 
@@ -54,6 +54,9 @@ export function createStateRoute(deps: AppDeps) {
         tags: ['panel'],
         summary: 'Full snapshot of the panel',
         responses: { 200: { description: 'The snapshot', content: jsonBody(appStateSchema) } },
+        // Documentation only: `stateQuery` refuses the key, and the spec names it so a client that reads
+        // the route list learns the snapshot is panel-wide instead of guessing at a narrowing.
+        parameters: [{ name: 'workspace', in: 'query', required: false, schema: { type: 'string', deprecated: true, description: 'Refused: the snapshot is panel-wide.' } }],
       }),
       validate('query', stateQuery),
       (c) => {

@@ -85,7 +85,7 @@ export function createUiConfig(uiDir: string) {
       proxy: {
         '/api': { target: devPanel, changeOrigin: false },
         /*
-         * `/healthz` and `/openapi` are the panel's two unauthenticated, **non-`/api`** reads
+         * `/healthz` and `/openapi` are the panel's two unauthenticated reads
          * (`docs/UI_CREATION.md`), and a UI reaches them same-origin. Proxying only `/api` meant
          * Vite answered `index.html` for both — so the stock UI's own panel-uptime tile read
          * `—` on every dev machine, and a UI author following the contract got an HTML page

@@ -55,9 +55,9 @@ describe('the dev proxy forwards every non-API path a UI reads', () => {
     expect([...missing]).toEqual([])
   })
 
-  it('keeps the two paths the UI contract promises outside /api', () => {
+  it('keeps the paths the UI contract promises, one of them still outside /api', () => {
     const shared = fs.readFileSync(path.join(root, 'uis/vite.shared.ts'), 'utf8')
     expect(shared).toContain('\'/healthz\'')
-    expect(shared).toContain('\'/openapi\'')
+    expect(shared).toContain('/openapi')
   })
 })

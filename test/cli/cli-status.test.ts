@@ -148,7 +148,7 @@ describe('status against a running panel', () => {
     expect(off.status, off.stderr).toBe(0)
     const json = JSON.parse(runCli(['status', '--json']).stdout)
     expect(json.authRequired).toBe(false)
-    expect(json.inventory).toEqual({ api: '/api/state', spec: '/openapi/spec.json', cliAccess: 'owner' })
+    expect(json.inventory).toEqual({ api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' })
     const text = runCli(['status']).stdout
     expect(text).toContain(`GET ${json.inventory.api}`)
     expect(text).toContain(`GET ${json.inventory.spec}`)

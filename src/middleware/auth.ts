@@ -7,8 +7,12 @@ import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
 import { isLoopbackRequest, requestIp } from '#src/middleware/loopback'
 import { bearerToken, SESSION_COOKIE } from '#src/services/auth'
 
-/** Reachable before sign-in; logout too, so an expired browser can still clear its cookie. */
-export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout'])
+/**
+ * Reachable before sign-in: the session routes, logout so an expired browser can still clear its
+ * cookie, and the three `/api/openapi/*` shims. The shims answer without a session because they only
+ * point at the document, which is public at `/openapi/*` exactly as it was before the shims existed.
+ */
+export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout', '/api/openapi/spec.json', '/api/openapi/index.json', '/api/openapi/ui'])
 
 /**
  * An identity a route hands to an in-process call of another route (the MCP server running a tool).
@@ -37,6 +41,14 @@ export function requestIdentity(c: Context, auth: AuthService, options: { slide?
   }, { ...options, ip: requestIp(c) })
 }
 
+/** Where to look next: a caller on this machine has the owner routes, a remote one needs a token. */
+function refusalHint(c: Context, auth: AuthService): string {
+  const owner = `. From this machine, the owner CLI (\`${invocation()}\`) or the \`/_hh\` channel needs no account and answers the same question.`
+  const remote = auth.apiTokenSet
+    ? ` From anywhere else, send a token.`
+    : ` From anywhere else, create one with \`${invocation()} account create <id> --scope read,lifecycle,config,proxy,admin\` and send it.`
+  return isLoopbackRequest(c) ? owner : remote
+}
 /**
  * Why this caller may not use `/api`, or null. A stream re-asks on every ping, so it cannot outlive
  * a sign-out or an expired session.
@@ -45,7 +57,7 @@ export function accessRefusal(c: Context, auth: AuthService, identity: AuthIdent
   if (identity.authenticated)
     return null
   if (auth.isArmed())
-    return new DetailedError('authentication required', { statusCode: 401, code: AUTH_REQUIRED_CODE })
+    return new DetailedError(`authentication required${refusalHint(c, auth)}`, { statusCode: 401, code: AUTH_REQUIRED_CODE })
   // No password, so only this machine may look; a proxied request carries forwarding headers.
   if (isLoopbackRequest(c))
     return null

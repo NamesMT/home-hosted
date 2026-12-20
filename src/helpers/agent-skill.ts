@@ -145,6 +145,7 @@ hh_api GET "servers/\${ID:?}?workspace=\${WORKSPACE:?}"
 - **Never guess a workspace.** A server id is unique only inside one, and an omitted \`workspace\`
   means that panel's default — pass it explicitly, from \`/api/state\`.
 - **Everything else is in \`GET /openapi/spec.json\`**: every route, its request and its response.
+  The spec is large; \`GET /openapi/index.json\` lists every path and method in one answer.
   Live state is \`GET /api/events\` (server-sent events).
 - **A certificate you must not accept.** If the origin is untrusted, stop and tell the user. Never
   pass \`-k\`/\`--insecure\`, and never fall back to \`http://\` because TLS did not work.

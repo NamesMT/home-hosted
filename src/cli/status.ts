@@ -76,7 +76,7 @@ export async function runStatus(json: boolean): Promise<void> {
   const session = probe.reachable ? await requestControl(runtime, '/_hh/api/auth/session', 2500, 'GET') : null
   const required = session?.status === 200 ? (session.body as { authRequired?: unknown } | null)?.authRequired : undefined
   const authRequired = typeof required === 'boolean' ? required : undefined
-  const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', cliAccess: 'owner' } : undefined
+  const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' } : undefined
 
   // Read once, so both outputs agree.
   const ui = { custom: customUiInstalled(dataRoot) }

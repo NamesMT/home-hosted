@@ -299,7 +299,8 @@ describe('what finishSpec and the routes document', () => {
   it('documents 404 UNKNOWN_WORKSPACE where ?workspace= is taken', async () => {
     const doc = await spec()
     expect(operation(doc, '/api/servers', 'get').responses?.['404']?.description).toContain('UNKNOWN_WORKSPACE')
-    expect(operation(doc, '/api/state', 'get').responses?.['404']).toBeUndefined()
+    // /api/state declares the key only to refuse it: the spec must never promise the 404 a real narrowing answers.
+    expect(operation(doc, '/api/state', 'get').responses?.['404']?.description ?? '').not.toContain('UNKNOWN_WORKSPACE')
   })
 
   it('leaves a query parameter enum closed', async () => {

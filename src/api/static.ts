@@ -77,8 +77,16 @@ export function createStaticRoute(options: StaticRouteOptions): Hono {
   return route
 }
 
+/** A miss under `/api` names the route list: a guessed route name is the usual cause. */
+export const ROUTE_INDEX_PATH = '/openapi/index.json'
+
 function noRoute(c: Context): DetailedError {
-  return new DetailedError(`no route for ${c.req.method} ${new URL(c.req.url).pathname}`, { statusCode: 404, code: 'NOT_FOUND' })
+  const pathname = new URL(c.req.url).pathname
+  const isApi = pathname === '/api' || pathname.startsWith('/api/')
+  return new DetailedError(
+    isApi ? `no route for ${c.req.method} ${pathname} — ${ROUTE_INDEX_PATH} lists every route` : `no route for ${c.req.method} ${pathname}`,
+    { statusCode: 404, code: 'NOT_FOUND', ...(isApi ? { detail: { routes: ROUTE_INDEX_PATH } } : {}) },
+  )
 }
 
 /** The panel's own JSON surfaces: never a UI route, so a miss there is a 404, not `index.html`. */

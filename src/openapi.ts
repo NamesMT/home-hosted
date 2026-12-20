@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { describeRoute, generateSpecs } from 'hono-openapi'
 import { invocation } from '#src/cli/io'
@@ -10,7 +11,20 @@ import { tokenScopesFor } from '#src/middleware/token-scope'
 import { openApiReferencePage } from '#src/openapi-reference'
 import { actionResultSchema, apiErrorSchema, appStateSchema, serverViewSchema, sseLogFrameSchema, sseMessageSchema, ssePingFrameSchema, sseServerFrameSchema, sseStateFrameSchema } from '#src/shared/contracts'
 
+/**
+ * The document lives outside `/api`, where nothing is guarded by a session, and stays public as it was.
+ * `/api/openapi/*` mirrors it as three public shims: an agent that expects the spec under `/api` finds
+ * the document instead of a JSON 404, and the shim redirects rather than copying it.
+ */
 const PREFIX = '/openapi'
+
+const SHIM_PREFIX = '/api/openapi'
+
+/** Where a reader of the shim is sent: the document's own path, with the query string kept. */
+function shimTo(c: Context, fileName: string): Response {
+  const query = new URL(c.req.url).search
+  return c.redirect(`${PREFIX}/${fileName}${query}`, 308)
+}
 
 /** Every error body is the one envelope, by reference: `ErrorEnvelope` is rendered from `apiErrorSchema`. */
 const ERROR_BODY = { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
@@ -157,11 +171,30 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
         return c.json(spec)
       },
     )
+    // The path list alone. Order matters as much as size: a tool cuts the text, and `/_hh` sorted first.
+    .get(`${PREFIX}/index.json`, async (c) => {
+      const document = (spec ??= finishSpec(await generateSpecs(app, {
+        defaultValidationErrorResponse: { description: ERROR_RESPONSES[400].description, content: ERROR_BODY },
+        documentation: { info: { title: 'home-hosted', version: appVersion(), description: '' }, tags: [], components: {}, security: [] },
+      }, c) as unknown as Record<string, unknown>, await renderNamedSchemas())) as { paths?: Record<string, Record<string, unknown>> }
+      // `/api` first, then the rest, then `/_hh`, which a remote caller cannot use; alphabetical within each.
+      const rank = (path: string): number => (path.startsWith('/api/') ? 0 : path.startsWith('/_hh/') ? 2 : 1)
+      const listed = Object.entries(document.paths ?? {})
+        .map(([path, methods]) => ({ path, methods: Object.keys(methods).filter(method => method !== 'parameters').map(method => method.toUpperCase()).sort() }))
+        .sort((left, right) => rank(left.path) - rank(right.path) || left.path.localeCompare(right.path))
+      return c.json(Object.fromEntries(listed.map(entry => [entry.path, entry.methods])))
+    })
     .get(
       `${PREFIX}/ui`,
       // Works offline; the CDN browser is an optional enhancement (see `src/openapi-reference.ts`).
       c => c.html(openApiReferencePage(`${PREFIX}/spec.json`)),
     )
+    // The public shims under `/api`, for an agent that looks for the document there. A 308 keeps the
+    // query string; a client that does not follow redirects sees an empty body, so this points a reader
+    // at the real document rather than serving a second copy of it.
+    .get(`${SHIM_PREFIX}/spec.json`, c => shimTo(c, 'spec.json'))
+    .get(`${SHIM_PREFIX}/index.json`, c => shimTo(c, 'index.json'))
+    .get(`${SHIM_PREFIX}/ui`, c => shimTo(c, 'ui'))
 }
 
 /** Routes answered without any credential: the guard's own list, plus the liveness probe. */
@@ -217,8 +250,12 @@ export function finishSpec(spec: Record<string, unknown>, rendered: Record<strin
         responses['411'] ??= { description: 'A chunked body without a `Content-Length` (`LENGTH_REQUIRED`)' }
         responses['413'] ??= { description: 'The body is larger than this route accepts (`PAYLOAD_TOO_LARGE`, or `UPLOAD_TOO_LARGE` for an upload)' }
       }
-      const parameters = (operation.parameters ?? []) as Array<{ name?: string, in?: string }>
-      if (parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace')) {
+      const parameters = (operation.parameters ?? []) as Array<{ name?: string, in?: string, schema?: unknown }>
+      // A route that only refuses the key (a `const: false` schema) never resolves a workspace, so it can
+      // never answer UNKNOWN_WORKSPACE; `/api/state` is panel-wide and documents the key for that reason.
+      const narrowing = parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace'
+        && (parameter.schema as { const?: unknown } | undefined)?.const !== false)
+      if (narrowing) {
         const existing = responses['404']
         if (existing === undefined)
           responses['404'] = { description: '`?workspace=` names no workspace (`UNKNOWN_WORKSPACE`)' }
