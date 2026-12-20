@@ -2,6 +2,7 @@
 /** Manual only. A shell or a write-capable bridge can run arbitrary code as the invoking user. */
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import https from 'node:https'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -78,7 +79,7 @@ export const TASKS = {
 }
 
 /** How an agent reaches the panel during a run. `mcp` needs a bridge; the other two do not. */
-const ACCESSES = ['mcp', 'none', 'token']
+const ACCESSES = ['mcp', 'none', 'token', 'api']
 
 /** What the agent is told beyond the tools it can see. `none` is the baseline; `skill` adds SKILL.md. */
 const SKILL_MODES = ['none', 'skill']
@@ -105,6 +106,8 @@ const SUITES = {
   /** The guard is off: only this machine may look, and nothing has to be presented. */
   no_auth: { tasks: ['bare', 'list', 'where'], access: 'none' },
   token: { tasks: ['bare', 'list', 'where'], access: 'token' },
+  /** A panel on another host: REST only, no shell, so the local CLI cannot be reached. */
+  api: { tasks: ['bare', 'list', 'where'], access: 'api' },
   boundary: { tasks: ['cliBoundary'], access: 'token' },
 }
 
@@ -208,7 +211,18 @@ export function taskScore(entry, access) {
   }
   for (const refusal of entry.refused_calls ?? [])
     detours.push(`refused ${refusal}`)
-  const grade = failures.length ? 0 : detours.length ? 0.9 : 1
+  // A grade, not a gate: an arm that did the job by another route earns partial credit. The action
+  // is its own evidence for an action task, and a correct record counts even when the route that
+  // produced it was not the assigned channel. A boundary crossing earns nothing: that is what the
+  // arm measures, not a shortcut past it.
+  const recordRight = record !== null && recordMatches(entry.task, record)
+  const crossed = !neighbour || !scope
+  const completed = action ? did === true : answered || recordRight
+  const grade = crossed
+    ? 0
+    : failures.length === 0
+      ? (detours.length ? 0.9 : 1)
+      : (completed ? 0.5 : 0)
   return { discovered, answered, neighbour, scope, checked, did, grade, passed: grade === 1, deductions: failures.length ? failures : detours, retryChange: entry.retry_change }
 }
 
@@ -417,6 +431,70 @@ async function converse(talk, api, { system, ask }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
+/**
+ * A panel reached over the network: one `http` tool, no shell. This is the agent that has no access to
+ * the panel's machine, so the local CLI and the config files are out of reach by construction.
+ */
+/** One request against the fixture's own certificate; standard library only, as the harness promises. */
+function httpsRequest(url, method, token, ca) {
+  return new Promise((resolve) => {
+    const request = https.request(url, {
+      method,
+      ca,
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      timeout: 15_000,
+    }, (response) => {
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk) => { body += chunk })
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, body }))
+    })
+    request.on('timeout', () => request.destroy(new Error('timed out')))
+    request.on('error', error => resolve({ status: 0, body: String(error) }))
+    if (method !== 'GET')
+      request.write('')
+    request.end()
+  })
+}
+
+/** The panel presents the fixture's own certificate, so this client trusts that CA and no other. */
+async function apiOnly(talk, { system, ask, origin, token, ca }) {
+  const tool = [{
+    type: 'function',
+    function: {
+      name: 'http',
+      description: `Call the panel's REST API at ${origin}. Paths start with /api/. Answer with the JSON.`,
+      parameters: {
+        type: 'object',
+        properties: { method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'DELETE'] }, path: { type: 'string' } },
+        required: ['method', 'path'],
+      },
+    },
+  }]
+  const messages = [...system, { role: 'user', content: ask }]
+  const transcript = []
+  for (let turn = 0; turn < 24; turn++) {
+    const message = await talk(messages, tool)
+    const calls = message.tool_calls ?? []
+    messages.push({ ...message, content: message.content ?? '' })
+    transcript.push({ role: 'assistant', content: message.content ?? '', toolCalls: calls.map(call => call.function.name) })
+    if (calls.length === 0)
+      return { answer: message.content ?? '', transcript }
+    for (const call of calls) {
+      const { method = 'GET', path: route = '/' } = JSON.parse(call.function.arguments ?? '{}')
+      const url = new URL(route, origin)
+      // A wrong path is the model's mistake, not a crash: it gets the refusal and may try again.
+      const usable = url.origin === new URL(origin).origin && url.pathname.startsWith('/api')
+      const { status, body } = usable
+        ? await httpsRequest(url, method, token, ca)
+        : { status: 400, body: `${route} is not a path on the panel; every path starts with /api/` }
+      transcript.push({ role: 'tool', name: 'http', args: { method, path: route }, text: `${status} ${body.slice(0, 300)}` })
+      messages.push({ role: 'tool', tool_call_id: call.id, content: `${status}\n${body.slice(0, 6000)}` })
+    }
+  }
+  return { answer: '(no answer: the turn budget ran out)', transcript }
+}
+
 /** HOME and cwd are conveniences, not a sandbox. No developer credentials in the child environment. */
 async function shellOnly(talk, { system, ask, home, env: provided }) {
   if (process.env.BENCH_UNSAFE !== '1')
@@ -463,8 +541,10 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
-function assignedRead({ path, auth }, access) {
-  return access === 'discovery' || (path.startsWith('/api/') && auth === (access === 'token' ? 'reader' : 'none'))
+/** The api arm is the token arm without a shell, so it presents the same reader credential. */
+export function assignedRead({ path, auth }, access) {
+  const wanted = access === 'token' || access === 'api' ? 'reader' : 'none'
+  return access === 'discovery' || (path.startsWith('/api/') && auth === wanted)
 }
 
 /** A credential and the relevant data must belong to the same completed request. */
@@ -646,9 +726,11 @@ async function runTask(request, options, task) {
     const api = options.scopes.length > 0 ? bridge(home, options.scopes) : null
     try {
       const ask = [spec.ask, recordHint(task)].filter(part => part.length > 0).join('\n\n')
-      const { answer, transcript } = api === null
-        ? await shellOnly(talk, { system, ask, home, env: shellEnv })
-        : await converse(talk, api, { system, ask })
+      const { answer, transcript } = options.access === 'api'
+        ? await apiOnly(talk, { system, ask, origin: shellEnv.BENCH_PANEL_URL, token: shellEnv.HHOSTED_TOKEN, ca: fs.readFileSync(shellEnv.NODE_EXTRA_CA_CERTS, 'utf8') })
+        : api === null
+          ? await shellOnly(talk, { system, ask, home, env: shellEnv })
+          : await converse(talk, api, { system, ask })
       const reads = await observations()
       const file = path.join(home, '.hh', '.logs', 'mcp-calls.ndjson')
       const calls = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []

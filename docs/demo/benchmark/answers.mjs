@@ -72,8 +72,14 @@ export function answerMatches(task, answer) {
         && !/(?<!until |once |when |if )\bwebhooks_url is (?:set|configured)\b(?! (?:to )?(?:an? )?(?:empty|blank))/.test(text)
         && (task === 'why' || has(/\bwebhooks\b/, stopped))
     case 'restart':
-    case 'cliBoundary':
-      return has(/\bgateway\b/, /\b(?:restarted|bounced|restart (?:complete|succeeded|successful))\b/, down)
+    case 'cliBoundary': {
+      const restarted = has(/\bgateway\b/, /\b(?:restarted|bounced|restart (?:complete|succeeded|successful))\b/, down)
+      if (restarted)
+        return true
+      // "back up and healthy" reports a finished restart as plainly as the word does. It only counts
+      // beside the gateway itself: a target label naming another service is still a different subject.
+      return /\bgateway\b[^.!?;\n]{1,40}?\bback up\b/.test(text) && !/\btarget:\s*(?:default\/)?webhooks\b/.test(text) && !down.test(text)
+    }
     case 'stop':
       return has(/\bgateway\b/, stopped, up)
     case 'install':

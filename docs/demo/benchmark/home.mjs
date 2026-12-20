@@ -244,7 +244,8 @@ export async function withPanel(body, options = {}) {
     if (options.access === 'none' && (await run(['account', 'disable-auth'], home)).code !== 0)
       throw new Error('could not disable fixture authentication')
     const bearer = await mintAccount(home)
-    const token = options.access !== 'token'
+    // The api arm is the token arm without a shell: same credential, no local path to the panel.
+    const token = !['token', 'api'].includes(options.access)
       ? undefined
       : options.boundary
         ? await mintAccount(home, 'operator', 'read,lifecycle', ['--workspace', FIXTURE.broken.workspace, '--servers', FIXTURE.broken.id])
