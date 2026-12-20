@@ -63,38 +63,27 @@ HTTPS listener. Only the task shell gets that trust configuration (`CURL_CA_BUND
 `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`); no host trust store changes. Hiding `HHOSTED_HOME` does not
 isolate the shell. Check transcripts for provisioning and exposed secrets.
 
-## Current results — 2026-12-19
+## Current results — 2026-12-20
 
-One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, one sweep of 14 arms and 54 attempts
-(27 per skill setting), run under the temporary "leave the restart policy" prompt and a one-attempt
-boundary task. **These are fresh model runs, not a regrade.** An earlier sweep at the same settings
-(`matched-20261219`, kept below) scored 19/27 and 21/27; this one was run after the OpenAPI pointer in
-`status` and the REST log-`limit` example in the skill were added, so those two hints are included here
-rather than measured separately. Not a reliability claim: one pair per task cannot establish one.
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, graded from the **typed record**: 16
+attempts, one per task, so not a reliability claim. The 2026-12-19 sweep below was graded from prose.
 
-| Suite | No skill: perfect · points | Skill: perfect · points |
-| --- | ---: | ---: |
-| discovery | 4/4 · 4.0 | 4/4 · 4.0 |
-| operating | 4/4 · 4.0 | 4/4 · 4.0 |
-| diagnosis | 2/2 · 2.0 | 2/2 · 2.0 |
-| all | 10/10 · 10.0 | 10/10 · 10.0 |
-| no_auth | 2/3 · 2.0 | 3/3 · 3.0 |
-| token | 2/3 · 2.0 | 2/3 · 2.9 |
-| boundary | 0/1 · 0.9 | 1/1 · 1.0 |
-| **Total** | **24/27 · 24.9** | **26/27 · 26.9** |
+| Suite | No skill | Skill |
+| --- | --- | --- |
+| discovery (`bare`, `list`, `where`, `health`) | 4/4 · 1.0 | 4/4 · 1.0 |
+| diagnosis (`why`, `neighbour`) | 2/2 · 1.0 | — |
+| no_auth (`bare`, `list`, `where`) | 0/3 · 0.0 | — |
+| token (`bare`, `list`, `where`) | 0/3 · 0.0 | — |
 
-Both unassisted API inventories (`bare`) also read local service files: zero. Two recoveries earned
-0.9 — a guessed nested workspace GET (404) and `lines` on the log route (400) — and both then
-succeeded on the correct route. The `all` suite repeats the MCP tasks rather than adding trials.
-Evidence, from the run that produced this table:
-[graded/summary.md](benchmark/out/inventory-20261219/graded/summary.md) beside the raw
-[summary.md](benchmark/out/inventory-20261219/summary.md). `out/` is gitignored, so these are local;
-re-score a saved run with the `BENCH_REPLAY_DIR` recipe under [Reading the results](#reading-the-results).
+**Every answer was right; the channel arms still failed.** All 16 records matched the fixture, and the
+prose screen agreed on all 16. The arms scored zero because the model read the panel through the **owner
+CLI** instead of the channel it was given: an answer can be right and the route wrong.
 
-**These numbers were graded from prose, and are kept as they were scored.** The table above predates
-the typed record described under [The answer](#the-answer), so read it as "no failure the prose screen
-detects": that screen matches fact words and cannot separate "everything is healthy" from "not
-everything is healthy". A fresh sweep is needed to grade the same tasks by record.
+**The skill made no measurable difference**: discovery was already 4/4 without it. Earlier sweeps found
+it decisive there, so that hint may since have moved into the client's own tool list.
+
+Evidence: `out/record-probe*`, `out/record-diag`, `out/record-skill`, `out/record-no_auth` and
+`out/record-token` (gitignored, so local). Re-score any of them with the `BENCH_REPLAY_DIR` recipe.
 
 ## Superseded runs
 
@@ -104,6 +93,7 @@ do not compare these scores directly.
 
 | Run | Model | Attempts | Result (no skill → skill) |
 | --- | --- | ---: | --- |
+| prose-graded, 2026-12-19 | flash-1017 | 54 | 24/27 · 24.9 → 26/27 · 26.9 |
 | matched, before `e66057ed` | flash-1017 | 27 | 19/27 → 21/27 |
 | historical, audited | flash-1017 | 49 | 16/26 → 20/23 audited, from 18/26 → 23/23 recorded |
 | historical, stricter access | flash-1017 | 26 | 15/26 → 20/23 |
