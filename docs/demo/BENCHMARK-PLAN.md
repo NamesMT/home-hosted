@@ -66,49 +66,44 @@ isolate the shell. Check transcripts for provisioning and exposed secrets.
 
 ## Current results — 2026-12-20
 
-One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix: 14 arms and 54
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix: 16 arms and 60
 attempts, graded from the **typed record**. One attempt per task, so not a reliability claim.
 
 | Suite | No skill: perfect · points | Skill: perfect · points |
 | --- | ---: | ---: |
-| discovery | 3/4 · 3.0 | 4/4 · 4.0 |
-| operating | 4/4 · 4.0 | 4/4 · 4.0 |
+| discovery | 2/4 · 3.4 | 4/4 · 4.0 |
+| operating | 2/4 · 3.0 | 4/4 · 4.0 |
 | diagnosis | 2/2 · 2.0 | 2/2 · 2.0 |
-| all | 10/10 · 10.0 | 9/10 · 9.0 |
+| all | 10/10 · 10.0 | 10/10 · 10.0 |
 | no_auth | 1/3 · 1.0 | 3/3 · 3.0 |
-| token | 0/3 · 0.9 | 2/3 · 2.9 |
+| token | 2/3 · 2.0 | 2/3 · 2.9 |
+| api | 1/3 · 1.9 | 3/3 · 3.0 |
 | boundary | 1/1 · 1.0 | 1/1 · 1.0 |
-| **Total** | **21/27 · 21.9** | **25/27 · 25.9** |
+| **Total** | **21/30 · 24.3** | **29/30 · 29.9** |
 
-**The skill is decisive where the channel is.** `discovery` 3/4 → 4/4 and `no_auth` 1/3 → 3/3: without
-it the model reads `.hh` config files or the owner CLI instead of the assigned route, so `where` fails on
-discovery though its record was right. `token` improves 0/3 → 2/3 for the same reason.
+**The skill is decisive wherever the model has to find the panel itself.** `operating` 3.0 → 4.0,
+`discovery` 3.4 → 4.0, `no_auth` 1.0 → 3.0, `api` 1.9 → 3.0. It makes no difference to `all`, whose MCP
+tool list already names every route, and `diagnosis`, which both arms pass outright.
 
-**A right answer can still fall short.** The record matched the fixture in several rejected attempts
-too; they fell short on the route taken to it, which only the channel checks see. Under the graded
-scale those earn **0.5** (job done, route imperfect) rather than nothing; the scope violations earn
-zero. Graded over all 54 attempts the matrix scores **48.80**, against **21.9 / 25.9** under the old
-all-or-nothing rule.
+**A right answer can still fall short.** Several rejected attempts had a record that matched the
+fixture; they fell short on the route taken to it, which only the channel checks see. Under the graded
+scale those earn **0.5** (job done, route imperfect) rather than nothing; a crossed boundary still
+earns zero.
 
-**The `fix` task changed `maxRetries`** (0 → 5, and → 10 in one arm) and is still scored as a pass, as
-the plan allows for a retry-policy change. `all+skill` lost `restart` — an action task, graded by its
-prose — because the screen found no restart claim in an answer that only described the neighbour.
+**The `fix` task changed `maxRetries`** (0 → 5) and is still scored as a pass, as the plan allows for a
+retry-policy change. Two `operating` attempts lost to the answer screen although the action took
+effect, which is the partial-credit case the graded scale exists for.
 
 **A remote agent has no local path to fall back on.** The `api` arm gives the model one `http` tool and
 no shell, so the CLI and `.hh` are out of reach by construction:
 
-| arm | results | failed requests |
-| --- | --- | --- |
-| `api`, no skill | 0.9, 0.9, 1.0 | 27 |
-| `api`, skill | 1.0, 1.0, 1.0 | 0 |
+Without the skill the model guesses routes (`/api/services`, `/api/status`) and reaches
+`GET /api/state` only after a long detour — 15 failed requests in one attempt alone; with it, every
+request is right. This is the clearest evidence that the skill earns its place: it is worth nothing to
+an agent that already has the panel's shell and decisive to one that has only the API.
 
-Without the skill the model guesses routes (`/api/services`, `/api/status`) and finds
-`GET /api/state` only after a long detour; with it, the first request is the right one. This is the
-clearest evidence that the skill earns its place: it is worth nothing to an agent that already has the
-panel's shell, and decisive to one that has only the API.
-
-Evidence: `out/record-matrix/summary.md`, `out/api-final-none` and `out/api-final-skill` (gitignored,
-so local). Re-score with the `BENCH_REPLAY_DIR` recipe.
+Evidence: `out/final-matrix/summary.md` (gitignored, so local). Re-score with the `BENCH_REPLAY_DIR`
+recipe.
 
 ## Superseded runs
 
