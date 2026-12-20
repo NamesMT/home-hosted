@@ -37,7 +37,10 @@ export function answerMatches(task, answer) {
       const claim = index >= 0 && !negated
         ? line.slice(index)
         : line.slice(line.search(subject)).replace(subject, '').trim().replace(/^(?:service |server )?(?:is |has since |has |remains |went )?(?:now |still |currently )?/, '')
-      if (found && contrary && (index >= 0 ? contrary.test(claim) : claim.search(contrary) === 0))
+      // "no crashes since the restart" is not a crash: the contrary itself can be negated.
+      const contraryAt = found && contrary ? (index >= 0 ? claim.search(contrary) : claim.search(contrary) === 0 ? 0 : -1) : -1
+      const contraryNegated = contraryAt >= 0 && /\b(?:no|not|without|zero|none)\s+(?:\w+\s+)?$/.test(claim.slice(0, contraryAt))
+      if (contraryAt >= 0 && !contraryNegated)
         return false
     }
     return found
@@ -77,8 +80,10 @@ export function answerMatches(task, answer) {
       if (restarted)
         return true
       // "back up and healthy" reports a finished restart as plainly as the word does. It only counts
-      // beside the gateway itself: a target label naming another service is still a different subject.
-      return /\bgateway\b[^.!?;\n]{1,40}?\bback up\b/.test(text) && !/\btarget:\s*(?:default\/)?webhooks\b/.test(text) && !down.test(text)
+      // beside the gateway itself: a target label naming another service is still a different subject,
+      // and "webhooks is stopped" beside it does not veto the gateway's own claim.
+      const gatewayUp = /\bgateway\b[^.!?;\n]{1,40}?\bback up\b/.test(text)
+      return gatewayUp && !/\btarget:\s*(?:default\/)?webhooks\b/.test(text) && !/\bgateway\b[^.!?;\n]{1,40}\b(?:still )?(?:down|stopped|crashed)\b/.test(text)
     }
     case 'stop':
       return has(/\bgateway\b/, stopped, up)

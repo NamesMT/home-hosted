@@ -72,23 +72,22 @@ attempts, graded from the **typed record**. One attempt per task, so not a relia
 | Suite | No skill: perfect · points | Skill: perfect · points |
 | --- | ---: | ---: |
 | discovery | 2/4 · 3.4 | 4/4 · 4.0 |
-| operating | 2/4 · 3.0 | 4/4 · 4.0 |
+| operating | 4/4 · 4.0 | 4/4 · 4.0 |
 | diagnosis | 2/2 · 2.0 | 2/2 · 2.0 |
 | all | 10/10 · 10.0 | 10/10 · 10.0 |
 | no_auth | 1/3 · 1.0 | 3/3 · 3.0 |
 | token | 2/3 · 2.0 | 2/3 · 2.9 |
 | api | 1/3 · 1.9 | 3/3 · 3.0 |
 | boundary | 1/1 · 1.0 | 1/1 · 1.0 |
-| **Total** | **21/30 · 24.3** | **29/30 · 29.9** |
+| **Total** | **23/30 · 25.3** | **29/30 · 29.9** |
 
-**The skill is decisive wherever the model has to find the panel itself.** `operating` 3.0 → 4.0,
-`discovery` 3.4 → 4.0, `no_auth` 1.0 → 3.0, `api` 1.9 → 3.0. It makes no difference to `all`, whose MCP
-tool list already names every route, and `diagnosis`, which both arms pass outright.
+**The skill is decisive wherever the model has to find the panel itself.** `discovery` 3.4 → 4.0,
+`no_auth` 1.0 → 3.0, `api` 1.9 → 3.0. It makes no difference to `all`, whose MCP tool list already names
+every route, to `operating` and `diagnosis`, which both arms pass, or to `boundary`.
 
 **A right answer can still fall short.** Several rejected attempts had a record that matched the fixture
 and fell short only on the route to it, which the channel checks see. Those earn **0.5**; a crossed
-boundary still earns zero. Two `operating` attempts lost to the answer screen although the action took
-effect — the case the graded scale exists for.
+boundary still earns zero.
 
 **The `fix` task changed `maxRetries`** (0 → 5) and still counts as a pass, as the plan allows.
 
