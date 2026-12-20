@@ -4,7 +4,13 @@ Everything the panel does goes through one HTTP API, so anything you build — a
 an AI agent — can do it too. The stock UI is just one client of it.
 
 - **Spec:** `GET /openapi/spec.json` (OpenAPI 3, no session needed), browsable at `/openapi/ui`.
-  It is generated from the schemas the server validates with.
+- **Index:** `GET /openapi/index.json` — every path and method as `{ "/api/state": ["GET"] }`. The full
+  spec is several hundred kilobytes; this is what an agent with one HTTP call can read in one answer.
+  It is generated from the schemas the server validates with, `/api/*` paths first and the `/_hh/*` local
+  routes last, so a caller that only reads the start of it still sees the routes it can use.
+- **Under `/api`:** an agent that expects the spec beside the REST routes finds it — the paths
+  `/api/openapi/{spec.json,index.json,ui}` answer `308` to the `/openapi` document. Every other route
+  under `/api` needs a session or token.
 - **Live data:** server-sent events on `GET /api/events`.
 - **Base URL:** wherever the panel listens — `http://127.0.0.1:3999` by default.
 
@@ -77,7 +83,10 @@ forbidden for this credential or origin, `404` unknown id, `409` the entry canno
 `CONFIG_CHANGED_ON_DISK`: the config file was edited since the panel read it — retry), `413` too
 large, `421` unknown host, `502` the reverse-proxy engine or its download failed. A path under `/api`,
 `/_hh` or `/openapi` that matches no route — or any non-`GET` that matches none — is `404 NOT_FOUND`
-in the same envelope, never the UI's `index.html`.
+in the same envelope, never the UI's `index.html`. One exception: on a panel with an account, a
+path under `/api` other than the session routes and the `/api/openapi/*` shims is refused as `401
+AUTH_REQUIRED` before routing can answer `404`. A miss under `/api` also carries `detail.routes`,
+naming `/openapi/index.json`, because a guessed route name is the usual cause.
 
 ### Every code
 

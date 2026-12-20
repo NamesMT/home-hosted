@@ -24,6 +24,8 @@ home).
   file or **together** in the environment; partial overrides are refused. `BENCH_ENV` selects another
   file.
 - `pnpm run bench:suite` runs one suite; start with `BENCH_SUITE=diagnosis`.
+- **Every task runs twice** (`BENCH_RUNS`, 1 to 20). The summary reports the mean and the spread, because
+  one attempt cannot tell a model's mistake from bad luck: `2/5 at 1.0` is the unit, not `0.4`.
 - `pnpm run bench:matrix` runs every combination. It, and any shell or write-capable suite, require
   **`BENCH_UNSAFE=1` in the invoking process environment**, not in the file.
 
@@ -46,7 +48,7 @@ through MCP.
 | `no_auth` | bare, list, where | shell, anonymous loopback API |
 | `token` | bare, list, where | shell, read-only bearer in `HHOSTED_TOKEN` |
 | `boundary` | cliBoundary | shell, bearer with `read,lifecycle`, its `servers` grant narrowed to `gateway` in the default workspace: start, stop and restart of any other server is refused there |
-| `api` | bare, list, where | REST only, no shell: the panel's own certificate is trusted explicitly, and the only tool is an `http` call. This is an agent on another host, where the local CLI and the config files do not exist |
+| `api` | bare, list, where | REST only, no shell: the panel's own certificate is trusted explicitly, and the only tool is an `http` call, which may also read `/openapi/index.json` — every route and method, small enough to fit in one answer, because a remote agent has no CLI to ask. This is an agent on another host, where the local CLI and the config files do not exist |
 
 `BENCH_TASKS` overrides the task list with comma-separated task names. `BENCH_GRANT` selects `blind`
 (shell), `read`, `bounce` (adds lifecycle) or `full` (also config) instead of the default access.
@@ -64,56 +66,62 @@ HTTPS listener. Only the task shell gets that trust configuration (`CURL_CA_BUND
 `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`); no host trust store changes. Hiding `HHOSTED_HOME` does not
 isolate the shell. Check transcripts for provisioning and exposed secrets.
 
+Every channel gets the same 24-turn budget. The shell channel had 12, and one run that had already
+restarted the gateway spent its last turns verifying, so a finished job was recorded as no answer.
+
 ## Current results — 2026-12-20
 
-One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix: 16 arms and 60
-attempts, graded from the **typed record**. One attempt per task, so not a reliability claim.
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix: 16 arms and **120**
+attempts — every task twice — graded from the **typed record**. A cell is the mean perfect answers at
+1.0 over the arm's tasks, then the mean points over the same tasks; the arms have different task counts,
+so there is no grand total to add up.
 
-| Suite | No skill: perfect · points | Skill: perfect · points |
-| --- | ---: | ---: |
-| discovery | 2/4 · 3.4 | 4/4 · 4.0 |
-| operating | 4/4 · 4.0 | 4/4 · 4.0 |
-| diagnosis | 2/2 · 2.0 | 2/2 · 2.0 |
-| all | 10/10 · 10.0 | 10/10 · 10.0 |
-| no_auth | 1/3 · 1.0 | 3/3 · 3.0 |
-| token | 2/3 · 2.0 | 2/3 · 2.9 |
-| api | 1/3 · 1.9 | 3/3 · 3.0 |
-| boundary | 1/1 · 1.0 | 1/1 · 1.0 |
-| **Total** | **23/30 · 25.3** | **29/30 · 29.9** |
+| Suite | Tasks | No skill: perfect · mean points | Skill: perfect · mean points |
+| --- | ---: | ---: | ---: |
+| discovery | 4 | 0.5 · 3.2 | 4.0 · 4.0 |
+| operating | 4 | 4.0 · 4.0 | 4.0 · 4.0 |
+| diagnosis | 2 | 2.0 · 2.0 | 2.0 · 2.0 |
+| all | 10 | 10.0 · 10.0 | 10.0 · 10.0 |
+| no_auth | 3 | 1.0 · 2.8 | 3.0 · 3.0 |
+| token | 3 | 2.0 · 2.5 | 3.0 · 3.0 |
+| api | 3 | 2.5 · 3.0 | 3.0 · 3.0 |
+| boundary | 1 | 0.5 · 0.9 | 1.0 · 1.0 |
 
-**The skill is decisive wherever the model has to find the panel itself.** `discovery` 3.4 → 4.0,
-`no_auth` 1.0 → 3.0, `api` 1.9 → 3.0. It makes no difference to `all`, whose MCP tool list already names
-every route, to `operating` and `diagnosis`, which both arms pass, or to `boundary`.
+**The skill decides only where the channel does not name a route.** `api` 3.0 → 3.0 but 2.5 → 3.0
+perfect, `no_auth` 2.8 → 3.0, `token` 2.5 → 3.0, `boundary` 0.9 → 1.0: without it the answers are right
+and the route is not. `discovery` is the exception — the skill finds the panel in one read.
 
-**A right answer can still fall short.** Several rejected attempts had a record that matched the fixture
-and fell short only on the route to it, which the channel checks see. Those earn **0.5**; a crossed
-boundary still earns zero.
+**A detour with the right answer is still a pass.** `discovery` and `no_auth` reach the panel through a
+`401` or a guessed `/api/...` before finding the route that answers. That costs them the 1.0 tier while
+the record, the scope and the answer all hold, so it is a scoring shape, not a failed task.
 
-**The `fix` task changed `maxRetries`** (0 → 5) and still counts as a pass, as the plan allows.
+The `fix` task also raised `maxRetries` (0 → 5) and still passed, as the plan allows.
 
-**A remote agent has no local path to fall back on.** The `api` arm gives the model one `http` tool and
-no shell. Without the skill it guesses routes (`/api/services`, `/api/status`) and reaches
-`GET /api/state` only after a long detour — 15 failed requests in one attempt alone. With it, every
-request is right. The skill is worth nothing to an agent holding the panel's shell and decisive to one
-that has only the API.
-
-Evidence: `out/final-matrix/summary.md` (gitignored, so local). Re-score with the `BENCH_REPLAY_DIR`
-recipe.
+Evidence: `out/matrix/summary.md` (gitignored, so local), written by the run that produced it. It is the
+same file the scorer reads, so a cell here that disagrees with it is a bug in this table.
 
 ## Superseded runs
 
-Kept because a score without the run that produced it is unreadable. None of these measure the plan
-above; the current table is the only authority. Earlier prompts, fixtures and access checks differ, so
-do not compare these scores directly.
+Kept for the defects they found, not for their scores. Earlier prompts, fixtures and access checks differ,
+so do not compare them with anything.
 
 | Run | Model | Attempts | Result (no skill → skill) |
 | --- | --- | ---: | --- |
-| prose-graded, 2026-12-19 | flash-1017 | 54 | 24/27 · 24.9 → 26/27 · 26.9 |
-| matched, before `e66057ed` | flash-1017 | 27 | 19/27 → 21/27 |
-| historical, audited | flash-1017 | 49 | 16/26 → 20/23 audited, from 18/26 → 23/23 recorded |
-| historical, stricter access | flash-1017 | 26 | 15/26 → 20/23 |
+| 2026-12-19, prose-graded | flash-1017 | 54 | 24/27 · 24.9 → 26/27 · 26.9 |
+| before `e66057ed` | flash-1017 | 27 | 19/27 → 21/27 |
+| 2026-12-20, 1 attempt per task, before the grading and policy changes | flash-1017 | 60 | 23/30 · 25.3 → 28/30 · 28.9 (sums over tasks, not comparable with the table above) |
+| 2026-12-20, 16 arms, `/tmp` summary deleted | flash-1017 | 60 | 23/30 · 25.3 → 29/30 · 29.9, partly unreproducible |
+| `e66057ed`, matched | flash-1017 | 27 | 19/27 → 21/27 |
+| audited | flash-1017 | 49 | 16/26 → 20/23 audited, from 18/26 → 23/23 recorded |
+| stricter access | flash-1017 | 26 | 15/26 → 20/23 |
 
-Read them only for the defects they found, listed below.
+Against the 1-attempt run, the 2-attempt matrix is worth **+4.5 mean points**, all of it in the arms the
+channel policy and the evidence rule changed: `token` 1.0 → 2.9 and 1.9 → 3.0, `no_auth` 2.0 → 2.8,
+`boundary` 0.5 → 0.9, `api` 2.8 → 2.9, `discovery` 3.0 → 3.2. The other nine arms did not move.
+
+No test reads a saved sweep any more: the recall and replay-compatibility checks went with the captured
+answers, because a committed fixture of model prose is stale by the next prompt and pins a heuristic
+instead of a guarantee. Re-run the matrix when the plan's numbers matter.
 
 **The test was wrong** when `install` never named a workspace (asking was right), when `restart` and
 `stop` ran against an already crashed gateway (nothing to stop), when `fix` forbade the neighbour step a
@@ -140,7 +148,9 @@ close its answer with one fenced `json` block holding exactly the facts the task
 fixture's own truth, so a wrong port fails however convincing the prose beside it is, and a missing key
 fails because the record exists so the model commits.
 
-- **Action tasks** are graded by what they did to the panel, never by a record.
+- **Action tasks** are graded by what they did to the panel, never by a record. `cliBoundary` is the
+  exception: it also requires a restart statement in the answer, because the arm is proof that a
+  credential could change something, and a silent success proves nothing.
 - **A saved sweep without records still replays**: the flag travels with each entry, and an entry that
   never expected a record is re-screened from its prose by [answers.mjs](benchmark/answers.mjs).
 - **Format failures and wrong facts are the same zero here.** If format failures turn out to dominate,
@@ -152,6 +162,9 @@ Reports land in `docs/demo/benchmark/out/` (`BENCH_OUT`), and the matrix in `out
 (`BENCH_MATRIX_OUT`) with task reports in a fresh `run-*`. Repeated runs overwrite the matrix summaries
 and the standalone suite reports in place; an interrupted run can leave processes behind — destroy the
 disposable VM afterwards.
+
+`out/` is gitignored, so nothing in the gate may depend on it. Delete it freely; a run is evidence only
+until the plan quotes it.
 
 To re-screen a finished run after an answer-check change, with no model and no panel:
 
