@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.24.6
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.5...v0.24.6)
+
+### 📖 Documentation
+
+- **bench:** Record the typed-record sweep ([d9251f4c](https://github.com/NamesMT/home-hosted/commit/d9251f4c))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.5
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.4...v0.24.5)
