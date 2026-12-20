@@ -97,6 +97,8 @@ the record, the scope and the answer all hold, so it is a scoring shape, not a f
 
 The `fix` task also raised `maxRetries` (0 → 5) and still passed, as the plan allows.
 
+**Nothing in the gate reads `out/`.** A test that does fails on any fresh checkout: the read runs when the file is imported, before any `skipIf` applies. Keep the comparison manual.
+
 Evidence: `out/matrix/summary.md` (gitignored, so local), written by the run that produced it. It is the
 same file the scorer reads, so a cell here that disagrees with it is a bug in this table.
 
