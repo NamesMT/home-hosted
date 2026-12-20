@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.24.8
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.7...v0.24.8)
+
+### 🩹 Fixes
+
+- **bench:** Two false negatives the matrix exposed ([b0b5e35c](https://github.com/NamesMT/home-hosted/commit/b0b5e35c))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.7
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.6...v0.24.7)
