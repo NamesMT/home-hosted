@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderAgentSkill } from '#src/helpers/agent-skill'
 import { smokeHome, smokeRunner } from '../support/cli-smoke'
@@ -41,6 +43,37 @@ describe('status against a running panel', () => {
   })
   afterAll(() => {
     runCli(['down', '--home', home])
+  })
+
+  it('reads a live panel without loading the configuration validator', () => {
+    const guard = `import { registerHooks } from 'node:module'
+      registerHooks({ resolve(id, ctx, next) {
+        if (id === 'arktype') throw new Error('read-only CLI loaded ArkType')
+        return next(id, ctx)
+      } })`
+    for (const args of [['ls'], ['usage'], ['status'], ['show', 'web'], ['job', 'ls']]) {
+      const result = spawnSync(process.execPath, [
+        '--import',
+        'tsx',
+        '--import',
+        `data:text/javascript,${encodeURIComponent(guard)}`,
+        'src/cli.ts',
+        ...args,
+        '--json',
+        '--home',
+        home,
+      ], { encoding: 'utf8', timeout: 20_000 })
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0)
+      expect(JSON.parse(result.stdout)).toBeTypeOf('object')
+    }
+  })
+
+  it('lists the live workspace without exposing the runtime record', () => {
+    const { token } = JSON.parse(fs.readFileSync(path.join(home, '.hh', 'run.json'), 'utf8')) as { token: string }
+    const result = runCli(['ls', '--home', home, '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout.includes(token)).toBe(false)
+    expect(JSON.parse(result.stdout)).toMatchObject({ panelRunning: true, workspace: 'default', servers: [{ id: 'web' }] })
   })
 
   it('prints every path it documents, aligned', () => {

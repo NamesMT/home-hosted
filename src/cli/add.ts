@@ -134,7 +134,7 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
     fail(merged.error)
   if (merged.patch.id !== entry.id)
     fail('the id is the positional argument; --set cannot change it')
-  const checked = validatePatch(serverCreateSchema, merged)
+  const checked = await validatePatch(serverCreateSchema, merged)
   if ('error' in checked)
     fail(`invalid server: ${checked.error}`)
   Object.assign(entry, checked.value)

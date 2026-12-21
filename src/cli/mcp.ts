@@ -21,7 +21,7 @@ import { defineCommand } from 'citty'
 import { fail, portableInvocation } from '#src/cli/io'
 import { isStandalone } from '#src/helpers/runtime'
 import { shellQuote } from '#src/helpers/shell'
-import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
+import { API_TOKEN_SCOPES, MCP_SCOPE_HEADER } from '#src/shared/api-scopes'
 
 export const mcpArgs = {
   'scope': { type: 'string', description: `narrow what the tools may do: comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` },
@@ -110,15 +110,8 @@ export interface BridgeDeps {
 
 /** Read and answer one line at a time; even a parse error must not overtake a slow start. */
 export async function runBridge(deps: BridgeDeps): Promise<void> {
-  const { handleMcpMessage, parseErrorResponse } = await import('#src/mcp/protocol')
-  const { McpApiError } = await import('#src/mcp/tools')
   const write = (response: JsonRpcResponse | unknown): void => {
     deps.output.write(`${JSON.stringify(response)}\n`)
-  }
-  const offline = {
-    version: deps.version,
-    scopes: deps.scopes,
-    api: { request: async (): Promise<never> => { throw new McpApiError(deps.downMessage, 503, 'PANEL_NOT_RUNNING') } },
   }
 
   const lines = readline.createInterface({ input: deps.input, crlfDelay: Infinity })
@@ -130,11 +123,20 @@ export async function runBridge(deps: BridgeDeps): Promise<void> {
       message = JSON.parse(line)
     }
     catch {
+      const { parseErrorResponse } = await import('#src/mcp/protocol')
       write(parseErrorResponse())
       continue
     }
     const answer = await deps.forward(message).catch(() => null)
     if (answer === null) {
+      // The panel handles normal requests. Load the tool catalog only for offline replies.
+      const { handleMcpMessage } = await import('#src/mcp/protocol')
+      const { McpApiError } = await import('#src/mcp/tools')
+      const offline = {
+        version: deps.version,
+        scopes: deps.scopes,
+        api: { request: async (): Promise<never> => { throw new McpApiError(deps.downMessage, 503, 'PANEL_NOT_RUNNING') } },
+      }
       const local = await handleMcpMessage(message, offline)
       if (local !== null)
         write(local)
@@ -186,7 +188,6 @@ export const mcpCommand = defineCommand({
     }
 
     const { readRuntime, requestControl } = await import('#src/helpers/daemon')
-    const { MCP_SCOPE_HEADER } = await import('#src/mcp/protocol')
     await runBridge({
       input: process.stdin,
       output: process.stdout,

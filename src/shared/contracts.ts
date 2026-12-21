@@ -1168,6 +1168,9 @@ export type ServerView = Omit<typeof serverViewSchema.infer, 'config'> & { confi
 /** What `/healthz` answers on 200 and 503; the detail fields are only for an authenticated caller. */
 export const healthResponseSchema = lazy(() => type({
   'status': '"ok" | "degraded"',
+  /** Live access policy for the authenticated local CLI. */
+  'authRequired?': 'boolean',
+  'defaultWorkspaceId?': workspaceIdSchema,
   'uptimeMs': 'number',
   'servers?': type({ total: 'number', running: 'number', crashed: 'number', unhealthy: 'number' }),
   'hostAlerts?': 'string[]',

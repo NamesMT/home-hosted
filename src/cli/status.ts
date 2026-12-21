@@ -12,18 +12,14 @@ export const statusArgs = {
 
 export async function runStatus(json: boolean): Promise<void> {
   const { configuredPanelAddress, isLiveLiveness, probeRuntime, readRuntime, requestControl, runtimeLiveness } = await import('#src/helpers/daemon')
-  const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
   const { hhDir: dataRoot, workspaceDir, workspacesPath } = await import('#src/helpers/paths')
-  const { readLastStop } = await import('#src/helpers/last-stop')
-  // Server logs live in the default workspace, by the panel's rule, not the literal `default` id.
-  const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
-  const serverLogsDir = path.join(workspaceDir(readDefaultWorkspaceId(workspacesPath)), '.logs')
   const runtime = readRuntime()
 
   if (runtime === null) {
     // "Not running" vs "never set up": `workspaces.json` is written by the first `up`/`init`.
     const initialised = fs.existsSync(workspacesPath)
     // Only a deliberate `down` writes `.last-stop.json`; that is what tells "stopped" from "died".
+    const { readLastStop } = await import('#src/helpers/last-stop')
     const lastStop = readLastStop()
     // A panel whose `run.json` is gone may still answer on its configured port. Report it, signal nothing.
     const listener = await configuredPanelAddress()
@@ -72,13 +68,22 @@ export async function runStatus(json: boolean): Promise<void> {
   const liveness = await runtimeLiveness(runtime)
   const running = isLiveLiveness(liveness)
   const probe = running ? await probeRuntime(runtime) : { reachable: false, degraded: false, servers: null }
-  // A disk edit may still be pending or refused. Only advertise what this listener reports.
-  const session = probe.reachable ? await requestControl(runtime, '/_hh/api/auth/session', 2500, 'GET') : null
-  const required = session?.status === 200 ? (session.body as { authRequired?: unknown } | null)?.authRequired : undefined
-  const authRequired = typeof required === 'boolean' ? required : undefined
+  // Older panels expose their live policy only through the session route. A config
+  // change on disk could still be pending or refused, so never infer it from the file.
+  let authRequired = probe.authRequired
+  if (probe.reachable && authRequired === undefined) {
+    const session = await requestControl(runtime, '/_hh/api/auth/session', 2500, 'GET')
+    const required = session?.status === 200 ? (session.body as { authRequired?: unknown } | null)?.authRequired : undefined
+    if (typeof required === 'boolean')
+      authRequired = required
+  }
   const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' } : undefined
 
   // Read once, so both outputs agree.
+  const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
+  // Server logs live in the default workspace, by the panel's rule, not the literal `default` id.
+  const workspaceId = probe.defaultWorkspaceId ?? (await import('#src/config/workspaces')).readDefaultWorkspaceId(workspacesPath)
+  const serverLogsDir = path.join(workspaceDir(workspaceId), '.logs')
   const ui = { custom: customUiInstalled(dataRoot) }
   const uiMeta = uiIdentity(dataRoot)
   const uiLabel = ui.custom ? uiMeta.name ?? 'installed' : 'stock'

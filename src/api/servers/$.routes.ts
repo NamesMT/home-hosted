@@ -5,7 +5,7 @@ import type { ServerConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
-import { deployFailure, writeServerSecrets } from '#src/api/server-ops'
+import { deployAndWait, writeServerSecrets } from '#src/api/server-ops'
 import { ConfigError } from '#src/config/store'
 import { actionAnswer, actionCode, statusForAction, unknownServerError } from '#src/helpers/action-result'
 import { configFailure } from '#src/helpers/error'
@@ -366,7 +366,7 @@ export function createServersRoute(deps: AppDeps) {
       }),
       validate('query', deployQuery),
       validate('param', idParam),
-      (c) => {
+      async (c) => {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
@@ -379,12 +379,8 @@ export function createServersRoute(deps: AppDeps) {
           return c.json({ ok: true }, 202)
         }
 
-        return (async () => {
-          const result = await runtime.supervisor.deploy(id)
-          if (result.ok)
-            return c.json({ ok: true })
-          throw deployFailure(result)
-        })()
+        await deployAndWait(runtime, id)
+        return c.json({ ok: true })
       },
     )
 

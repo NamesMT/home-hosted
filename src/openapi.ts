@@ -120,7 +120,11 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
       return Promise.resolve(spec)
     building ??= (async () => {
       try {
-        const generated = await generateSpecs(app, canonicalConfig(), c)
+        // hono-openapi resolves validators and response schemas before applying its exclude
+        // option. Snapshot only public routes here, after all subapps have been mounted.
+        const publicApp = new Hono()
+        publicApp.routes.push(...app.routes.filter(route => !/^\/_(?:hh|acme)(?:\/|$)/.test(route.path)))
+        const generated = await generateSpecs(publicApp, canonicalConfig(), c)
         spec = finishSpec(generated as unknown as Record<string, unknown>, await renderNamedSchemas())
         return spec
       }
@@ -165,8 +169,6 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
 /** The document's description: one place, because the index and the spec must never disagree. */
 function canonicalConfig(): Parameters<typeof generateSpecs>[1] {
   return {
-    // The local CLI, MCP bridge and certificate engine authenticate separately from API clients.
-    exclude: /^\/_(?:hh|acme)(?:\/|$)/,
     // The `400` as this API's own envelope (`ErrorEnvelope`, rendered from `apiErrorSchema`),
     // replacing hono-openapi's injected `{ success, error, data }` default.
     defaultValidationErrorResponse: {

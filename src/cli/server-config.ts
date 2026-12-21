@@ -108,7 +108,7 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
   if ('id' in built.patch)
     fail('an id is the key, not a field: a server cannot be renamed by edit')
   const { serverPatchSchema } = await import('#src/shared/contracts')
-  const checked = validatePatch(serverPatchSchema, built)
+  const checked = await validatePatch(serverPatchSchema, built)
   if ('error' in checked)
     fail(`invalid change: ${checked.error}`)
   const patch = checked.value as Record<string, unknown>

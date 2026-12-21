@@ -1,3 +1,4 @@
+import type { type } from 'arktype'
 /**
  * `--set key=value`, `--unset key` and `--patch <file|->`: every field a schema has, from the CLI.
  *
@@ -9,7 +10,6 @@
  * as the string it was typed as, so the common case needs no quoting.
  */
 import fs from 'node:fs'
-import { type } from 'arktype'
 
 export interface PatchFlags {
   /** Every `--set` value, in order. */
@@ -204,7 +204,8 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
  * Validate with `schema`, retrying once with the typed text for each key the schema rejected: that
  * is `env.PORT=8080` meaning the string "8080". Returns the accepted value or the schema's summary.
  */
-export function validatePatch<T>(schema: (value: unknown) => T | type.errors, built: BuiltPatch): { value: T } | { error: string } {
+export async function validatePatch<T>(schema: (value: unknown) => T | type.errors, built: BuiltPatch): Promise<{ value: T } | { error: string }> {
+  const { type } = await import('arktype')
   const first = schema(built.patch)
   if (!(first instanceof type.errors))
     return { value: first }

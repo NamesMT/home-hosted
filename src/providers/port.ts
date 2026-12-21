@@ -191,6 +191,28 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
+ * A supervisor can wait for `down` before reaping the foreground panel. Signal 0
+ * still succeeds in that state. Check for a zombie once a second and before
+ * escalating, keeping the common short stop cheap and avoiding WMI on Windows.
+ */
+export async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  let nextCheck = Date.now() + 1000
+  while (isProcessAlive(pid)) {
+    const now = Date.now()
+    if (process.platform !== 'win32' && (now >= nextCheck || now >= deadline)) {
+      if ((await processBirth(pid))?.zombie)
+        return true
+      nextCheck = now + 1000
+    }
+    if (now >= deadline)
+      return !isProcessAlive(pid)
+    await delay(Math.min(200, deadline - now))
+  }
+  return true
+}
+
+/**
  * Asks specific pids to leave, SIGTERM first, killing only what ignores it. Which pids may be
  * touched is the caller's decision.
  */

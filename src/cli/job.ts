@@ -3,6 +3,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config'
+import { liveControl } from '#src/cli/panel-api'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**
@@ -23,17 +24,14 @@ interface Answer { status: number, body: Record<string, unknown> }
 
 /** One `/_hh` request; refuses when no panel answers, and fails with the panel's own sentence on a refusal. */
 async function control(path: string, options: { method?: 'GET' | 'POST', payload?: unknown, workspace?: string, query?: Record<string, string>, timeoutMs?: number, why: string, raw?: boolean }): Promise<Answer> {
-  const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
-  const runtime = readRuntime()
-  if (runtime === null || !await runtimeIsAlive(runtime))
+  const live = await liveControl(options.method ?? 'GET', path, {
+    query: { ...options.query, workspace: options.workspace },
+    timeoutMs: options.timeoutMs,
+    body: options.payload,
+  })
+  if (live === null)
     fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
-  const params = new URLSearchParams(options.query)
-  if (options.workspace !== undefined && options.workspace.length > 0)
-    params.set('workspace', options.workspace)
-  const search = params.size === 0 ? '' : `?${params.toString()}`
-  const answer = await requestControl(runtime, `${path}${search}`, options.timeoutMs ?? 15_000, options.method ?? 'GET', options.payload)
-  if (answer === null)
-    fail(`the control panel is not answering on ${runtime.probeUrl}`)
+  const { answer } = live
   const body = (answer.body ?? {}) as Record<string, unknown>
   if (answer.status >= 300 && options.raw !== true)
     fail(typeof body.message === 'string' ? body.message : `the panel answered ${answer.status}`)

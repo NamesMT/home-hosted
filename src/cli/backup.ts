@@ -124,7 +124,7 @@ async function livePanel(): Promise<(Runtime & { request: typeof requestControl 
   const runtime = daemon.readRuntime()
   if (runtime === null || !await daemon.runtimeIsAlive(runtime)) {
     if (runtime !== null && await daemon.runtimeIsGone(runtime))
-      daemon.clearRuntime()
+      daemon.clearRuntime(runtime)
     return null
   }
   return Object.assign(runtime, { request: daemon.requestControl })

@@ -31,6 +31,9 @@ secret with your own.
 | **Credential** | a session cookie (sign in with an account id **and** secret), or `Authorization: Bearer <id>:<secret>`. |
 | **"This machine"** | a loopback request carrying **no** forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Real-IP`, or the `X-Forwarded-Proto`/`-Host`/`-Port`/`-Prefix` family). Only such a request may use the local control channel, or use `/api` without a credential while no account is in force (anything else gets `401 AUTH_DISABLED_REMOTE` / `AUTH_UNARMED`). **This is a heuristic, not a guarantee:** a proxy that forwards a request while *stripping* every one of those headers looks like a local client. Do not put the panel behind a proxy configured to remove them. |
 
+The CLI and local MCP bridge connect directly to the panel. Their local HTTP clients bypass
+environment proxies so the `run.json` token stays on the local connection.
+
 Reaching the panel through an **external** proxy or tunnel on a public name? Add the name to
 `control.allowedHosts` in `.hh/settings.json` (or under Global settings → Listener, reached by IP).
 

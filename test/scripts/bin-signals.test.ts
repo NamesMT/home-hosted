@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -51,6 +51,38 @@ afterEach(async () => {
   if (home !== null)
     fs.rmSync(home, { recursive: true, force: true })
   home = null
+})
+
+it('runs the installed CLI in the original process with the caller’s project and arguments', () => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh bin #-'))
+  const entry = path.join(home, 'bin', 'home-hosted.mjs')
+  const built = path.join(home, 'dist', 'cli.js')
+  fs.mkdirSync(path.dirname(entry))
+  fs.mkdirSync(path.dirname(built))
+  fs.copyFileSync(new URL('../../bin/home-hosted.mjs', import.meta.url), entry)
+  fs.writeFileSync(built, 'console.log(JSON.stringify([process.pid, process.cwd(), process.env.HHOSTED_PROJECT, ...process.argv.slice(1)]))')
+  const run = spawnSync(process.execPath, [entry, 'show', 'a b'], {
+    encoding: 'utf8',
+    env: { ...process.env, HHOSTED_PROJECT: undefined },
+  })
+  expect(run.status, run.stderr).toBe(0)
+  expect(JSON.parse(run.stdout)).toEqual([run.pid, process.cwd(), process.cwd(), fs.realpathSync(built), 'show', 'a b'])
+})
+
+it('keeps launcher-only flags out of the arguments used to relaunch the CLI', () => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-flags-'))
+  const entry = path.join(home, 'bin', 'home-hosted.mjs')
+  fs.mkdirSync(path.dirname(entry))
+  fs.mkdirSync(path.join(home, 'dist'))
+  fs.copyFileSync(new URL('../../bin/home-hosted.mjs', import.meta.url), entry)
+  fs.writeFileSync(path.join(home, 'once.cjs'), '')
+  fs.writeFileSync(path.join(home, 'dist', 'cli.js'), 'console.log(JSON.stringify([process.execArgv, process.cwd(), ...process.argv.slice(2)]))')
+  const run = spawnSync(process.execPath, ['--require', './once.cjs', entry, 'up', '--project', 'elsewhere'], {
+    encoding: 'utf8',
+    cwd: home,
+  })
+  expect(run.status, run.stderr).toBe(0)
+  expect(JSON.parse(run.stdout)).toEqual([[], fs.realpathSync(home), 'up', '--project', 'elsewhere'])
 })
 
 describe('the bin shim forwards a stop signal', () => {

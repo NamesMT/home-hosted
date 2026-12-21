@@ -1,6 +1,7 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
+import { liveControl } from '#src/cli/panel-api'
 import { shellQuote } from '#src/helpers/shell'
 
 /**
@@ -71,25 +72,26 @@ export function lsLines(rows: readonly LsRow[]): string[] {
 }
 
 export async function runLs(input: { workspace?: string, json?: boolean }): Promise<void> {
-  const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
-  const runtime = readRuntime()
-  const live = runtime !== null && await runtimeIsAlive(runtime)
   const workspace = input.workspace === undefined || input.workspace.length === 0 ? undefined : input.workspace
 
   let rows: LsRow[]
   let workspaceId: string
+  const result = await liveControl('GET', '/_hh/servers', { query: { workspace } })
+  const live = result !== null
   if (live) {
-    const query = workspace === undefined ? '' : `?workspace=${encodeURIComponent(workspace)}`
-    const answer = await requestControl(runtime, `/_hh/servers${query}`, 15_000, 'GET')
-    if (answer === null)
-      fail(`the control panel is not answering on ${runtime.probeUrl}`)
+    const { runtime, answer } = result
     if (answer.status === 404 && (answer.body as { code?: string } | null)?.code !== 'UNKNOWN_WORKSPACE')
       fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which cannot list servers from the CLI — restart it on this release`)
     if (answer.status !== 200)
       fail((answer.body as { message?: string } | null)?.message ?? `the panel answered ${answer.status}`)
-    rows = ((answer.body as { servers?: ViewLike[] } | null)?.servers ?? []).map(rowFromView)
-    workspaceId = workspace ?? 'default'
-    if (workspace === undefined) {
+    const body = answer.body as { servers?: ViewLike[], workspaceId?: string } | null
+    rows = (body?.servers ?? []).map(rowFromView)
+    const selected = workspace ?? body?.workspaceId
+    if (typeof selected === 'string') {
+      workspaceId = selected
+    }
+    else {
+      // A panel from before the list included its resolved workspace.
       const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
       const { workspacesPath } = await import('#src/helpers/paths')
       workspaceId = readDefaultWorkspaceId(workspacesPath)

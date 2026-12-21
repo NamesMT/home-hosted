@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { findDockerPortHolder, isProcessAlive, killPortHolders, listPortHolders, parseFiletime, parseProcBirth, parsePsBirth, processBirth, processLiveness, releaseDockerPort, terminatePids } from '#src/providers/port'
+import { findDockerPortHolder, isProcessAlive, killPortHolders, listPortHolders, parseFiletime, parseProcBirth, parsePsBirth, processBirth, processLiveness, releaseDockerPort, terminatePids, waitForProcessExit } from '#src/providers/port'
 import { testPort } from '../support/ports'
 
 const children: ChildProcess[] = []
@@ -141,6 +141,8 @@ describe('processLiveness', () => {
     try {
       const pid = await waitForZombieChild(parent.pid!)
       expect(isProcessAlive(pid), 'a zombie still answers signal 0').toBe(true)
+      expect(await waitForProcessExit(pid, 0)).toBe(true)
+      expect(await waitForProcessExit(parent.pid!, 0)).toBe(false)
       expect(await processLiveness(pid, Date.now())).toBe('gone')
     }
     finally {

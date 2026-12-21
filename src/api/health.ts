@@ -41,11 +41,13 @@ export function createHealthRoute(deps: AppDeps) {
         const broken = servers.filter(needsAttention)
         // Detail is for a signed-in browser, an API token, or the local channel's token (what `status`
         // holds); the status line stays public.
-        const authenticated = requestIdentity(c, deps.auth).authenticated || localControlRefusal(c, deps.runtimeToken) === null
+        const local = localControlRefusal(c, deps.runtimeToken) === null
+        const authenticated = local || requestIdentity(c, deps.auth).authenticated
 
         return c.json({
           status: broken.length > 0 ? 'degraded' : 'ok',
           uptimeMs: Math.round(process.uptime() * 1000),
+          ...(local ? { authRequired: deps.auth.isRequired(), defaultWorkspaceId: deps.panel.defaultId() } : {}),
           ...(authenticated
             ? {
                 servers: {

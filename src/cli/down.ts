@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { delay, dim, green, invocation, paint, refusal } from '#src/cli/io'
+import { dim, green, invocation, paint, refusal } from '#src/cli/io'
 import { recordCleanStop } from '#src/helpers/last-stop'
 import { versionMismatchNote } from '#src/helpers/version'
 import { isComposeCommand } from '#src/providers/docker'
+import { waitForProcessExit } from '#src/providers/port'
 
 /**
  * `down` stops the panel and everything it supervises, except `persistent: true` entries unless
@@ -27,7 +28,7 @@ export interface DownResult {
 }
 
 export async function runDown(options: DownOptions = {}): Promise<DownResult> {
-  const { clearRuntime, configuredPanelAddress, isLiveLiveness, readRuntime, requestShutdown, runtimeLiveness } = await import('#src/helpers/daemon')
+  const { clearRuntime, configuredPanelAddress, inspectRuntime, isLiveLiveness, readRuntime, requestShutdown, sameRuntime } = await import('#src/helpers/daemon')
 
   const result: DownResult = { ok: true, stoppedPersistent: [] }
   // Snapshot before acting: "was running" minus "still running" is what was stopped, and `restart`
@@ -57,10 +58,10 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
     return finish()
   }
 
-  const liveness = await runtimeLiveness(runtime)
+  const { liveness, birthMs } = await inspectRuntime(runtime)
   // Nothing is behind the pid: delete the stale record and do not touch the network.
   if (liveness === 'gone') {
-    clearRuntime()
+    clearRuntime(runtime)
     process.stdout.write(`home-hosted is not running (removed a stale run.json from home-hosted ${runtime.version})\n`)
     return finish()
   }
@@ -72,15 +73,34 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
       process.stdout.write(`${dim(note)}\n`)
   }
 
-  let answered = false
+  // The HTTP request and the grace period can both outlive the original process.
+  // An unreadable birth time permits an authenticated stop, never a blind signal.
+  const checkTarget = async (): Promise<'live' | 'gone' | 'unsafe'> => {
+    const current = await inspectRuntime(runtime, birthMs)
+    if (current.liveness === 'gone')
+      return 'gone'
+    const owner = readRuntime()
+    if (birthMs === undefined || current.liveness !== 'live' || (owner !== null && !sameRuntime(runtime, owner)))
+      return 'unsafe'
+    return 'live'
+  }
+  const refuseSignal = (): DownResult => {
+    refusal(`could not stop pid ${runtime.pid} — the original panel's identity could not be verified, so it was not signalled`)
+    process.exitCode = 1
+    result.ok = false
+    return result
+  }
+
   let stopping = true
   if (isLiveLiveness(liveness)) {
     process.stdout.write(`stopping pid ${runtime.pid}…\n`)
-    // The panel's own endpoint stops servers cleanly on every platform and records persistent stops; a
-    // signal is the fallback, and only for a pid whose identity is confirmed.
-    answered = await requestShutdown(runtime, 4000, { withPersistent: options.withPersistent === true })
-    if (!answered)
-      stopping = signal(runtime.pid, 'SIGTERM')
+    const answered = await requestShutdown(runtime, 4000, { withPersistent: options.withPersistent === true })
+    if (!answered) {
+      const target = await checkTarget()
+      if (target === 'unsafe')
+        return refuseSignal()
+      stopping = target === 'live' && signal(runtime.pid, 'SIGTERM')
+    }
   }
   else {
     /**
@@ -94,24 +114,24 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
       return finish()
     }
     process.stdout.write(`stopped the panel on ${runtime.url} (its pid in run.json, ${runtime.pid}, was another process and was left alone)\n`)
-    clearRuntime()
-    recordCleanStop()
+    clearRuntime(runtime, recordCleanStop)
     return finish()
   }
 
   const budget = stopping ? await shutdownBudget(options.withPersistent === true) : 0
-  if (await waitForExit(runtime.pid, budget)) {
-    clearRuntime()
-    recordCleanStop()
+  const target = await waitForProcessExit(runtime.pid, budget) ? 'gone' : await checkTarget()
+  if (target === 'unsafe')
+    return refuseSignal()
+  if (target === 'gone') {
+    clearRuntime(runtime, recordCleanStop)
     reportStopped(false)
     return finish()
   }
-
   process.stdout.write(`${dim('it did not stop in time — forcing')}\n`)
   forceStop(runtime.pid)
   // `forceStop` cannot report its own failure, so the wait decides the report, the exit code and
   // whether the record may go.
-  if (!await waitForExit(runtime.pid, 5000)) {
+  if (!await waitForProcessExit(runtime.pid, 5000)) {
     // The remedy is part of the refusal: one message on stderr.
     refusal(`could not stop pid ${runtime.pid} — it is still running, and its record was kept`)
     process.stderr.write(`${dim(`stop it yourself with \`kill -9 ${runtime.pid}\` (Windows: \`taskkill /PID ${runtime.pid} /F\`), then run \`down\` again`)}\n`)
@@ -119,8 +139,7 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
     result.ok = false
     return finish()
   }
-  clearRuntime()
-  recordCleanStop()
+  clearRuntime(runtime, recordCleanStop)
   reportStopped(true)
   return finish()
 }
@@ -329,18 +348,6 @@ async function reportPersistent(options: DownOptions, before: PersistentHandle[]
     stopped.push({ workspaceId: handle.workspaceId, serverId: handle.serverId })
   }
   return stopped
-}
-
-async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
-  const { isProcessAlive } = await import('#src/helpers/daemon')
-  const deadline = Date.now() + timeoutMs
-
-  while (Date.now() < deadline) {
-    if (!isProcessAlive(pid))
-      return true
-    await delay(200)
-  }
-  return !isProcessAlive(pid)
 }
 
 function signal(pid: number, name: NodeJS.Signals): boolean {

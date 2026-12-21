@@ -154,7 +154,7 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
   }
   // Only a record with nothing behind its pid is deleted: a clock step can make a live panel look recycled.
   if (existing !== null && await runtimeIsGone(existing))
-    clearRuntime()
+    clearRuntime(existing)
 
   const exposure = await exposureRefusal(flags.host)
   if (exposure !== null)
