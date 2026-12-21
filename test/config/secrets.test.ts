@@ -339,7 +339,7 @@ describe('an unreadable secrets file', () => {
   })
 })
 
-describe('the advisory password length flag', () => {
+describe('a password too short for exposure', () => {
   it('is flagged when it is hashed, because the hash cannot be measured afterwards', async () => {
     const file = await tempFile()
     const store = new SecretsStore(file, undefined, 'global')

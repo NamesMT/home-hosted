@@ -45,10 +45,8 @@ at **module load**.
    pnpm run audit:auth       # against a running panel: no write route open, a session reaches it
    ```
 
-3. Check the built binary on a scratch home on an isolated network. A LAN bind must refuse
-   to start with the generated first-run secret or with authentication disabled. Set a long,
-   unique account secret and enable authentication, then verify the panel starts. The short
-   secret warning is advisory.
+3. Drive the exposure guard against the built binary on a scratch home: a LAN bind with a secret
+   under 12 characters must **refuse** to start, and start with a longer one.
 
    ```sh
    HHOSTED_HOME=/tmp/exp node dist/cli.js up --port 6968 --host lan

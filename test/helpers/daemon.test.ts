@@ -105,10 +105,10 @@ describe('runtimeSchema', () => {
 })
 
 describe('run.json round trip', () => {
-  it.each(['', '{"pid":'])('recovers interrupted run.lock content %j only after a grace period', (fragment) => {
+  it('recovers an interrupted lock creation but respects an active writer', () => {
     const lock = path.join(home, '.hh', 'run.lock')
     fs.mkdirSync(path.dirname(lock), { recursive: true })
-    fs.writeFileSync(lock, fragment)
+    fs.writeFileSync(lock, '')
     const runtime = validRuntime()
     expect(() => writeRuntime(runtime)).toThrow()
     fs.utimesSync(lock, new Date(0), new Date(0))

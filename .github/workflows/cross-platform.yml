@@ -50,7 +50,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: 18b808340b2bea5bb96a5a3404aaa5d306992365
+          ref: 9545b78b64163f2a9bb67ec7e934daf13a5bb9d4
         # `matrix` is not available to a job-level `if`, so every step repeats the `os` filter.
         # On workflow_call there are no inputs, which means "run everything".
         if: ${{ github.event.inputs.os == null || github.event.inputs.os == '' || github.event.inputs.os == 'all' || matrix.label == github.event.inputs.os }}

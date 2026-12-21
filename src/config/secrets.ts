@@ -94,7 +94,7 @@ export interface AccountRecord {
   /** Set while this account holds the panel's boot-generated first-run secret. */
   isDefault?: boolean
   initial?: string
-  /** Advisory length flag recorded at hashing time. */
+  /** Below the exposure bar, so `checkExposure` can refuse a non-loopback bind. */
   short?: boolean
   createdAt: number
   updatedAt: number
