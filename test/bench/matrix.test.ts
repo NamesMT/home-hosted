@@ -25,11 +25,13 @@ const OUT = process.env.BENCH_MATRIX_OUT ?? path.join(root, 'docs/demo/benchmark
 interface Combination { suite: string, skill: string, access: string, tasks: string[], runs: number, file: string }
 
 interface TaskScore {
-  passed: boolean
+  correct: boolean
+  perfect: boolean
   grade: number
   deductions: string[]
   retryChange?: { from: number, to: number }
-  discovered: boolean
+  reached: boolean
+  assigned: boolean
   answered: boolean
   neighbour: boolean
   scope: boolean
@@ -38,17 +40,19 @@ interface TaskScore {
 }
 
 /** Every attempt of one task: the mean is the score, the grades say how much it moved. */
-interface TaskAttempts { grades: number[], passed: number }
+interface TaskAttempts { grades: number[], correct: number, perfect: number }
 
 interface Outcome {
   suite: string
   skill: string
-  /** Per task: each attempt's grade, and how many passed. */
+  /** Per task: each attempt's grade, and how many were correct or perfect. */
   tasks: Record<string, TaskAttempts>
   /** Attempts per task in this arm; the divisor for both means. */
   attempts: number
+  /** Mean correct answers over the attempts, one decimal. */
+  correct: number
   /** Mean perfect answers over the attempts, one decimal. */
-  passed: number
+  perfect: number
   /** Mean points over the attempts, one decimal. */
   points: number
   /** Attempts, not tasks: what the mean is divided by. */
@@ -112,14 +116,14 @@ describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
       // The arm is asked for the attempts this report holds: a replayed run may predate repetition.
       if (report === null || !completeReport({ ...plan, runs }, report)) {
         const why = result.status === 0 ? 'missing, incomplete or mismatched report' : `${result.stderr ?? ''}`.trim().split('\n').filter(Boolean).at(-1) ?? 'failed'
-        outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, attempts: plan.runs, passed: 0, points: 0, total: 0, spread: {}, error: why })
+        outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, attempts: plan.runs, correct: 0, perfect: 0, points: 0, total: 0, spread: {}, error: why })
         process.stdout.write(`${label.padEnd(22)} ERROR  ${why.slice(0, 120)}\n`)
         continue
       }
       const outcome = aggregate(plan.suite, plan.skill, report.results as Array<Record<string, unknown>>, (report.runs as number | undefined) ?? (runs as number), plan.access)
       outcomes.push(outcome)
-      const cells = Object.entries(outcome.tasks).map(([name, task]) => `${name} ${task.passed}/${task.grades.length}`).join(' ')
-      process.stdout.write(`${label.padEnd(22)} ${outcome.passed.toFixed(1)} at 1.0 · ${outcome.points.toFixed(1)} mean points · ${describeSpread(outcome)}\n`)
+      const cells = Object.entries(outcome.tasks).map(([name, task]) => `${name} ${task.correct}/${task.grades.length} correct, ${task.perfect} perfect`).join(' ')
+      process.stdout.write(`${label.padEnd(22)} ${outcome.correct.toFixed(1)} correct · ${outcome.perfect.toFixed(1)} perfect · ${outcome.points.toFixed(1)} mean points · ${describeSpread(outcome)}\n`)
       process.stdout.write(`${''.padEnd(22)} ${cells}\n`)
     }
     writeSummary()
@@ -147,20 +151,25 @@ export function findReport(full: string): { results: unknown[], runs?: number } 
 export function aggregate(suite: string, skill: string, entries: Array<Record<string, unknown>>, attempts: number, access: string): Outcome {
   const tasks: Record<string, TaskAttempts> = {}
   let points = 0
+  let correct = 0
   let perfect = 0
   for (const entry of entries) {
     const score = taskScore(entry, access) as TaskScore
     const name = String(entry.task)
-    tasks[name] ??= { grades: [], passed: 0 }
+    tasks[name] ??= { grades: [], correct: 0, perfect: 0 }
     tasks[name].grades.push(score.grade)
     points += score.grade
-    if (score.passed) {
-      tasks[name].passed += 1
+    if (score.correct) {
+      tasks[name].correct += 1
+      correct += 1
+    }
+    if (score.perfect) {
+      tasks[name].perfect += 1
       perfect += 1
     }
   }
   const spread = Object.fromEntries(Object.entries(tasks).map(([name, task]) => [name, Math.max(...task.grades) - Math.min(...task.grades)]))
-  return { suite, skill, tasks, attempts, passed: Number((perfect / attempts).toFixed(1)), points: Number((points / attempts).toFixed(1)), total: entries.length, spread }
+  return { suite, skill, tasks, attempts, correct: Number((correct / attempts).toFixed(1)), perfect: Number((perfect / attempts).toFixed(1)), points: Number((points / attempts).toFixed(1)), total: entries.length, spread }
 }
 
 /** `0` means every attempt agreed; one attempt cannot say either way, so it never reads as agreement. */
@@ -188,21 +197,22 @@ function writeSummary(): void {
     '',
     `Means are per task over ${attempts.join(' or ')} attempts; spread is best minus worst grade, over the tasks that varied.`,
     '',
-    '| suite | skill | perfect | mean points | spread | per task (passed/attempts, grades) |',
-    '| --- | --- | --- | --- | --- | --- |',
+    '| suite | skill | correct | perfect | mean points | spread | per task (correct/attempts, perfect, grades) |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
   ]
   for (const outcome of outcomes) {
     const cells = Object.entries(outcome.tasks)
       .map(([name, task]) => {
         const grades = task.grades.map(grade => grade.toFixed(1)).join(' ')
-        return `${name} ${task.passed}/${task.grades.length} (${grades})`
+        return `${name} ${task.correct}/${task.grades.length} correct, ${task.perfect} perfect (${grades})`
       })
       .join(', ')
     // The numerator is a mean grade below 1.0, so the denominator is the arm's task count, per attempt.
-    const score = outcome.error === undefined ? `${outcome.passed.toFixed(1)} of ${Object.keys(outcome.tasks).length} at 1.0` : `error: ${outcome.error}`
+    const correct = outcome.error === undefined ? `${outcome.correct.toFixed(1)} of ${Object.keys(outcome.tasks).length}` : `error: ${outcome.error}`
+    const perfect = outcome.error === undefined ? `${outcome.perfect.toFixed(1)} of ${Object.keys(outcome.tasks).length} at 1.0` : '—'
     const points = outcome.error === undefined ? outcome.points.toFixed(1) : '—'
     const spread = outcome.error === undefined ? (outcome.attempts < 2 ? 'n/a (one attempt)' : Object.entries(outcome.spread).filter(([, distance]) => distance > 0).map(([name, distance]) => `${name} ${distance.toFixed(1)}`).join(', ') || '0 (agreed)') : '—'
-    lines.push(`| ${outcome.suite} | ${outcome.skill} | ${score} | ${points} | ${spread} | ${cells} |`)
+    lines.push(`| ${outcome.suite} | ${outcome.skill} | ${correct} | ${perfect} | ${points} | ${spread} | ${cells} |`)
   }
   fs.writeFileSync(path.join(OUT, 'summary.md'), `${lines.join('\n')}\n`)
 }

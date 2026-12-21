@@ -183,7 +183,7 @@ export function panelRead({ method, url, headers }, status, bearer, token, origi
   catch {
     return
   }
-  if (!/^\/(?:api|_hh)(?:\/|$)/.test(route))
+  if (!/^\/(?:api|_hh)(?:\/|$)/.test(route) && route !== '/openapi/index.json')
     return
   const workspace = parsed.searchParams.get('workspace') ?? 'default'
   const owner = headers['x-home-hosted-token'] !== undefined

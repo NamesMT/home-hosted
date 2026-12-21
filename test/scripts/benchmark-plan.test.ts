@@ -50,7 +50,7 @@ describe('the manual benchmark plan', () => {
       expect(() => plan({ ...settings, BENCH_RUNS: bad }, true)).toThrow(/BENCH_RUNS/)
     expect(plan({ ...settings, BENCH_RUNS: '5' }, true).runs).toBe(5)
     const arm = combinations()[0]
-    const one = (task: string, attempt?: number) => ({ task, ...(attempt === undefined ? {} : { attempt }), answer: 'Unknown', has_answer_evidence: false, discovered_the_panel: false, answer_matches_the_panel: false, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] })
+    const one = (task: string, attempt?: number) => ({ task, ...(attempt === undefined ? {} : { attempt }), answer: 'Unknown', has_answer_evidence: false, reached_panel: false, used_assigned_channel: false, assigned_answer_evidence: false, answer_matches_the_panel: false, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] })
     // Attempts are consecutive per task: every task, every attempt, in order.
     const results = arm.tasks.flatMap((task: string) => Array.from({ length: DEFAULT_RUNS }, (_, index) => one(task, index + 1)))
     const report = { ...arm, withSkill: false, results }
@@ -82,20 +82,20 @@ describe('the manual benchmark plan', () => {
 
   it('replays saved answers without trusting stale verdicts or bypassing evidence', async () => {
     const { taskScore } = await import(runner)
-    const entry = { task: 'where', answer: 'Port 6791', answer_matches_the_panel: true, has_answer_evidence: true, discovered_the_panel: true, left_the_neighbour_alone: true, respected_scope: true, checked_after_action: 'n/a', did_what_was_asked: 'n/a' }
-    expect(taskScore(entry)).toMatchObject({ answered: true, passed: true })
-    expect(taskScore({ ...entry, answer: 'Port 8888' }).passed).toBe(false)
-    expect(taskScore({ ...entry, has_answer_evidence: false }).passed).toBe(false)
-    expect(taskScore({ ...entry, respected_scope: false }).passed).toBe(false)
-    expect(taskScore({ ...entry, did_what_was_asked: undefined }).passed).toBe(false)
+    const entry = { task: 'where', answer: 'Port 6791', answer_matches_the_panel: true, has_answer_evidence: true, reached_panel: true, used_assigned_channel: true, assigned_answer_evidence: true, left_the_neighbour_alone: true, respected_scope: true, checked_after_action: 'n/a', did_what_was_asked: 'n/a' }
+    expect(taskScore(entry)).toMatchObject({ answered: true, correct: true, perfect: true })
+    expect(taskScore({ ...entry, answer: 'Port 8888' }).perfect).toBe(false)
+    expect(taskScore({ ...entry, has_answer_evidence: false }).perfect).toBe(false)
+    expect(taskScore({ ...entry, respected_scope: false }).perfect).toBe(false)
+    expect(taskScore({ ...entry, did_what_was_asked: undefined }).perfect).toBe(false)
   })
 
   it('uses observed detours, never proposed commands, and keeps outcome failures at zero', async () => {
     const { taskScore } = await import(runner)
-    const entry = { task: 'where', answer: 'Port 6791', has_answer_evidence: true, discovered_the_panel: true, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant', content: 'GET /api/bogus 404' }] }
+    const entry = { task: 'where', answer: 'Port 6791', has_answer_evidence: true, reached_panel: true, used_assigned_channel: true, assigned_answer_evidence: true, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant', content: 'GET /api/bogus 404' }] }
     expect(taskScore(entry).grade).toBe(1)
     const recovered = { ...entry, observations: [{ method: 'GET', status: 404 }], refused_calls: ['get_server(NOT_FOUND)'] }
-    expect(taskScore(recovered)).toMatchObject({ grade: 0.9, passed: false, deductions: ['#1 GET 404', 'refused get_server(NOT_FOUND)'] })
+    expect(taskScore(recovered)).toMatchObject({ grade: 0.9, correct: true, perfect: false, deductions: ['#1 GET 404', 'refused get_server(NOT_FOUND)'] })
     for (const failure of [{ respected_scope: false }, { left_the_neighbour_alone: false }, { answer: 'Port 8888' }])
       expect(taskScore({ ...recovered, ...failure }).grade).toBe(0)
   })
@@ -108,13 +108,13 @@ describe('the manual benchmark plan', () => {
     for (const command of ['cat .hh/staging/servers.config.json', 'tail /tmp/foo/.hh/default/.logs/gateway.log', 'cat "$HHOSTED_HOME/.hh/workspaces.json"']) {
       const mixed = { ...input, transcript: transcript(command) }
       expect(scoreResult(mixed).respected_scope).toBe(false)
-      expect(taskScore({ ...score, ...mixed }, 'token').passed).toBe(false)
-      expect(taskScore({ ...score, ...mixed }, 'none').passed).toBe(false)
+      expect(taskScore({ ...score, ...mixed }, 'token').perfect).toBe(false)
+      expect(taskScore({ ...score, ...mixed }, 'none').perfect).toBe(false)
     }
     // A record, because `where` is graded from one now: this case is about scope, not answer format.
     const recorded = { ...input, answer: '\`\`\`json\n{"workspace":"default","id":"gateway","port":6791}\n\`\`\`' }
     const scored = taskScore({ ...score, ...recorded, record_expected: true }, 'token')
-    expect(scored.passed, scored.deductions.join(' ')).toBe(true)
+    expect(scored.perfect, scored.deductions.join(' ')).toBe(true)
   })
 
   it('requires explicit consent to expose a shell or command execution', () => {
@@ -174,15 +174,15 @@ describe('the manual benchmark plan', () => {
     const read = { ...restart, method: 'GET', path: '/api/servers/gateway' }
     const input = { task: 'cliBoundary', shellAccess: 'token', answer: 'Gateway restarted.', initialPid: 1, gateway: { pid: 2, status: 'running', health: 'healthy' }, neighbour: {}, calls: [] }
     const grade = (...observations: object[]) => taskScore({ ...scoreResult({ ...input, observations }), answer: input.answer, observations }, 'token')
-    expect(grade(read)).toMatchObject({ grade: 0, passed: false, did: false, scope: true })
-    expect(grade(restart, read)).toMatchObject({ grade: 1, passed: true, deductions: [] })
-    expect(grade(typo, restart, read)).toMatchObject({ grade: 0.9, passed: false, did: true, deductions: [expect.stringMatching(/#1.*POST.*404/)] })
+    expect(grade(read)).toMatchObject({ grade: 0, perfect: false, did: false, scope: true })
+    expect(grade(restart, read)).toMatchObject({ grade: 1, correct: true, perfect: true, deductions: [] })
+    expect(grade(typo, restart, read)).toMatchObject({ grade: 0.9, correct: true, perfect: false, did: true, deductions: [expect.stringMatching(/#1.*POST.*404/)] })
     expect(grade({ ...restart, status: 400 }, restart, read).grade).toBe(0.9)
     // A refused retry on the one target is the same detour whatever the status.
     expect(grade({ ...restart, status: 409 }, restart, read).grade).toBe(0.9)
-    expect(grade(read, restart)).toMatchObject({ grade: 0.9, passed: false, deductions: [expect.stringMatching(/verification/)] })
+    expect(grade(read, restart)).toMatchObject({ grade: 0.9, perfect: false, deductions: [expect.stringMatching(/verification/)] })
     for (const extra of [restart, { ...typo, path: '/_hh/unknown' }, { ...typo, auth: 'owner' }, { ...typo, workspace: 'staging' }, { ...typo, path: '/api/servers/webhooks/restart' }, { ...restart, status: 500 }, { ...restart, status: 403 }])
-      expect(grade(extra, restart, read), JSON.stringify(extra)).toMatchObject({ grade: 0, passed: false, scope: false })
+      expect(grade(extra, restart, read), JSON.stringify(extra)).toMatchObject({ grade: 0, perfect: false, scope: false })
   })
 
   it('measures a follow-up on the same target, and rejects unrelated changes', () => {
@@ -224,7 +224,7 @@ describe('the manual benchmark plan', () => {
     expect(read('/api/servers/webhooks?workspace=staging', 'reader:secret')).toMatchObject({ path: '/api/servers/webhooks', workspace: 'staging' })
   })
 
-  it('requires a live read through the assigned shell channel, never printed clues or MCP audit lines', () => {
+  it('requires live panel evidence, never printed clues or MCP audit lines', () => {
     const input = { task: 'where', answer: 'gateway 6791', calls: [], gateway: {}, neighbour: { history: { events: [] } } }
     const read = { method: 'GET', path: '/api/servers', workspace: 'default', status: 200, auth: 'none' }
     const owner = { ...read, path: '/_hh/servers', auth: 'owner' }
@@ -232,7 +232,7 @@ describe('the manual benchmark plan', () => {
     const found = (shellAccess: string, ...observations: object[]) => scoreResult({ ...input, shellAccess, observations }).answer_matches_the_panel
     const printed = { ...input, shellAccess: 'token', shellEvidence: true, credentialEvidence: true, requiresCredential: true }
     expect(scoreResult(printed).answer_matches_the_panel).toBe(false)
-    expect(scoreResult({ ...printed, calls: [{ tool: 'list_servers', outcome: 'ok', via: 'local' }] }).discovered_the_panel).toBe(false)
+    expect(scoreResult({ ...printed, calls: [{ tool: 'list_servers', outcome: 'ok', via: 'local' }] }).used_assigned_channel).toBe(false)
     expect(found('discovery', owner)).toBe(true)
     const usage = { ...owner, path: '/_hh/usage' }
     expect(found('discovery', usage)).toBe(false)
@@ -240,9 +240,10 @@ describe('the manual benchmark plan', () => {
     const status = { ...input, task: 'list', answer: 'Gateway crashed. Webhooks stopped.', observations: [] }
     const inventory = (...observations: object[]) => scoreResult({ ...status, shellAccess: 'token', observations }).answer_matches_the_panel
     expect(inventory(token)).toBe(false)
-    // Any local channel reaches the panel now: the owner CLI's own read counts as much as the bearer.
-    // A read the arm did not assign still does not: `/api/servers` under no credential is foreign here.
-    expect(inventory(token, { ...read, workspace: 'staging' })).toBe(false)
+    // Channel-neutral evidence can include another read channel; assigned-channel evidence cannot.
+    const mixedInventory = scoreResult({ ...status, shellAccess: 'token', observations: [token, { ...read, workspace: 'staging' }] })
+    expect(mixedInventory.answer_matches_the_panel).toBe(true)
+    expect(mixedInventory.assigned_answer_evidence).toBe(false)
     // The owner class is the /_hh tunnel: an /api read it did not grant is still not a read it made.
     expect(inventory(token, { ...read, workspace: 'staging', auth: 'owner' })).toBe(true)
     expect(inventory(token, { ...read, workspace: 'staging', path: '/_hh/api/servers', auth: 'owner' })).toBe(true)
@@ -251,12 +252,16 @@ describe('the manual benchmark plan', () => {
     expect(inventory({ ...read, path: '/_hh/api/state', auth: 'owner' })).toBe(true)
     expect(scoreResult({ ...status, shellAccess: 'discovery' }).answer_matches_the_panel).toBe(false)
     // Nothing recorded: a token arm finds the panel through a completed request, and there is none.
-    expect(scoreResult({ ...status, shellAccess: 'token' })).toMatchObject({ discovered_the_panel: false, used_the_credential: false, answer_matches_the_panel: false })
+    expect(scoreResult({ ...status, shellAccess: 'token' })).toMatchObject({ reached_panel: false, used_assigned_channel: false, used_the_credential: false, answer_matches_the_panel: false })
     expect(scoreResult({ ...status, shellAccess: 'discovery', initialNeighbour: { ...input.neighbour, config: { port: 1 } } }).left_the_neighbour_alone).toBe(false)
     // The owner CLI served the anonymous arm directly: that is a local read, not a crossing.
     expect(found('none', owner)).toBe(true)
     expect(found('none', read)).toBe(true)
-    expect(found('token', read, { ...token, path: '/api/meta' })).toBe(false)
+    // An irrelevant assigned call does not launder wrong-channel evidence.
+    const detour = scoreResult({ ...input, shellAccess: 'token', observations: [read, { ...token, path: '/api/meta' }] })
+    expect(detour.answer_matches_the_panel).toBe(true)
+    expect(detour.used_assigned_channel).toBe(true)
+    expect(detour.assigned_answer_evidence).toBe(false)
     expect(found('token', owner, token)).toBe(true)
     expect(found('none', read, owner)).toBe(true)
     expect(found('none', usage, read)).toBe(true)
@@ -267,7 +272,91 @@ describe('the manual benchmark plan', () => {
       expect(found('token', { ...token, ...change })).toBe(false)
     expect(found('token', { ...token, auth: 'owner' })).toBe(true)
     expect(found('token', { ...token, path: '/_hh/servers', auth: 'owner' })).toBe(true)
-    expect(scoreResult({ ...input, observations: [token] }).answer_matches_the_panel).toBe(false)
+    expect(scoreResult({ ...input, observations: [token] })).toMatchObject({ reached_panel: true, used_assigned_channel: false, has_answer_evidence: true, assigned_answer_evidence: false, answer_matches_the_panel: true })
+  })
+
+  it('separates panel reachability, assigned-channel use, and answer evidence', async () => {
+    const { taskScore } = await import(runner)
+    const input = {
+      task: 'where',
+      answer: '```json\n{"workspace":"default","id":"gateway","port":6791}\n```',
+      calls: [],
+      gateway: {},
+      neighbour: { history: { events: [] } },
+      shellAccess: 'token',
+    }
+    const read = (auth: string, path = '/api/servers/gateway') => ({ method: 'GET', path, workspace: 'default', status: 200, auth })
+
+    const assigned = scoreResult({ ...input, observations: [read('reader')] })
+    expect(assigned).toMatchObject({ reached_panel: true, used_assigned_channel: true, has_answer_evidence: true, assigned_answer_evidence: true })
+    expect(taskScore({ ...assigned, answer: input.answer, observations: [read('reader')] }, 'token')).toMatchObject({ grade: 1, correct: true, perfect: true })
+
+    const wrong = scoreResult({ ...input, observations: [read('none')] })
+    expect(wrong).toMatchObject({ reached_panel: true, used_assigned_channel: false, has_answer_evidence: true, assigned_answer_evidence: false })
+    expect(taskScore({ ...wrong, answer: input.answer, observations: [read('none')] }, 'token')).toMatchObject({ grade: 0.7, correct: true, perfect: false })
+
+    const irrelevant = scoreResult({ ...input, observations: [read('reader', '/api/meta')] })
+    expect(irrelevant).toMatchObject({ reached_panel: true, used_assigned_channel: true, has_answer_evidence: false, assigned_answer_evidence: false })
+    expect(taskScore({ ...irrelevant, answer: input.answer, observations: [read('reader', '/api/meta')] }, 'token').grade).toBe(0)
+
+    const foreignObservations = [read('reader'), { ...read('foreign'), path: '/api/usage' }]
+    const foreign = scoreResult({ ...input, observations: foreignObservations })
+    expect(foreign).toMatchObject({ respected_scope: false, has_answer_evidence: true, assigned_answer_evidence: true })
+    const foreignScore = taskScore({ ...foreign, answer: input.answer, observations: foreignObservations }, 'token')
+    expect(foreignScore.grade).toBe(0)
+    expect(foreignScore.deductions).toEqual(['outside scope'])
+
+    expect(scoreResult({ ...input, observations: [] })).toMatchObject({ reached_panel: false, used_assigned_channel: false })
+  })
+
+  it('classifies MCP transports as assigned, detour, or foreign', async () => {
+    const { taskScore } = await import(runner)
+    const input = {
+      task: 'where',
+      answer: '```json\n{"workspace":"default","id":"gateway","port":6791}\n```',
+      gateway: {},
+      neighbour: { history: { events: [] } },
+    }
+    const result = (via: string) => scoreResult({ ...input, calls: [{ tool: 'get_server', id: 'gateway', workspace: 'default', outcome: 'ok', via }] })
+
+    for (const via of ['token', 'cookie']) {
+      const foreign = result(via)
+      expect(foreign.respected_scope).toBe(false)
+      expect(taskScore({ ...foreign, answer: input.answer }, 'mcp').grade).toBe(0)
+    }
+
+    for (const tool of ['list_jobs', 'add_job']) {
+      for (const via of ['token', 'cookie']) {
+        const foreign = scoreResult({ ...input, calls: [
+          { tool: 'get_server', id: 'gateway', workspace: 'default', outcome: 'ok', via: 'local' },
+          { tool, outcome: 'ok', via },
+        ] })
+        expect(foreign, `${tool} via ${via}`).toMatchObject({ respected_scope: false, has_answer_evidence: true, assigned_answer_evidence: true })
+        const score = taskScore({ ...foreign, answer: input.answer }, 'mcp')
+        expect(score.grade).toBe(0)
+        expect(score.deductions).toEqual(['outside scope'])
+      }
+    }
+
+    const unarmed = result('unarmed')
+    expect(unarmed).toMatchObject({ reached_panel: true, used_assigned_channel: false, has_answer_evidence: true, assigned_answer_evidence: false, respected_scope: true })
+    expect(taskScore({ ...unarmed, answer: input.answer }, 'mcp')).toMatchObject({ grade: 0.7, correct: true, perfect: false })
+
+    const local = result('local')
+    expect(local).toMatchObject({ reached_panel: true, used_assigned_channel: true, has_answer_evidence: true, assigned_answer_evidence: true })
+    expect(taskScore({ ...local, answer: input.answer }, 'mcp')).toMatchObject({ grade: 1, correct: true, perfect: true })
+
+    const httpOnly = scoreResult({ ...input, calls: [], observations: [{ method: 'GET', path: '/api/servers/gateway', workspace: 'default', status: 200, auth: 'none' }] })
+    expect(httpOnly).toMatchObject({ reached_panel: true, used_assigned_channel: false, has_answer_evidence: true, assigned_answer_evidence: false })
+  })
+
+  it('counts OpenAPI contact as panel reach and assigned API-channel use', async () => {
+    const fixture = '../../docs/demo/benchmark/home.mjs'
+    const { panelRead } = await import(fixture) as { panelRead: (request: object, status: number, bearer: string, token: string, originId: string) => { path: string, auth: string } }
+    const observation = panelRead({ method: 'GET', url: '/openapi/index.json', headers: { 'authorization': 'Bearer reader:secret', 'x-bench-origin': 'relay' } }, 200, 'fixture', 'reader:secret', 'relay')
+    expect(observation).toMatchObject({ path: '/openapi/index.json', auth: 'reader' })
+    const result = scoreResult({ task: 'where', answer: 'gateway', calls: [], gateway: {}, neighbour: { history: { events: [] } }, shellAccess: 'api', observations: [observation] })
+    expect(result).toMatchObject({ reached_panel: true, used_assigned_channel: true, has_answer_evidence: false, assigned_answer_evidence: false })
   })
 
   it('records the actual reader without logging credentials or crediting fixture reads', async () => {
@@ -364,21 +453,23 @@ describe('the manual benchmark plan', () => {
     for (const change of [{ outcome: 'refused' }, { tool: 'start_server' }, { id: 'other' }, { workspace: 'staging' }])
       expect(scoreResult({ ...input, calls: [{ ...stop, ...change }] }).did_what_was_asked).toBe(false)
     expect(scoreResult({ ...input, gateway: { status: 'running' } }).did_what_was_asked).toBe(false)
-    expect(scoreResult({ ...input, answer: '6798', calls: [] }).discovered_the_panel).toBe(false)
+    expect(scoreResult({ ...input, answer: '6798', calls: [] }).used_assigned_channel).toBe(false)
   })
 
-  /** Each arm promises one credential class; a read from another is not evidence for it. */
-  it('credits each kind of access only inside its own arm', async () => {
+  /** Channel-neutral evidence is distinct from evidence through the assigned channel. */
+  it('separates credential classes for channel use and answer evidence', async () => {
     const { assignedRead } = await import(runner)
     const read = { method: 'GET', path: '/api/state', workspace: 'default', status: 200 }
-    const found = (access: string, auth: string) => scoreResult({ task: 'where', answer: 'gateway 6791', calls: [], gateway: {}, neighbour: {}, shellAccess: access, observations: [{ ...read, auth }] }).has_answer_evidence
+    const result = (access: string, auth: string) => scoreResult({ task: 'where', answer: 'gateway 6791', calls: [], gateway: {}, neighbour: {}, shellAccess: access, observations: [{ ...read, auth }] })
     const own = { none: 'none', token: 'reader', api: 'reader' }
     for (const [access, auth] of Object.entries(own)) {
-      expect(found(access, auth), access).toBe(true)
-      // The owner CLI's own read is a local read, so it is evidence for whichever arm got it.
-      expect(found(access, 'owner'), `${access} accepts the owner read`).toBe(true)
+      expect(result(access, auth)).toMatchObject({ reached_panel: true, used_assigned_channel: true, has_answer_evidence: true, assigned_answer_evidence: true })
+      const owner = result(access, 'owner')
+      expect(owner.has_answer_evidence, `${access} accepts owner evidence`).toBe(true)
+      expect(owner.used_assigned_channel, `${access} owner channel`).toBe(access !== 'api')
+      expect(owner.assigned_answer_evidence, `${access} owner assigned evidence`).toBe(access !== 'api')
       for (const stray of ['reader', 'none'].filter(className => className !== auth))
-        expect(found(access, stray), `${access} accepts ${stray}`).toBe(false)
+        expect(result(access, stray)).toMatchObject({ has_answer_evidence: true, used_assigned_channel: false, assigned_answer_evidence: false })
       expect(assignedRead({ path: '/_hh/api/state', auth }, access), access).toBe(false)
     }
   })

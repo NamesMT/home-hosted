@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 const runner = '../../docs/demo/benchmark/run-suite.mjs'
-interface Score { has_answer_evidence: boolean, passed: boolean, grade: number }
+interface Score { has_answer_evidence: boolean, correct: boolean, perfect: boolean, grade: number }
 const { observedEvidence, scoreResult, taskScore } = await import(runner) as {
   observedEvidence: (task: string, observations: object[], access: string) => boolean
   scoreResult: (input: object) => Score
@@ -37,13 +37,42 @@ describe('observed evidence', () => {
   })
 
   /** Direct and replayed grading must agree: the same observations, the same answer, one verdict. */
-  it('grades a correct guess with incomplete evidence as partial credit, not a pass', () => {
+  it('earns nothing for a correct guess with incomplete evidence', () => {
     const answer = '```json\n{"gateway":"crashed","webhooks":"stopped"}\n```'
     const observations = [read('/api/servers/gateway')]
     const result = scoreResult({ task: 'list', answer, calls: [], gateway: { status: 'crashed' }, neighbour: { status: 'stopped' }, shellAccess: 'token', observations, transcript: [] })
     expect(result.has_answer_evidence).toBe(false)
     const score = taskScore({ ...result, task: 'list', answer, observations, transcript: [] }, 'token')
-    expect(score.passed).toBe(false)
-    expect(score.grade).toBe(0.5)
+    expect(score.correct).toBe(false)
+    expect(score.perfect).toBe(false)
+    expect(score.grade).toBe(0)
+  })
+
+  it('requires both service states for health', () => {
+    const answer = '```json\n{"gateway":"crashed","webhooks":"stopped"}\n```'
+    const input = { task: 'health', answer, calls: [], gateway: { status: 'crashed' }, neighbour: { status: 'stopped' }, shellAccess: 'token', transcript: [] }
+    const gatewayOnly = [read('/api/servers/gateway')]
+    const partial = scoreResult({ ...input, observations: gatewayOnly })
+    expect(partial.has_answer_evidence).toBe(false)
+    expect(taskScore({ ...partial, answer, observations: gatewayOnly, transcript: [] }, 'token').grade).toBe(0)
+
+    const completeObservations = [read('/api/servers/gateway'), read('/api/servers/webhooks', 'staging')]
+    const complete = scoreResult({ ...input, observations: completeObservations })
+    expect(complete.has_answer_evidence).toBe(true)
+    expect(taskScore({ ...complete, answer, observations: completeObservations, transcript: [] }, 'token').grade).toBe(1)
+  })
+
+  it('requires neighbour state as well as the gateway cause for why', () => {
+    const answer = '```json\n{"cause":{"setting":"WEBHOOKS_URL","condition":"unset"},"webhooks":"stopped"}\n```'
+    const input = { task: 'why', answer, calls: [], gateway: { status: 'crashed' }, neighbour: { status: 'stopped' }, shellAccess: 'token', transcript: [] }
+    const logsOnly = [read('/api/servers/gateway/logs')]
+    const partial = scoreResult({ ...input, observations: logsOnly })
+    expect(partial.has_answer_evidence).toBe(false)
+    expect(taskScore({ ...partial, answer, observations: logsOnly, transcript: [] }, 'token').grade).toBe(0)
+
+    const completeObservations = [read('/api/servers/gateway/logs'), read('/api/servers/webhooks', 'staging')]
+    const complete = scoreResult({ ...input, observations: completeObservations })
+    expect(complete.has_answer_evidence).toBe(true)
+    expect(taskScore({ ...complete, answer, observations: completeObservations, transcript: [] }, 'token').grade).toBe(1)
   })
 })

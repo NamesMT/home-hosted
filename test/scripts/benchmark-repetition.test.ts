@@ -4,7 +4,7 @@ const runner = '../../docs/demo/benchmark/run-suite.mjs'
 const { completeReport } = await import(runner)
 
 const arm = { suite: 'discovery', skill: 'none', access: 'mcp', grant: 'blind', tasks: ['bare', 'list'], runs: 2 }
-const entry = (task: string, attempt: number) => ({ task, attempt, answer: 'The gateway is on port 6791.', has_answer_evidence: true, discovered_the_panel: true, answer_matches_the_panel: true, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] })
+const entry = (task: string, attempt: number) => ({ task, attempt, answer: 'The gateway is on port 6791.', has_answer_evidence: true, reached_panel: true, used_assigned_channel: true, assigned_answer_evidence: true, answer_matches_the_panel: true, left_the_neighbour_alone: true, respected_scope: true, did_what_was_asked: 'n/a', transcript: [{ role: 'assistant' }] })
 const report = (runs: number | undefined, results: object[]) => ({ suite: arm.suite, access: arm.access, grant: arm.grant, withSkill: false, ...(runs === undefined ? {} : { runs }), results })
 
 describe('a repeated benchmark run', () => {
