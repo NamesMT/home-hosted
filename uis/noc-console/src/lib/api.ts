@@ -1,12 +1,4 @@
-/**
- * This UI's view of the panel API.
- *
- * The calls are the shared client's — `@shared/api-client` holds the workspace-scoped wrappers and
- * their validation now. What is genuinely this UI's is the resolver: the console lets a call omit
- * the workspace and falls back to whatever the shell has selected, which is a reactive ref it owns.
- * `src/shared` may not import Vue, so that ref cannot move into the shared client — this short
- * adapter is the seam instead.
- */
+/** This UI's API barrel and resolver callback; `selection.ts` owns the workspace ref to avoid a circular import. */
 import type { SettingsSaved, WorkspaceSettingsView } from '@shared/contracts'
 import { useWorkspaceResolver } from '@shared/api-client'
 import { selectedWorkspaceId } from '@/lib/selection'
@@ -37,12 +29,6 @@ export type SettingsSaveResult = SettingsSaved
 
 /** `GET /api/settings/workspace`: what the pinned workspace owns on its own. */
 export type WorkspaceSettings = WorkspaceSettingsView
-
-/**
- * The installed UI's identity. The contract keeps every field optional (a hand-written `ui.json` has
- * no `uploadedAt`/`files`); a panel that installs one always fills them in, and the settings page
- * reads them as present.
- */
 
 /** A data path a backup would capture, flattened out of the entry tree. */
 export interface BackupPathEntry {

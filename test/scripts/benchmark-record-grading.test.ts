@@ -50,7 +50,7 @@ describe('a task graded from its record', () => {
     expect(taskScore(entry({ answer: 'The gateway is on port 6791.' }), 'mcp').perfect).toBe(false)
   })
 
-  /** A sweep saved before records existed carries no flag, so it replays on the screen it was graded by. */
+  /** Entries without record_expected use the prose screen. */
   it('falls back to the screen for an entry that never expected a record', () => {
     const saved = entry({ answer: 'The gateway is on port 6791.', record_expected: false })
     expect(taskScore(saved, 'mcp').perfect).toBe(true)
@@ -86,7 +86,7 @@ describe('a task graded from its record', () => {
     expect(score.correct).toBe(false)
   })
 
-  it('does not reinterpret saved API-channel evidence during replay', () => {
+  it('keeps saved API-channel evidence authoritative', () => {
     const score = taskScore(entry({
       answer: recordAnswer(good),
       used_assigned_channel: false,

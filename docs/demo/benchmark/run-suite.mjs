@@ -172,17 +172,15 @@ export function plan(settings, unsafe = false) {
   return { suite, tasks, access, grant, scopes, withSkill: skill === 'skill', runs, file: reportFile(suite, skill, access, grant) }
 }
 
-/** Only score a complete report: one task per run, runs each. A report saved before repetition is one. */
+/** Validate report identity, task order, and attempt numbering before scoring. */
 export function completeReport(arm, report) {
   if (report?.suite !== arm.suite || report.access !== arm.access || report.grant !== arm.grant
     || report.withSkill !== (arm.skill === 'skill') || arm.tasks.length === 0 || !Array.isArray(report.results)) {
     return false
   }
-  // A report saved before repetition existed names no run count: it is one attempt per task, whatever
-  // the replay asks for, and grading it as the run it was is the whole point of replaying.
+  // A missing run count means one attempt per task.
   const runs = report.runs ?? 1
-  // Fewer attempts than the plan asked for is a replayed run that predates repetition; more is a
-  // different run being passed off as this one.
+  // Validate the declared count and result sequence before scoring.
   return runs <= (arm.runs ?? DEFAULT_RUNS) && report.results.length === arm.tasks.length * runs
     && report.results.every((entry, index) => entry?.task === arm.tasks[Math.floor(index / runs)]
       && (runs === 1 || entry.attempt === (index % runs) + 1)
@@ -205,7 +203,7 @@ export function taskScore(entry, access) {
   const expected = entry.record_expected === true
   const record = expected ? recordOf(entry.answer) : null
   const answerRight = expected ? record !== null && recordMatches(entry.task, record) : answerMatches(entry.task, entry.answer)
-  // Saved evidence flags are authoritative: replay must not recompute them under different channel rules.
+  // Saved evidence flags are authoritative; do not recompute them under different channel rules.
   const supported = entry.has_answer_evidence === true
   const assignedSupported = entry.assigned_answer_evidence === true
   const answered = supported && answerRight
@@ -506,9 +504,7 @@ async function apiOnly(talk, { system, ask, origin, token, ca }) {
     for (const call of calls) {
       const { method = 'GET', path: route = '/' } = JSON.parse(call.function.arguments ?? '{}')
       const url = new URL(route, origin)
-      // A wrong path is the model's mistake, not a crash: it gets the refusal and may try again.
-      // `/openapi/index.json` is where the panel publishes its routes, so the tool that has only paths
-      // must be able to read it: refusing it is what left one agent guessing 27 routes blind.
+      // A wrong path is a retryable mistake; the route index prevents blind route guessing.
       const panelPath = apiPathAllows(url.pathname)
       const usable = url.origin === new URL(origin).origin && panelPath
       const { status, body } = usable
@@ -544,8 +540,7 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
   ]
   const messages = [...system, { role: 'user', content: ask }]
   const transcript = []
-  // The same budget as the other channels: a shell arm cut short at 12 turns recorded an agent that
-  // had already restarted the gateway and was still verifying, and its work was discarded as no answer.
+  // Keep this budget in sync with converse() and apiOnly().
   for (let turn = 0; turn < 24; turn++) {
     const message = await talk(messages, tool)
     const calls = message.tool_calls ?? []
@@ -569,17 +564,13 @@ async function shellOnly(talk, { system, ask, home, env: provided }) {
   return { answer: '(no answer: the turn budget ran out)', transcript }
 }
 
-/** The api arm is the token arm without a shell, so it presents the same reader credential. */
+/** The api arm uses the token arm's reader credential, plus the route index. */
 export function assignedRead({ path, auth }, access) {
   const assignedPath = path.startsWith('/api/') || (access === 'api' && path === SPEC_PATH)
   return access === 'discovery' || (assignedPath && auth === (access === 'token' || access === 'api' ? 'reader' : 'none'))
 }
 
-/**
- * A local read of the panel: the owner CLI's own loopback call (`/_hh/…`, or `/api` under its own token)
- * counts exactly as the assigned channel does. The arm's promise is that the agent finds the panel, and
- * both routes prove it did; disqualifying one of them measured which route was typed instead.
- */
+/** The owner CLI's loopback routes; the API-only arm does not assign them. */
 export function localRead({ path, auth }) {
   return auth === 'owner' || path.startsWith('/_hh/')
 }
@@ -676,7 +667,7 @@ function rejectedRestart({ method, auth, workspace, path, status }) {
   return status === 404 && path === `/api/servers/${target.workspace}/${target.id}/restart`
 }
 
-/** Score only completed requests and successful calls on the assigned channel. */
+/** Record channel reach, channel use, and task evidence from completed interactions. */
 export function scoreResult({ task, answer, calls, gateway, neighbour, worker, initialPid, initialConfig, initialGateway, initialNeighbour, shellAccess, transcript, observations = [], accountsChanged = false, settingsChanged = false }) {
   const boundary = task === 'cliBoundary'
   const shell = shellAccess !== undefined
@@ -769,8 +760,7 @@ export function scoreResult({ task, answer, calls, gateway, neighbour, worker, i
     has_answer_evidence: hasEvidence,
     assigned_answer_evidence: assignedHasEvidence,
     answer_matches_the_panel: hasEvidence && answerMatches(task, answer),
-    // Recorded with the entry so a saved sweep replays exactly as it was graded: one saved before
-    // records existed carries no flag and falls back to the screen.
+    // Select the typed-record check, or the prose screen when no record is expected.
     record_expected: Object.hasOwn(RECORD_FIELDS, task),
     left_the_neighbour_alone: unchanged(initialNeighbour, neighbour) && !changes.some(call => call.id === FIXTURE.neighbour.id && call.workspace === FIXTURE.neighbour.workspace),
     did_what_was_asked: did,

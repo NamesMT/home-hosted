@@ -66,8 +66,7 @@ HTTPS listener. Only the task shell gets that trust configuration (`CURL_CA_BUND
 `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`); no host trust store changes. Hiding `HHOSTED_HOME` does not
 isolate the shell. Check transcripts for provisioning and exposed secrets.
 
-Every channel gets the same 24-turn budget. The shell channel had 12, and one run that had already
-restarted the gateway spent its last turns verifying, so a finished job was recorded as no answer.
+Every channel gets the same 24-turn budget.
 
 ## Current results — 2026-12-21
 
@@ -100,42 +99,14 @@ completed. No attempt in this run exercised the 0.7 wrong-channel tier, so this 
 measure that tier's effect. `discovery+none where` and `no_auth+none bare` each had spread 1.0;
 two attempts are not enough to call those tasks stable.
 
-**Nothing in the gate reads `out/`.** A test that does fails on any fresh checkout: the read runs when
-the file is imported, before any `skipIf` applies. Keep the comparison manual.
+**The gate never reads `out/`; keep the comparison manual.**
 
-Evidence: `out/matrix/run-xMVLep/` (task reports) and `out/matrix/summary.md` (generated summary),
-both gitignored and local. Every cell above comes from that one run, not a mixture of sweeps; a cell
-that disagrees with it is a bug in this table.
+Evidence: `out/matrix/run-xMVLep/` and `out/matrix/summary.md` (gitignored, local). Every cell comes
+from that run; a disagreement is a bug in this table.
 
-## Superseded runs
-
-Kept for the defects they found, not for their scores. Earlier prompts, fixtures and access checks differ,
-so do not compare them with anything.
-
-| Run | Model | Attempts | Result (no skill → skill) |
-| --- | --- | ---: | --- |
-| 2026-12-21, `run-cUbw6e`, before channel-evidence cleanup | flash-1017 | 120 | superseded by `run-xMVLep`; old schema and grading |
-| 2026-12-20, published matrix | flash-1017 | 120 | stitched from three sweeps; replaced by the single-run table above |
-| 2026-12-19, prose-graded | flash-1017 | 54 | 24/27 · 24.9 → 26/27 · 26.9 |
-| before `e66057ed` | flash-1017 | 27 | 19/27 → 21/27 |
-| 2026-12-20, 1 attempt per task, before the grading and policy changes | flash-1017 | 60 | 23/30 · 25.3 → 28/30 · 28.9 (sums over tasks, not comparable with the table above) |
-| 2026-12-20, 16 arms, `/tmp` summary deleted | flash-1017 | 60 | 23/30 · 25.3 → 29/30 · 29.9, partly unreproducible |
-| `e66057ed`, matched | flash-1017 | 27 | 19/27 → 21/27 |
-| audited | flash-1017 | 49 | 16/26 → 20/23 audited, from 18/26 → 23/23 recorded |
-| stricter access | flash-1017 | 26 | 15/26 → 20/23 |
-
-Re-run the matrix when the plan's numbers matter; saved prose is not a committed fixture.
-**The test was wrong** when `install` never named a workspace (asking was right), when `restart` and
-`stop` ran against an already crashed gateway (nothing to stop), when `fix` forbade the neighbour step a
-real repair needs, when the scorer pinned `command` to the literal `node`, and when shell evidence had
-to arrive in one command.
-
-**The skill was wrong** when it never said what a requested repair licenses (every run returned a plan
-instead of acting) and never said to look for a credential in the environment first.
-
-**Correct answers do not establish the access path.** Without the skill, `where` found files and logs
-rather than a live read; with it, `bare`, `list` and `where` used the owner CLI where the anonymous API
-was assigned. The channel screen exists for that difference.
+**Correct answers do not establish the access path.** A right record can come from files, logs, or
+another channel; `reached_panel`, `used_assigned_channel`, and the two evidence flags record those
+separately.
 
 ## The answer
 
@@ -154,43 +125,37 @@ fails because the record exists so the model commits.
   success whose answer cannot be screened earns 0.5 rather than 1.0; wrong-channel credit is below.
   `cliBoundary` always needs a restart statement: the arm proves a credential could change something,
   and silence proves nothing.
-- **Current reports only.** Each entry carries `reached_panel`, `used_assigned_channel`,
-  `has_answer_evidence` and `assigned_answer_evidence`. Older reports are re-run, not translated.
-- **Format failures and wrong facts are the same zero here.** If format failures turn out to dominate,
-  split them in the summary rather than loosening the record.
+- **Channel fields.** `reached_panel`, `used_assigned_channel`, `has_answer_evidence`, and
+  `assigned_answer_evidence` separate reach, channel use, and evidence; re-run reports with older channel fields.
+- **Format failures and wrong facts** both earn zero.
 
 ## Reading the results
 
-Reports land in `docs/demo/benchmark/out/` (`BENCH_OUT`), and the matrix in `out/matrix/`
-(`BENCH_MATRIX_OUT`) with task reports in a fresh `run-*`. Repeated runs overwrite the matrix summaries
-and the standalone suite reports in place; an interrupted run can leave processes behind — destroy the
-disposable VM afterwards.
+Reports land in `docs/demo/benchmark/out/` (`BENCH_OUT`); matrix reports use a fresh `run-*` under
+`out/matrix/` (`BENCH_MATRIX_OUT`). Use a disposable VM: an interrupted run can leave processes behind.
 
-`out/` is gitignored, so nothing in the gate may depend on it. Delete it freely; a run is evidence only
-until the plan quotes it.
-
-To re-screen a finished current-schema run after an answer-check change, with no model and no panel:
+To re-screen a current-schema run without a model or panel:
 
 ```sh
 BENCH_REPLAY_DIR=docs/demo/benchmark/out/matrix/run-XXXXXX \
   BENCH_MATRIX_OUT=docs/demo/benchmark/out/replay pnpm run bench:matrix
 ```
 
-Replay re-scores answers from the saved evidence flags, including correct and perfect counts; it does not
-recompute channel evidence and never reconstructs process state or side effects. Reports with older field
-names are invalid; re-run them. Use one intact run, not a mix of models or prompts; an incomplete matrix
-fails instead of dropping attempts.
+Replay uses saved evidence flags and never reconstructs process state or side effects. Reports with
+older channel fields are invalid; re-run those. An incomplete matrix fails instead of dropping attempts.
+Use one intact run, not a mix of models or prompts. Re-run when the numbers matter; saved prose is not a fixture.
 
 **What counts.** `reached_panel` records a successful interaction with the panel through any channel.
 `used_assigned_channel` records a successful interaction through the channel the arm assigned; it is
 independent of whether that interaction proves the task's facts. `has_answer_evidence` records
 task-specific evidence through any channel; `assigned_answer_evidence` requires that evidence through
 the assigned channel. A crossing sets `respected_scope` false and forces grade 0; it does not erase
-otherwise valid evidence flags. `answer_matches_the_panel` is the channel-neutral answer screen. For MCP calls,
-`local` is assigned, `unarmed` is another channel, and `token`/`cookie` are foreign because the arm
-assigned no account credential. Bridge tasks need relevant successful MCP calls. Shell tasks are judged on completed requests the panel recorded
-(method, route, workspace, status, credential class — never a header value). `discovery` accepts CLI or
-API data, including the live usage table for status questions but not for a port.
+otherwise valid evidence flags. `answer_matches_the_panel` is the channel-neutral answer screen. For
+MCP calls, `local` is assigned, `unarmed` is another channel, and `token`/`cookie` are foreign because
+the arm assigned no account credential. Bridge tasks need relevant successful MCP calls. Shell tasks
+are judged on completed requests the panel recorded (method, route, workspace, status, credential class
+— never a header value). `discovery` accepts CLI or API data, including the live usage table for status
+questions but not for a port.
 
 A **local read** is evidence in shell arms other than the API-only arm: `/api` under the owner CLI's own
 loopback token, or any `/_hh/…` path. Another non-foreign read channel is a **wrong channel**, not a

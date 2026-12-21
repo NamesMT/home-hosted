@@ -8,11 +8,11 @@ const entry = (task: string, attempt: number) => ({ task, attempt, answer: 'The 
 const report = (runs: number | undefined, results: object[]) => ({ suite: arm.suite, access: arm.access, grant: arm.grant, withSkill: false, ...(runs === undefined ? {} : { runs }), results })
 
 describe('a repeated benchmark run', () => {
-  /** A report made before repetition existed says one attempt, and a replay keeps it that way. */
+  /** A missing run count means one attempt; larger counts need consecutive attempt numbers. */
   it('takes the attempt count from the report, not from the plan', () => {
     const one = [entry('bare', 1), entry('list', 1)]
     const two = [entry('bare', 1), entry('bare', 2), entry('list', 1), entry('list', 2)]
-    // The replay path: the arm asks for two, the saved run holds one.
+    // The report's count distinguishes one attempt per task from a repeated sequence.
     expect(completeReport(arm, report(undefined, one))).toBe(true)
     expect(completeReport(arm, report(2, two))).toBe(true)
     // Two attempts with no declared count is not a run this plan can read.

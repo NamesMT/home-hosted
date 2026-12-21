@@ -50,7 +50,7 @@ describe('clonePlain', () => {
     const wrapped = reactive({ domains: [{ host: 'a' }, { host: 'b' }] })
     wrapped.domains = wrapped.domains.filter(entry => entry !== wrapped.domains[0])
 
-    // Anti-vacuity: the exact expression the old code used, and it does throw.
+    // Anti-vacuity: the reactive input really is uncloneable.
     expect(() => structuredClone(sharedToRaw(wrapped))).toThrow(/could not be cloned/)
 
     const copy = clonePlain(wrapped)

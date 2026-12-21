@@ -201,8 +201,7 @@ describe('process sampler across a changing tree', () => {
   }
 
   it.skipIf(process.platform === 'win32')('keeps reporting cpu after a busy child exits the tree', async () => {
-    // The child burns for ~1.5 s then exits, so the tree SHRINKS between the second and third
-    // sample. The root is alive throughout: there is always a real interval to report.
+    // The tree shrinks between samples while the root stays alive.
     const root = rootWithChild('const end = Date.now() + 1500; while (Date.now() < end);')
     const sampler = new ProcessSampler()
     await sampler.sample(root.pid!)
@@ -212,14 +211,14 @@ describe('process sampler across a changing tree', () => {
     expect(whileBurning).not.toBeNull()
     expect(whileBurning!.processes, 'the burner must be counted inside the tree').toBe(2)
 
-    // Well after the burner exited: this is the sample the old code threw away.
+    // The root must still report CPU after its child exits.
     await sleep(1600)
     const afterExit = await sampler.sample(root.pid!)
     expect(afterExit, 'the root outlived its child').not.toBeNull()
     expect(afterExit!.processes, 'the tree is the root alone again').toBe(1)
     expect(
       afterExit!.cpuPercent,
-      'the tree shrank, but the root is alive — a discarded reading is the gap a user sees',
+      'the root is still alive after the tree shrank',
     ).not.toBeNull()
   }, 30_000)
 

@@ -26,13 +26,7 @@ export function loginRedirect(
 
   if (required && !authenticated && to.name !== 'login')
     return { name: 'login', ...(to.fullPath === '/' ? {} : { query: { next: to.fullPath } }) }
-  /**
-   * Only a *signed-in* visitor is sent away from `/login`. The condition used to be
-   * `!required || authenticated`, and `required` is `enabled && passwordSet` — so the
-   * no-password state also redirected, and the login page's first-run variant ("This panel has
-   * no password yet", plus the sentence naming the command to set one) could never render. The
-   * screen written to rescue an unprotected panel was unreachable from the panel itself.
-   */
+  // Only a signed-in visitor leaves /login; the no-password first-run variant must render.
   if (to.name === 'login' && authenticated)
     return { name: 'global-overview', replace: true }
   return null

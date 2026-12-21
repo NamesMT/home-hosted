@@ -34,18 +34,10 @@ const notifier = useToasts()
 
 export { serverKey } from '@shared/server-key'
 
-/**
- * Bumped on every buffer change. The store's buffers are plain, and one may not even exist when a
- * view first evaluates its version, so a single always-live counter is what makes the log views
- * re-render on the first line and on every one after it.
- */
+/** Incremented on every buffer change so log views render the first line and every later one. */
 const logRevision = ref(0)
 
-/**
- * After a stream closed for good: a signed-out session goes to the login view (the shell's
- * `streamDecision` watch disconnects and routes), a refusal signing in cannot fix ends the retries
- * with the panel's message, and anything else — the panel still restarting — reconnects.
- */
+/** Signed out goes to login (the shell watch routes); a refused sign-in stops retries; anything else reconnects. */
 async function checkSession(): Promise<boolean> {
   const recovery = await streamRecovery(() => api.fetchSession(), () => api.fetchState())
   if (recovery.action === 'login') {

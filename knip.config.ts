@@ -1,14 +1,8 @@
 import type { KnipConfig } from 'knip'
 
 /**
- * Dead-code and unused-dependency detection for `pnpm knip`.
- *
- * **Every entry below is a verified false positive, not a suppressed real finding.** Each was checked by
- * reading the code and by grepping for real uses outside the file knip names; the reason is written
- * beside it so a later reader can re-verify instead of trusting.
- *
- * Not part of `quickcheck`: knip builds a whole module graph (tens of seconds) and its output needs a
- * human to sort. Run it after a refactor, not on every save.
+ * Dead-code and unused-dependency detection for `pnpm knip`. Run after refactors;
+ * every suppression needs a reviewed reason; unverified entries are marked.
  */
 const config: KnipConfig = {
   // The CLI dispatches through lazy `import()`s in `src/cli.ts`, and citty command modules export
@@ -30,32 +24,25 @@ const config: KnipConfig = {
 
   project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue}'],
 
-  // `tailwindcss` is reached by `@import 'tailwindcss'` in `uis/stock/src/styles.css`, which a static
-  // import graph does not follow. `vue-tsc` is run as a binary from `scripts/typecheck-uis.mjs`, never
-  // imported — a real dependency, just not a module one.
+  // CSS @import and binary-only vue-tsc are invisible to the module graph.
   ignoreDependencies: ['tailwindcss', 'vue-tsc'],
 
   /**
-   * Re-export barrels, citty `*Args`, and module-level `ref`s read through a composable.
-   *
-   * Each UI's `src/lib/{fields,format,proxy}.ts` re-exports from `@shared/*` "so this UI's imports
-   * stay local", which is their documented purpose — knip sees a re-export with no importer in the
-   * same graph and calls every name in it unused. Verified by grep: `commaList` has 3 real uses
-   * outside its barrel, `formatDateTimeIso` has 5, `routesEqual` has 2.
-   *
-   * `uis/noc-console/src/composables/useUi.ts` exports `filter`, `drawerOpen` and `keyPrefix` as
-   * module-level refs; `App.vue` and `ServersView.vue` read them through `useUi()`, which knip cannot
-   * see into.
+   * UI lib barrels re-export @shared/* for local views; composable refs and types are read by
+   * Vue views and tests. Unverified suppressions are marked beside the entry.
    */
   ignoreIssues: {
+    // UI lib barrels and contract types used by local views.
     'uis/noc-console/src/lib/fields.ts': ['exports', 'types'],
     'uis/noc-console/src/lib/format.ts': ['exports', 'types'],
     'uis/noc-console/src/lib/proxy.ts': ['exports', 'types'],
     'uis/stock/src/lib/fields.ts': ['exports'],
     'uis/noc-console/src/lib/api.ts': ['types'],
+    // Composable state and result types read by Vue views and tests.
     'uis/noc-console/src/composables/useUi.ts': ['exports'],
     'uis/noc-console/src/composables/useControlPlane.ts': ['exports', 'types'],
     'uis/stock/src/composables/useControlPlane.ts': ['exports', 'types'],
+    // Unverified: no in-repo consumer found for LoginSession.
     'uis/stock/src/lib/login-redirect.ts': ['types'],
     // `ResolvedServersFile` is the return type of a public store method; callers name the shape.
     'src/config/store.ts': ['types'],

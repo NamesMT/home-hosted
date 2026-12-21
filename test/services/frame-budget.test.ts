@@ -77,7 +77,7 @@ describe('the proxy\'s part of the frame', () => {
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  /** A running engine with an uploaded pair, a manual route, an automatic one and a log: every read `view()` used to make per frame. */
+  /** Proxy fixture for the warm-up and no-read frame test; includes certificates, routes, and a log. */
   function runningProxy(): ProxyService {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-frame-proxy-'))
     dirs.push(dir)

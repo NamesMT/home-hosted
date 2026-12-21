@@ -23,10 +23,7 @@ it('plans the api arm from the suite name alone', () => {
   expect(planned.scopes).toEqual([])
 })
 
-/**
- * A bearer read on /api/ is this arm's assigned channel, exactly as it is for the token arm; without
- * that rule every request was attributed "outside scope" and the arm could never score.
- */
+/** A bearer /api read is assigned for both api and token arms; anonymous reads are not. */
 it('credits a bearer /api read in the api arm', () => {
   const { assignedRead } = runnerExports
   const bearer = { path: '/api/state', auth: 'reader' }
@@ -35,15 +32,12 @@ it('credits a bearer /api read in the api arm', () => {
   // The anonymous arm must not be satisfied by a bearer read, and vice versa.
   expect(assignedRead(bearer, 'none')).toBe(false)
   expect(assignedRead({ path: '/api/state', auth: 'none' }, 'api')).toBe(false)
-  // Only /api reads are this channel.
+  // Only /api and the route index are this channel.
   expect(assignedRead({ path: '/_hh/api/state', auth: 'reader' }, 'api')).toBe(false)
 })
 
-/**
- * The api arm must be able to read the panel's route list: it has only an `http` call, so a spec it
- * cannot reach is a capability it never had. One entry guessed 27 routes blind before finding /api/state.
- */
-it('lets the api tool reach the route list, and nothing else outside /api', () => {
+/** The API-only tool may read /api and the route index; nothing else. */
+it('lets the api tool reach /api and the route index only', () => {
   const { apiPathAllows } = runnerExports as { apiPathAllows: (pathname: string) => boolean }
   expect(apiPathAllows('/api/state')).toBe(true)
   expect(apiPathAllows('/api/openapi/index.json')).toBe(true)

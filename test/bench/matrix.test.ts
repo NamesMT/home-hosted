@@ -72,8 +72,7 @@ const outcomes: Outcome[] = []
 
 describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
   it('runs every combination the runner offers, and writes a summary', () => {
-    // `BENCH_RUNS` on the matrix decides how many attempts each combination gets; without this the
-    // default would win and a five-attempt run would silently be two.
+    // Propagate BENCH_RUNS so the runner default cannot override it.
     const requested = Number(process.env.BENCH_RUNS ?? combinations()[0]?.runs ?? 2)
     const plans: Combination[] = combinations().map((plan: Combination) => ({ ...plan, runs: requested }))
     expect(plans.length, 'the runner offered no combinations').toBeGreaterThan(0)
@@ -85,7 +84,7 @@ describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
     fs.mkdirSync(OUT, { recursive: true, mode: 0o700 })
     const runDir = replay ?? fs.mkdtempSync(path.join(OUT, 'run-'))
     for (const plan of plans) {
-      // A replay of a run that predates repetition keeps its own attempt count.
+      // Use the attempt count declared by the report.
       const runs = replay === undefined ? plan.runs : (findReport(path.join(runDir, plan.file))?.runs ?? 1)
       // A fresh process per combination: no module cache, no state, nothing carried over.
       const result = settings === undefined
@@ -113,7 +112,7 @@ describe.skipIf(!configured && !replay)('the benchmark matrix', () => {
       const label = `${plan.suite}+${plan.skill}`
       // The plan names its own report file, so two combinations can never be read as one another.
       const report = result.status === 0 ? findReport(path.join(runDir, plan.file)) : null
-      // The arm is asked for the attempts this report holds: a replayed run may predate repetition.
+      // Score the attempts present in the report.
       if (report === null || !completeReport({ ...plan, runs }, report)) {
         const why = result.status === 0 ? 'missing, incomplete or mismatched report' : `${result.stderr ?? ''}`.trim().split('\n').filter(Boolean).at(-1) ?? 'failed'
         outcomes.push({ suite: plan.suite, skill: plan.skill, tasks: {}, attempts: plan.runs, correct: 0, perfect: 0, points: 0, total: 0, spread: {}, error: why })
@@ -182,12 +181,7 @@ function describeSpread(outcome: Outcome): string {
   return varied.length === 0 ? 'spread 0 (every attempt agreed)' : `spread ${varied.map(([name, distance]) => `${name} ${distance.toFixed(1)}`).join(', ')}`
 }
 
-/**
- * A machine-readable summary and a table a person reads, side by side in the output directory.
- *
- * The header says whether these numbers were re-graded by a later scorer: a saved run is only
- * re-scored when someone replays it, so the summary can be older than the code that reads it.
- */
+/** Write JSON and Markdown summaries; the Markdown header records fresh or replayed grading. */
 function writeSummary(): void {
   fs.writeFileSync(path.join(OUT, 'summary.json'), `${JSON.stringify(outcomes, null, 2)}\n`)
   const source = replay === undefined ? 'graded when the run finished' : `replayed from ${path.basename(replay)} on ${new Date().toISOString()}`

@@ -16,11 +16,7 @@ import * as api from '@/lib/api'
 import { allServers as refsOf, serverKey, toServerView } from '@/lib/servers'
 
 export { AuthRequiredError } from '@/lib/api'
-/**
- * What every action resolves to. Each caller reads its own failure here: a shared "last error"
- * was overwritten by whichever concurrent action finished last, so one toggle could report
- * another's message, or none.
- */
+/** The result type shared by every action. */
 export type { Outcome } from '@shared/action-outcome'
 export type { ServerSeries } from '@shared/live-series'
 
@@ -44,11 +40,7 @@ const inFlight = reactive(new Set<string>())
 let clock: ReturnType<typeof setInterval> | null = null
 let statePromise: Promise<void> | null = null
 
-/** After a stream closed for good: signed out goes to login, anything else reconnects. */
-/**
- * After a stream closed for good: a signed-out session goes to the login view, a refusal signing in
- * cannot fix ends the retries with the panel's message, and anything else reconnects.
- */
+/** Signed out goes to login; a refused sign-in stops retries; anything else reconnects. */
 async function checkSession(): Promise<boolean> {
   const recovery = await streamRecovery(() => api.fetchSession(), () => api.fetchState())
   if (recovery.action === 'login') {
