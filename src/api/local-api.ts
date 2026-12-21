@@ -11,13 +11,11 @@ import type { Context } from 'hono'
 import type { AppSelf } from '#src/api/mcp'
 import type { AppDeps } from '#src/app'
 import type { AuthIdentity } from '#src/services/auth'
-import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES } from '#src/helpers/openapi'
-import { secretEqual } from '#src/helpers/secret-compare'
 import { INTERNAL_IDENTITY } from '#src/middleware/auth'
-import { isLoopbackRequest } from '#src/middleware/loopback'
+import { requireLocalControl } from '#src/middleware/local-control'
 
 /** The CLI on this machine: every scope, and recorded as a person's action, not an agent's. */
 const LOCAL_CLI: AuthIdentity = { authenticated: true, method: null, session: null }
@@ -37,12 +35,8 @@ const doc = describeRoute({
 })
 
 export function createLocalApiRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: AppSelf) {
+  const local = requireLocalControl(deps.runtimeToken, 'use the local API channel')
   const forward = async (c: Context): Promise<Response> => {
-    const token = c.req.header('x-home-hosted-token')
-    if (token === undefined || !secretEqual(token, deps.runtimeToken))
-      throw new DetailedError('invalid token', { statusCode: 403, code: 'INVALID_TOKEN' })
-    if (!isLoopbackRequest(c))
-      throw new DetailedError('only this machine may use the local API channel', { statusCode: 403, code: 'NOT_LOOPBACK' })
     if (self.request === undefined)
       throw new Error('the panel is still starting')
     // The path the router matched (decoded as it decoded it), so `/%5Fhh/api/…` cannot misalign.
@@ -62,9 +56,9 @@ export function createLocalApiRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: A
     }, { [INTERNAL_IDENTITY]: LOCAL_CLI })
   }
   return appFactory.createApp()
-    .get('/api/*', doc, forward)
-    .post('/api/*', doc, forward)
-    .put('/api/*', doc, forward)
-    .patch('/api/*', doc, forward)
-    .delete('/api/*', doc, forward)
+    .get('/api/*', local, doc, forward)
+    .post('/api/*', local, doc, forward)
+    .put('/api/*', local, doc, forward)
+    .patch('/api/*', local, doc, forward)
+    .delete('/api/*', local, doc, forward)
 }

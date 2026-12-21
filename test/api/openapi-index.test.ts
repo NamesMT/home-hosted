@@ -16,6 +16,8 @@ describe('the published route index', () => {
     const routes = Object.entries(JSON.parse(body) as Record<string, string[]>).flatMap(([path, methods]) => methods.map(method => `${method} ${path}`)).sort()
     const expected = Object.entries(document.paths).flatMap(([path, methods]) => Object.keys(methods).map(method => `${method.toUpperCase()} ${path}`)).sort()
     expect(routes).toEqual(expected)
+    expect(body).not.toContain('/_hh')
+    expect(body).not.toContain('/_acme')
     await created.cleanup()
   })
 })

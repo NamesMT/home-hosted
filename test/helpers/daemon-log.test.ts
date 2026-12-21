@@ -93,14 +93,24 @@ describe('rotateInPlace', () => {
       fs.closeSync(fd)
     }
   })
-  it('keeps the active file and the backup readable and private', () => {
+
+  it('preserves the active log mode and restricts the rotated backup on POSIX', () => {
     const file = logFile(CAP)
+    const backup = `${file}.1`
+    const originalMode = fs.statSync(file).mode & 0o777
+    fs.writeFileSync(backup, 'old log')
+    fs.chmodSync(backup, 0o644)
+
     rotateInPlace(file)
-    expect(fs.statSync(file).size).toBe(0)
-    expect(fs.statSync(`${file}.1`).size).toBe(CAP)
-    // Rotation does not change the active file's own mode; it is set by whoever created it.
-    expect((fs.statSync(file).mode & 0o111).toString(8)).toBe('0')
-    expect((fs.statSync(`${file}.1`).mode & 0o777).toString(8)).toBe('600')
+
+    expect(fs.readFileSync(file, 'utf8')).toBe('')
+    expect(fs.statSync(file).mode & 0o777).toBe(originalMode)
+    expect(fs.readFileSync(backup).length).toBe(CAP)
+    // Windows exposes a read-only flag through chmod, not POSIX group and other bits.
+    if (process.platform === 'win32')
+      expect(fs.statSync(backup).mode & 0o600).toBe(0o600)
+    else
+      expect(fs.statSync(backup).mode & 0o777).toBe(0o600)
   })
 
   it('leaves a log below the cap alone, and one that does not exist alone', () => {

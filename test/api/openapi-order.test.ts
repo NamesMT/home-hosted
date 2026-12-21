@@ -33,7 +33,7 @@ describe('openapi generation order', () => {
 
     expect(seen[0]).toEqual(seen[1])
     // Pinned by shape as well as by equality: two identically empty documents would also be equal.
-    expect(seen[0]).toMatchObject({ schemes: ['bearerAuth', 'localToken', 'sessionCookie'], tags: 12 })
+    expect(seen[0]).toMatchObject({ schemes: ['bearerAuth', 'sessionCookie'], tags: 12 })
   })
 
   it('answers concurrent first requests with one complete document', async () => {
@@ -46,7 +46,7 @@ describe('openapi generation order', () => {
       expect(index.status).toBe(200)
       expect(spec.status).toBe(200)
       const document = await spec.json() as { components?: { securitySchemes?: Record<string, unknown> } }
-      expect(Object.keys(document.components?.securitySchemes ?? {})).toHaveLength(3)
+      expect(Object.keys(document.components?.securitySchemes ?? {})).toHaveLength(2)
       const listed = await index.json() as Record<string, unknown>
       expect(Object.keys(listed).length).toBeGreaterThan(50)
     }

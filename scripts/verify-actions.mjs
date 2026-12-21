@@ -428,7 +428,6 @@ async function main() {
       'POST /api/servers/{id}/start',
       'POST /api/servers/{id}/stop',
       'POST /api/servers/{id}/deploy',
-      'POST /_hh/servers/{id}/deploy',
       'POST /api/jobs',
       'POST /api/jobs/{id}/run',
       'PATCH /api/settings',
@@ -445,7 +444,7 @@ async function main() {
     ]
     const missing = exercised.filter(route => !writeRoutes.includes(route))
     record(
-      'every route this walk believes it exercises is really published',
+      'every public write route exercised here is published',
       missing.length === 0,
       missing.length ? `absent from the spec: ${missing.join(', ')}` : `${exercised.length} of ${writeRoutes.length} write routes`,
     )

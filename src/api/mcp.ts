@@ -22,12 +22,11 @@ import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
-import { secretEqual } from '#src/helpers/secret-compare'
 import { appVersion } from '#src/helpers/version'
 import { handleMcpMessage, headerMismatch, httpStatusFor, MCP_SCOPE_HEADER, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
 import { McpApiError } from '#src/mcp/tools'
 import { INTERNAL_FREE_PORT, INTERNAL_IDENTITY } from '#src/middleware/auth'
-import { isLoopbackRequest } from '#src/middleware/loopback'
+import { requireLocalControl } from '#src/middleware/local-control'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 import { lazy } from '#src/shared/lazy'
 
@@ -161,12 +160,7 @@ export function createMcpApiRoute(self: AppSelf, deps: Pick<AppDeps, 'mcpCalls'>
 /** `POST /_hh/mcp`, for the stdio bridge on this machine. */
 export function createMcpLocalRoute(deps: Pick<AppDeps, 'runtimeToken' | 'mcpCalls'>, self: AppSelf) {
   return appFactory.createApp()
-    .post('/mcp', describeRoute({ ...mcpDoc, summary: 'Model Context Protocol for the CLI\'s stdio bridge on this machine (run.json token, loopback)' }), async (c) => {
-      const token = c.req.header('x-home-hosted-token')
-      if (token === undefined || !secretEqual(token, deps.runtimeToken))
-        throw new DetailedError('invalid token', { statusCode: 403, code: 'INVALID_TOKEN' })
-      if (!isLoopbackRequest(c))
-        throw new DetailedError('only this machine may use the local MCP channel', { statusCode: 403, code: 'NOT_LOOPBACK' })
+    .post('/mcp', requireLocalControl(deps.runtimeToken, 'use the local MCP channel'), describeRoute({ ...mcpDoc, summary: 'Model Context Protocol for the CLI\'s stdio bridge on this machine (run.json token, loopback)' }), async (c) => {
       const scopes = localScopes(c.req.header(MCP_SCOPE_HEADER))
       // The bridge is this machine's own channel: it runs as the CLI, not as an account.
       return answer(c, localIdentity(scopes), scopes, self, deps.mcpCalls, 'local')

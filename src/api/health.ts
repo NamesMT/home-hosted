@@ -1,12 +1,11 @@
-import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import process from 'node:process'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { jsonBody } from '#src/helpers/openapi'
 import { homeFingerprint } from '#src/helpers/paths'
-import { secretEqual } from '#src/helpers/secret-compare'
 import { isLoopbackRequest, requestIdentity } from '#src/middleware/auth'
+import { localControlRefusal } from '#src/middleware/local-control'
 import { healthResponseSchema } from '#src/shared/contracts'
 import { needsAttention } from '#src/shared/server-attention'
 
@@ -42,7 +41,7 @@ export function createHealthRoute(deps: AppDeps) {
         const broken = servers.filter(needsAttention)
         // Detail is for a signed-in browser, an API token, or the local channel's token (what `status`
         // holds); the status line stays public.
-        const authenticated = requestIdentity(c, deps.auth).authenticated || localTokenValid(c, deps)
+        const authenticated = requestIdentity(c, deps.auth).authenticated || localControlRefusal(c, deps.runtimeToken) === null
 
         return c.json({
           status: broken.length > 0 ? 'degraded' : 'ok',
@@ -63,15 +62,4 @@ export function createHealthRoute(deps: AppDeps) {
         }, broken.length > 0 ? 503 : 200)
       },
     )
-}
-
-/**
- * Whether the caller presented the local channel's token, constant-time, from a loopback peer —
- * loopback alone is not enough, since any local user can reach the port.
- */
-function localTokenValid(c: Context, deps: AppDeps): boolean {
-  if (!isLoopbackRequest(c))
-    return false
-  const token = c.req.header('x-home-hosted-token')
-  return token !== undefined && secretEqual(token, deps.runtimeToken)
 }
