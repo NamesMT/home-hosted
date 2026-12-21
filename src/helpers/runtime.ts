@@ -20,6 +20,20 @@ export function runtimeArgs(): string[] {
 /** The hidden command a persistent entry runs under; one definition, because `providers/identity.ts` reads the argv back. */
 export const NANNY_COMMAND = '__nanny'
 
-export function nannyArgv(entry: string, id: string, specPath: string, statePath: string): string[] {
-  return [...runtimeArgs(), entry, NANNY_COMMAND, '--id', id, '--spec', specPath, '--state', statePath]
+// A compiled Bun program already contains its entry. argv[1] names a virtual file.
+export function isStandalone(): boolean {
+  const runtime = globalThis as typeof globalThis & { Bun?: { isStandaloneExecutable?: boolean } }
+  return runtime.Bun?.isStandaloneExecutable === true
+}
+
+/** Re-enter home-hosted only. Managed commands keep their configured executable and arguments. */
+export function cliLaunch(entry: string, args: string[] = []): { command: string, args: string[] } {
+  return {
+    command: process.execPath,
+    args: isStandalone() ? args : [...runtimeArgs(), entry, ...args],
+  }
+}
+
+export function nannyLaunch(entry: string, id: string, specPath: string, statePath: string): ReturnType<typeof cliLaunch> {
+  return cliLaunch(entry, [NANNY_COMMAND, '--id', id, '--spec', specPath, '--state', statePath])
 }

@@ -721,6 +721,10 @@ export class PanelService {
   private scheduleState(): void {
     if (this.stateScheduled || this.disposed)
       return
+    if (!this.options.hub.hasStateListeners) {
+      this.lastStateSignature = ''
+      return
+    }
     this.stateScheduled = true
     setImmediate(() => {
       this.stateScheduled = false
@@ -730,6 +734,11 @@ export class PanelService {
   }
 
   private publishState(): void {
+    // The last dashboard may have left before the coalesced callback ran.
+    if (!this.options.hub.hasStateListeners) {
+      this.lastStateSignature = ''
+      return
+    }
     const state = this.getState()
     const signature = stateSignature(state)
     if (signature === this.lastStateSignature)

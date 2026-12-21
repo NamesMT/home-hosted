@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { NANNY_COMMAND, nannyArgv, runtimeArgs } from '#src/helpers/runtime'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cliLaunch, NANNY_COMMAND, nannyLaunch, runtimeArgs } from '#src/helpers/runtime'
 
 const originalExecArgv = process.execArgv
 
@@ -46,10 +46,10 @@ describe('runtimeArgs', () => {
   })
 })
 
-describe('nannyArgv', () => {
+describe('nannyLaunch', () => {
   it('names the hidden command and passes both files explicitly', () => {
     process.execArgv = []
-    expect(nannyArgv('/pkg/src/cli.ts', 'web', '/state/web.spec.json', '/state/web.json')).toEqual([
+    expect(nannyLaunch('/pkg/src/cli.ts', 'web', '/state/web.spec.json', '/state/web.json').args).toEqual([
       '/pkg/src/cli.ts',
       '__nanny',
       '--id',
@@ -63,7 +63,7 @@ describe('nannyArgv', () => {
 
   it('carries this runtime in front, so tsx works for the nanny too', () => {
     process.execArgv = ['--import', 'tsx']
-    const argv = nannyArgv('/pkg/src/cli.ts', 'web', 's', 't')
+    const argv = nannyLaunch('/pkg/src/cli.ts', 'web', 's', 't').args
     expect(argv[0]).toBe('--import')
     expect(argv[1]).toMatch(/tsx/)
     expect(argv[2]).toBe('/pkg/src/cli.ts')
@@ -72,6 +72,41 @@ describe('nannyArgv', () => {
   it('matches the constant the identity check reads back', () => {
     process.execArgv = []
     expect(NANNY_COMMAND).toBe('__nanny')
-    expect(nannyArgv('entry', 'id', 'spec', 'state')).toContain(NANNY_COMMAND)
+    expect(nannyLaunch('entry', 'id', 'spec', 'state').args).toContain(NANNY_COMMAND)
+  })
+})
+
+describe('relaunching the current CLI', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the runtime, loader arguments and literal paths for script launches', () => {
+    process.execArgv = ['--enable-source-maps']
+    const entry = '/my project/cli.js'
+    expect(cliLaunch(entry, ['up', '--foreground'])).toEqual({
+      command: process.execPath,
+      args: ['--enable-source-maps', entry, 'up', '--foreground'],
+    })
+  })
+
+  it('keeps the entry for uncompiled Bun', () => {
+    vi.stubGlobal('Bun', { isStandaloneExecutable: false })
+    process.execArgv = ['--smol']
+    expect(cliLaunch('/app/cli.ts', ['up']).args).toEqual(['--smol', '/app/cli.ts', 'up'])
+  })
+
+  it('runs a standalone executable directly for both panel and nanny', () => {
+    vi.stubGlobal('Bun', { isStandaloneExecutable: true })
+    process.execArgv = ['--smol']
+    const entry = '/$bunfs/root/hh'
+    expect(cliLaunch(entry, ['up'])).toEqual({ command: process.execPath, args: ['up'] })
+    expect(nannyLaunch(entry, 'web', 'a b', 'state').args).toEqual([
+      '__nanny',
+      '--id',
+      'web',
+      '--spec',
+      'a b',
+      '--state',
+      'state',
+    ])
   })
 })

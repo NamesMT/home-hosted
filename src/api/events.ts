@@ -82,6 +82,7 @@ export function createEventsRoute(deps: AppDeps) {
 
         return serveEventStream(c, deps.auth, (send, resumeFrom) => {
           const subscription = workspaceId !== null && serverId !== null ? serverKey(workspaceId, serverId) : null
+          const logInterest = !includeLogs ? [] : workspaceId === null ? limit : [workspaceId]
           /**
            * The frame to deliver, or `null` to drop it. Snapshots are narrowed to the credential's workspaces
            * (`narrowStateFor`), not dropped.
@@ -103,23 +104,20 @@ export function createEventsRoute(deps: AppDeps) {
 
           // Synchronous from the first send to the subscription, so `hello` is always first. A fresh stream
           // subscribes first so a frame published as it opens is queued, not dropped.
+          const forward = (message: SseMessage, seq: number): void => {
+            const shaped = shape(message)
+            if (shaped !== null)
+              send(shaped, seq)
+          }
           if (resumeFrom === null) {
-            const unsubscribe = deps.hub.subscribe(subscription, (message, seq) => {
-              const shaped = shape(message)
-              if (shaped !== null)
-                send(shaped, seq)
-            })
+            const unsubscribe = deps.hub.subscribe(subscription, forward, logInterest)
             send(hello)
             return unsubscribe
           }
 
           // Resuming: the snapshot goes first (it is current), then the replay of older log frames.
           send(hello)
-          return deps.hub.subscribeFrom(subscription, resumeFrom, (message, seq) => {
-            const shaped = shape(message)
-            if (shaped !== null)
-              send(shaped, seq)
-          })
+          return deps.hub.subscribeFrom(subscription, resumeFrom, forward, logInterest)
         }, { since, currentSeq: () => deps.hub.lastSeq })
       },
     )

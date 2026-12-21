@@ -1471,6 +1471,8 @@ describe('panel event stream', () => {
     const decoder = new TextDecoder()
     const hello = await readFrames(reader, decoder, '', text => text.includes('event: hello'), 2000)
 
+    expect(created.hub.hasStateListeners).toBe(true)
+    expect(created.hub.hasLogListeners('default', 'web')).toBe(wanted)
     created.hub.publish({ type: 'log', ts: Date.now(), serverId: 'web', lines: [{ ts: 1, stream: 'stdout', text: `flagged-${spelling}` }] })
     created.hub.publish({ type: 'server', ts: Date.now(), serverId: 'web', server: makeView('web') })
     const rest = await readFrames(reader, decoder, hello, text => text.includes('event: server'))
@@ -1833,6 +1835,17 @@ describe('/_hh/backups plan mode', () => {
 /** Tested at the route: the CLI's own test stubs the panel's answer and cannot see this builder. */
 describe('/_hh/usage', () => {
   const token = { 'x-home-hosted-token': 'runtime-token' }
+
+  it('includes the nanny and application alongside combined usage without fabricating CPU', async () => {
+    const nanny = { rssBytes: 10, processes: 1, cpuPercent: null }
+    const application = { rssBytes: 30, processes: 2, cpuPercent: null }
+    const resources = { nanny, application, rssBytes: 40, processes: 3, cpuPercent: null, sampledAt: 123 }
+    const created = await fixture({ views: [makeView('web', { status: 'running', resources })] })
+    const response = await created.app.request('/_hh/usage', { headers: token })
+    const body = await response.json() as { servers: Array<Record<string, unknown>> }
+    expect(body.servers[0]).toMatchObject({ nanny, application, rssBytes: 40, processes: 3, sampledAt: 123 })
+    expect(body.servers[0]).not.toHaveProperty('cpuPercent')
+  })
 
   it('carries the history window beside the live readings', async () => {
     const created = await fixture({

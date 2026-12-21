@@ -84,6 +84,8 @@ export interface Entry {
   adopted: boolean
   /** Whether the current run is a nanny's, fixed when it begins: a save flipping `persistent` must not change how this run ends. */
   runPersistent: boolean | null
+  /** Only a spawned or reattached nanny. A detached app adopted on its port can also be persistent. */
+  nannyPid: number | null
   /** The panel stopped this entry because it could not serve — not the operator. */
   stoppedByPanel: boolean
   /** How a persistent entry's child ended, read from its nanny's state file. */
@@ -170,6 +172,7 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     probing: false,
     adopted: false,
     runPersistent: null,
+    nannyPid: null,
     stoppedByPanel: false,
     nannyExit: null,
     starting: false,

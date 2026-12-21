@@ -14,10 +14,10 @@ export const nannyCommand = defineCommand({
     state: { type: 'string', required: true },
   },
   run: async ({ args }) => {
-    const { takeNannySpec } = await import('#src/providers/nanny')
+    const { loadNannySpec } = await import('#src/providers/nanny-runtime')
     const { runNanny } = await import('#src/services/nanny')
 
-    const spec = takeNannySpec(args.spec)
+    const spec = await loadNannySpec(args.spec)
     if (spec.serverId !== args.id)
       throw new Error(`this spec runs "${spec.serverId}", not "${args.id}"`)
 

@@ -5,7 +5,7 @@ import type { LogLine, NannySpec, NannyState } from '#src/shared/contracts'
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { dataRoot, projectDir } from '#src/helpers/paths'
-import { nannyArgv } from '#src/helpers/runtime'
+import { nannyLaunch } from '#src/helpers/runtime'
 import {
   clearNannySpec,
   clearNannyState,
@@ -54,7 +54,10 @@ export class PersistentEntries {
   private readonly relay: LogRelay
 
   constructor(private readonly ctx: PersistentContext) {
-    this.relay = new LogRelay({ onLines: (serverId, lines) => this.ingest(serverId, lines) })
+    this.relay = new LogRelay({
+      onLines: (serverId, lines) => this.ingest(serverId, lines),
+      isWatched: serverId => ctx.hub.hasLogListeners(ctx.options.workspaceId, serverId),
+    })
   }
 
   /**
@@ -88,10 +91,11 @@ export class PersistentEntries {
 
     let child: ChildProcess
     try {
-      writeNannySpec(specPath, spec)
-      child = spawn(process.execPath, nannyArgv(entryPoint, id, specPath, statePath), {
+      const handoff = writeNannySpec(specPath, spec)
+      const launch = nannyLaunch(entryPoint, id, specPath, statePath)
+      child = spawn(launch.command, launch.args, {
         cwd,
-        env: { ...process.env, ...env, HHOSTED_HOME: dataRoot, HHOSTED_PROJECT: projectDir },
+        env: { ...process.env, ...env, HHOSTED_HOME: dataRoot, HHOSTED_PROJECT: projectDir, ...handoff },
         // The nanny reports through the entry's log file and holds no pipe of ours.
         stdio: ['ignore', 'ignore', 'ignore'],
         detached: true,
@@ -179,6 +183,7 @@ export class PersistentEntries {
       entry.runPersistent = true
       entry.child = null
       entry.pid = state.nannyPid
+      entry.nannyPid = state.nannyPid
       entry.startedAt = state.startedAt
       entry.status = 'running'
       resetHealth(entry)

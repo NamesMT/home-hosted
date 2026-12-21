@@ -13,7 +13,9 @@ const RECENT_STDERR = 32
 
 /** Fixed-capacity line buffer; oldest lines are dropped first. */
 export class LogBuffer {
-  private lines: LogLine[] = []
+  private lines: Array<LogLine | undefined> = []
+  private start = 0
+  private count = 0
   /** Characters held, so the byte ceiling never needs a rescan. */
   private chars = 0
   /** The newest stderr lines, kept past the ring's own eviction: they are a crash's most likely cause. */
@@ -22,24 +24,30 @@ export class LogBuffer {
   constructor(private capacity: number) {}
 
   push(line: LogLine): void {
-    this.lines.push(line)
-    this.chars += line.text.length
     if (line.stream === 'stderr') {
       this.stderr.push(line)
       if (this.stderr.length > RECENT_STDERR)
         this.stderr.shift()
     }
-    if (this.lines.length > this.capacity)
-      this.dropOldest(this.lines.length - this.capacity)
+    if (this.capacity <= 0)
+      return
+    if (this.count === this.capacity)
+      this.dropOldest()
+    this.lines[(this.start + this.count) % this.capacity] = line
+    this.count++
+    this.chars += line.text.length
     // Drop past the ceiling too, keeping at least one line so a single oversized line is still
     // shown rather than leaving the buffer empty.
-    while (this.chars > MAX_TOTAL_CHARS && this.lines.length > 1)
-      this.dropOldest(1)
+    while (this.chars > MAX_TOTAL_CHARS && this.count > 1)
+      this.dropOldest()
   }
 
-  private dropOldest(count: number): void {
-    const dropped = this.lines.splice(0, count)
-    for (const line of dropped) this.chars -= line.text.length
+  private dropOldest(): void {
+    this.chars -= this.lines[this.start]!.text.length
+    // Character eviction can free many slots before the next write reaches them.
+    this.lines[this.start] = undefined
+    this.start = (this.start + 1) % this.capacity
+    this.count--
   }
 
   extend(lines: LogLine[]): void {
@@ -47,13 +55,19 @@ export class LogBuffer {
   }
 
   list(limit?: number): LogLine[] {
-    if (limit === undefined || limit >= this.lines.length)
-      return [...this.lines]
-    return this.lines.slice(-limit)
+    // Preserve slice(-limit), including zero and negative limits.
+    const tail = Math.trunc(limit ?? 0)
+    const offset = tail > 0 ? Math.max(0, this.count - tail) : Math.min(this.count, -tail || 0)
+    const result: LogLine[] = []
+    for (let i = offset; i < this.count; i++)
+      result.push(this.lines[(this.start + i) % this.capacity]!)
+    return result
   }
 
   clear(): void {
     this.lines = []
+    this.start = 0
+    this.count = 0
     this.chars = 0
     this.stderr = []
   }
@@ -64,7 +78,7 @@ export class LogBuffer {
   }
 
   get size(): number {
-    return this.lines.length
+    return this.count
   }
 }
 

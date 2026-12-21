@@ -19,6 +19,7 @@ import process from 'node:process'
 import readline from 'node:readline'
 import { defineCommand } from 'citty'
 import { fail, portableInvocation } from '#src/cli/io'
+import { isStandalone } from '#src/helpers/runtime'
 import { shellQuote } from '#src/helpers/shell'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 
@@ -42,14 +43,14 @@ export function mcpScopes(raw: string | undefined): ApiTokenScope[] | null | { e
 }
 
 /**
- * How a client should launch this bridge: this Node and this package by absolute path, because a
+ * How a client should launch this bridge: the current executable and package by absolute path, because a
  * client spawns servers with its own PATH (and on Windows without a shell, so no `hh.cmd`).
  */
 export function mcpLaunch(input: { execPath: string, packageRoot: string, home: string, defaultHome: string, scopes: readonly string[] | null }): { command: string, args: string[] } {
   return {
     command: input.execPath,
     args: [
-      path.join(input.packageRoot, 'bin', 'home-hosted.mjs'),
+      ...(isStandalone() ? [] : [path.join(input.packageRoot, 'bin', 'home-hosted.mjs')]),
       ...(path.resolve(input.home) === path.resolve(input.defaultHome) ? [] : ['--home', input.home]),
       'mcp',
       ...(input.scopes === null ? [] : ['--scope', input.scopes.join(',')]),

@@ -13,7 +13,7 @@ import {
   ensureStateDir,
 } from '#src/helpers/paths'
 import { entryStatePath, readEntryState, writeEntryState } from '#src/providers/entry-state'
-import { readNannyState } from '#src/providers/nanny'
+import { HEARTBEAT_STALE_MS, readNannyState } from '#src/providers/nanny'
 import { buildBackupSources, BackupService as Service } from '#src/services/backups'
 
 /**
@@ -47,7 +47,7 @@ function runningFromDisk(hhDir: string, ids: string[]): Array<{ workspaceId: str
       const state = readNannyState(path.join(stateDir, name))
       if (state === null)
         continue
-      if (Date.now() - state.heartbeatAt <= 30_000)
+      if (Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS)
         running.push({ workspaceId, serverId })
     }
   }

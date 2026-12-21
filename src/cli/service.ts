@@ -46,8 +46,9 @@ export function isServiceOurs(contents: string, platform: ServicePlatform): bool
 export type ServiceScope = 'user' | 'system' | 'startup'
 
 export interface ServiceSpec {
+  /** Absolute runtime or standalone executable. */
   node: string
-  /** Runtime flags before the entry (`--import=<tsx>` in a source checkout), then the CLI entry. */
+  /** Loader flags and script, empty for a standalone executable. */
   entry: string[]
   home: string
   project: string
@@ -403,16 +404,17 @@ export function serviceEntry(entry: string, project: string): string {
 }
 
 export async function currentSpec(entry: string, scope: ServiceScope): Promise<ServiceSpec> {
-  const { runtimeArgs } = await import('#src/helpers/runtime')
+  const { cliLaunch } = await import('#src/helpers/runtime')
   const { daemonLogPath, dataRoot, homeFingerprint, projectDir } = await import('#src/helpers/paths')
   const defaultHome = path.join(os.homedir(), '.home-hosted')
   const name = path.resolve(dataRoot) === path.resolve(defaultHome) ? 'home-hosted' : `home-hosted-${homeFingerprint(dataRoot).slice(0, 8)}`
+  const launch = cliLaunch(serviceEntry(entry, projectDir))
   return {
-    node: process.execPath,
-    entry: [...runtimeArgs(), serviceEntry(entry, projectDir)],
+    node: launch.command,
+    entry: launch.args,
     home: dataRoot,
     project: projectDir,
-    pathEnv: servicePath(process.env.PATH ?? '', process.execPath),
+    pathEnv: servicePath(process.env.PATH ?? '', launch.command),
     logFile: daemonLogPath,
     scope,
     user: serviceUser(),

@@ -12,6 +12,28 @@ beforeEach(resetPanelModules)
 afterEach(cleanPanelHarness)
 
 describe('panelService', () => {
+  it('skips queued snapshots for log-only viewers and resumes after a dashboard connects', async () => {
+    const { panel, hub, stopFrames, dispose } = await makeHarness()
+    try {
+      const state = vi.spyOn(panel, 'getState')
+      panel.notifyStateChange()
+      stopFrames()
+      hub.subscribe('default/web', vi.fn())
+      await new Promise(resolve => setImmediate(resolve))
+      panel.notifyStateChange()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(state).not.toHaveBeenCalled()
+      const listener = vi.fn()
+      hub.subscribe(null, listener)
+      panel.notifyStateChange()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: 'state' }), expect.any(Number))
+    }
+    finally {
+      await dispose()
+    }
+  })
+
   it('publishes a frame when only a destination policy value changes', async () => {
     const { panel, frames, dispose } = await makeHarness()
 
@@ -562,15 +584,17 @@ describe('the state frame a UI actually reads', () => {
 
       expect((await ui.install(zip, 'noc-console', 'v1')).ok).toBe(true)
       panel.notifyStateChange()
-      await waitFor(() => frames.length > 0)
-      const before = frames.length
       const firstMeta = ui.status().meta
+      await waitFor(() => frames.length > 0 && frames.at(-1)?.ui.meta?.uploadedAt === firstMeta?.uploadedAt)
+      const before = frames.length
 
       expect((await ui.install(zip, 'noc-console', 'v1')).ok).toBe(true)
       panel.notifyStateChange()
-      await waitFor(() => frames.length > before, 8000)
-
       const secondMeta = ui.status().meta
+      // A background frame can arrive during extraction, still describing the previous install.
+      expect(secondMeta?.uploadedAt).not.toBe(firstMeta?.uploadedAt)
+      await waitFor(() => frames.length > before && frames.at(-1)?.ui.meta?.uploadedAt === secondMeta?.uploadedAt, 8000)
+
       expect(secondMeta?.name).toBe(firstMeta?.name)
       expect(frames.at(-1)?.ui.meta, 're-installing the same UI published no frame').toMatchObject({ name: secondMeta?.name })
       expect(frames.at(-1)?.ui.meta?.uploadedAt).toBe(secondMeta?.uploadedAt)

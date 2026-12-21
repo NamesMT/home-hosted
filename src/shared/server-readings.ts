@@ -1,4 +1,4 @@
-import type { ServerStatus } from './contracts'
+import type { ProcessPart, ServerStatus } from './contracts'
 
 /**
  * The measurements of one run, read as *now*: an entry that is not running has none, not stale ones.
@@ -17,7 +17,20 @@ export interface LiveReadings {
 export interface ReadingSource {
   status: ServerStatus
   responseMs?: number | null
-  resources?: { cpuPercent?: number | null, rssBytes?: number | null, processes?: number | null } | null
+  resources?: {
+    cpuPercent?: number | null
+    rssBytes?: number | null
+    processes?: number | null
+    application?: ProcessPart
+    nanny?: ProcessPart
+  } | null
+}
+
+export function liveProcessParts(server: ReadingSource): Array<ProcessPart & { role: 'application' | 'nanny' }> {
+  const { application, nanny } = server.resources ?? {}
+  if (server.status !== 'running' || !application || !nanny)
+    return []
+  return [{ ...application, role: 'application' }, { ...nanny, role: 'nanny' }]
 }
 
 const NOTHING_RUNNING: LiveReadings = { responseMs: null, cpuPercent: null, rssBytes: null, processes: null }

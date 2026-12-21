@@ -42,6 +42,7 @@ export interface Harness {
   proxy: import('#src/services/proxy').ProxyService | null
   /** Every frame the panel published, newest last. */
   frames: AppState[]
+  stopFrames: () => void
   dispose: () => Promise<void>
 }
 
@@ -238,7 +239,7 @@ export async function makeHarness(options: {
   panelRef = panel
 
   const frames: AppState[] = []
-  hub.subscribe(null, (message) => {
+  const stopFrames = hub.subscribe(null, (message) => {
     if (message.type === 'state' && message.state !== undefined)
       frames.push(message.state)
   })
@@ -262,6 +263,7 @@ export async function makeHarness(options: {
     dir,
     hhDir,
     frames,
+    stopFrames,
     ui,
     proxy: proxyService,
     dispose: async () => {

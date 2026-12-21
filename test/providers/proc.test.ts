@@ -9,6 +9,32 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const computesCpuFromDelta = process.platform !== 'darwin'
 
 describe('process sampler', () => {
+  it('separates a nanny from its descendants in the same sample and preserves the total', async () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    try {
+      await new Promise(resolve => child.once('spawn', resolve))
+      const sampler = new ProcessSampler(1000)
+      const roots = new Set([process.pid])
+      const now = Date.now()
+      const first = (await sampler.sampleMany([process.pid], now, roots)).get(process.pid)!
+      expect(first.nanny?.processes).toBe(1)
+      expect(first.application!.processes).toBeGreaterThanOrEqual(1)
+      expect(first.application!.processes + 1).toBe(first.processes)
+      expect(first.application!.rssBytes + first.nanny!.rssBytes).toBe(first.rssBytes)
+      if (computesCpuFromDelta) {
+        expect(first.application!.cpuPercent).toBeNull()
+        expect(first.nanny!.cpuPercent).toBeNull()
+      }
+      expect((await sampler.sampleMany([process.pid], now, roots)).get(process.pid)).toEqual(first)
+      expect(await sampler.sample(process.pid, now)).not.toHaveProperty('nanny')
+      const next = (await sampler.sampleMany([process.pid], now + 2000, roots)).get(process.pid)!
+      expect(next.application!.cpuPercent! + next.nanny!.cpuPercent!).toBeCloseTo(next.cpuPercent!, 0)
+    }
+    finally {
+      child.kill()
+    }
+  })
+
   it('reports the tree of the current process', async () => {
     const sampler = new ProcessSampler()
     const sample = await sampler.sample(process.pid)
@@ -187,33 +213,42 @@ describe('process sampler across a changing tree', () => {
     }
   })
 
-  function rootWithChild(childSource: string, delayMs = 0): ReturnType<typeof spawn> {
+  function rootWithChild(childSource: string, delayMs = 0) {
     const script = `
       const { spawn } = require('node:child_process')
       setTimeout(() => {
-        spawn(process.execPath, ['-e', ${JSON.stringify(childSource)}], { stdio: 'ignore' })
+        const burner = spawn(process.execPath, ['-e', ${JSON.stringify(childSource)}], { stdio: 'ignore' })
+        burner.once('spawn', () => process.send('spawned'))
+        burner.once('exit', () => process.send('exited'))
       }, ${delayMs})
       setInterval(() => {}, 1000)
     `
-    const child = spawn(process.execPath, ['-e', script], { stdio: 'ignore' })
+    const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
     trees.push(child)
-    return child
+    // Register both signals up front. Startup can take longer than a fixed sample delay on CI.
+    const signal = (phase: string) => new Promise<void>((resolve) => {
+      child.on('message', (message) => {
+        if (message === phase)
+          resolve()
+      })
+    })
+    return { pid: child.pid!, spawned: signal('spawned'), exited: signal('exited') }
   }
 
   it.skipIf(process.platform === 'win32')('keeps reporting cpu after a busy child exits the tree', async () => {
     // The tree shrinks between samples while the root stays alive.
     const root = rootWithChild('const end = Date.now() + 1500; while (Date.now() < end);')
     const sampler = new ProcessSampler()
-    await sampler.sample(root.pid!)
+    await sampler.sample(root.pid)
 
-    await sleep(600)
-    const whileBurning = await sampler.sample(root.pid!)
+    await root.spawned
+    const whileBurning = await sampler.sample(root.pid)
     expect(whileBurning).not.toBeNull()
     expect(whileBurning!.processes, 'the burner must be counted inside the tree').toBe(2)
 
     // The root must still report CPU after its child exits.
-    await sleep(1600)
-    const afterExit = await sampler.sample(root.pid!)
+    await root.exited
+    const afterExit = await sampler.sample(root.pid)
     expect(afterExit, 'the root outlived its child').not.toBeNull()
     expect(afterExit!.processes, 'the tree is the root alone again').toBe(1)
     expect(
@@ -226,10 +261,10 @@ describe('process sampler across a changing tree', () => {
     // The child spawns only after the first sample, and has banked ~1 s of CPU by the second.
     const root = rootWithChild('const end = Date.now() + 4000; while (Date.now() < end);', 700)
     const sampler = new ProcessSampler()
-    await sampler.sample(root.pid!)
+    await sampler.sample(root.pid)
 
     await sleep(1500)
-    const sample = await sampler.sample(root.pid!)
+    const sample = await sampler.sample(root.pid)
     expect(sample).not.toBeNull()
     expect(sample!.cpuPercent, 'the new child is in the tree').not.toBeNull()
     expect(

@@ -3,9 +3,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  HEARTBEAT_STALE_MS,
+  NANNY_HEARTBEAT_MS,
   nannyLogFile,
   nannySpecPath,
   nannyStatePath,
@@ -14,6 +16,12 @@ import {
   takeNannySpec,
   writeNannySpec,
 } from '#src/providers/nanny'
+
+it('limits idle state rewrites and leaves time for delayed heartbeats on older panels', () => {
+  expect(NANNY_HEARTBEAT_MS).toBeGreaterThanOrEqual(15_000)
+  expect(NANNY_HEARTBEAT_MS + 10_000).toBeLessThanOrEqual(HEARTBEAT_STALE_MS)
+  expect(HEARTBEAT_STALE_MS).toBe(30_000)
+})
 
 const CLI_ENTRY = fileURLToPath(new URL('../../src/cli.ts', import.meta.url))
 
@@ -80,7 +88,7 @@ function linesOf(file: string): Array<{ stream: string, text: string }> {
 
 async function startNanny(spec: NannySpec, specPath: string, statePath: string): Promise<number> {
   const { spawn } = await import('node:child_process')
-  writeNannySpec(specPath, spec)
+  const handoff = writeNannySpec(specPath, spec)
   const child = spawn(process.execPath, [
     '--import',
     import.meta.resolve('tsx'),
@@ -92,7 +100,7 @@ async function startNanny(spec: NannySpec, specPath: string, statePath: string):
     specPath,
     '--state',
     statePath,
-  ], { stdio: 'ignore' })
+  ], { stdio: 'ignore', env: { ...process.env, ...handoff } })
   child.unref()
   cleanups.push(async () => {
     // Windows refuses to remove a directory a live process sits in, so both pids are killed first.
@@ -181,18 +189,30 @@ describe('nanny', () => {
 
   /** Not on Windows: a grandchild's inherited stderr does not reach this nanny's pipes there. */
   it.runIf(process.platform !== 'win32')('drains the pipes before it exits, so output still in flight reaches the log', async () => {
-    // Deterministic: a helper sharing the pipes writes ~150 ms after the entry's own process exits.
+    // Have the helper announce it is ready before the parent exits. Otherwise slow interpreter
+    // startup can consume the entire drain window before the intended 150 ms delay even starts.
     const dir = await tempDir()
     const logDir = path.join(dir, 'logs')
     const specPath = path.join(dir, 'keep.spec.json')
     const statePath = path.join(dir, 'keep.json')
     const logFile = nannyLogFile(logDir, 'keep')
 
-    const tail = 'const line = "x".repeat(1023) + "\\n"; setTimeout(() => { process.stderr.write(line.repeat(512)); process.stderr.write("THE-LAST-LINE\\n") }, 150)'
+    const tail = [
+      'const line = "x".repeat(1023) + "\\n"',
+      'process.once("disconnect", () => setTimeout(() => {',
+      '  process.stderr.write(line.repeat(512))',
+      '  process.stderr.write("THE-LAST-LINE\\n")',
+      '}, 150))',
+      'process.send("ready")',
+    ].join('\n')
+    const parent = [
+      `const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(tail)}], { stdio: ["inherit", "inherit", "inherit", "ipc"] })`,
+      'helper.once("message", () => process.exit(3))',
+    ].join('\n')
     const nannyPid = await startNanny({
       ...baseSpec(dir),
       logs: { persist: true, maxBytes: 50_000_000, keep: 3 },
-      args: ['-e', `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(tail)}], { stdio: 'inherit' }).unref(); process.exitCode = 3`],
+      args: ['-e', parent],
     }, specPath, statePath)
 
     await waitFor('the nanny process to exit', () => isAlive(nannyPid) ? undefined : true)
@@ -200,6 +220,74 @@ describe('nanny', () => {
     expect(lines.filter(line => line.text.startsWith('x')).length).toBe(512)
     expect(lines.at(-1)?.text).toBe('THE-LAST-LINE')
     expect(readNannyState(statePath)?.lastExit?.code).toBe(3)
+  })
+
+  it('validates before writing and keeps invalid secrets off disk', async () => {
+    const dir = await tempDir()
+    const file = nannySpecPath(dir, 'keep')
+    const spec = baseSpec(dir)
+    spec.logs.keep = 0
+    expect(() => writeNannySpec(file, spec)).toThrow('invalid nanny spec')
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('runs a validated spec without loading ArkType or passing the digest to the child', async () => {
+    const dir = await tempDir()
+    const file = nannySpecPath(dir, 'keep')
+    const state = nannyStatePath(dir, 'keep')
+    const spec = baseSpec(dir)
+    spec.args = ['-e', 'process.exitCode = process.env.HHOSTED_NANNY_SPEC_SHA256 === undefined ? 0 : 1']
+    const handoff = writeNannySpec(file, spec)
+    const guard = path.join(dir, 'guard.mjs')
+    fs.writeFileSync(guard, [
+      'import { registerHooks } from "node:module"',
+      'registerHooks({ resolve(name, context, next) {',
+      '  if (name === "arktype") throw new Error("nanny imported ArkType")',
+      '  return next(name, context)',
+      '} })',
+    ].join('\n'))
+    const { spawnSync } = await import('node:child_process')
+    const result = spawnSync(process.execPath, [
+      '--import',
+      import.meta.resolve('tsx'),
+      '--import',
+      pathToFileURL(guard).href,
+      CLI_ENTRY,
+      '__nanny',
+      '--id',
+      spec.serverId,
+      '--spec',
+      file,
+      '--state',
+      state,
+    ], { env: { ...process.env, ...handoff }, encoding: 'utf8', timeout: 20_000 })
+    expect(result.status, result.stderr).toBe(0)
+    expect(readNannyState(state)?.lastExit?.code).toBe(0)
+  })
+
+  it('rejects a spec swapped after validation and removes the replacement', async () => {
+    const dir = await tempDir()
+    const file = nannySpecPath(dir, 'keep')
+    const spec = baseSpec(dir)
+    const handoff = writeNannySpec(file, spec)
+    fs.writeFileSync(file, JSON.stringify({ ...spec, args: ['-e', 'process.exit(0)'] }))
+    const { spawnSync } = await import('node:child_process')
+    const result = spawnSync(process.execPath, [
+      '--import',
+      import.meta.resolve('tsx'),
+      CLI_ENTRY,
+      '__nanny',
+      '--id',
+      spec.serverId,
+      '--spec',
+      file,
+      '--state',
+      nannyStatePath(dir, 'keep'),
+    ], { env: { ...process.env, ...handoff }, encoding: 'utf8', timeout: 20_000 })
+    expect(result.stderr).toContain('nanny spec changed')
+    expect(result.status).toBe(1)
+    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.existsSync(nannyStatePath(dir, 'keep'))).toBe(false)
   })
 
   it('consumes a spec it cannot parse, so no secret file is left behind', async () => {

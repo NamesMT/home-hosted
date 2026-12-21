@@ -23,8 +23,9 @@ import { fileURLToPath } from 'node:url'
  * mean an `fs` call before the check that exists to report a missing runtime.
  */
 const REQUIRED_MAJOR = 24
+const isBun = Boolean(process.versions.bun)
 const major = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10)
-if (!(major >= REQUIRED_MAJOR)) {
+if (!isBun && !(major >= REQUIRED_MAJOR)) {
   process.stderr.write(
     `home-hosted needs Node ${REQUIRED_MAJOR} or newer — this is ${process.versions.node}.\n`
     + `Install a newer Node (https://nodejs.org) or run it with \`npx node@${REQUIRED_MAJOR} bin/home-hosted.mjs\`.\n`,
@@ -39,7 +40,7 @@ const hasBuild = fs.existsSync(built)
 
 const commandArgs = hasBuild
   ? [built, ...args]
-  : ['--import', 'tsx', path.join(root, 'src', 'cli.ts'), ...args]
+  : [...(isBun ? [] : ['--import', 'tsx']), path.join(root, 'src', 'cli.ts'), ...args]
 
 const child = spawn(process.execPath, commandArgs, {
   // The caller's directory is the project: relative entry paths resolve there.

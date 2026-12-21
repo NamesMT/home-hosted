@@ -1,6 +1,6 @@
 import type { LogLine, LogStream } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { LineSplitter, LogBuffer } from '#src/services/log-buffer'
 
 function line(text: string): LogLine {
@@ -8,6 +8,29 @@ function line(text: string): LogLine {
 }
 
 describe('logBuffer', () => {
+  it('keeps chronological slices through wraps, large evictions and reuse without shifting the array', () => {
+    const buffer = new LogBuffer(5)
+    const splice = vi.spyOn(Array.prototype, 'splice')
+    let calls = 0
+    try {
+      for (let i = 0; i < 13; i++) buffer.push(line(String(i)))
+      calls = splice.mock.calls.length
+    }
+    finally {
+      splice.mockRestore()
+    }
+    expect(calls).toBe(0)
+    expect(buffer.list(4).map(item => item.text)).toEqual(['9', '10', '11', '12'])
+    const huge = line('x'.repeat(4 * 1024 * 1024 + 1))
+    buffer.push(huge)
+    expect(buffer.list()).toEqual([huge])
+    buffer.extend([line('a'), line('b')])
+    expect(buffer.list(0)).toEqual([line('a'), line('b')])
+    buffer.clear()
+    buffer.push(line('again'))
+    expect(buffer.list()).toEqual([line('again')])
+  })
+
   it('keeps only the newest lines once at capacity', () => {
     const buffer = new LogBuffer(3)
     buffer.extend([line('a'), line('b'), line('c'), line('d')])

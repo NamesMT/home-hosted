@@ -20,6 +20,7 @@ import { type } from 'arktype'
 import { AGENT_SKILL_NAME, renderAgentSkill, skillMetadata } from '#src/helpers/agent-skill'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
+import { isStandalone } from '#src/helpers/runtime'
 import { lazy } from '#src/shared/lazy'
 
 export const SKILL_FILE = 'SKILL.md'
@@ -209,7 +210,7 @@ export interface SkillCommandInput {
 
 /**
  * The shell words an agent types to reach this panel. `hh` when the first `hh` on PATH is a
- * home-hosted install (any release talks to the same panel through its home); otherwise this Node
+ * home-hosted install (any release talks to the same panel through its home); otherwise this runtime
  * and this package's entry by absolute path, which works from any shell and any PATH. `--home` is
  * added whenever the panel lives outside the default home.
  */
@@ -218,9 +219,11 @@ export function skillCommand(input: SkillCommandInput): string {
   const override = input.override?.trim()
   const program = override !== undefined && override.length > 0
     ? override
-    : hhOnPath(input.pathEnv, input.platform)
-      ? 'hh'
-      : `${quote(input.execPath)} ${quote(path.join(input.packageRoot, 'bin', 'home-hosted.mjs'))}`
+    : isStandalone()
+      ? quote(input.execPath)
+      : hhOnPath(input.pathEnv, input.platform)
+        ? 'hh'
+        : `${quote(input.execPath)} ${quote(path.join(input.packageRoot, 'bin', 'home-hosted.mjs'))}`
   return samePath(input.home, input.defaultHome) ? program : `${program} --home ${quote(input.home)}`
 }
 

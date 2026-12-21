@@ -31,7 +31,7 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { dialHost } from '#src/helpers/bind'
 import { logger } from '#src/helpers/logger'
 import { dataRoot, ensureStateDir, projectDir, proxyChallengeAuthPath } from '#src/helpers/paths'
-import { nannyArgv } from '#src/helpers/runtime'
+import { nannyLaunch } from '#src/helpers/runtime'
 import { ddnsProvider } from '#src/providers/ddns'
 import { normalizeHost } from '#src/providers/ddns/types'
 import { splitHost } from '#src/providers/ddns/zone'
@@ -1354,7 +1354,7 @@ export class ProxyService {
       ...this.engine.env({ configPath: this.options.configPath, engineDir: this.options.engineDir, admin }),
       HHOSTED_SERVER_ID: PROXY_ID,
     }
-    writeNannySpec(specPath, {
+    const handoff = writeNannySpec(specPath, {
       serverId: PROXY_ID,
       command: this.enginePath,
       args: this.engine.runArgs({ configPath: this.options.configPath, engineDir: this.options.engineDir, admin }),
@@ -1366,9 +1366,10 @@ export class ProxyService {
       stop: { signal: 'SIGTERM', killGroup: false, graceMs: 10_000, killPortHolders: false },
     })
 
-    const nanny = spawn(process.execPath, nannyArgv(nannyEntryPoint(), PROXY_ID, specPath, statePath), {
+    const launch = nannyLaunch(nannyEntryPoint(), PROXY_ID, specPath, statePath)
+    const nanny = spawn(launch.command, launch.args, {
       cwd: this.options.engineDir,
-      env: { ...process.env, ...env, HHOSTED_HOME: dataRoot, HHOSTED_PROJECT: projectDir },
+      env: { ...process.env, ...env, HHOSTED_HOME: dataRoot, HHOSTED_PROJECT: projectDir, ...handoff },
       stdio: ['ignore', 'ignore', 'ignore'],
       detached: true,
       windowsHide: true,

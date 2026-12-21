@@ -5,7 +5,7 @@ import { cpuCapacity } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
 import { existingLogFile } from '@shared/log-download'
 import { portReading } from '@shared/port-reading'
-import { liveReadings } from '@shared/server-readings'
+import { liveProcessParts, liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -135,6 +135,14 @@ const stats = computed(() => {
     { key: 'crashes', label: t('views.serverDetail.crashes24'), value: String(value.history.crashes) },
     { key: 'lastcrash', label: t('views.serverDetail.lastCrash'), value: formatAgo(value.history.lastCrashAt, now.value) },
   ]
+  for (const part of liveProcessParts(value)) {
+    const label = part.role === 'application' ? t('views.serverDetail.application') : t('views.serverDetail.nanny')
+    rows.push(
+      { key: `${part.role}-cpu`, label: `${label} · CPU`, value: part.cpuPercent === null ? '—' : `${part.cpuPercent.toFixed(1)}%` },
+      { key: `${part.role}-rss`, label: `${label} · RSS`, value: formatBytesShort(part.rssBytes) },
+      { key: `${part.role}-procs`, label: `${label} · ${t('views.serverDetail.processes')}`, value: String(part.processes) },
+    )
+  }
   if (value.nextRetryAt !== null)
     rows.push({ key: 'retry', label: t('views.serverDetail.nextAttempt'), value: relativeFrom(value.nextRetryAt, now.value) })
   // Gated on the verdict, not just the timestamp: an older panel left the timestamp behind when a

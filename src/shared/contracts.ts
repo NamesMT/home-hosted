@@ -1048,12 +1048,22 @@ const serverHistorySchema = lazy(() => type({
 }))
 export type ServerHistory = typeof serverHistorySchema.infer
 
-const processResourcesSchema = lazy(() => type({
+const processPartSchema = lazy(() => type({
   cpuPercent: 'number | null',
-  /** RSS of the process and its descendants. */
-  rssBytes: 'number | null',
+  rssBytes: 'number',
   processes: 'number',
-  sampledAt: 'number',
+}))
+export type ProcessPart = typeof processPartSchema.infer
+
+const processResourcesSchema = lazy(() => type({
+  /** Optional breakdown for a tree rooted at a known nanny. Totals still include both. */
+  'application?': processPartSchema,
+  'nanny?': processPartSchema,
+  'cpuPercent': 'number | null',
+  /** RSS of the process and its descendants. */
+  'rssBytes': 'number | null',
+  'processes': 'number',
+  'sampledAt': 'number',
 }))
 export type ProcessResources = typeof processResourcesSchema.infer
 
@@ -1435,6 +1445,8 @@ const usageEntrySchema = lazy(() => type({
   /** Absent when nothing is running or the sampler has no sample yet. */
   'cpuPercent?': 'number',
   'rssBytes?': 'number',
+  'application?': processPartSchema,
+  'nanny?': processPartSchema,
   'processes?': 'number',
   'sampledAt?': 'number',
   /** Behaviour over the history window, from `ServerView.history`; absent when nothing is known yet. */

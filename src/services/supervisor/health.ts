@@ -47,6 +47,7 @@ export function endProcessReadings(entry: Entry): void {
   entry.startedFrom = null
   entry.adopted = false
   entry.runPersistent = null
+  entry.nannyPid = null
   entry.responseMs = null
   entry.resources = null
   entry.resourcesFromContainers = false
@@ -250,7 +251,8 @@ export async function sampleResources(entries: Iterable<Entry>, sampler: Process
   // The run each sample is for: a stop or restart that lands while the scan is out must win.
   const runs = new Map(due.map(entry => [entry, { token: entry.runToken, pid: entry.pid }]))
   try {
-    const samples = await sampler.sampleMany(due.map(entry => entry.pid!))
+    const nannies = new Set(due.filter(entry => entry.pid === entry.nannyPid).map(entry => entry.pid!))
+    const samples = await sampler.sampleMany(due.map(entry => entry.pid!), Date.now(), nannies)
     for (const entry of due) {
       const run = runs.get(entry)!
       if (entry.runToken !== run.token || entry.pid !== run.pid)

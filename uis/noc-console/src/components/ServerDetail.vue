@@ -6,7 +6,7 @@ import { cpuBand } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
-import { liveReadings } from '@shared/server-readings'
+import { liveProcessParts, liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -242,6 +242,13 @@ function ledClass(status: ServerStatus): string {
 <template>
   <div class="split__half--detail">
     <div class="detailbox">
+      <div v-for="part in liveProcessParts(server)" :key="part.role" class="detailbox__row">
+        <span class="detailbox__k">{{ part.role }}</span>
+        <span class="detailbox__v">
+          {{ part.cpuPercent === null ? '—' : `${part.cpuPercent.toFixed(1)}%` }} CPU ·
+          {{ briefBytes(part.rssBytes) }} RSS · {{ part.processes }} procs
+        </span>
+      </div>
       <div class="row">
         <span class="led" :class="ledClass(server.status)" />
         <span class="mono" style="color: var(--text-hi); font-size: 14px">{{ label }}</span>

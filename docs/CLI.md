@@ -5,6 +5,11 @@ flag; `home-hosted <command> --help` (or `home-hosted help <command>`) prints on
 misspelled command or flag suggests the one you meant. This page is what each command does; the rules
 a script can rely on are at the end, under [For scripts](#for-scripts).
 
+The detached panel, persistent server nannies, reverse proxy nanny and installed service use the
+runtime that started the CLI. The standard npm command uses Node. To try Bun from a built checkout,
+run `bun dist/cli.js up`. Bun support is experimental. Each managed server still runs the command
+in its configuration. Restarting the panel leaves existing persistent nannies on their original runtime.
+
 ## The panel and one server
 
 - **`up`** starts the panel detached. `--port`/`--host` are saved to `settings.json`, so the next plain

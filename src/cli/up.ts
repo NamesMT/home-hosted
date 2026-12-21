@@ -8,7 +8,7 @@ import { defineCommand } from 'citty'
 import { buildDaemonArgv } from '#src/cli/args'
 import { bold, delay, dim, fail, firstRunPasswordState, green, invocation, paint, unrecordedFirstRunHint } from '#src/cli/io'
 import { rotateLog, tailLog } from '#src/helpers/daemon-log'
-import { runtimeArgs } from '#src/helpers/runtime'
+import { cliLaunch } from '#src/helpers/runtime'
 import { versionMismatchNote } from '#src/helpers/version'
 
 /** `up` starts the panel; without `--foreground` it re-spawns itself detached. */
@@ -167,7 +167,8 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
   // `0600`: on a first boot the daemon's stderr carries the generated secret.
   const log = fs.openSync(daemonLogPath, 'a', 0o600)
 
-  const child = spawn(process.execPath, [...runtimeArgs(), entry, ...buildDaemonArgv(flags)], {
+  const launch = cliLaunch(entry, buildDaemonArgv(flags))
+  const child = spawn(launch.command, launch.args, {
     detached: true,
     cwd: projectDir,
     env: { ...process.env, HHOSTED_HOME: dataRoot, HHOSTED_PROJECT: projectDir },

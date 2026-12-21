@@ -1,5 +1,7 @@
 KEY,en,vi,zh-CN,ja,es,ko,ru,fr,de
 views.serverDetail.allServers,All servers,Mọi máy chủ,所有服务器,すべてのサーバー,Todos los servidores,모든 서버,Все серверы,Tous les serveurs,Alle Server
+views.serverDetail.application,App,Ứng dụng,应用,アプリ,Aplicación,앱,Приложение,Appli,App
+views.serverDetail.nanny,Nanny,Giám sát,守护进程,監視役,Supervisor,감시자,Супервизор,Superviseur,Wächter
 views.serverDetail.autostart,Autostart with the panel,Tự khởi động cùng bảng điều khiển,随面板一起自动启动,パネルとともに自動起動,Iniciar con el panel,제어판과 함께 자동 시작,Автозапуск вместе с панелью,Démarrer avec le panneau,Autostart mit dem Panel
 views.serverDetail.backToServers,Back to servers,Quay lại danh sách máy chủ,返回服务器列表,サーバーに戻る,Volver a los servidores,서버로 돌아가기,Назад к серверам,Retour aux serveurs,Zurück zu den Servern
 views.serverDetail.bind,Bind,lắng nghe trên,绑定,バインド,Enlace,바인드,Привязка,Liaison,Bindung

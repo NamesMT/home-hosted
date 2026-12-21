@@ -2,7 +2,7 @@ import type { LogLine } from '#src/shared/contracts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LogRelay } from '#src/services/log-relay'
 
 const cleanups: Array<() => void> = []
@@ -22,6 +22,43 @@ function write(file: string, text: string, stream: LogLine['stream'] = 'stdout')
 }
 
 describe('log relay', () => {
+  it('backs off only quiet unwatched files, waking on a viewer or new lines', async () => {
+    const file = await tempFile()
+    let watched = false
+    const seen: string[] = []
+    vi.useFakeTimers()
+    const relay = new LogRelay({
+      isWatched: id => watched && id === 'keep',
+      onLines: (_, lines) => seen.push(...lines.map(line => line.text)),
+    })
+    try {
+      relay.follow('keep', file)
+      vi.advanceTimersByTime(10000)
+      write(file, 'quiet')
+      vi.advanceTimersByTime(250)
+      expect(seen).toEqual([])
+      watched = true
+      vi.advanceTimersByTime(250)
+      expect(seen).toEqual(['quiet'])
+      watched = false
+      write(file, 'active')
+      vi.advanceTimersByTime(250)
+      expect(seen).toEqual(['quiet', 'active'])
+      vi.advanceTimersByTime(10000)
+      fs.renameSync(file, `${file}.1`)
+      write(file, 'rotated')
+      vi.advanceTimersByTime(2000)
+      expect(seen).toEqual(['quiet', 'active', 'rotated'])
+      vi.advanceTimersByTime(10000)
+      write(file, 'crash', 'stderr')
+      expect(relay.unfollow('keep').map(line => line.text)).toEqual(['crash'])
+    }
+    finally {
+      relay.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('hands back the lines a file gained after the last poll', async () => {
     // A nanny can write its last lines and exit between two polls; those lines exist only in the file.
     const file = await tempFile()

@@ -588,6 +588,8 @@ const commandNames = Object.keys(COMMANDS)
 
 /** `engines` is advisory (`npx` ignores it), so the floor is checked first, with no `#src` import. */
 function assertNodeFloor(): void {
+  if (process.versions.bun)
+    return
   const required = 24
   const found = Number(process.versions.node.split('.')[0])
   if (Number.isFinite(found) && found >= required)

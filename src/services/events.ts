@@ -4,6 +4,9 @@ import { serverKey } from '#src/shared/server-key'
 /** `seq` is the panel-wide frame number: the SSE `id:` line, and what a resume addresses. */
 export type EventListener = (message: SseMessage, seq: number) => void
 
+/** Polling hint only. null means all workspaces, [] means no logs. API filtering stays authoritative. */
+type LogInterest = readonly string[] | null
+
 const ALL = '*'
 
 /** Kept for a resume: both ceilings apply (a log frame can be a large batch), oldest first out. */
@@ -24,7 +27,7 @@ function frameBytes(message: SseMessage): number {
 export { serverKey } from '#src/shared/server-key'
 
 export class EventHub {
-  private readonly listeners = new Map<string, Set<EventListener>>()
+  private readonly listeners = new Map<string, Map<EventListener, LogInterest>>()
   /** Per panel, not per stream, so an `id` is meaningful across a reconnect. */
   private seq = 0
   private readonly buffer: Array<{ seq: number, message: SseMessage, bytes: number }> = []
@@ -38,10 +41,31 @@ export class EventHub {
     return this.buffer.length
   }
 
-  subscribe(key: string | null, listener: EventListener): () => void {
+  get hasStateListeners(): boolean {
+    return (this.listeners.get(ALL)?.size ?? 0) > 0
+  }
+
+  hasLogListeners(workspaceId: string, serverId: string): boolean {
+    if (this.listeners.size === 0)
+      return false
+    return this.watchesLogs(ALL, workspaceId) || this.watchesLogs(serverKey(workspaceId, serverId), workspaceId)
+  }
+
+  private watchesLogs(key: string, workspaceId: string): boolean {
+    const bucket = this.listeners.get(key)
+    if (!bucket)
+      return false
+    for (const interest of bucket.values()) {
+      if (interest === null || interest.includes(workspaceId))
+        return true
+    }
+    return false
+  }
+
+  subscribe(key: string | null, listener: EventListener, logs: LogInterest = null): () => void {
     const bucketKey = key ?? ALL
-    const bucket = this.listeners.get(bucketKey) ?? new Set<EventListener>()
-    bucket.add(listener)
+    const bucket = this.listeners.get(bucketKey) ?? new Map<EventListener, LogInterest>()
+    bucket.set(listener, logs)
     this.listeners.set(bucketKey, bucket)
 
     return () => {
@@ -55,12 +79,12 @@ export class EventHub {
    * Replays the buffered frames after `since`, then subscribes. The replay is synchronous, so no frame
    * can land in the gap.
    */
-  subscribeFrom(key: string | null, since: number, listener: EventListener): () => void {
+  subscribeFrom(key: string | null, since: number, listener: EventListener, logs: LogInterest = null): () => void {
     for (const entry of this.buffer) {
       if (entry.seq > since && matches(key, entry.message))
         listener(entry.message, entry.seq)
     }
-    return this.subscribe(key, listener)
+    return this.subscribe(key, listener, logs)
   }
 
   publish(message: SseMessage): void {
@@ -89,7 +113,7 @@ export class EventHub {
     const bucket = this.listeners.get(key)
     if (!bucket)
       return
-    for (const listener of [...bucket]) {
+    for (const listener of [...bucket.keys()]) {
       try {
         listener(message, seq)
       }

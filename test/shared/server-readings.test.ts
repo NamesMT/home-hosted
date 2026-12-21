@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { liveReadings, sumReadings } from '#src/shared/server-readings'
+import { liveProcessParts, liveReadings, sumReadings } from '#src/shared/server-readings'
 
 /** A newer UI may read an older panel that kept readings across an adopted entry's stop. */
 describe('liveReadings', () => {
   const readings = { cpuPercent: 0.2, rssBytes: 64_241_664, processes: 1, sampledAt: 1000 }
+
+  it('shows both process parts only for a running nanny with a complete split', () => {
+    const part = { cpuPercent: null, rssBytes: 12, processes: 1 }
+    const resources = { ...readings, nanny: part, application: part }
+    expect(liveProcessParts({ status: 'running', resources })).toEqual([
+      { role: 'application', ...part },
+      { role: 'nanny', ...part },
+    ])
+    expect(liveProcessParts({ status: 'running', resources: readings })).toEqual([])
+    expect(liveProcessParts({ status: 'stopped', resources })).toEqual([])
+    expect(liveProcessParts({ status: 'running', resources: { ...readings, nanny: part } })).toEqual([])
+  })
 
   it('reports the numbers of a running process', () => {
     expect(liveReadings({ status: 'running', responseMs: 2, resources: readings })).toEqual({

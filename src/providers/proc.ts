@@ -1,4 +1,4 @@
-import type { ProcessResources } from '#src/shared/contracts'
+import type { ProcessPart, ProcessResources } from '#src/shared/contracts'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import process from 'node:process'
@@ -340,7 +340,7 @@ export class ProcessSampler {
     return samples.get(rootPid) ?? null
   }
 
-  async sampleMany(rootPids: number[], now = Date.now()): Promise<Map<number, ProcessResources | null>> {
+  async sampleMany(rootPids: number[], now = Date.now(), nannies?: ReadonlySet<number>): Promise<Map<number, ProcessResources | null>> {
     const results = new Map<number, ProcessResources | null>()
     if (rootPids.length === 0)
       return results
@@ -358,8 +358,16 @@ export class ProcessSampler {
 
     // The same scan this sampler already differenced: a second delta would be zero, not a reading.
     if (this.previousTable !== null && this.previousTable.at === scannedAt && rows.length > 0) {
-      for (const rootPid of rootPids)
-        results.set(rootPid, this.lastReadings.get(rootPid) ?? null)
+      for (const rootPid of rootPids) {
+        const last = this.lastReadings.get(rootPid)
+        if (last?.nanny && !nannies?.has(rootPid)) {
+          const { cpuPercent, rssBytes, processes, sampledAt } = last
+          results.set(rootPid, { cpuPercent, rssBytes, processes, sampledAt })
+        }
+        else {
+          results.set(rootPid, last ?? null)
+        }
+      }
       return results
     }
 
@@ -384,17 +392,11 @@ export class ProcessSampler {
         tableCpuSeconds.set(row.pid, row.cpuSeconds / ticks)
     }
 
-    for (const rootPid of rootPids) {
-      if (!byPid.has(rootPid)) {
-        results.set(rootPid, null)
-        continue
-      }
-
-      const wasForgotten = this.forgotten.delete(rootPid)
-      const pids = collectTree(rootPid, children)
+    // All parts use the same process table, counter baseline and elapsed time. In particular,
+    // a missing CPU sample stays null and rounding the total never changes either component.
+    function measure(pids: number[], wasForgotten: boolean): ProcessPart {
       let rssKb = 0
       let percentAverage: number | null = null
-      const treeSeconds = new Map<number, number>()
 
       for (const pid of pids) {
         const row = byPid.get(pid)
@@ -403,23 +405,37 @@ export class ProcessSampler {
         rssKb += row.rssKb
         if (row.cpuPercent !== undefined)
           percentAverage = (percentAverage ?? 0) + row.cpuPercent
-        if (row.cpuSeconds !== undefined)
-          treeSeconds.set(pid, row.cpuSeconds / ticks)
       }
 
-      const usedSeconds = before === null
+      const usedSeconds = before === null || wasForgotten || percentAverage !== null
         ? null
-        : treeCpuUsedSeconds(before.cpuSeconds, treeSeconds, pids)
+        : treeCpuUsedSeconds(before.cpuSeconds, tableCpuSeconds, pids)
       let cpuPercent: number | null = percentAverage
-      if (cpuPercent === null && !wasForgotten && usedSeconds !== null && elapsedSeconds > 0)
+      if (usedSeconds !== null && elapsedSeconds > 0)
         cpuPercent = (usedSeconds / elapsedSeconds) * 100
 
-      results.set(rootPid, {
+      return {
         cpuPercent: cpuPercent === null ? null : Math.round(cpuPercent * 10) / 10,
         rssBytes: Math.round(rssKb * 1024),
         processes: pids.length,
-        sampledAt: scannedAt,
-      })
+      }
+    }
+
+    for (const rootPid of rootPids) {
+      if (!byPid.has(rootPid)) {
+        results.set(rootPid, null)
+        continue
+      }
+
+      const wasForgotten = this.forgotten.delete(rootPid)
+      const pids = collectTree(rootPid, children)
+      const reading: ProcessResources = { ...measure(pids, wasForgotten), sampledAt: scannedAt }
+      if (nannies?.has(rootPid)) {
+        // collectTree always visits the root first, followed by every descendant.
+        reading.nanny = measure([rootPid], wasForgotten)
+        reading.application = measure(pids.slice(1), wasForgotten)
+      }
+      results.set(rootPid, reading)
     }
 
     this.previousTable = { at: scannedAt, cpuSeconds: tableCpuSeconds }

@@ -303,6 +303,14 @@ The panel runs the entry under a **nanny** (the same CLI in a hidden mode) that 
 writes its log. The panel reattaches to the nanny on the next boot through
 `.hh/<workspace>/.state/<id>.json`.
 
+The nanny writes state immediately on startup and exit. Its heartbeat refreshes the file every
+20 seconds. When nobody is watching, the panel checks quiet log files every one to two seconds.
+Active logs and live viewers use the 250 ms interval. The panel drains the tail on exit.
+
+Server details show CPU, RSS and process counts for the application tree and its nanny separately.
+The total still includes both, including for `resources.maxRssBytes`. Compose limits use container
+readings as before.
+
 - **`down`, `restart` and `stop-all` leave it running** and say so. An explicit **Stop**, or removing or
   disabling the entry, ends it. The panel's **Stop all** asks (**Ignore** / **With persistent**);
   the API takes `POST /api/servers/stop-all?withPersistent=true`.

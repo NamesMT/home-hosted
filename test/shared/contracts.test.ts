@@ -59,6 +59,7 @@ import {
   settingsPatchSchema,
   settingsViewSchema,
   telegramChatsSchema,
+  usageViewSchema,
   workspaceCreateSchema,
   workspaceIdSchema,
   workspaceSettingsPatchSchema,
@@ -323,6 +324,13 @@ describe('view contracts', () => {
     }
 
     expect(serverViewSchema(view) instanceof type.errors).toBe(false)
+    const part = { processes: 1, cpuPercent: null, rssBytes: 123 }
+    const resources = { processes: 2, cpuPercent: null, rssBytes: 246, sampledAt: 10, application: part, nanny: part }
+    expect(serverViewSchema({ ...view, resources })).toMatchObject({ resources })
+    expect(serverViewSchema({ ...view, resources: { ...resources, nanny: 'invalid' } })).toBeInstanceOf(type.errors)
+    const usage = { id: 'app', workspaceId: 'default', label: 'App', status: 'running', application: part, nanny: part }
+    expect(usageViewSchema({ servers: [usage] })).toMatchObject({ servers: [usage] })
+    expect(usageViewSchema({ servers: [{ ...usage, application: 0 }] })).toBeInstanceOf(type.errors)
 
     expect(serverViewSchema(view), 'absent is valid').not.toBeInstanceOf(type.errors)
     expect(view).not.toHaveProperty('restartRequired')

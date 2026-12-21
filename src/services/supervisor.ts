@@ -916,6 +916,7 @@ export class Supervisor {
     if ('error' in launched)
       return this.failSpawn(entry, launched.error)
     this.attachChild(entry, launched.child, launched.detail, resolved.cwd)
+    entry.nannyPid = entry.pid
     this.persistent.follow(entry)
     return { ok: true }
   }

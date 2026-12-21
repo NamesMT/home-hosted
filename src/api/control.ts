@@ -535,6 +535,7 @@ function buildUsage(deps: AppDeps): { servers: Array<Record<string, unknown>>, s
       status: server.status,
       ...(resources?.cpuPercent == null ? {} : { cpuPercent: resources.cpuPercent }),
       ...(resources?.rssBytes == null ? {} : { rssBytes: resources.rssBytes }),
+      ...(resources?.nanny === undefined ? {} : { application: resources.application, nanny: resources.nanny }),
       ...(resources == null ? {} : { processes: resources.processes, sampledAt: resources.sampledAt }),
       ...(history == null
         ? {}

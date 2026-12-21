@@ -7,6 +7,34 @@ function logMessage(workspaceId: string, serverId: string): Parameters<EventHub[
 }
 
 describe('event hub', () => {
+  it('does not keep logs hot for state-only or other-workspace subscriptions, including resumes', () => {
+    const hub = new EventHub()
+    const off = hub.subscribe(null, vi.fn(), [])
+    expect(hub.hasStateListeners).toBe(true)
+    expect(hub.hasLogListeners('alpha', 'web')).toBe(false)
+    const limited = hub.subscribeFrom(null, 0, vi.fn(), ['beta'])
+    expect(hub.hasLogListeners('alpha', 'web')).toBe(false)
+    expect(hub.hasLogListeners('beta', 'web')).toBe(true)
+    off()
+    limited()
+    expect(hub.hasStateListeners).toBe(false)
+    expect(hub.hasLogListeners('beta', 'web')).toBe(false)
+  })
+
+  it('counts only listeners that can receive the frame', () => {
+    const hub = new EventHub()
+    const off = hub.subscribe('alpha/web', vi.fn())
+    expect(hub.hasStateListeners).toBe(false)
+    expect(hub.hasLogListeners('alpha', 'web')).toBe(true)
+    expect(hub.hasLogListeners('beta', 'web')).toBe(false)
+    const all = hub.subscribe(null, vi.fn())
+    expect(hub.hasStateListeners).toBe(true)
+    expect(hub.hasLogListeners('beta', 'web')).toBe(true)
+    all()
+    off()
+    expect(hub.hasLogListeners('alpha', 'web')).toBe(false)
+  })
+
   it('delivers a server-scoped message only to that workspace’s subscriber', () => {
     const hub = new EventHub()
     const alpha = vi.fn()

@@ -276,6 +276,12 @@ PORT=$(node -e "process.stdout.write(String(require('$HH/run.json').port))")
 curl -sS -H "x-home-hosted-token: $TOKEN" "http://127.0.0.1:$PORT/_hh/usage"
 ```
 
+For a persistent process tree, `/_hh/usage` and `home-hosted usage --json` include optional
+`application` and `nanny` objects alongside the combined readings. The same pair appears under
+`server.resources` in state snapshots. Each has `rssBytes`, `processes` and `cpuPercent` (null until
+available). The application includes all descendants of the nanny. These fields are absent for
+container readings and processes without a known nanny. Use the combined values for totals.
+
 `/_hh/api/*` forwards to the matching `/api` route, with every scope. `edit`, `rm`, `show`, `job
 add|edit|rm` and `workspace` use it, so the route's own validation and refusals apply to them.
 
