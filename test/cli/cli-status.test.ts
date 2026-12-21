@@ -8,7 +8,7 @@ import { renderAgentSkill } from '#src/helpers/agent-skill'
 import { smokeHome, smokeRunner } from '../support/cli-smoke'
 import { testPort } from '../support/ports'
 
-/** One panel serves every running-panel case: each `up` costs seconds, and no case changes what it reports. */
+/** Share the panel across cases. The last case switches off authentication. */
 const home = smokeHome('hh-status-')
 const runCli = smokeRunner(home)
 
@@ -176,9 +176,17 @@ describe('status against a running panel', () => {
     }
   })
 
-  it('explains anonymous loopback access beside the URL, in JSON and in the docs', () => {
+  it('explains anonymous loopback access beside the URL, in JSON and in the docs', async () => {
     const off = runCli(['account', 'disable-auth'])
     expect(off.status, off.stderr).toBe(0)
+    // disable-auth writes settings.json. Wait for the live policy independently
+    // of the CLI under test, including when ConfigWatch needs its 2s fallback poll.
+    const { probeUrl } = JSON.parse(fs.readFileSync(path.join(home, '.hh', 'run.json'), 'utf8')) as { probeUrl: string }
+    await expect.poll(async () => {
+      const session = await fetch(new URL('/api/auth/session', probeUrl))
+      return (await session.json() as { authRequired: boolean }).authRequired
+    }, { timeout: 10_000 }).toBe(false)
+
     const json = JSON.parse(runCli(['status', '--json']).stdout)
     expect(json.authRequired).toBe(false)
     expect(json.inventory).toEqual({ api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' })

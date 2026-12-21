@@ -29,7 +29,7 @@ export interface RestoreLock {
   replaced?: LockRecord
 }
 
-function readRecord(file: string): LockRecord | null {
+function readRecord(file: string, recoverInterruptedWrite = false): LockRecord | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LockRecord>
     if (typeof parsed.pid !== 'number' || typeof parsed.startedAt !== 'number')
@@ -42,7 +42,14 @@ function readRecord(file: string): LockRecord | null {
       birthAt: typeof parsed.birthAt === 'number' ? parsed.birthAt : null,
     }
   }
-  catch {
+  catch (error) {
+    // An interrupted exclusive write can leave empty or truncated JSON. Give a
+    // new owner time to finish and never reclaim a file on an I/O error.
+    if (recoverInterruptedWrite && error instanceof SyntaxError) {
+      const stat = fs.statSync(file, { throwIfNoEntry: false })
+      if (stat?.isFile() && Date.now() - stat.mtimeMs > 30_000)
+        fs.rmSync(file, { force: true })
+    }
     return null
   }
 }
@@ -96,7 +103,7 @@ function isLiveHolder(record: LockRecord): boolean {
   return holderIsAlive(record) && Date.now() - record.startedAt <= STALE_AFTER_MS
 }
 
-/** Take the restore lock, or `null` when somebody else holds it (the caller reports, never queues). */
+/** Take the restore lock, or return its current holder (the caller reports, never queues). */
 export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLock | { heldBy: LockRecord } {
   return acquireStateLock(hhDir, 'restore.lock', action)
 }
@@ -114,15 +121,7 @@ export function acquireStateLock(hhDir: string, name: 'restore.lock' | 'run.lock
     fs.rmSync(file, { force: true })
   }
 
-  // A crash between exclusive creation and writing the owner can leave an empty
-  // run.lock. Only reclaim old empty files, never a writer still publishing its PID.
-  if (name === 'run.lock') {
-    const stat = fs.statSync(file, { throwIfNoEntry: false })
-    if (stat?.size === 0 && Date.now() - stat.mtimeMs > 30_000)
-      fs.rmSync(file, { force: true })
-  }
-
-  const existing = readRecord(file)
+  const existing = readRecord(file, name === 'run.lock')
   if (existing !== null) {
     if (isLiveHolder(existing))
       return { heldBy: existing }
