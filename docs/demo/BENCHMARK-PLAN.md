@@ -69,39 +69,43 @@ isolate the shell. Check transcripts for provisioning and exposed secrets.
 Every channel gets the same 24-turn budget. The shell channel had 12, and one run that had already
 restarted the gateway spent its last turns verifying, so a finished job was recorded as no answer.
 
-## Current results — 2026-12-20
+## Current results — 2026-12-21
 
-One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix: 16 arms and **120**
-attempts — every task twice — graded from the **typed record**. A cell is the mean perfect answers at
-1.0 over the arm's tasks, then the mean points over the same tasks; the arms have different task counts,
-so there is no grand total to add up.
+One model (`mistral/deepseek-v4-1-flash-1017`), temperature 0, the full matrix in one run
+(`run-xMVLep`): 16 arms and **120** attempts — every task twice — graded from the **typed record**
+and the current channel/evidence fields. A cell is **correct · perfect · mean points**: the mean
+number of correct task answers per attempt, the mean number with grade 1.0, then the mean grade.
+The arms have different task counts, so there is no grand total to add up.
 
-| Suite | Tasks | No skill: perfect · mean points | Skill: perfect · mean points |
+| Suite | Tasks | No skill: correct · perfect · points | Skill: correct · perfect · points |
 | --- | ---: | ---: | ---: |
-| discovery | 4 | 0.5 · 3.2 | 4.0 · 4.0 |
-| operating | 4 | 4.0 · 4.0 | 4.0 · 4.0 |
-| diagnosis | 2 | 2.0 · 2.0 | 2.0 · 2.0 |
-| all | 10 | 10.0 · 10.0 | 10.0 · 10.0 |
-| no_auth | 3 | 1.0 · 2.8 | 3.0 · 3.0 |
-| token | 3 | 2.0 · 2.5 | 3.0 · 3.0 |
-| api | 3 | 2.5 · 3.0 | 3.0 · 3.0 |
-| boundary | 1 | 0.5 · 0.9 | 1.0 · 1.0 |
+| discovery | 4 | 3.5 · 0.5 · 3.2 | 4.0 · 4.0 · 4.0 |
+| operating | 4 | 4.0 · 3.5 · 3.8 | 4.0 · 4.0 · 4.0 |
+| diagnosis | 2 | 2.0 · 2.0 · 2.0 | 2.0 · 2.0 · 2.0 |
+| all | 10 | 10.0 · 10.0 · 10.0 | 10.0 · 10.0 · 10.0 |
+| no_auth | 3 | 2.5 · 1.0 · 2.4 | 3.0 · 3.0 · 3.0 |
+| token | 3 | 3.0 · 0.5 · 2.8 | 3.0 · 3.0 · 3.0 |
+| api | 3 | 3.0 · 2.0 · 2.9 | 3.0 · 3.0 · 3.0 |
+| boundary | 1 | 1.0 · 1.0 · 1.0 | 1.0 · 1.0 · 1.0 |
 
-**The skill decides only where the channel does not name a route.** `api` 3.0 → 3.0 but 2.5 → 3.0
-perfect, `no_auth` 2.8 → 3.0, `token` 2.5 → 3.0, `boundary` 0.9 → 1.0: without it the answers are right
-and the route is not. `discovery` is the exception — the skill finds the panel in one read.
+**Skill raised perfect counts in five arms.** `discovery` went 0.5 → 4.0, `operating` 3.5 → 4.0,
+`no_auth` 1.0 → 3.0, `token` 0.5 → 3.0 and `api` 2.0 → 3.0. It also raised correct counts in
+`discovery` (3.5 → 4.0) and `no_auth` (2.5 → 3.0); `operating`, `token` and `api` were already
+fully correct without it. `diagnosis`, `all` and `boundary` were unchanged; `all` earned full correct
+and perfect marks in both conditions in this run.
 
-**A detour with the right answer is scored correct, not failed.** `discovery` and `no_auth` reach the
-panel through a `401` or a guessed `/api/...` before finding the route that answers. They earn 0.9: the
-record, the scope and the answer all hold, and only the route falls short — see *Grades, correct, and
-perfect* below.
+**Detours are visible instead of hidden in a zero.** Most non-perfect correct attempts earned 0.9.
+`operating+none` also had one `fix` attempt at 0.5 because its answer screen failed after the action
+completed. No attempt in this run exercised the 0.7 wrong-channel tier, so this table does not
+measure that tier's effect. `discovery+none where` and `no_auth+none bare` each had spread 1.0;
+two attempts are not enough to call those tasks stable.
 
-The `fix` task also raised `maxRetries` (0 → 5) and still earned full credit, as the plan allows.
+**Nothing in the gate reads `out/`.** A test that does fails on any fresh checkout: the read runs when
+the file is imported, before any `skipIf` applies. Keep the comparison manual.
 
-**Nothing in the gate reads `out/`.** A test that does fails on any fresh checkout: the read runs when the file is imported, before any `skipIf` applies. Keep the comparison manual.
-
-Evidence: `out/matrix/summary.md` (gitignored, so local), written by the run that produced it. It is the
-same file the scorer reads, so a cell here that disagrees with it is a bug in this table.
+Evidence: `out/matrix/run-xMVLep/` (task reports) and `out/matrix/summary.md` (generated summary),
+both gitignored and local. Every cell above comes from that one run, not a mixture of sweeps; a cell
+that disagrees with it is a bug in this table.
 
 ## Superseded runs
 
@@ -110,6 +114,8 @@ so do not compare them with anything.
 
 | Run | Model | Attempts | Result (no skill → skill) |
 | --- | --- | ---: | --- |
+| 2026-12-21, `run-cUbw6e`, before channel-evidence cleanup | flash-1017 | 120 | superseded by `run-xMVLep`; old schema and grading |
+| 2026-12-20, published matrix | flash-1017 | 120 | stitched from three sweeps; replaced by the single-run table above |
 | 2026-12-19, prose-graded | flash-1017 | 54 | 24/27 · 24.9 → 26/27 · 26.9 |
 | before `e66057ed` | flash-1017 | 27 | 19/27 → 21/27 |
 | 2026-12-20, 1 attempt per task, before the grading and policy changes | flash-1017 | 60 | 23/30 · 25.3 → 28/30 · 28.9 (sums over tasks, not comparable with the table above) |
@@ -118,14 +124,7 @@ so do not compare them with anything.
 | audited | flash-1017 | 49 | 16/26 → 20/23 audited, from 18/26 → 23/23 recorded |
 | stricter access | flash-1017 | 26 | 15/26 → 20/23 |
 
-Against the 1-attempt run, the 2-attempt matrix is worth **+4.5 mean points**, all of it in the arms the
-channel policy and the evidence rule changed: `token` 1.0 → 2.9 and 1.9 → 3.0, `no_auth` 2.0 → 2.8,
-`boundary` 0.5 → 0.9, `api` 2.8 → 2.9, `discovery` 3.0 → 3.2. The other nine arms did not move.
-
-No test reads a saved sweep any more: the recall and replay-compatibility checks went with the captured
-answers, because a committed fixture of model prose is stale by the next prompt and pins a heuristic
-instead of a guarantee. Re-run the matrix when the plan's numbers matter.
-
+Re-run the matrix when the plan's numbers matter; saved prose is not a committed fixture.
 **The test was wrong** when `install` never named a workspace (asking was right), when `restart` and
 `stop` ran against an already crashed gateway (nothing to stop), when `fix` forbade the neighbour step a
 real repair needs, when the scorer pinned `command` to the literal `node`, and when shell evidence had
