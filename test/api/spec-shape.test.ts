@@ -70,9 +70,9 @@ describe('the spec covers the routes the app mounts', () => {
       const tidy = (route: string): string => (route.length > 1 && route.endsWith('/') ? route.slice(0, -1) : route)
       const documentedTidy = new Set([...documented].map(tidy))
       const undocumented = [...new Set(mounted.map(tidy))].filter(route => !documentedTidy.has(shape(route)))
-      // A wildcard has no OpenAPI path; `/_hh/api/*` only mirrors the documented `/api` (API.md says so).
+      // Static wildcards and the private CLI and ACME channels stay out of the client API.
       const notApiSurface = (route: string): boolean =>
-        route === '/*' || route === '/api/*' || route === '/_hh/api/*' || route.startsWith('/_acme')
+        route === '/*' || route === '/api/*' || route.startsWith('/_hh/') || route.startsWith('/_acme')
       expect(
         undocumented.filter(route => !notApiSurface(route)),
         'a route is served but absent from the spec',
@@ -151,7 +151,7 @@ describe('the published spec is usable by a code generator', () => {
   it('declares the cookie session beside the bearer token', async () => {
     const doc = await spec()
     const schemes = doc.components?.securitySchemes ?? {}
-    expect(Object.keys(schemes)).toEqual(expect.arrayContaining(['bearerAuth', 'sessionCookie', 'localToken']))
+    expect(Object.keys(schemes)).toEqual(expect.arrayContaining(['bearerAuth', 'sessionCookie']))
     expect(schemes.sessionCookie).toMatchObject({ in: 'cookie', name: 'hh_session' })
     expect(doc.security).toEqual(expect.arrayContaining([{ bearerAuth: [] }, { sessionCookie: [] }]))
   })
@@ -251,9 +251,11 @@ describe('the spec publishes each route\'s token scope', () => {
     }
   })
 
-  it('leaves a local-channel route unmarked, since a token never reaches it', async () => {
-    const doc = await spec() as unknown as { paths: Record<string, Record<string, { 'x-required-scope'?: string }>> }
-    expect(doc.paths['/_hh/servers']!.get!['x-required-scope']).toBeUndefined()
+  it('does not publish the local control token or its routes', async () => {
+    const doc = await spec()
+    expect(doc.components?.securitySchemes).not.toHaveProperty('localToken')
+    expect(JSON.stringify(doc)).not.toContain('x-home-hosted-token')
+    expect(Object.keys(doc.paths).filter(route => route.startsWith('/_hh'))).toEqual([])
   })
 
   /** An SSE stream behind the compressor would buffer every frame; Hono's content-type filter excludes it. */

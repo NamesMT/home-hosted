@@ -1,4 +1,3 @@
-import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { BackupPlanResponse } from '#src/shared/contracts'
 import path from 'node:path'
@@ -13,11 +12,10 @@ import { afterResponse } from '#src/helpers/deferred'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
-import { secretEqual } from '#src/helpers/secret-compare'
 import { addServerEntry } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
-import { isLoopbackRequest } from '#src/middleware/loopback'
+import { requireLocalControl } from '#src/middleware/local-control'
 
 import { selectionOf } from '#src/shared/backup-scope'
 import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
@@ -28,7 +26,7 @@ import { booleanParam } from '#src/shared/query-params'
  * The local control channel used by `down`, `start`, `stop` and friends: outside `/api`, guarded by
  * the `run.json` token plus a loopback check.
  */
-/** The local channel's query keys, declared so a typo is refused and the spec names them. */
+/** The local channel's query keys, declared so a typo is refused. */
 const shutdownQuery = lazy(() => type({ 'withPersistent?': booleanParam }).onUndeclaredKey('reject'))
 /**
  * A backup password travels in this header, never the query string, which lands in access logs and
@@ -54,30 +52,10 @@ const controlJobLogQuery = lazy(() => type({ 'run?': 'string >= 1' }).merge(logP
 const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string' }).onUndeclaredKey('reject'))
 
 export function createControlRoute(deps: AppDeps) {
-  /** The one place the local channel's credentials are read. */
-  function assertLocalCall(c: Context, action: string): void {
-    const token = c.req.header('x-home-hosted-token')
-    // Constant-time: the token is the only thing guarding this channel.
-    if (token === undefined || !secretEqual(token, deps.runtimeToken))
-      throw new DetailedError('invalid token', { statusCode: 403, code: 'INVALID_TOKEN' })
-    if (!isLoopbackRequest(c))
-      throw new DetailedError(`only this machine may ${action}`, { statusCode: 403, code: 'NOT_LOOPBACK' })
-  }
-
-  /**
-   * The credential check as middleware, so it runs before `validate('json', …)` parses the body — no
-   * pre-auth work, and no leaking the expected body shape.
-   */
-  function requireLocalCall(action: string) {
-    return async (c: Context, next: () => Promise<void>): Promise<void> => {
-      assertLocalCall(c, action)
-      await next()
-    }
-  }
-
   return appFactory.createApp()
     .post(
       '/shutdown',
+      requireLocalControl(deps.runtimeToken, 'stop the control panel'),
       describeRoute({
         tags: ['panel'],
         summary: 'Stop the panel and everything it supervises (local token required)',
@@ -85,8 +63,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', shutdownQuery),
       (c) => {
-        assertLocalCall(c, 'stop the control panel')
-
         // A persistent entry survives shutdown unless asked; ending it here, while alive, records the stop.
         const withPersistent = c.req.valid('query').withPersistent ?? false
         // Deferred: the answer has to reach `down` before the process goes away.
@@ -98,6 +74,7 @@ export function createControlRoute(deps: AppDeps) {
 
     .post(
       '/servers/:id/start',
+      requireLocalControl(deps.runtimeToken, 'start or stop a server'),
       describeRoute({
         tags: ['panel'],
         summary: 'Start one server, without a session (local token required)',
@@ -105,7 +82,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        assertLocalCall(c, 'start or stop a server')
         const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.start(c.req.param('id'), { actor: 'user' })
         return c.json(actionAnswer(result), statusForAction(result))
@@ -115,6 +91,7 @@ export function createControlRoute(deps: AppDeps) {
     /** Every server in one workspace — `home-hosted ls`; the same views `GET /api/servers` answers. */
     .get(
       '/servers',
+      requireLocalControl(deps.runtimeToken, 'list servers'),
       describeRoute({
         tags: ['panel'],
         summary: 'Every server in one workspace with its live state (local token required)',
@@ -122,7 +99,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        assertLocalCall(c, 'list servers')
         const runtime = workspaceOf(c, deps)
         return c.json({ servers: runtime.supervisor.views() })
       },
@@ -131,6 +107,7 @@ export function createControlRoute(deps: AppDeps) {
     /** A workspace's jobs — `home-hosted job ls` while the panel runs; the same views as `GET /api/jobs`. */
     .get(
       '/jobs',
+      requireLocalControl(deps.runtimeToken, 'list jobs'),
       describeRoute({
         tags: ['panel'],
         summary: 'Every job in one workspace, with what each is doing (local token required)',
@@ -138,7 +115,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        assertLocalCall(c, 'list jobs')
         const { jobs } = workspaceOf(c, deps)
         const fileError = jobs.fileError
         return c.json({ jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) })
@@ -148,12 +124,12 @@ export function createControlRoute(deps: AppDeps) {
     /** Switch a job on or off — `home-hosted job enable|disable`. */
     .post(
       '/jobs/:id/enabled',
+      requireLocalControl(deps.runtimeToken, 'change a job'),
       describeRoute({
         tags: ['panel'],
         summary: 'Enable or disable a job (local token required)',
         responses: { 200: { description: 'The job', content: jsonBody(controlJobResponse) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
-      requireLocalCall('change a job'),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', controlJobPatch),
@@ -176,6 +152,7 @@ export function createControlRoute(deps: AppDeps) {
     /** A job's own log — `home-hosted job log <id>`; `run` narrows it to one run, `after` follows it. */
     .get(
       '/jobs/:id/log',
+      requireLocalControl(deps.runtimeToken, 'read a job log'),
       describeRoute({
         tags: ['panel'],
         summary: 'A job\'s own log lines, or one run\'s, with cursors (local token required)',
@@ -184,7 +161,6 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', controlJobLogQuery),
       validate('param', idParam),
       async (c) => {
-        assertLocalCall(c, 'read a job log')
         const query = c.req.valid('query')
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
@@ -199,6 +175,7 @@ export function createControlRoute(deps: AppDeps) {
     /** A job's recent runs — `home-hosted job runs <id>`. */
     .get(
       '/jobs/:id/runs',
+      requireLocalControl(deps.runtimeToken, 'list a job\'s runs'),
       describeRoute({
         tags: ['panel'],
         summary: 'A job\'s recent runs, newest first (local token required)',
@@ -207,7 +184,6 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
-        assertLocalCall(c, 'list a job\'s runs')
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!jobs.has(id))
@@ -222,6 +198,7 @@ export function createControlRoute(deps: AppDeps) {
      */
     .post(
       '/jobs/:id/run',
+      requireLocalControl(deps.runtimeToken, 'run a job'),
       describeRoute({
         tags: ['panel'],
         summary: 'Run a job now, and wait for it unless detached (local token required)',
@@ -230,7 +207,6 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', controlRunQuery),
       validate('param', idParam),
       async (c) => {
-        assertLocalCall(c, 'run a job')
         const query = c.req.valid('query')
         const { jobs } = workspaceOf(c, deps)
         const { runId, finished } = startJobRun(jobs, c.req.valid('param').id)
@@ -243,6 +219,7 @@ export function createControlRoute(deps: AppDeps) {
     /** Stop a job's run in flight — `home-hosted job stop`. */
     .post(
       '/jobs/:id/stop',
+      requireLocalControl(deps.runtimeToken, 'stop a job'),
       describeRoute({
         tags: ['panel'],
         summary: 'Stop a job\'s run in flight (local token required)',
@@ -251,7 +228,6 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        assertLocalCall(c, 'stop a job')
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!jobs.has(id))
@@ -263,6 +239,7 @@ export function createControlRoute(deps: AppDeps) {
     /** Run one entry's deploy steps and wait for the outcome — `home-hosted deploy`. */
     .post(
       '/servers/:id/deploy',
+      requireLocalControl(deps.runtimeToken, 'deploy a server'),
       describeRoute({
         tags: ['panel'],
         summary: 'Run a server\'s deploy steps and wait for the outcome (local token required)',
@@ -271,7 +248,6 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
-        assertLocalCall(c, 'deploy a server')
         const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.deploy(c.req.valid('param').id)
         if (result.ok)
@@ -286,12 +262,12 @@ export function createControlRoute(deps: AppDeps) {
      */
     .post(
       '/servers/secrets/:id',
+      requireLocalControl(deps.runtimeToken, 'read or write a server\'s secrets'),
       describeRoute({
         tags: ['panel'],
         summary: 'Set or clear a server\'s secret environment values (local token required)',
         responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
-      requireLocalCall('read or write a server\'s secrets'),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', controlSecretsSchema),
@@ -305,12 +281,12 @@ export function createControlRoute(deps: AppDeps) {
     /** A job's secret environment. Job and server maps are separate, so a shared id never collides. */
     .post(
       '/jobs/secrets/:id',
+      requireLocalControl(deps.runtimeToken, 'read or write a job\'s secrets'),
       describeRoute({
         tags: ['panel'],
         summary: 'Set or clear a job\'s secret environment values (local token required)',
         responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
       }),
-      requireLocalCall('read or write a job\'s secrets'),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', controlSecretsSchema),
@@ -324,6 +300,7 @@ export function createControlRoute(deps: AppDeps) {
     /** Add one entry — `home-hosted add`; the same rules as `POST /api/servers`, and it is not started. */
     .post(
       '/servers',
+      requireLocalControl(deps.runtimeToken, 'add a server'),
       describeRoute({
         tags: ['panel'],
         summary: 'Add a server to a workspace (local token required)',
@@ -334,7 +311,6 @@ export function createControlRoute(deps: AppDeps) {
           409: { description: 'An entry with this id already exists (`SERVER_EXISTS`), or the config changed on disk (`CONFIG_CHANGED_ON_DISK`)', content: ERROR_RESPONSES[409].content },
         },
       }),
-      requireLocalCall('add a server'),
       validate('query', workspaceQuerySchema),
       validate('json', serverCreateSchema),
       (c) => {
@@ -346,6 +322,7 @@ export function createControlRoute(deps: AppDeps) {
     /** One server's live view, so the CLI can report what a `start` actually led to. */
     .get(
       '/servers/:id',
+      requireLocalControl(deps.runtimeToken, 'read one server'),
       describeRoute({
         tags: ['panel'],
         summary: 'One server\'s live state, without a session (local token required)',
@@ -353,7 +330,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
-        assertLocalCall(c, 'read one server')
         const runtime = workspaceOf(c, deps)
         const id = c.req.param('id')
         const view = runtime.supervisor.views().find(entry => entry.id === id)
@@ -365,6 +341,7 @@ export function createControlRoute(deps: AppDeps) {
 
     .post(
       '/servers/:id/stop',
+      requireLocalControl(deps.runtimeToken, 'start or stop a server'),
       describeRoute({
         tags: ['panel'],
         summary: 'Stop one server, without a session (local token required)',
@@ -372,7 +349,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        assertLocalCall(c, 'start or stop a server')
         const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.stop(c.req.param('id'))
         return c.json(actionAnswer(result), statusForAction(result))
@@ -381,6 +357,7 @@ export function createControlRoute(deps: AppDeps) {
 
     .post(
       '/servers/:id/restart',
+      requireLocalControl(deps.runtimeToken, 'restart a server'),
       describeRoute({
         tags: ['panel'],
         summary: 'Restart one server, without a session (local token required)',
@@ -388,7 +365,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        assertLocalCall(c, 'restart a server')
         const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.restart(c.req.param('id'), { actor: 'user' })
         return c.json(actionAnswer(result), statusForAction(result))
@@ -398,6 +374,7 @@ export function createControlRoute(deps: AppDeps) {
     // Destructive (it signals processes the panel does not own), so it is its own command.
     .post(
       '/servers/:id/free-port',
+      requireLocalControl(deps.runtimeToken, 'free a server\'s port'),
       describeRoute({
         tags: ['panel'],
         summary: 'Free one server\'s port, without a session (local token required)',
@@ -410,7 +387,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
-        assertLocalCall(c, 'free a server\'s port')
         const runtime = workspaceOf(c, deps)
         const result = await runtime.supervisor.freePort(c.req.param('id'))
         return c.json(actionAnswer(result), statusForAction(result))
@@ -420,13 +396,13 @@ export function createControlRoute(deps: AppDeps) {
     /** Backups over the local channel; the same service as `/api/backups`. */
     .get(
       '/backups',
+      requireLocalControl(deps.runtimeToken, 'list backups'),
       describeRoute({
         tags: ['panel'],
         summary: 'List the stored backup archives (local token required)',
         responses: { 200: { description: 'The archives', content: jsonBody(backupSelectionSchema) }, 403: { description: 'Bad token, or not a local caller' } },
       }),
       (c) => {
-        assertLocalCall(c, 'list backups')
         return c.json(deps.backups.selection())
       },
     )
@@ -436,19 +412,20 @@ export function createControlRoute(deps: AppDeps) {
      */
     .get(
       '/usage',
+      requireLocalControl(deps.runtimeToken, 'read resource usage'),
       describeRoute({
         tags: ['panel'],
         summary: 'Every server\'s live CPU and memory (local token required)',
         responses: { 200: { description: 'The readings', content: jsonBody(usageViewSchema) }, 403: { description: 'Bad token, or not a local caller' } },
       }),
       (c) => {
-        assertLocalCall(c, 'read resource usage')
         return c.json(buildUsage(deps))
       },
     )
 
     .post(
       '/backups',
+      requireLocalControl(deps.runtimeToken, 'create a backup'),
       describeRoute({
         tags: ['panel'],
         summary: 'Plan a backup, or create it with `confirm=true` (local token required)',
@@ -456,7 +433,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', backupQuery),
       async (c) => {
-        assertLocalCall(c, 'create a backup')
         // Query, not body: the local request helper sends none. Loopback only, like the token.
         const password = backupPassword(c)
         const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
@@ -485,6 +461,7 @@ export function createControlRoute(deps: AppDeps) {
 
     .post(
       '/backups/restore',
+      requireLocalControl(deps.runtimeToken, 'restore a backup'),
       describeRoute({
         tags: ['panel'],
         summary: 'Plan or apply a restore from a stored archive or a file on this machine (local token required)',
@@ -492,7 +469,6 @@ export function createControlRoute(deps: AppDeps) {
       }),
       validate('query', restoreQuery),
       async (c) => {
-        assertLocalCall(c, 'restore a backup')
         const confirm = c.req.valid('query').confirm === true
         const name = c.req.valid('query').name
         const from = c.req.valid('query').from

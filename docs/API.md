@@ -4,10 +4,9 @@ Everything the panel does goes through one HTTP API, so anything you build — a
 an AI agent — can do it too. The stock UI is just one client of it.
 
 - **Spec:** `GET /openapi/spec.json` (OpenAPI 3, no session needed), browsable at `/openapi/ui`.
-- **Index:** `GET /openapi/index.json` — every path and method as `{ "/api/state": ["GET"] }`. The full
-  spec is several hundred kilobytes; this is what an agent with one HTTP call can read in one answer.
-  It is generated from the schemas the server validates with, `/api/*` paths first and the `/_hh/*` local
-  routes last, so a caller that only reads the start of it still sees the routes it can use.
+- **Index:** `GET /openapi/index.json` lists public paths and methods, for example
+  `{ "/api/state": ["GET"] }`. Both documents omit the private CLI and certificate channels.
+  The browser shows the route index offline and loads Scalar when the CDN is reachable.
 - **Under `/api`:** an agent that expects the spec beside the REST routes finds it — the paths
   `/api/openapi/{spec.json,index.json,ui}` answer `308` to the `/openapi` document. Every other route
   under `/api` needs a session or token.
@@ -206,7 +205,7 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 
 ## Endpoints
 
-✅ takes `?workspace=<id>`; everything else is panel-wide. The spec documents every `/api`, `/_hh`
+✅ takes `?workspace=<id>`; everything else is panel-wide. The spec documents every `/api`
 and `/healthz` operation with its body and responses.
 
 | Endpoint | What it is | |
@@ -261,7 +260,8 @@ lines the failed run wrote to stderr (oldest first), so a client can show the ca
 ## The local channel: `/_hh`
 
 `/_hh` is what the CLI talks to when a panel is already running on this machine (`down`, `start`,
-`stop`, `backup`, `job run`, …). It is not a second public API:
+`stop`, `backup`, `job run`, …). The local MCP bridge uses it too. Calls use HTTP or HTTPS on the panel
+listener. The panel checks both conditions below before validating a local command.
 
 - **Loopback only** — a loopback peer with no forwarding headers, otherwise `403 NOT_LOOPBACK`.
 - **The `run.json` token** — `$HHOSTED_HOME/.hh/run.json` (0600, written at boot) carries a token, sent

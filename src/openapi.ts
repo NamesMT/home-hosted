@@ -2,7 +2,6 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { describeRoute, generateSpecs } from 'hono-openapi'
-import { invocation } from '#src/cli/io'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { appVersion } from '#src/helpers/version'
@@ -141,10 +140,10 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
       },
     )
     // The path list alone, derived from that same document: `/api` first because a tool cuts the text,
-    // then the rest, then `/_hh`, which a remote caller cannot use; alphabetical within each group.
+    // then the other public paths. Each group is alphabetical.
     .get(`${PREFIX}/index.json`, async (c) => {
       const document = await documentFor(c) as { paths?: Record<string, Record<string, unknown>> }
-      const rank = (path: string): number => (path.startsWith('/api/') ? 0 : path.startsWith('/_hh/') ? 2 : 1)
+      const rank = (path: string): number => (path.startsWith('/api/') ? 0 : 1)
       const listed = Object.entries(document.paths ?? {})
         .map(([path, methods]) => ({ path, methods: Object.keys(methods).filter(method => method !== 'parameters').map(method => method.toUpperCase()).sort() }))
         .sort((left, right) => rank(left.path) - rank(right.path) || left.path.localeCompare(right.path))
@@ -166,6 +165,8 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
 /** The document's description: one place, because the index and the spec must never disagree. */
 function canonicalConfig(): Parameters<typeof generateSpecs>[1] {
   return {
+    // The local CLI, MCP bridge and certificate engine authenticate separately from API clients.
+    exclude: /^\/_(?:hh|acme)(?:\/|$)/,
     // The `400` as this API's own envelope (`ErrorEnvelope`, rendered from `apiErrorSchema`),
     // replacing hono-openapi's injected `{ success, error, data }` default.
     defaultValidationErrorResponse: {
@@ -179,7 +180,7 @@ function canonicalConfig(): Parameters<typeof generateSpecs>[1] {
         description: 'Control plane for the processes you host at home: servers, logs, vitals, backups and settings.',
       },
       tags: [
-        { name: 'panel', description: 'Snapshot, health and the local shutdown channel' },
+        { name: 'panel', description: 'Panel state and health' },
         { name: 'servers', description: 'The processes being supervised' },
         { name: 'jobs', description: 'Commands run on demand or on a schedule — their own file, store and runs' },
         { name: 'logs', description: 'Live and persisted logs' },
@@ -198,19 +199,13 @@ function canonicalConfig(): Parameters<typeof generateSpecs>[1] {
           bearerAuth: {
             type: 'http',
             scheme: 'bearer',
-            description: `\`<id>:<secret>\` for a panel account, from \`${invocation()} account create\`. It never expires until the secret is rotated or the account revoked.`,
+            description: 'Enter a panel account credential as `<id>:<secret>`. It remains valid until the secret is rotated or the account is revoked.',
           },
           sessionCookie: {
             type: 'apiKey',
             in: 'cookie',
             name: 'hh_session',
             description: 'The session cookie `POST /api/auth/login` sets — what the served UI sends. A cookie-authenticated write must be same-origin; the session-only routes need this rather than a token.',
-          },
-          localToken: {
-            type: 'apiKey',
-            in: 'header',
-            name: 'x-home-hosted-token',
-            description: 'The local control channel: the token in `run.json`, from a loopback caller only.',
           },
         },
       },
@@ -252,17 +247,10 @@ function markExtensibleEnums(node: unknown, insideRequest = false): void {
 export function finishSpec(spec: Record<string, unknown>, rendered: Record<string, unknown>): Record<string, unknown> {
   const paths = (spec.paths ?? {}) as Record<string, Record<string, Record<string, unknown>>>
   for (const route of Object.keys(paths)) {
-    // The engine's DNS-01 channel is internal plumbing, not part of the API.
-    if (route.startsWith('/_acme')) {
-      delete paths[route]
-      continue
-    }
     for (const operation of Object.values(paths[route]!)) {
       const responses = (operation.responses ??= {}) as Record<string, Record<string, unknown>>
       if (PUBLIC_OPERATIONS.has(route))
         operation.security = []
-      else if (route.startsWith('/_hh'))
-        operation.security = [{ localToken: [] }]
       if (route.startsWith('/api') && !PUBLIC_OPERATIONS.has(route)) {
         responses['401'] ??= { description: 'No valid session or token (`AUTH_REQUIRED`)' }
         responses['403'] ??= { description: 'A cross-origin write, or an operation this credential may not perform' }

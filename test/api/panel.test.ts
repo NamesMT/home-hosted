@@ -624,11 +624,16 @@ describe('/_hh/servers', () => {
     expect(await offMachine.json()).toMatchObject({ code: 'NOT_LOOPBACK' })
   })
 
-  it('is documented in the spec', async () => {
-    const spec = await (await (await fixture()).app.request('/openapi/spec.json')).json() as { paths: Record<string, Record<string, { responses: Record<string, unknown> }>> }
-    expect(Object.keys(spec.paths['/_hh/servers']!).sort()).toEqual(['get', 'post'])
-    expect(spec.paths['/_hh/servers']!.post!.responses).toHaveProperty('201')
-    expect(spec.paths['/_hh/servers']!.post!.responses).toHaveProperty('409')
+  it('checks local credentials before validating control queries', async () => {
+    const created = await fixture()
+    const path = '/_hh/servers?unknown=1'
+    const denied = await created.app.request(path)
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toMatchObject({ code: 'INVALID_TOKEN' })
+    const relayed = await created.app.request(path, { headers: { ...token, 'x-forwarded-for': '203.0.113.1' } })
+    expect(relayed.status).toBe(403)
+    expect(await relayed.json()).toMatchObject({ code: 'NOT_LOOPBACK' })
+    expect((await created.app.request(path, { headers: token })).status).toBe(400)
   })
 })
 
@@ -647,7 +652,7 @@ describe('/_hh/backups', () => {
     expect(await response.json()).toMatchObject({ code: 'NOT_LOOPBACK' })
   })
 
-  it('documents both answers of POST /_hh/backups: the default plan, and the confirmed archive', async () => {
+  it('validates both answers of POST /_hh/backups: the default plan, and the confirmed archive', async () => {
     const created = await fixture()
     const plan = await created.app.request('/_hh/backups', { method: 'POST', headers: token })
     expect(plan.status).toBe(200)
@@ -660,13 +665,6 @@ describe('/_hh/backups', () => {
     const madeBody = await made.json()
     expect(madeBody).toMatchObject({ file: expect.any(Object), files: expect.any(Array) })
     expect(backupLocalResponseSchema(madeBody) instanceof type.errors).toBe(false)
-
-    const spec = await (await created.app.request('/openapi/spec.json')).json() as { paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema: { anyOf?: Array<{ properties?: Record<string, unknown> }> } }> }> }>> }
-    const shapes = spec.paths['/_hh/backups']!.post!.responses['200']!.content!['application/json']!.schema.anyOf ?? []
-    expect(shapes.map(shape => Object.keys(shape.properties ?? {}).sort())).toEqual(expect.arrayContaining([
-      ['apply', 'entries', 'includePaths'],
-      ['file', 'files', 'warnings'],
-    ]))
   })
 
   it('takes the archive password from a header, so it never rides in a URL', async () => {
@@ -999,12 +997,12 @@ describe('/_hh/servers/:id/start|stop|restart', () => {
     expect(await missing.json()).toEqual({ ok: false, error: 'unknown server "nope"', message: 'unknown server "nope"', code: 'UNKNOWN_SERVER' })
   })
 
-  it('declares the 409 its lifecycle routes answer', async () => {
+  it('declares the public lifecycle routes’ 409 responses', async () => {
     const created = await fixture()
     const spec = await (await created.app.request('/openapi/spec.json')).json() as {
       paths: Record<string, Record<string, { responses: Record<string, { content?: unknown }> }>>
     }
-    for (const route of ['/_hh/servers/{id}/start', '/_hh/servers/{id}/stop', '/_hh/servers/{id}/restart']) {
+    for (const route of ['/api/servers/{id}/start', '/api/servers/{id}/stop', '/api/servers/{id}/restart']) {
       const responses = spec.paths[route]?.post?.responses
       expect(responses, `${route} must be in the spec`).toBeDefined()
       expect(Object.keys(responses!), `${route} must declare its 409`).toContain('409')
@@ -1118,7 +1116,7 @@ describe('openapi document', () => {
     expect(spec.paths['/healthz']!.get!.security).toEqual([])
     expect(spec.paths['/api/auth/login']!.post!.security).toEqual([])
     expect(spec.paths['/api/auth/logout']!.post!.security).toEqual([])
-    expect(spec.paths['/_hh/shutdown']!.post!.security).toEqual([{ localToken: [] }])
+    expect(Object.keys(spec.paths).some(route => route.startsWith('/_hh'))).toBe(false)
     expect(Object.keys(spec.paths).some(route => route.startsWith('/_acme')), 'internal plumbing is not API').toBe(false)
 
     const start = spec.paths['/api/servers/{id}/start']!.post!

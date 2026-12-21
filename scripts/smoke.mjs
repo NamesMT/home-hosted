@@ -463,6 +463,42 @@ async function exerciseFormSave(page, base) {
   }
 }
 
+// A local module stand-in exercises the host page's CSS and failure handling without a CDN in CI.
+async function checkReference(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  const reference = `${base}/openapi/ui`
+  let offline = false
+  await page.route('https://cdn.jsdelivr.net/npm/@scalar/api-reference@*/esm.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    headers: { 'access-control-allow-origin': '*' },
+    body: offline
+      ? 'export function createApiReference() { throw new Error("unavailable") }'
+      : 'export function createApiReference(id) { document.querySelector(id).innerHTML = "<main><ul><li>Reference</li></ul></main>" }',
+  }))
+  try {
+    await page.goto(reference)
+    await page.locator('#app li').waitFor({ timeout: 10_000 })
+    const fullWidth = await page.evaluate(() => {
+      const main = document.querySelector('#app main')
+      return main.clientWidth === document.documentElement.clientWidth
+        && getComputedStyle(main.querySelector('li')).display === 'list-item'
+        && !document.querySelector('#fallback')
+    })
+    if (!fullWidth)
+      fail(reference, 'the offline index styles constrain the interactive reference')
+
+    offline = true
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload()
+    await page.locator('#fallback li').first().waitFor({ timeout: 10_000 })
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth))
+      fail(reference, 'the mobile route index overflows')
+  }
+  finally {
+    await page.close()
+  }
+}
+
 async function main() {
   // The browser first: a browser that will not launch must not leave a started panel holding the port.
   const browser = await launchChromium()
@@ -623,6 +659,8 @@ async function main() {
       page = desktopPage
       await mobileContext.close()
     }
+
+    await checkReference(browser, base)
 
     // The two unauthenticated reads a UI reaches same-origin, and the spec a client builds on.
     for (const [route, name] of [['/openapi/spec.json', 'OpenAPI spec'], ['/healthz', 'healthz']]) {
