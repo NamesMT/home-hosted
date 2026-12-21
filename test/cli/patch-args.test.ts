@@ -73,34 +73,34 @@ describe('buildPatch', () => {
 })
 
 describe('validatePatch', () => {
-  it('retries a JSON-looking value as the text it was typed as, where the schema wants text', () => {
+  it('retries a JSON-looking value as the text it was typed as, where the schema wants text', async () => {
     const built = buildPatch({ set: ['env.PORT=8080', 'port=8080'], unset: [] })
     if ('error' in built)
       throw new Error(built.error)
-    expect(validatePatch(serverPatchSchema, built)).toEqual({ value: { env: { PORT: '8080' }, port: 8080 } })
+    expect(await validatePatch(serverPatchSchema, built)).toEqual({ value: { env: { PORT: '8080' }, port: 8080 } })
   })
 
-  it('keeps a number a number where the schema wants one, and reports its real problem', () => {
+  it('keeps a number a number where the schema wants one, and reports its real problem', async () => {
     const built = buildPatch({ set: ['port=99999'], unset: [] })
     if ('error' in built)
       throw new Error(built.error)
-    const result = validatePatch(serverPatchSchema, built)
+    const result = await validatePatch(serverPatchSchema, built)
     expect(result).toMatchObject({ error: expect.stringContaining('port') })
     expect((result as { error: string }).error).not.toContain('was a string')
   })
 
-  it('clears one key of a merged group with null', () => {
+  it('clears one key of a merged group with null', async () => {
     const built = buildPatch({ set: [], unset: ['health.http.path', 'restart.maxRetries'] }, { mergeKeys: SERVER_MERGE_KEYS })
     if ('error' in built)
       throw new Error(built.error)
-    expect(validatePatch(serverPatchSchema, built)).toEqual({ value: { health: { http: { path: null } }, restart: { maxRetries: null } } })
+    expect(await validatePatch(serverPatchSchema, built)).toEqual({ value: { health: { http: { path: null } }, restart: { maxRetries: null } } })
   })
 
-  it('reports the schema\'s own words for a value no retry can fix', () => {
+  it('reports the schema\'s own words for a value no retry can fix', async () => {
     const built = buildPatch({ set: ['port=web'], unset: [] })
     if ('error' in built)
       throw new Error(built.error)
-    const result = validatePatch(serverPatchSchema, built)
+    const result = await validatePatch(serverPatchSchema, built)
     expect(result).toMatchObject({ error: expect.stringContaining('port') })
     expect(type.errors).toBeDefined()
   })

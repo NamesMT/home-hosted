@@ -47,7 +47,7 @@ export function createHealthRoute(deps: AppDeps) {
         return c.json({
           status: broken.length > 0 ? 'degraded' : 'ok',
           uptimeMs: Math.round(process.uptime() * 1000),
-          ...(local ? { authRequired: deps.auth.isRequired() } : {}),
+          ...(local ? { authRequired: deps.auth.isRequired(), defaultWorkspaceId: deps.panel.defaultId() } : {}),
           ...(authenticated
             ? {
                 servers: {

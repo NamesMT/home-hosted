@@ -13,7 +13,8 @@ const originalHome = process.env.HHOSTED_HOME
 const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-daemon-'))
 process.env.HHOSTED_HOME = home
 
-const { clearRuntime, isProcessAlive, newToken, probeRuntime, readRuntime, requestControl, requestShutdown, runtimeSchema, writeRuntime } = await import('#src/helpers/daemon')
+const { clearRuntime, isProcessAlive, newToken, probeRuntime, readRuntime, requestControl, requestShutdown, writeRuntime } = await import('#src/helpers/daemon')
+const { runtimeSchema } = await import('#src/config/schema')
 
 const servers: http.Server[] = []
 
@@ -69,6 +70,18 @@ async function listener(status: number, options: { hang?: boolean, body?: string
 }
 
 describe('runtimeSchema', () => {
+  it('accepts exactly the same JSON as the CLI reader for every field and boundary', async () => {
+    const { isRuntimeRecord } = await import('#src/helpers/runtime-record')
+    const valid = validRuntime()
+    const samples: unknown[] = [valid, null, [], 1, {}, 'text', { ...valid, extra: true }]
+    for (const key of Object.keys(valid)) {
+      for (const value of [undefined, null, false, {}, [], '', 'x', '1', -1, 0, 1, 1.5, 65535, 65536, 1e20])
+        samples.push(JSON.parse(JSON.stringify({ ...valid, [key]: value })))
+    }
+    for (const sample of samples)
+      expect(isRuntimeRecord(sample), JSON.stringify(sample)).toBe(runtimeSchema.allows(sample))
+  })
+
   it('accepts what the daemon writes', () => {
     expect(runtimeSchema(validRuntime())).not.toBeInstanceOf(type.errors)
   })
@@ -92,6 +105,40 @@ describe('runtimeSchema', () => {
 })
 
 describe('run.json round trip', () => {
+  it('recovers an interrupted lock creation but respects an active writer', () => {
+    const lock = path.join(home, '.hh', 'run.lock')
+    fs.mkdirSync(path.dirname(lock), { recursive: true })
+    fs.writeFileSync(lock, '')
+    const runtime = validRuntime()
+    expect(() => writeRuntime(runtime)).toThrow()
+    fs.utimesSync(lock, new Date(0), new Date(0))
+    writeRuntime(runtime)
+    expect(readRuntime()).toEqual(runtime)
+    expect(fs.existsSync(lock)).toBe(false)
+    clearRuntime(runtime)
+  })
+
+  it('refuses to overwrite a competing launch or rebind its listener', () => {
+    const first = validRuntime()
+    const other = { ...first, token: newToken() }
+    writeRuntime(first)
+    expect(() => writeRuntime(other, null)).toThrow()
+    expect(() => writeRuntime(other, other)).toThrow()
+    expect(readRuntime()).toEqual(first)
+    clearRuntime(first)
+  })
+
+  it('leaves a replacement record alone, even after the same PID is reused', () => {
+    const first = validRuntime()
+    const replacement = { ...first, token: newToken() }
+    writeRuntime(replacement)
+    expect(clearRuntime(first)).toBe(false)
+    expect(readRuntime()).toEqual(replacement)
+    expect(clearRuntime({ ...replacement, startedAt: first.startedAt - 1 })).toBe(false)
+    expect(clearRuntime({ ...replacement, pid: first.pid + 1 })).toBe(false)
+    expect(clearRuntime(replacement)).toBe(true)
+  })
+
   it('writes the file 0600, reads it back, and clears it', () => {
     const runtime = validRuntime({ token: newToken() })
     writeRuntime(runtime)
@@ -101,7 +148,7 @@ describe('run.json round trip', () => {
     if (process.platform !== 'win32')
       expect(fs.statSync(runFile).mode & 0o777).toBe(0o600)
 
-    clearRuntime()
+    clearRuntime(runtime)
     expect(readRuntime()).toBeNull()
     expect(fs.existsSync(runFile)).toBe(false)
   })
@@ -116,8 +163,8 @@ describe('run.json round trip', () => {
   })
 
   it('clearing a file that is not there is not an error', () => {
-    clearRuntime()
-    expect(() => clearRuntime()).not.toThrow()
+    fs.rmSync(runFile, { force: true })
+    expect(() => clearRuntime(validRuntime())).not.toThrow()
   })
 })
 
@@ -137,6 +184,20 @@ describe('isProcessAlive', () => {
     const child = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' })
     expect(child.pid).toBeGreaterThan(0)
     expect(isProcessAlive(child.pid!)).toBe(false)
+  })
+})
+
+describe('signal identity', () => {
+  it('refuses a new birth time even inside the startup clock tolerance', async () => {
+    const { inspectRuntime } = await import('#src/helpers/daemon')
+    const runtime = validRuntime()
+    const birth = runtime.startedAt - 100
+    const read = (startMs: number) => async () => ({ startMs, zombie: false })
+    const initial = await inspectRuntime(runtime, undefined, read(birth))
+    expect(initial).toEqual({ liveness: 'live', birthMs: birth })
+    expect((await inspectRuntime(runtime, initial.birthMs, read(birth + 20))).liveness).toBe('recycled')
+    expect((await inspectRuntime(runtime, initial.birthMs, async () => null)).liveness).toBe('unknown')
+    expect((await inspectRuntime(runtime, initial.birthMs, read(birth))).liveness).toBe('live')
   })
 })
 
@@ -203,6 +264,11 @@ describe('requestShutdown', () => {
 })
 
 describe('requestControl', () => {
+  it('ignores invalid workspace paths from older or malformed probes', async () => {
+    const probeUrl = await listener(200, { body: '{"defaultWorkspaceId":"../other"}' })
+    expect(await probeRuntime(validRuntime({ probeUrl }))).not.toHaveProperty('defaultWorkspaceId')
+  })
+
   it('keeps local credentials off the global agent, which can have an environment proxy', async () => {
     const probeUrl = await listener(200)
     const connect = vi.spyOn(http.globalAgent, 'createConnection')
@@ -217,11 +283,19 @@ describe('requestControl', () => {
 
   it('reuses the local connection and reads live auth even on a degraded panel', async () => {
     const sockets = new Set()
-    const probeUrl = await listener(503, { body: '{"authRequired":false}', onRequest: req => sockets.add(req.socket) })
+    const seen: string[] = []
+    const probeUrl = await listener(503, {
+      body: '{"authRequired":false,"defaultWorkspaceId":"lab-1"}',
+      onRequest: (req) => {
+        sockets.add(req.socket)
+        seen.push(`${req.method} ${req.url}`)
+      },
+    })
     const runtime = validRuntime({ probeUrl })
-    expect(await probeRuntime(runtime)).toMatchObject({ degraded: true, authRequired: false })
-    await requestControl(runtime, '/_hh/servers', 1000, 'GET')
-    await requestControl(runtime, '/_hh/mcp', 1000, 'POST', {})
+    expect(await probeRuntime(runtime)).toMatchObject({ degraded: true, authRequired: false, defaultWorkspaceId: 'lab-1' })
+    expect(await requestControl(runtime, '/_hh/servers', 1000, 'GET')).toMatchObject({ status: 503 })
+    expect(await requestControl(runtime, '/_hh/mcp', 1000, 'POST', {})).toMatchObject({ status: 503 })
+    expect(seen).toEqual(['GET /healthz', 'GET /_hh/servers', 'POST /_hh/mcp'])
     expect(sockets.size).toBe(1)
   })
 

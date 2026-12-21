@@ -64,7 +64,7 @@ export async function runUsage(input: { json?: boolean }): Promise<void> {
   const runtime = readRuntime()
   if (runtime === null || !await runtimeIsAlive(runtime)) {
     if (runtime !== null && await runtimeIsGone(runtime))
-      clearRuntime()
+      clearRuntime(runtime)
     fail(`home-hosted is not running — start it with \`${invocation()} up\``)
   }
 

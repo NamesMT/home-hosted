@@ -45,7 +45,7 @@ async function callServerAction(action: string, id: string, workspace?: string, 
   const runtime = readRuntime()
   if (runtime === null || !await runtimeIsAlive(runtime)) {
     if (runtime !== null && await runtimeIsGone(runtime))
-      clearRuntime()
+      clearRuntime(runtime)
     // A persistent entry outlives the panel, so `stop` still has a target: its nanny.
     if (action === 'stop')
       return stopPersistentWithoutPanel(id, workspace)

@@ -28,7 +28,7 @@ export interface DownResult {
 }
 
 export async function runDown(options: DownOptions = {}): Promise<DownResult> {
-  const { clearRuntime, configuredPanelAddress, isLiveLiveness, readRuntime, requestShutdown, runtimeLiveness } = await import('#src/helpers/daemon')
+  const { clearRuntime, configuredPanelAddress, inspectRuntime, isLiveLiveness, readRuntime, requestShutdown, sameRuntime } = await import('#src/helpers/daemon')
 
   const result: DownResult = { ok: true, stoppedPersistent: [] }
   // Snapshot before acting: "was running" minus "still running" is what was stopped, and `restart`
@@ -58,10 +58,10 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
     return finish()
   }
 
-  const liveness = await runtimeLiveness(runtime)
+  const { liveness, birthMs } = await inspectRuntime(runtime)
   // Nothing is behind the pid: delete the stale record and do not touch the network.
   if (liveness === 'gone') {
-    clearRuntime()
+    clearRuntime(runtime)
     process.stdout.write(`home-hosted is not running (removed a stale run.json from home-hosted ${runtime.version})\n`)
     return finish()
   }
@@ -73,15 +73,34 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
       process.stdout.write(`${dim(note)}\n`)
   }
 
-  let answered = false
+  // The HTTP request and the grace period can both outlive the original process.
+  // An unreadable birth time permits an authenticated stop, never a blind signal.
+  const checkTarget = async (): Promise<'live' | 'gone' | 'unsafe'> => {
+    const current = await inspectRuntime(runtime, birthMs)
+    if (current.liveness === 'gone')
+      return 'gone'
+    const owner = readRuntime()
+    if (birthMs === undefined || current.liveness !== 'live' || (owner !== null && !sameRuntime(runtime, owner)))
+      return 'unsafe'
+    return 'live'
+  }
+  const refuseSignal = (): DownResult => {
+    refusal(`could not stop pid ${runtime.pid} — the original panel's identity could not be verified, so it was not signalled`)
+    process.exitCode = 1
+    result.ok = false
+    return result
+  }
+
   let stopping = true
   if (isLiveLiveness(liveness)) {
     process.stdout.write(`stopping pid ${runtime.pid}…\n`)
-    // The panel's own endpoint stops servers cleanly on every platform and records persistent stops; a
-    // signal is the fallback, and only for a pid whose identity is confirmed.
-    answered = await requestShutdown(runtime, 4000, { withPersistent: options.withPersistent === true })
-    if (!answered)
-      stopping = signal(runtime.pid, 'SIGTERM')
+    const answered = await requestShutdown(runtime, 4000, { withPersistent: options.withPersistent === true })
+    if (!answered) {
+      const target = await checkTarget()
+      if (target === 'unsafe')
+        return refuseSignal()
+      stopping = target === 'live' && signal(runtime.pid, 'SIGTERM')
+    }
   }
   else {
     /**
@@ -95,19 +114,19 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
       return finish()
     }
     process.stdout.write(`stopped the panel on ${runtime.url} (its pid in run.json, ${runtime.pid}, was another process and was left alone)\n`)
-    clearRuntime()
-    recordCleanStop()
+    clearRuntime(runtime, recordCleanStop)
     return finish()
   }
 
   const budget = stopping ? await shutdownBudget(options.withPersistent === true) : 0
-  if (await waitForProcessExit(runtime.pid, budget)) {
-    clearRuntime()
-    recordCleanStop()
+  const target = await waitForProcessExit(runtime.pid, budget) ? 'gone' : await checkTarget()
+  if (target === 'unsafe')
+    return refuseSignal()
+  if (target === 'gone') {
+    clearRuntime(runtime, recordCleanStop)
     reportStopped(false)
     return finish()
   }
-
   process.stdout.write(`${dim('it did not stop in time — forcing')}\n`)
   forceStop(runtime.pid)
   // `forceStop` cannot report its own failure, so the wait decides the report, the exit code and
@@ -120,8 +139,7 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
     result.ok = false
     return finish()
   }
-  clearRuntime()
-  recordCleanStop()
+  clearRuntime(runtime, recordCleanStop)
   reportStopped(true)
   return finish()
 }

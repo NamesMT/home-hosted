@@ -1170,6 +1170,7 @@ export const healthResponseSchema = lazy(() => type({
   'status': '"ok" | "degraded"',
   /** Live access policy for the authenticated local CLI. */
   'authRequired?': 'boolean',
+  'defaultWorkspaceId?': workspaceIdSchema,
   'uptimeMs': 'number',
   'servers?': type({ total: 'number', running: 'number', crashed: 'number', unhealthy: 'number' }),
   'hostAlerts?': 'string[]',

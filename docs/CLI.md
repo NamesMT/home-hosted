@@ -212,7 +212,8 @@ When the live panel reports `authRequired: false`, `status` replaces the login h
 `access` beside the URL: `/api on direct loopback: no credential needed`. This does not grant
 remote access or remove session requirements on account operations. `status --json` omits
 `authRequired` if the live setting is unknown. The CLI reads this flag in the authenticated
-health check and falls back to the session endpoint on older panels.
+health check and falls back to the session endpoint on older panels. The same check supplies the
+live default workspace for the log directory. Older panels fall back to the local registry.
 
 When the panel answers, `status` also shows how to list services. In JSON, `inventory.api` is
 the path to read on your authorised origin (`GET /api/state` lists visible workspaces and their
@@ -234,6 +235,9 @@ local `ls` and `show` do not use an API token’s limits.
 - `answeringWithoutRecord`: `run.json` is missing but this home's panel answers on the configured port;
   `down` refuses rather than guess what to stop. `portTakenByOther`: something else holds the port;
   `down` has nothing to stop, and `up` needs another `--port`.
+- `down` asks the panel to stop over its authenticated HTTP channel first. Before sending a
+  fallback signal, it checks the process start time again. If it cannot verify the original
+  process, it refuses the signal. A replacement panel keeps its own runtime record.
 - With the panel stopped, persistent entries still running are listed (`persistentRunning`).
 
 ## Coming from pm2 or compose

@@ -1870,6 +1870,7 @@ describe('/healthz detail for the local channel', () => {
     const created = await fixture({ views: [makeView('web', { status: 'running' }), makeView('api')] })
     const body = await (await created.app.request('/healthz', { headers: local })).json() as { servers?: { total: number, running: number } }
     expect(body).toHaveProperty('authRequired', false)
+    expect(body).toHaveProperty('defaultWorkspaceId', 'default')
     expect(body.servers).toEqual({ total: 2, running: 1, crashed: 0, unhealthy: 0 } as never)
   })
 
@@ -1878,6 +1879,7 @@ describe('/healthz detail for the local channel', () => {
 
     const wrong = await (await created.app.request('/healthz', { headers: { 'x-home-hosted-token': 'nope' } })).json()
     expect(wrong).not.toHaveProperty('authRequired')
+    expect(wrong).not.toHaveProperty('defaultWorkspaceId')
     expect(wrong, 'a wrong token must not unlock the detail').not.toHaveProperty('servers')
 
     const anonymous = await (await created.app.request('/healthz')).json()

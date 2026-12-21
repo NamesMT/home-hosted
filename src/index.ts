@@ -8,6 +8,7 @@ import process from 'node:process'
 import { createRootApp } from '#src/app'
 import { invocation } from '#src/cli/io'
 import { ensureLayout } from '#src/config/layout'
+import { runtimeSchema } from '#src/config/schema'
 import { generateInitialPassword, SecretsStore } from '#src/config/secrets'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { WorkspaceStore } from '#src/config/store'
@@ -110,7 +111,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   }
   // Deleted only when nothing is behind the pid; see `runtimeIsGone`.
   if (existing !== null && await runtimeIsGone(existing))
-    clearRuntime()
+    clearRuntime(existing)
 
   const settings = new GlobalSettingsStore()
   // `--print-config` only looks: a fresh home stays as it was.
@@ -192,7 +193,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
           return
         runtime = { ...runtime, url: endpoint.url, probeUrl: probeUrlFor(endpoint), protocol: endpoint.protocol, port: endpoint.port, bindHost: endpoint.bindHost }
         try {
-          writeRuntime(runtime)
+          writeRuntime(runtimeSchema.assert(runtime), runtime)
         }
         catch (error) {
           logger.warn(`could not update run.json after the listener moved: ${errorMessage(error)}`)
@@ -341,7 +342,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     logger.info(`${reason} — stopping ${panel!.serverViews().length} server(s) across ${panel!.workspaces().length} workspace(s)`)
     if (proxy.status().state === 'running')
       logger.info('reverse proxy: left running (stop it from the panel, or switch the proxy off first)')
-    clearRuntime()
+    if (runtime !== undefined)
+      clearRuntime(runtime)
     // A listen during teardown must not write the record back.
     runtime = undefined
     auth.dispose()
@@ -398,7 +400,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     logFile: daemonLogPath,
     token,
   }
-  writeRuntime(runtime)
+  writeRuntime(runtimeSchema.assert(runtime), existing)
 
   logger.box(`home-hosted ${runtime.version}\n${endpoint.url}`)
   logger.info(`state:   ${hhDir}`)

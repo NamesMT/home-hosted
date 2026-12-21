@@ -1,53 +1,68 @@
-import type { ProcessLiveness } from '#src/providers/port'
+import type { Runtime } from '#src/helpers/runtime-record'
+import type { ProcessBirth, ProcessLiveness } from '#src/providers/port'
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
-import { runtimePath } from '#src/helpers/paths'
-import { processLiveness } from '#src/providers/port'
-import { lazy } from '#src/shared/lazy'
+import { hhDir, runtimePath } from '#src/helpers/paths'
+import { acquireStateLock } from '#src/helpers/restore-lock'
+import { isRuntimeRecord } from '#src/helpers/runtime-record'
+import { processBirth, processLiveness } from '#src/providers/port'
 
-/**
- * `run.json` is how `status`/`down` find the live control plane and stop it without a password:
- * the file is 0600, and its token is what `POST /_hh/shutdown` checks.
- */
-export const runtimeSchema = lazy(() => type({
-  version: 'string',
-  pid: 'number.integer >= 1',
-  url: 'string',
-  /** Always a reachable loopback address, for probes (`lan` binds to 0.0.0.0). */
-  probeUrl: 'string',
-  protocol: 'string',
-  port: '1 <= number.integer <= 65535',
-  bindHost: 'string',
-  startedAt: 'number',
-  projectDir: 'string',
-  dataRoot: 'string',
-  configPath: 'string',
-  logFile: 'string',
-  token: 'string >= 1',
-}).onUndeclaredKey('reject'))
-export type Runtime = typeof runtimeSchema.infer
+export type { Runtime } from '#src/helpers/runtime-record'
 
 export function readRuntime(): Runtime | null {
   try {
-    const parsed = runtimeSchema(JSON.parse(fs.readFileSync(runtimePath, 'utf8')))
-    return parsed instanceof type.errors ? null : parsed
+    const parsed: unknown = JSON.parse(fs.readFileSync(runtimePath, 'utf8'))
+    return isRuntimeRecord(parsed) ? parsed : null
   }
   catch {
     return null
   }
 }
 
-export function writeRuntime(runtime: Runtime): void {
-  writeFileAtomic(runtimePath, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 })
+/** A listener can move without changing which panel owns this home. */
+export function sameRuntime(a: Runtime, b: Runtime): boolean {
+  return a.pid === b.pid && a.startedAt === b.startedAt && a.token === b.token
 }
 
-export function clearRuntime(): void {
-  fs.rmSync(runtimePath, { force: true })
+/** No lock on reads. Serialize only the ownership check and the synchronous file change. */
+function changeRuntime(expected: Runtime | null, change: (current: Runtime | null) => boolean): boolean {
+  const lock = acquireStateLock(hhDir, 'run.lock', 'update run.json')
+  if ('heldBy' in lock)
+    return false
+  try {
+    const current = readRuntime()
+    if (current !== null && (expected === null || !sameRuntime(expected, current)))
+      return false
+    return change(current)
+  }
+  finally {
+    lock.release()
+  }
+}
+
+export function writeRuntime(runtime: Runtime, expected: Runtime | null = null): void {
+  const written = changeRuntime(expected, () => {
+    writeFileAtomic(runtimePath, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 })
+    return true
+  })
+  if (!written)
+    throw new Error('another panel has claimed or is updating run.json')
+}
+
+/** A graceful panel may have removed its own record already. Never mark its replacement stopped. */
+export function clearRuntime(expected: Runtime, onCleared?: () => void): boolean {
+  return changeRuntime(expected, (current) => {
+    if (current !== null)
+      fs.rmSync(runtimePath, { force: true })
+    else if (fs.existsSync(runtimePath))
+      return false
+    onCleared?.()
+    return true
+  })
 }
 
 export function newToken(): string {
@@ -56,6 +71,24 @@ export function newToken(): string {
 
 /** One definition with `providers/port.ts`, so the two agree on `EPERM`. */
 export { isProcessAlive } from '#src/providers/port'
+
+/**
+ * Capture the OS birth reading before the HTTP stop. Before signalling, require the
+ * same reading even if a newly reused PID falls inside the startup clock tolerance.
+ */
+export async function inspectRuntime(runtime: Runtime, expectedBirth?: number, readBirth = processBirth): Promise<{ liveness: ProcessLiveness, birthMs?: number }> {
+  let birthMs: number | undefined
+  const liveness = await processLiveness(runtime.pid, runtime.startedAt, {
+    readBirth: async (pid): Promise<ProcessBirth | null> => {
+      const birth = await readBirth(pid)
+      birthMs = birth?.startMs
+      return birth
+    },
+  })
+  if (liveness === 'live' && expectedBirth !== undefined && birthMs !== expectedBirth)
+    return { liveness: 'recycled', birthMs }
+  return { liveness, birthMs }
+}
 
 /** What became of the daemon this record describes; see `processLiveness` in `providers/port.ts`. */
 export async function runtimeLiveness(runtime: Runtime): Promise<ProcessLiveness> {
@@ -92,6 +125,7 @@ export interface RuntimeProbe {
   reachable: boolean
   degraded: boolean
   authRequired?: boolean
+  defaultWorkspaceId?: string
   /** `null` when the panel answered without a count (an older panel, or the token was not accepted). */
   servers: { total: number, running: number } | null
 }
@@ -104,12 +138,17 @@ export async function probeRuntime(runtime: Runtime, timeoutMs = 2500): Promise<
   if (answer === null)
     return result
   try {
-    const parsed = JSON.parse(answer.body) as { authRequired?: unknown, servers?: { total?: unknown, running?: unknown } }
+    const parsed = JSON.parse(answer.body) as { authRequired?: unknown, defaultWorkspaceId?: unknown, servers?: { total?: unknown, running?: unknown } }
     const { total, running } = parsed.servers ?? {}
     if (typeof total === 'number' && typeof running === 'number')
       result.servers = { total, running }
-    if ((answer.status === 200 || answer.status === 503) && typeof parsed.authRequired === 'boolean')
-      result.authRequired = parsed.authRequired
+    if (answer.status === 200 || answer.status === 503) {
+      if (typeof parsed.authRequired === 'boolean')
+        result.authRequired = parsed.authRequired
+      // This id becomes a path component, including when an older listener answers.
+      if (typeof parsed.defaultWorkspaceId === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(parsed.defaultWorkspaceId))
+        result.defaultWorkspaceId = parsed.defaultWorkspaceId
+    }
   }
   catch { /* An invalid body still tells us the listener answered. */ }
   return result
@@ -134,10 +173,7 @@ export async function configuredPanelAddress(): Promise<ConfiguredListener | nul
 
   let port: number
   try {
-    const parsed = globalSettingsSchema(JSON.parse(readStateFile(globalSettingsPath)) as unknown)
-    // ArkType's errors are not `Error`s.
-    if (parsed instanceof type.errors)
-      return null
+    const parsed = globalSettingsSchema.assert(JSON.parse(readStateFile(globalSettingsPath)) as unknown)
     port = parsed.control.port
   }
   catch {

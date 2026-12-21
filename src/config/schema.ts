@@ -1,5 +1,6 @@
 import type { ServerConfig } from '#src/shared/contracts'
 import { type } from 'arktype'
+import { runtimeFields } from '#src/helpers/runtime-record'
 import {
   backupsSchema,
   controlSchema,
@@ -15,6 +16,8 @@ import { lazy } from '#src/shared/lazy'
 import { isRecord } from '#src/shared/shape'
 
 export { backupsSchema, controlSchema, ddnsConfigSchema, defaultsSchema, hostSchema, logsSchema, notificationsSchema, proxyConfigSchema, serverSchema }
+
+export const runtimeSchema = lazy(() => type(runtimeFields).onUndeclaredKey('reject'))
 
 /** Which release wrote the file and its schema; optional so pre-stamp configs and archives still read. */
 export const metaSchema = lazy(() => type({

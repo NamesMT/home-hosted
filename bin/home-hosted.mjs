@@ -38,16 +38,20 @@ const built = path.join(root, 'dist', 'cli.js')
 // Preserve the entry path used by detached panels and nannies. The installed CLI can
 // receive signals directly and needs no second runtime waiting for it to exit.
 process.env.HHOSTED_PROJECT ??= process.cwd()
-if (fs.existsSync(built)) {
+const hasBuild = fs.existsSync(built)
+// Keep caller-only flags (e.g. a relative --require) out of daemon, nanny and service launches.
+if (hasBuild && process.execArgv.length === 0) {
   process.argv[1] = built
   void import(pathToFileURL(built).href).catch(startFailed)
 }
 else {
   // A checkout needs its own working directory to resolve the tsx loader.
-  const commandArgs = [...(isBun ? [] : ['--import', 'tsx']), path.join(root, 'src', 'cli.ts'), ...process.argv.slice(2)]
-  const child = spawn(process.execPath, commandArgs, { cwd: root, stdio: 'inherit' })
+  const commandArgs = hasBuild
+    ? [built, ...process.argv.slice(2)]
+    : [...(isBun ? [] : ['--import', 'tsx']), path.join(root, 'src', 'cli.ts'), ...process.argv.slice(2)]
+  const child = spawn(process.execPath, commandArgs, { cwd: hasBuild ? process.cwd() : root, stdio: 'inherit' })
 
-  // A supervisor may signal only the launcher, leaving the source process behind.
+  // A supervisor may signal only the launcher, leaving the child behind.
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, () => {
       if (child.exitCode === null && child.signalCode === null)

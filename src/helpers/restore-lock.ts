@@ -98,7 +98,12 @@ function isLiveHolder(record: LockRecord): boolean {
 
 /** Take the restore lock, or `null` when somebody else holds it (the caller reports, never queues). */
 export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLock | { heldBy: LockRecord } {
-  const file = path.join(hhDir, 'restore.lock')
+  return acquireStateLock(hhDir, 'restore.lock', action)
+}
+
+/** Independent locks for restores and the short compare-and-update of run.json. */
+export function acquireStateLock(hhDir: string, name: 'restore.lock' | 'run.lock', action: string): RestoreLock | { heldBy: LockRecord } {
+  const file = path.join(hhDir, name)
   ensureStateDir(hhDir)
 
   const mine: LockRecord = { pid: process.pid, startedAt: Date.now(), action, birthAt: processBirthSync(process.pid) }
@@ -107,6 +112,14 @@ export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLo
     if (current !== null && (current.pid !== mine.pid || current.startedAt !== mine.startedAt))
       return
     fs.rmSync(file, { force: true })
+  }
+
+  // A crash between exclusive creation and writing the owner can leave an empty
+  // run.lock. Only reclaim old empty files, never a writer still publishing its PID.
+  if (name === 'run.lock') {
+    const stat = fs.statSync(file, { throwIfNoEntry: false })
+    if (stat?.size === 0 && Date.now() - stat.mtimeMs > 30_000)
+      fs.rmSync(file, { force: true })
   }
 
   const existing = readRecord(file)

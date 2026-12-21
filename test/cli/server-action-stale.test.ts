@@ -36,6 +36,36 @@ describe('a stale run.json naming a live stranger\'s pid', () => {
     expect(isProcessAlive(recycled.pid), 'the stranger must survive the escalation').toBe(true)
   })
 
+  it.each([200, 403])('protects a replacement during down when the old panel answers %i', async (status) => {
+    const original = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    const file = path.join(home, '.hh', 'run.json')
+    const marker = path.join(home, '.hh', '.last-stop.json')
+    const server = http.createServer((_req, res) => {
+      writeRuntime('http://127.0.0.1:1', 'replacement')
+      res.statusCode = status
+      res.end('{}')
+      if (status === 200)
+        original.kill()
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      fs.rmSync(marker, { force: true })
+      writeRuntime(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, 'old', { pid: original.pid! })
+      const result = await runCli(['down'])
+      expect(result.status, result.stderr).toBe(status === 200 ? 0 : 1)
+      if (status === 403) {
+        expect(original.signalCode).toBeNull()
+        expect(result.stderr).toContain('not signalled')
+      }
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).version).toBe('replacement')
+      expect(fs.existsSync(marker)).toBe(false)
+    }
+    finally {
+      original.kill()
+    }
+  })
+
   it('`down` removes a record whose pid is really gone', async () => {
     const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
     await new Promise<void>(resolve => dead.once('exit', () => resolve()))
