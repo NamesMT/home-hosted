@@ -217,10 +217,9 @@ describe('supervisor', () => {
   })
 
   it('logs the placeholder, never the value it expands to', async () => {
-    let cleanupEnvFile: string | null = null
     const secret = 'super-secret-token-value'
     // The token comes from the env file: an entry's own `env` is not used to expand its argv.
-    const envFile = path.join(os.tmpdir(), `hh-leaky-${Date.now()}.env`)
+    const envFile = path.join(await scratchDir('hh-leaky-'), 'test.env')
     await fs.promises.writeFile(envFile, `LEAKY_TOKEN=${secret}\n`)
     const { supervisor, logDir, logFiles } = await makeSupervisor([{
       id: 'leaky',
@@ -229,7 +228,6 @@ describe('supervisor', () => {
       args: ['-e', 'setTimeout(() => {}, 250)', '${LEAKY_TOKEN}'],
       envFile,
     }])
-    cleanupEnvFile = envFile
 
     await supervisor.start('leaky')
     await waitForStatus(supervisor, 'leaky', 'running')
@@ -247,8 +245,6 @@ describe('supervisor', () => {
     }
 
     await supervisor.dispose()
-    if (cleanupEnvFile !== null)
-      fs.rmSync(cleanupEnvFile, { force: true })
   })
 
   it('keeps the spawn error when a command cannot be started', async () => {

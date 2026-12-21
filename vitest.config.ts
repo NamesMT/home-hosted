@@ -39,6 +39,8 @@ export default defineConfig({
   test: {
     // Leave headroom for local editors; CI overrides this with --maxWorkers=100%.
     maxWorkers: '80%',
+    // Only explicit concurrent suites overlap cases. Limit the number of real children per worker.
+    maxConcurrency: 3,
     // Record imports so --sinceLastRun and HH_TEST_SINCE select by actual dependencies.
     experimental: {
       recordDependencies: true,

@@ -71,4 +71,4 @@ jobs:
       - name: Test
         if: ${{ github.event.inputs.os == null || github.event.inputs.os == '' || github.event.inputs.os == 'all' || matrix.label == github.event.inputs.os }}
         timeout-minutes: 10
-        run: pnpm exec vitest run
+        run: pnpm exec vitest run --maxWorkers=100%

@@ -728,8 +728,10 @@ describe('backup service', () => {
   })
 
   it('restores two data paths that share one origin onto separate targets', async () => {
-    const firstDir = path.join(os.tmpdir(), 'shared-origin-a')
-    const secondDir = path.join(os.tmpdir(), 'shared-origin-b')
+    const targets = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-restore-targets-'))
+    dirs.push(targets)
+    const firstDir = path.join(targets, 'first')
+    const secondDir = path.join(targets, 'second')
     const fixture = await makeFixture({ includePaths: [firstDir, secondDir] })
 
     const archive = path.join(fixture.root, 'shared-origin.zip')

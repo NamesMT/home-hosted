@@ -1,53 +1,53 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
-import { runCli } from '../support/run-cli'
+import { describe, expect } from 'vitest'
+import { cliTest as it } from '../support/cli-case'
 
 /** `show`, `edit` and `rm` with no panel running: the workspace config, under the same schema. */
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-edit-'))
-afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
-
-const config = (): Record<string, any> => JSON.parse(runCli(['show', 'web', '--json'], { home }).stdout).server.config
-
-describe('server declarations from the CLI, panel down', () => {
-  it('adds with any field, edits one key without losing its siblings, and removes', () => {
-    const added = runCli(['add', 'web', '--port', '6831', '--set', 'env.PORT=6831', '--set', 'env.MODE=dev', '--set', 'restart.maxRetries=7', '--', 'node', 'server.js'], { home })
+describe.concurrent('server declarations from the CLI, panel down', () => {
+  it('adds with any field, edits one key without losing its siblings, and removes', async ({ runCli }) => {
+    const config = async () => {
+      const shown = await runCli(['show', 'web', '--json'])
+      expect(shown.status, shown.output).toBe(0)
+      return JSON.parse(shown.stdout).server.config
+    }
+    const added = await runCli(['add', 'web', '--port', '6831', '--set', 'env.PORT=6831', '--set', 'env.MODE=dev', '--set', 'restart.maxRetries=7', '--', 'node', 'server.js'])
     expect(added.status, added.output).toBe(0)
-    expect(config()).toMatchObject({ port: 6831, env: { PORT: '6831', MODE: 'dev' }, restart: { maxRetries: 7 } })
+    expect(await config()).toMatchObject({ port: 6831, env: { PORT: '6831', MODE: 'dev' }, restart: { maxRetries: 7 } })
 
-    const edited = runCli(['edit', 'web', '--set', 'env.PORT=6832', '--unset', 'env.MODE', '--set', 'health.http.path=/healthz', '--set', 'label=Web'], { home })
+    const edited = await runCli(['edit', 'web', '--set', 'env.PORT=6832', '--unset', 'env.MODE', '--set', 'health.http.path=/healthz', '--set', 'label=Web'])
     expect(edited.status, edited.output).toBe(0)
-    expect(config()).toMatchObject({ env: { PORT: '6832' }, health: { http: { path: '/healthz' } }, label: 'Web' })
-    expect(config().env).not.toHaveProperty('MODE')
+    const updated = await config()
+    expect(updated).toMatchObject({ env: { PORT: '6832' }, health: { http: { path: '/healthz' } }, label: 'Web' })
+    expect(updated.env).not.toHaveProperty('MODE')
 
     // One key of a merged group clears, and the rest of the group stays.
-    expect(runCli(['edit', 'web', '--set', 'health.http.expectBody=ok'], { home }).status).toBe(0)
-    const cleared = runCli(['edit', 'web', '--unset', 'health.http.path', '--unset', 'restart.maxRetries'], { home })
+    expect((await runCli(['edit', 'web', '--set', 'health.http.expectBody=ok'])).status).toBe(0)
+    const cleared = await runCli(['edit', 'web', '--unset', 'health.http.path', '--unset', 'restart.maxRetries'])
     expect(cleared.status, cleared.output).toBe(0)
-    expect(config().health.http.path).toBe('/')
-    expect(config().health.http.expectBody).toBe('ok')
-    expect(config().restart.maxRetries).toBe(3)
+    const defaults = await config()
+    expect(defaults.health.http.path).toBe('/')
+    expect(defaults.health.http.expectBody).toBe('ok')
+    expect(defaults.restart.maxRetries).toBe(3)
 
-    const dry = runCli(['edit', 'web', '--set', 'port=1', '--dry-run'], { home })
+    const dry = await runCli(['edit', 'web', '--set', 'port=1', '--dry-run'])
     expect(JSON.parse(dry.stdout)).toMatchObject({ patch: { port: 1 } })
-    expect(config().port).toBe(6831)
+    expect((await config()).port).toBe(6831)
 
-    expect(runCli(['rm', 'web'], { home }).status).toBe(1)
-    expect(runCli(['rm', 'web', '--yes'], { home }).status).toBe(0)
-    expect(runCli(['show', 'web'], { home }).stderr).toContain('unknown server "web"')
+    expect((await runCli(['rm', 'web'])).status).toBe(1)
+    expect((await runCli(['rm', 'web', '--yes'])).status).toBe(0)
+    expect((await runCli(['show', 'web'])).stderr).toContain('unknown server "web"')
   })
 
-  it('refuses an empty edit, a value the schema rejects, a rename, and a persistent entry it cannot see stopped', () => {
-    runCli(['add', 'db', '--persistent', '--', 'node', 'db.js'], { home })
-    expect(runCli(['edit', 'db'], { home }).stderr).toContain('nothing to change')
-    expect(runCli(['edit', 'db', '--set', 'port=web'], { home }).stderr).toContain('invalid change')
-    expect(runCli(['edit', 'db', '--set', 'id=other'], { home }).stderr).toContain('cannot be renamed')
-    expect(runCli(['rm', 'db', '--yes'], { home }).stderr).toContain('persistent')
+  it('refuses an empty edit, a value the schema rejects, a rename, and a persistent entry it cannot see stopped', async ({ runCli }) => {
+    const added = await runCli(['add', 'db', '--persistent', '--', 'node', 'db.js'])
+    expect(added.status, added.output).toBe(0)
+    expect((await runCli(['edit', 'db'])).stderr).toContain('nothing to change')
+    expect((await runCli(['edit', 'db', '--set', 'port=web'])).stderr).toContain('invalid change')
+    expect((await runCli(['edit', 'db', '--set', 'id=other'])).stderr).toContain('cannot be renamed')
+    expect((await runCli(['rm', 'db', '--yes'])).stderr).toContain('persistent')
   })
 
-  it('refuses a job add whose --set or --patch would name another id, before it needs a panel', () => {
-    const result = runCli(['job', 'add', 'j1', '--schedule', '0 3 * * *', '--set', 'id=j2', '--', 'node', 'x.js'], { home })
+  it('refuses a job add whose --set or --patch would name another id, before it needs a panel', async ({ runCli }) => {
+    const result = await runCli(['job', 'add', 'j1', '--schedule', '0 3 * * *', '--set', 'id=j2', '--', 'node', 'x.js'])
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('cannot change it')
   })

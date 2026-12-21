@@ -1,6 +1,6 @@
 /**
  * A real `Supervisor` over a scratch workspace, plus the waits and probes its tests poll with.
- * Each file registers `afterEach(runCleanups)` itself.
+ * Sequential files register `afterEach(runCleanups)`. Concurrent cases supply their own cleanup hook.
  */
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { ServerView } from '#src/shared/contracts'
@@ -44,10 +44,10 @@ export async function freePort(): Promise<number> {
 }
 
 // Generous: spawned children under a full parallel run on a slow machine can take seconds to speak.
-export async function waitFor<T>(probe: () => T | undefined, timeoutMs = 30000): Promise<T> {
+export async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, timeoutMs = 30000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const value = probe()
+    const value = await probe()
     if (value !== undefined && value !== false)
       return value
     if (Date.now() > deadline)
@@ -85,6 +85,7 @@ export async function makeSupervisor(
   servers: Record<string, unknown>[],
   prepare?: (dir: string) => void | Promise<void>,
   existingDir?: string,
+  onCleanup: (cleanup: () => Promise<void>) => void = cleanup => cleanups.push(cleanup),
 ): Promise<SupervisorHarness> {
   const dir = existingDir ?? await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-'))
   // State that must exist *before* the supervisor is constructed (a boot sweep, say).
@@ -132,7 +133,7 @@ export async function makeSupervisor(
     forgetServerEnv: serverId => secrets.forgetServerEnv(serverId),
   })
 
-  cleanups.push(async () => {
+  onCleanup(async () => {
     await supervisor.dispose()
     logFiles.dispose()
     history.dispose()

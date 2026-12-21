@@ -62,35 +62,9 @@ jobs:
       - name: Build the panel and the stock UI
         run: pnpm run build
 
-      - name: Walk every route in the stock UI
-        run: pnpm run smoke
-
-      # noc-console is a release asset with its own routes and markup, so it gets its own walk.
-      - name: Walk every route in noc-console
-        run: |
-          pnpm exec -- node scripts/build-uis.mjs noc-console --zip
-          HHOSTED_HOME="$RUNNER_TEMP/hh-noc" HHOSTED_SECRET=smoke-secret-12 pnpm exec -- node dist/cli.js account create smoke --scope read,lifecycle,config,proxy,admin
-          HHOSTED_HOME="$RUNNER_TEMP/hh-noc" pnpm exec -- node dist/cli.js ui-switch --file "$(ls uis/dist/home-hosted-ui-noc-console.zip)"
-          HHOSTED_HOME="$RUNNER_TEMP/hh-noc" pnpm exec -- node dist/cli.js up --port 6979 > /dev/null 2>&1 &
-          for _ in $(seq 1 40); do curl -fsS http://127.0.0.1:6979/healthz > /dev/null 2>&1 && break; sleep 1; done
-          HHOSTED_SMOKE_URL=http://127.0.0.1:6979 HHOSTED_SMOKE_USER=smoke HHOSTED_SMOKE_SECRET=smoke-secret-12 pnpm run smoke
-          HHOSTED_HOME="$RUNNER_TEMP/hh-noc" pnpm exec -- node dist/cli.js down || true
-
-      # Creates, patches, reads back and deletes over the API, in its own throwaway home.
-      - name: Walk every mutating action over the API
-        run: pnpm run verify:actions
-
-      # No write route without a credential, and a session reaches them all. The account must hold
-      # `admin`: the session pass creates and patches an account.
-      - name: Audit the auth guard against a live panel
-        run: |
-          export HHOSTED_HOME="$RUNNER_TEMP/hh-auth"
-          export HHOSTED_SECRET=audit-secret-123456
-          pnpm exec -- node dist/cli.js account create audit --scope read,lifecycle,config,proxy,admin
-          pnpm exec -- node dist/cli.js up --port 6982 > /dev/null 2>&1 &
-          for _ in $(seq 1 40); do curl -fsS http://127.0.0.1:6982/healthz > /dev/null 2>&1 && break; sleep 1; done
-          pnpm run audit:auth
-          pnpm exec -- node dist/cli.js down || true
+      # Distinct homes and ports on one runner. Every check must pass.
+      - name: Walk both UIs, verify API writes and audit authentication in parallel
+        run: bash scripts/ci-smoke.sh
 
       - name: Keep the state directory on a failure
         if: failure()

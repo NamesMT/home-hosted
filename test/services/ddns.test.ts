@@ -163,13 +163,13 @@ describe('ddnsService', () => {
     expect(status.records[0]?.message).toContain('unknown account')
   })
 
-  it('lists configured targets before the first pass', () => {
+  it('lists configured targets before the first pass', async () => {
     const config = baseConfig()
     const service = new DdnsService({
       getConfig: () => config,
       getCredentials: () => null,
       notifications: { notify: vi.fn() } as unknown as NotificationService,
-      statePath: path.join(os.tmpdir(), 'hh-ddns-unused.json'),
+      statePath: path.join(await tempDir(), 'unused.json'),
     })
     expect(service.view.records).toEqual([expect.objectContaining({ host: 'home.example.com', state: 'pending', ip: null })])
   })

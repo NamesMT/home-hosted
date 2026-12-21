@@ -7,10 +7,12 @@ How a release is cut and which version to dispatch. `ui.json` versioning is in
 gh workflow run release.yml -f version=<version>     # -f dry-run=true to rehearse
 ```
 
-`release.yml` runs the macOS/Windows suite (`cross-platform.yml`) at that commit, the browser pass
-(`pnpm run smoke`), lint/types/tests, builds the CLI and every UI zip, lets changelogen write the
-changelog and bump `package.json`, tags `v<version>`, validates the notes before pushing the commit and tag together, creates the GitHub release with the UI zips
-attached, and publishes to npm through trusted publishing (OIDC, no token). A package's first-ever
+`release.yml` checks the requested version and runs Linux lint, type checks and the full suite with
+coverage alongside the macOS and Windows suites (`cross-platform.yml`) at the same commit.
+Once all three platforms pass, the release job builds the CLI and every UI zip, then runs the
+stock browser walk (`pnpm run smoke`). Changelogen writes the changelog and bumps `package.json`.
+The workflow tags `v<version>`, validates the notes, pushes the commit and tag together, creates
+the GitHub release with the UI zips attached and publishes to npm through trusted publishing (OIDC, no token). A package's first-ever
 publish has to be done by hand: npm offers trusted publishing only for an existing package.
 `npm publish` exiting 0 is the answer; the registry can take ten minutes to show it, so do not poll.
 
@@ -23,7 +25,7 @@ publish has to be done by hand: npm offers trusted publishing only for an existi
 | --- | --- | --- |
 | `quickcheck.yml` | every push and PR | lint, types, doc links, `pnpm audit --prod` (Linux) |
 | `test.yml` | every push and PR; manual dispatch | the tests a push's changes reach; dispatched, the whole suite with coverage |
-| `smoke.yml` | every push and PR; by hand | both UIs at two viewports in Chromium |
+| `smoke.yml` | every push and PR; by hand | both UIs at two viewports in Chromium, API writes and auth checks in parallel |
 | `cross-platform.yml` | the release, or by hand | the suite on macOS and Windows |
 | `release.yml` | dispatched with a version | all of the above, then tag, publish, release assets |
 

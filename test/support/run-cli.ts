@@ -48,6 +48,7 @@ export function runCliAsync(args: string[], options: CliRunOptions = {}): Promis
   return new Promise((resolve, reject) => {
     const child = spawn(executable, argv, {
       cwd: root,
+      timeout: options.timeout,
       env: {
         ...process.env,
         ...(options.home === undefined ? {} : { HHOSTED_HOME: options.home }),
@@ -65,6 +66,12 @@ export function runCliAsync(args: string[], options: CliRunOptions = {}): Promis
       stderr += chunk
     })
     child.once('error', reject)
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      // A command may reject arguments before reading its input.
+      if (error.code !== 'EPIPE')
+        reject(error)
+    })
+    child.stdin.end(options.input)
     child.once('close', (status) => {
       const out = plain(stdout)
       const err = plain(stderr)

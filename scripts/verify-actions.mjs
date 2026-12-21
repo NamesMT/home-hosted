@@ -2,19 +2,34 @@
  * Walk the panel's mutating actions against the BUILT panel (`pnpm run build` first), reading every
  * value back from the API: does a save persist, a create appear, a delete remove.
  *
- * Usage: `pnpm run verify:actions`. It boots `dist/cli.js` on port `VERIFY_PORT` (default 6994) with its
- * own account in a throwaway home, `HHOSTED_HOME` or `$TMPDIR/hh-verify`, which it deletes before and
- * after. Run it after any change to a route's request or response shape.
+ * Usage: `pnpm run verify:actions`. It boots `dist/cli.js` on a free port (override with `VERIFY_PORT`)
+ * with its own account in a private directory under `HHOSTED_HOME` or the system temp directory.
+ * Only that private directory is removed. Run it after any change to a route's request or response shape.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 
-const PORT = Number(process.env.VERIFY_PORT ?? 6994)
+async function freePort() {
+  const probe = net.createServer()
+  await new Promise((resolve, reject) => {
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = probe.address()
+  await new Promise(resolve => probe.close(resolve))
+  return port
+}
+
+const PORT = Number(process.env.VERIFY_PORT ?? await freePort())
 const BASE = `http://127.0.0.1:${PORT}`
-const HOME = process.env.HHOSTED_HOME ?? path.join(os.tmpdir(), 'hh-verify')
+const parent = process.env.HHOSTED_HOME || os.tmpdir()
+fs.mkdirSync(parent, { recursive: true })
+const HOME = fs.mkdtempSync(path.join(parent, 'hh-verify-'))
+const env = { ...process.env, HHOSTED_HOME: HOME, HHOSTED_PROJECT: HOME }
 const ACCOUNT = 'verify'
 const SECRET = 'verify-secret-123456'
 /** `<id>:<secret>`, the bearer form of the account created below. */
@@ -22,6 +37,8 @@ const TOKEN = `${ACCOUNT}:${SECRET}`
 
 const results = []
 function record(name, ok, detail) {
+  if (!ok)
+    process.exitCode = 1
   results.push({ name, ok, detail })
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
@@ -42,10 +59,15 @@ async function api(path, init = {}) {
   return { status: res.status, body, headers: res.headers }
 }
 
-async function waitForPanel(timeoutMs = 60_000) {
+async function waitForPanel(up, timeoutMs = 60_000) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
+    if (up.exitCode !== null || up.signalCode !== null)
+      return false
     try {
+      const runtime = JSON.parse(fs.readFileSync(path.join(HOME, '.hh', 'run.json'), 'utf8'))
+      if (runtime.pid !== up.pid || runtime.port !== PORT)
+        return false
       const res = await fetch(`${BASE}/healthz`)
       if (res.ok)
         return true
@@ -60,11 +82,10 @@ async function main() {
   console.log(`home: ${HOME}  base: ${BASE}`)
 
   // A throwaway home with a known credential, so the walk needs no setup from the caller.
-  fs.rmSync(HOME, { recursive: true, force: true })
   const account = spawnSync(
     process.execPath,
     ['dist/cli.js', 'account', 'create', ACCOUNT, '--scope', 'read,lifecycle,config,proxy,admin'],
-    { env: { ...process.env, HHOSTED_HOME: HOME, HHOSTED_SECRET: SECRET }, encoding: 'utf8' },
+    { env: { ...env, HHOSTED_SECRET: SECRET }, encoding: 'utf8' },
   )
   if (account.status !== 0) {
     record('the walk can create its account', false, (account.stderr || account.stdout).slice(0, 300))
@@ -74,14 +95,14 @@ async function main() {
   const up = spawn(process.execPath, ['dist/cli.js', 'up', '--foreground', '--port', String(PORT)], {
     // A deploy step runs with the entry's cwd, so its marker must be told where to land: inside
     // the throwaway home this walk deletes, never whatever directory the walk was run from.
-    env: { ...process.env, HHOSTED_HOME: HOME, HH_VERIFY_DIR: HOME },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...env, HH_VERIFY_DIR: HOME },
+    stdio: ['ignore', 'ignore', 'pipe'],
   })
   let stderr = ''
   up.stderr.on('data', (d) => { stderr += d })
 
   try {
-    if (!await waitForPanel()) {
+    if (!await waitForPanel(up)) {
       record('panel boots', false, `stderr: ${stderr.slice(-400)}`)
       return
     }
@@ -456,11 +477,13 @@ async function main() {
     record('the deleted server is gone', !(afterDel.body.servers ?? []).some(s => s.id === 'verify1'))
   }
   finally {
-    up.kill('SIGTERM')
-    await new Promise(r => setTimeout(r, 600))
-    if (!up.killed)
-      up.kill('SIGKILL')
-    fs.rmSync(HOME, { recursive: true, force: true })
+    if (up.exitCode === null && up.signalCode === null) {
+      const closed = new Promise(resolve => up.once('close', resolve))
+      up.kill('SIGTERM')
+      const force = setTimeout(() => up.kill('SIGKILL'), 5000)
+      await closed
+      clearTimeout(force)
+    }
   }
 
   const failed = results.filter(r => !r.ok)
@@ -468,11 +491,12 @@ async function main() {
   if (failed.length) {
     console.log('FAILURES:')
     for (const f of failed) console.log(`  - ${f.name}: ${f.detail ?? ''}`)
-    process.exitCode = 1
   }
 }
 
-main().catch((error) => {
-  console.error('walk threw:', error)
-  process.exitCode = 1
-})
+try {
+  await main()
+}
+finally {
+  fs.rmSync(HOME, { recursive: true, force: true, maxRetries: 3 })
+}

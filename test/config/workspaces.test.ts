@@ -61,7 +61,7 @@ describe('workspace registry', () => {
   })
 
   it('falls back to `default` for a registry it cannot read', async () => {
-    const missing = path.join(os.tmpdir(), 'hh-workspaces-missing', 'workspaces.json')
+    const missing = await tempFile()
     expect(readDefaultWorkspaceId(missing)).toBe('default')
 
     const broken = await tempFile()
