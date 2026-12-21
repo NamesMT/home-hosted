@@ -1,22 +1,61 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { aroundEach, describe, expect, it, vi } from 'vitest'
 import { projectDir } from '#src/helpers/paths'
 import { entryStatePath, readEntryState, writeEntryState } from '#src/providers/entry-state'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
 import { outputFiles } from '#src/services/supervisor/output'
 import { stopOrphanProcess } from '#src/services/supervisor/records'
 import { needsAttention } from '#src/shared/server-attention'
-import { cleanups, freePort, httpServerConfig, isAlive, makeSupervisor, portAccepts, runCleanups, scratchDir, view, waitFor, waitForStatus } from '../support/supervisor-harness'
+import { freePort, httpServerConfig, isAlive, makeSupervisor, onCleanup, portAccepts, scratchDir, trackChild, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
-describe('supervisor', () => {
+describe.concurrent('supervisor', () => {
+  // Start the multi-tick check first so other cases run during its sample interval.
+  it('keeps publishing state for an idle server, so the charts get samples', async () => {
+    const harness = await makeSupervisor([{
+      id: 'idle',
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      health: { enabled: false },
+    }])
+    const { supervisor } = harness
+
+    await supervisor.start('idle')
+    await waitForStatus(supervisor, 'idle', 'running')
+    const signalsAtStart = harness.stateChanges()
+
+    const sampledAt: number[] = []
+    // Resources are sampled every 5 s; two distinct samples prove they keep moving.
+    const deadline = Date.now() + 14000
+    while (new Set(sampledAt.filter(value => value > 0)).size < 2 && Date.now() < deadline) {
+      sampledAt.push(view(supervisor, 'idle').resources?.sampledAt ?? 0)
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+
+    const distinct = new Set(sampledAt.filter(value => value > 0))
+    expect(distinct.size).toBeGreaterThanOrEqual(2)
+    expect(harness.stateChanges()).toBeGreaterThan(signalsAtStart)
+    expect(view(supervisor, 'idle').status).toBe('running')
+    expect(view(supervisor, 'idle').health).toBe('disabled')
+  })
+
+  it('detaches from the store when disposed', async () => {
+    const harness = await makeSupervisor([])
+    const { supervisor, store } = harness
+
+    const attached = store.listenerCount
+    expect(attached).toBeGreaterThan(0)
+
+    await supervisor.dispose()
+    expect(store.listenerCount).toBe(attached - 1)
+  })
+
   it('starts a configured server, reports it running, then stops it and frees the port', async () => {
     const port = await freePort()
     const { supervisor } = await makeSupervisor([httpServerConfig(port)])
@@ -302,7 +341,7 @@ describe('supervisor', () => {
     const port = await freePort()
     const squatter = net.createServer()
     await new Promise<void>(resolve => squatter.listen(port, '127.0.0.1', resolve))
-    cleanups.push(() => new Promise<void>(resolve => squatter.close(() => resolve())))
+    onCleanup(() => new Promise<void>(resolve => squatter.close(() => resolve())))
 
     const { supervisor } = await makeSupervisor([httpServerConfig(port, { onPortConflict: 'block' })])
     const result = await supervisor.start('web')
@@ -318,17 +357,7 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port) },
       stdio: 'ignore',
     })
-    const pid = child.pid
-    if (pid === undefined)
-      throw new Error('could not spawn the squatter')
-
-    cleanups.push(() => {
-      try {
-        process.kill(pid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
+    const pid = trackChild(child)
 
     const deadline = Date.now() + 10000
     while (Date.now() < deadline) {
@@ -511,9 +540,11 @@ describe('supervisor', () => {
   it.skipIf(process.platform === 'win32')('a stop during the bootstrap kills its grandchildren too', async () => {
     const dir = await scratchDir('hh-boot-tree-')
     const pidFile = path.join(dir, 'grandchild.pid')
-    cleanups.push(() => {
+    onCleanup(() => {
       try {
-        process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL')
+        const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+        if (Number.isSafeInteger(pid) && pid > 1)
+          process.kill(pid, 'SIGKILL')
       }
       catch {
       }
@@ -582,8 +613,7 @@ describe('supervisor', () => {
   })
 
   it('exports data envs to the process, over `env`', async () => {
-    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-dataenv-'))
-    cleanups.push(() => fs.promises.rm(dir, { recursive: true, force: true }))
+    const dir = await scratchDir('hh-dataenv-')
     const out = path.join(dir, 'env.json')
 
     const { supervisor } = await makeSupervisor([{
@@ -667,18 +697,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     const result = await supervisor.start('web')
     expect(result.ok).toBe(true)
@@ -706,18 +726,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     await supervisor.start('web')
     await waitFor(() => {
@@ -762,18 +772,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     await harness.supervisor.start('web')
     expect(view(harness.supervisor, 'web').adopted).toBe(true)
@@ -792,18 +792,8 @@ describe('supervisor', () => {
     const env: Record<string, string> = { ...process.env, PORT: String(port) }
     delete env.HHOSTED_SERVER_ID
     const successor = spawn(process.execPath, httpServerConfig(port).args as string[], { env, stdio: 'ignore' })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     const result = await supervisor.start('web')
     expect(result.ok).toBe(true)
@@ -838,18 +828,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     await supervisor.start('web')
     expect(view(supervisor, 'web').adopted).toBe(true)
@@ -873,18 +853,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     await supervisor.start('web')
     expect(view(supervisor, 'web').adopted).toBe(true)
@@ -905,18 +875,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     const result = await supervisor.start('web')
     expect(result.ok).toBe(true)
@@ -942,18 +902,8 @@ describe('supervisor', () => {
       env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid
-    if (successorPid === undefined)
-      throw new Error('no successor pid')
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    const successorPid = trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     const result = await supervisor.start('web')
     expect(result.ok).toBe(true)
@@ -966,45 +916,6 @@ describe('supervisor', () => {
     expect(supervisor.logLines('web').some(line => line.text.includes('onPortConflict: kill'))).toBe(true)
 
     await supervisor.stop('web')
-  })
-
-  it('keeps publishing state for an idle server, so the charts get samples', async () => {
-    const harness = await makeSupervisor([{
-      id: 'idle',
-      command: process.execPath,
-      args: ['-e', 'setInterval(() => {}, 1000)'],
-      health: { enabled: false },
-    }])
-    const { supervisor } = harness
-
-    await supervisor.start('idle')
-    await waitForStatus(supervisor, 'idle', 'running')
-    const signalsAtStart = harness.stateChanges()
-
-    const sampledAt: number[] = []
-    // Resources are sampled every 5 s; two distinct samples prove they keep moving.
-    const deadline = Date.now() + 14000
-    while (new Set(sampledAt.filter(value => value > 0)).size < 2 && Date.now() < deadline) {
-      sampledAt.push(view(supervisor, 'idle').resources?.sampledAt ?? 0)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-
-    const distinct = new Set(sampledAt.filter(value => value > 0))
-    expect(distinct.size).toBeGreaterThanOrEqual(2)
-    expect(harness.stateChanges()).toBeGreaterThan(signalsAtStart)
-    expect(view(supervisor, 'idle').status).toBe('running')
-    expect(view(supervisor, 'idle').health).toBe('disabled')
-  })
-
-  it('detaches from the store when disposed', async () => {
-    const harness = await makeSupervisor([])
-    const { supervisor, store } = harness
-
-    const attached = store.listenerCount
-    expect(attached).toBeGreaterThan(0)
-
-    await supervisor.dispose()
-    expect(store.listenerCount).toBe(attached - 1)
   })
 
   it('announces that a force-restarted entry came back, not only that it restarted', async () => {
@@ -1037,7 +948,7 @@ describe('supervisor', () => {
   })
 })
 
-describe('a non-persistent child that outlived the panel', () => {
+describe.concurrent('a non-persistent child that outlived the panel', () => {
   const code = 'require("node:fs").appendFileSync(process.env.PID_FILE, process.pid + "\\n"); setInterval(() => {}, 1000)'
 
   function portlessConfig(pidFile: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -1062,7 +973,7 @@ describe('a non-persistent child that outlived the panel', () => {
 
   /** Pushed after the harness's own cleanup, so it runs first, while the state directory still exists. */
   function cleanupPids(pids: number[]): void {
-    cleanups.push(() => {
+    onCleanup(() => {
       for (const pid of pids) {
         try {
           process.kill(pid, 'SIGKILL')
@@ -1150,14 +1061,7 @@ describe('a non-persistent child that outlived the panel', () => {
       env: { ...process.env, HHOSTED_SERVER_ID: 'someone-else' },
       stdio: 'ignore',
     })
-    const siblingPid = sibling.pid!
-    cleanups.push(() => {
-      try {
-        process.kill(siblingPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
+    const siblingPid = trackChild(sibling)
 
     const harness = await makeSupervisor([])
     const pidFile = path.join(harness.dir, 'pids.txt')
@@ -1200,7 +1104,7 @@ describe('a non-persistent child that outlived the panel', () => {
   })
 })
 
-describe('a removed server', () => {
+describe.concurrent('a removed server', () => {
   it('takes its log files with it, so a re-added id starts clean', async () => {
     const harness = await makeSupervisor([{ id: 'web', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] }])
     const { supervisor, store, logFiles, history } = harness
@@ -1272,7 +1176,7 @@ describe('a removed server', () => {
   })
 })
 
-describe('orphaned processes', () => {
+describe.concurrent('orphaned processes', () => {
   it('reports a live child whose entry no longer exists', async () => {
     const harness = await makeSupervisor([])
     const { supervisor, nannyDir } = harness
@@ -1406,7 +1310,7 @@ describe('orphaned processes', () => {
   })
 })
 
-describe('a recorded child that is gone when the panel boots', () => {
+describe.concurrent('a recorded child that is gone when the panel boots', () => {
   const DEAD_PID = 999_999
 
   function portless(pidFile: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -1508,7 +1412,7 @@ describe('a recorded child that is gone when the panel boots', () => {
   })
 })
 
-describe('an environment key with a null byte', () => {
+describe.concurrent('an environment key with a null byte', () => {
   it('is dropped, and the rest of the environment still loads', async () => {
     // Built with String.fromCharCode(0): a literal NUL in the source makes spawn refuse the args array.
     const NUL = String.fromCharCode(0)
@@ -1527,7 +1431,7 @@ describe('an environment key with a null byte', () => {
   })
 })
 
-describe('the real server view', () => {
+describe.concurrent('the real server view', () => {
   it('satisfies serverViewSchema', async () => {
     const { serverViewSchema } = await import('#src/shared/contracts')
     const { type } = await import('arktype')
@@ -1540,7 +1444,7 @@ describe('the real server view', () => {
 })
 
 /** State entries are read from paths.ts, not a copied list, so a new state directory cannot go unlisted. */
-describe('the documented state layout', () => {
+describe.concurrent('the documented state layout', () => {
   it('names every top-level entry under .hh', () => {
     const paths = fs.readFileSync(fileURLToPath(new URL('../../src/helpers/paths.ts', import.meta.url)), 'utf8')
     const topLevel = new Set([...paths.matchAll(/path\.join\(hhDir,\s*'([^']+)'/g)].map(m => m[1]!))
@@ -1559,7 +1463,7 @@ describe('the documented state layout', () => {
   })
 })
 
-describe('the documented field reference', () => {
+describe.concurrent('the documented field reference', () => {
   it('names every field serverSchema accepts', () => {
     const contracts = fs.readFileSync(fileURLToPath(new URL('../../src/shared/contracts.ts', import.meta.url)), 'utf8')
     const start = contracts.indexOf('export const serverSchema = lazy(() => type({')
@@ -1590,7 +1494,7 @@ describe('the documented field reference', () => {
   })
 })
 
-describe('the documented placeholder table', () => {
+describe.concurrent('the documented placeholder table', () => {
   it('lists exactly what the code expands', async () => {
     const { serverTemplateVars } = await import('#src/services/supervisor')
     const provided = new Set(Object.keys(serverTemplateVars({
@@ -1613,7 +1517,7 @@ describe('the documented placeholder table', () => {
   })
 })
 
-describe('a stop records who asked for it', () => {
+describe.concurrent('a stop records who asked for it', () => {
   it('carries the actor onto the exit it causes, and leaves a self-exit unattributed', async () => {
     const { supervisor, history } = await makeSupervisor([{
       id: 'web',

@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
-import { makeSupervisor, runCleanups, waitFor } from '../support/supervisor-harness'
+import { aroundEach, describe, expect, it } from 'vitest'
+import { makeSupervisor, waitFor, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
 describe('a secret environment at spawn', () => {
   it('overrides env and envFile, and a value that was not declared is not passed', async () => {

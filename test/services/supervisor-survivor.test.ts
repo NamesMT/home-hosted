@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanups, freePort, httpServerConfig, isAlive, makeSupervisor, portAccepts, runCleanups, view, waitFor } from '../support/supervisor-harness'
+import { afterEach, aroundEach, describe, expect, it, vi } from 'vitest'
+import { freePort, httpServerConfig, isAlive, makeSupervisor, portAccepts, trackChild, view, waitFor, withSupervisorScope } from '../support/supervisor-harness'
 
 /**
  * Liveness is the seam: `immortal` pids read as alive whatever happens, `recycled` as born after their run.
@@ -25,10 +25,10 @@ vi.mock('#src/providers/port', async (importOriginal) => {
   }
 })
 
-afterEach(async () => {
+aroundEach(withSupervisorScope)
+afterEach(() => {
   immortal.clear()
   recycled.clear()
-  await runCleanups()
 })
 
 async function adoptedEntry(): Promise<{ supervisor: Awaited<ReturnType<typeof makeSupervisor>>['supervisor'], successorPid: number, history: Awaited<ReturnType<typeof makeSupervisor>>['history'] }> {
@@ -38,16 +38,8 @@ async function adoptedEntry(): Promise<{ supervisor: Awaited<ReturnType<typeof m
     env: { ...process.env, PORT: String(port), HHOSTED_SERVER_ID: 'web' },
     stdio: 'ignore',
   })
-  const successorPid = successor.pid!
-  cleanups.push(() => {
-    try {
-      process.kill(successorPid, 'SIGKILL')
-    }
-    catch {
-    }
-  })
-  while (!(await portAccepts(port)))
-    await new Promise(resolve => setTimeout(resolve, 50))
+  const successorPid = trackChild(successor)
+  await waitFor(() => portAccepts(port))
   await harness.supervisor.start('web')
   expect(view(harness.supervisor, 'web').adopted, 'the fixture must be an adopted successor').toBe(true)
   return { supervisor: harness.supervisor, successorPid, history: harness.history }

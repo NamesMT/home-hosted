@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { aroundEach, describe, expect, it, vi } from 'vitest'
 import { entryStatePath, writeEntryState } from '#src/providers/entry-state'
 import { scanOrphans } from '#src/services/supervisor/records'
-import { makeSupervisor, runCleanups, scratchDir, view, waitFor } from '../support/supervisor-harness'
+import { makeSupervisor, scratchDir, view, waitFor, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
 describe('the supervisor tick', () => {
   it('never runs two ticks at once', async () => {

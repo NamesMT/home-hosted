@@ -1,8 +1,8 @@
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
-import { makeSupervisor, runCleanups, view, waitForStatus } from '../support/supervisor-harness'
+import { aroundEach, describe, expect, it } from 'vitest'
+import { makeSupervisor, view, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
 /** restartRequired is absent when false (an optional response field, like `adopted`). */
 function requiresRestart(supervisor: Parameters<typeof view>[0], id = 'web'): boolean {
