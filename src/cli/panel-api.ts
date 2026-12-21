@@ -2,7 +2,7 @@
  * The running panel's `/api`, from the CLI, through `/_hh/api` (run.json token, loopback). A command
  * that changes what an API route changes calls that route, so its rules are the route's own.
  */
-import type { ControlMethod } from '#src/helpers/daemon'
+import type { ControlAnswer, ControlMethod } from '#src/helpers/daemon'
 import { fail, invocation } from '#src/cli/io'
 
 export interface PanelAnswer {
@@ -10,8 +10,17 @@ export interface PanelAnswer {
   body: Record<string, unknown>
 }
 
-/** The live panel's answer, or `null` when no panel is running (the caller decides what that means). */
-export async function panelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number } = {}): Promise<PanelAnswer | null> {
+interface ControlOptions {
+  query?: Record<string, string | undefined>
+  body?: unknown
+  timeoutMs?: number
+}
+
+/**
+ * Resolve the live panel for each call, including after a restart during log --follow.
+ * A missing panel permits an offline fallback. An unanswered request might have run and must never be retried.
+ */
+export async function liveControl(method: ControlMethod, path: string, options: ControlOptions): Promise<{ runtime: { url: string, version: string }, answer: ControlAnswer } | null> {
   const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
   if (runtime === null || !await runtimeIsAlive(runtime))
@@ -22,9 +31,18 @@ export async function panelApi(method: ControlMethod, path: string, options: { q
       params.set(key, value)
   }
   const search = params.size === 0 ? '' : `?${params.toString()}`
-  const answer = await requestControl(runtime, `/_hh${path}${search}`, options.timeoutMs ?? 150_000, method, options.body)
+  const answer = await requestControl(runtime, `${path}${search}`, options.timeoutMs ?? 15_000, method, options.body)
   if (answer === null)
     fail(`the control panel is not answering on ${runtime.probeUrl}`)
+  return { runtime: { url: runtime.url, version: runtime.version }, answer }
+}
+
+/** The live panel's answer, or `null` when no panel is running (the caller decides what that means). */
+export async function panelApi(method: ControlMethod, path: string, options: ControlOptions = {}): Promise<PanelAnswer | null> {
+  const live = await liveControl(method, `/_hh${path}`, { ...options, timeoutMs: options.timeoutMs ?? 150_000 })
+  if (live === null)
+    return null
+  const { runtime, answer } = live
   const body = (answer.body ?? {}) as Record<string, unknown>
   // A panel from before `/_hh/api` has no route for the channel itself; a current one forwarding to a
   // missing `/api` route names that route instead.

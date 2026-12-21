@@ -211,7 +211,8 @@ home-hosted <version>
 When the live panel reports `authRequired: false`, `status` replaces the login hint with
 `access` beside the URL: `/api on direct loopback: no credential needed`. This does not grant
 remote access or remove session requirements on account operations. `status --json` omits
-`authRequired` if the live setting is unknown.
+`authRequired` if the live setting is unknown. The CLI reads this flag in the authenticated
+health check and falls back to the session endpoint on older panels.
 
 When the panel answers, `status` also shows how to list services. In JSON, `inventory.api` is
 the path to read on your authorised origin (`GET /api/state` lists visible workspaces and their

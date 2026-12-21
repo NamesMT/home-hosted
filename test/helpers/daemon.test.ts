@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { type } from 'arktype'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 const originalHome = process.env.HHOSTED_HOME
 const home = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-daemon-'))
@@ -203,6 +203,28 @@ describe('requestShutdown', () => {
 })
 
 describe('requestControl', () => {
+  it('keeps local credentials off the global agent, which can have an environment proxy', async () => {
+    const probeUrl = await listener(200)
+    const connect = vi.spyOn(http.globalAgent, 'createConnection')
+    try {
+      expect((await probeRuntime(validRuntime({ probeUrl }))).reachable).toBe(true)
+      expect(connect).not.toHaveBeenCalled()
+    }
+    finally {
+      connect.mockRestore()
+    }
+  })
+
+  it('reuses the local connection and reads live auth even on a degraded panel', async () => {
+    const sockets = new Set()
+    const probeUrl = await listener(503, { body: '{"authRequired":false}', onRequest: req => sockets.add(req.socket) })
+    const runtime = validRuntime({ probeUrl })
+    expect(await probeRuntime(runtime)).toMatchObject({ degraded: true, authRequired: false })
+    await requestControl(runtime, '/_hh/servers', 1000, 'GET')
+    await requestControl(runtime, '/_hh/mcp', 1000, 'POST', {})
+    expect(sockets.size).toBe(1)
+  })
+
   async function jsonListener(body: unknown): Promise<{ url: string, seen: { path?: string, token?: string } }> {
     const seen: { path?: string, token?: string } = {}
     const server = http.createServer((req, res) => {

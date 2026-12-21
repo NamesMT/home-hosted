@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { delay, dim, green, invocation, paint, refusal } from '#src/cli/io'
+import { dim, green, invocation, paint, refusal } from '#src/cli/io'
 import { recordCleanStop } from '#src/helpers/last-stop'
 import { versionMismatchNote } from '#src/helpers/version'
 import { isComposeCommand } from '#src/providers/docker'
+import { waitForProcessExit } from '#src/providers/port'
 
 /**
  * `down` stops the panel and everything it supervises, except `persistent: true` entries unless
@@ -100,7 +101,7 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
   }
 
   const budget = stopping ? await shutdownBudget(options.withPersistent === true) : 0
-  if (await waitForExit(runtime.pid, budget)) {
+  if (await waitForProcessExit(runtime.pid, budget)) {
     clearRuntime()
     recordCleanStop()
     reportStopped(false)
@@ -111,7 +112,7 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
   forceStop(runtime.pid)
   // `forceStop` cannot report its own failure, so the wait decides the report, the exit code and
   // whether the record may go.
-  if (!await waitForExit(runtime.pid, 5000)) {
+  if (!await waitForProcessExit(runtime.pid, 5000)) {
     // The remedy is part of the refusal: one message on stderr.
     refusal(`could not stop pid ${runtime.pid} — it is still running, and its record was kept`)
     process.stderr.write(`${dim(`stop it yourself with \`kill -9 ${runtime.pid}\` (Windows: \`taskkill /PID ${runtime.pid} /F\`), then run \`down\` again`)}\n`)
@@ -329,18 +330,6 @@ async function reportPersistent(options: DownOptions, before: PersistentHandle[]
     stopped.push({ workspaceId: handle.workspaceId, serverId: handle.serverId })
   }
   return stopped
-}
-
-async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
-  const { isProcessAlive } = await import('#src/helpers/daemon')
-  const deadline = Date.now() + timeoutMs
-
-  while (Date.now() < deadline) {
-    if (!isProcessAlive(pid))
-      return true
-    await delay(200)
-  }
-  return !isProcessAlive(pid)
 }
 
 function signal(pid: number, name: NodeJS.Signals): boolean {

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
  * Refuse clearly on an old Node, before anything imports the sources.
@@ -35,42 +35,33 @@ if (!isBun && !(major >= REQUIRED_MAJOR)) {
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const built = path.join(root, 'dist', 'cli.js')
-const args = process.argv.slice(2)
-const hasBuild = fs.existsSync(built)
+// Preserve the entry path used by detached panels and nannies. The installed CLI can
+// receive signals directly and needs no second runtime waiting for it to exit.
+process.env.HHOSTED_PROJECT ??= process.cwd()
+if (fs.existsSync(built)) {
+  process.argv[1] = built
+  void import(pathToFileURL(built).href).catch(startFailed)
+}
+else {
+  // A checkout needs its own working directory to resolve the tsx loader.
+  const commandArgs = [...(isBun ? [] : ['--import', 'tsx']), path.join(root, 'src', 'cli.ts'), ...process.argv.slice(2)]
+  const child = spawn(process.execPath, commandArgs, { cwd: root, stdio: 'inherit' })
 
-const commandArgs = hasBuild
-  ? [built, ...args]
-  : [...(isBun ? [] : ['--import', 'tsx']), path.join(root, 'src', 'cli.ts'), ...args]
+  // A supervisor may signal only the launcher, leaving the source process behind.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill(signal)
+    })
+  }
 
-const child = spawn(process.execPath, commandArgs, {
-  // The caller's directory is the project: relative entry paths resolve there.
-  cwd: hasBuild ? process.cwd() : root,
-  env: { ...process.env, HHOSTED_PROJECT: process.env.HHOSTED_PROJECT ?? process.cwd() },
-  stdio: 'inherit',
-})
-
-/**
- * Forward the signals that mean "stop" to the child, instead of dying and orphaning it.
- *
- * Node does **not** pass a signal to a child: a bare `spawn` child is in no new process group, so the
- * terminal's Ctrl-C reaches both — but `kill <shim>` (what a supervisor, a container runtime or a
- * `systemctl stop` does) hits only this process. Measured: `kill -TERM` on the shim exited 143 while the
- * `up --foreground` child kept running and holding its port. That is the worst shape for a panel — the
- * thing the person meant to stop is still serving, and nothing says so.
- *
- * `SIGKILL` cannot be caught, which is why it is not listed: nothing here could forward it.
- */
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(signal, () => {
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill(signal)
+  child.once('error', startFailed)
+  child.once('exit', (code, signal) => {
+    process.exit(code ?? (signal === null ? 0 : 1))
   })
 }
 
-child.once('error', (error) => {
+function startFailed(error) {
   process.stderr.write(`home-hosted could not start: ${error.message}\n`)
   process.exit(1)
-})
-child.once('exit', (code, signal) => {
-  process.exit(code ?? (signal === null ? 0 : 1))
-})
+}

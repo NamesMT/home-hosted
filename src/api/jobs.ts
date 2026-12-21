@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { JobsService } from '#src/services/jobs'
-import type { JobRun, LogLine } from '#src/shared/contracts'
+import type { JobEntryView, JobLogView, JobRun, JobsList, LogLine } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -36,8 +36,38 @@ function jobFailure(error: unknown): unknown {
   return new DetailedError(error.message, { statusCode: status, code: error.code ?? 'INVALID_JOB' })
 }
 
-export function unknownJob(id: string): DetailedError {
+function unknownJob(id: string): DetailedError {
   return new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
+}
+
+// Both transports validate their own inputs and authorise the workspace before calling these operations.
+export function listJobs(jobs: JobsService): JobsList {
+  const fileError = jobs.fileError
+  return { jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) }
+}
+
+export function updateJob(jobs: JobsService, id: string, patch: Record<string, unknown>): JobEntryView {
+  try {
+    const job = jobs.update(id, patch)
+    if (job === null)
+      throw unknownJob(id)
+    return job
+  }
+  catch (error) {
+    throw jobFailure(error)
+  }
+}
+
+export function recentJobRuns(jobs: JobsService, id: string): JobRun[] {
+  if (!jobs.has(id))
+    throw unknownJob(id)
+  return jobs.runs(id)
+}
+
+export async function stopJob(jobs: JobsService, id: string): Promise<boolean> {
+  if (!jobs.has(id))
+    throw unknownJob(id)
+  return jobs.stop(id)
 }
 
 /**
@@ -60,7 +90,10 @@ export function startJobRun(jobs: JobsService, id: string): { runId: string, fin
  * A job's log page: a server log's filters and `after`/`before` cursors, over the whole log or, with
  * `run`, one run's lines. Shared with the local `/_hh` channel.
  */
-export async function readJobLog(jobs: JobsService, id: string, query: { run?: string } & Parameters<typeof pageLogLines>[1]): Promise<LogLine[]> {
+export async function readJobLog(jobs: JobsService, id: string, query: { run?: string } & Parameters<typeof pageLogLines>[1]): Promise<JobLogView> {
+  if (!jobs.has(id))
+    throw unknownJob(id)
+  const info = jobs.logInfo(id)
   let reader = (lines: number): Promise<LogLine[]> => jobs.readLog(id, lines)
   if (query.run !== undefined) {
     const detail = await jobs.runDetail(id, query.run)
@@ -68,7 +101,8 @@ export async function readJobLog(jobs: JobsService, id: string, query: { run?: s
       throw new DetailedError(`job "${id}" has no run "${query.run}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
     reader = async () => detail.lines
   }
-  return (await pageLogLines(reader, query, `the job's log file, ${jobs.logPath(id)}`)).lines
+  const { lines } = await pageLogLines(reader, query, `the job's log file, ${jobs.logPath(id)}`)
+  return { jobId: id, enabled: info.enabled, sizeBytes: info.sizeBytes, files: info.files.map(file => file.name), lines }
 }
 
 export function createJobsRoute(deps: AppDeps) {
@@ -86,8 +120,7 @@ export function createJobsRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         const jobs = jobsOf(c)
-        const fileError = jobs.fileError
-        return c.json({ jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) })
+        return c.json(listJobs(jobs))
       },
     )
 
@@ -143,15 +176,7 @@ export function createJobsRoute(deps: AppDeps) {
       (c) => {
         const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
-        let job
-        try {
-          job = jobs.update(id, c.req.valid('json'))
-        }
-        catch (error) {
-          throw jobFailure(error)
-        }
-        if (job === null)
-          throw unknownJob(id)
+        const job = updateJob(jobs, id, c.req.valid('json'))
         return c.json({ job })
       },
     )
@@ -225,9 +250,7 @@ export function createJobsRoute(deps: AppDeps) {
       async (c) => {
         const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        return c.json({ ok: true, stopped: await jobs.stop(id) })
+        return c.json({ ok: true, stopped: await stopJob(jobs, id) })
       },
     )
 
@@ -243,9 +266,7 @@ export function createJobsRoute(deps: AppDeps) {
       (c) => {
         const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        return c.json({ runs: jobs.runs(id) })
+        return c.json({ runs: recentJobRuns(jobs, id) })
       },
     )
 
@@ -306,16 +327,7 @@ export function createJobsRoute(deps: AppDeps) {
         const query = c.req.valid('query')
         const jobs = jobsOf(c)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        const info = jobs.logInfo(id)
-        return c.json({
-          jobId: id,
-          enabled: info.enabled,
-          sizeBytes: info.sizeBytes,
-          files: info.files.map(file => file.name),
-          lines: await readJobLog(jobs, id, query),
-        })
+        return c.json(await readJobLog(jobs, id, query))
       },
     )
 }

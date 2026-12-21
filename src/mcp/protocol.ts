@@ -14,8 +14,7 @@ import { type } from 'arktype'
 import { MCP_TOOLS, McpApiError, mcpInstructions } from '#src/mcp/tools'
 import { tokenAllows } from '#src/shared/api-scopes'
 
-/** The header the stdio bridge narrows its scopes with (`home-hosted mcp --scope read`). */
-export const MCP_SCOPE_HEADER = 'x-home-hosted-mcp-scope'
+export { MCP_SCOPE_HEADER } from '#src/shared/api-scopes'
 
 export const MODERN_VERSIONS = ['2026-07-28'] as const
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const

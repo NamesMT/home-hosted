@@ -32,7 +32,10 @@ export function writeServerSecrets(runtime: WorkspaceRuntime, id: string, body: 
 }
 
 /** A failed deploy as the API answers it: each refusal names itself, so a script branches on the code. */
-export function deployFailure(result: { error?: string, code?: string }): DetailedError {
+export async function deployAndWait(runtime: WorkspaceRuntime, id: string): Promise<void> {
+  const result = await runtime.supervisor.deploy(id)
+  if (result.ok)
+    return
   const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409
-  return new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
+  throw new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
 }

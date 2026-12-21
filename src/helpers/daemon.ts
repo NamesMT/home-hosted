@@ -91,6 +91,7 @@ export interface RuntimeProbe {
   /** The panel answered on its own port — stronger than "the pid exists". */
   reachable: boolean
   degraded: boolean
+  authRequired?: boolean
   /** `null` when the panel answered without a count (an older panel, or the token was not accepted). */
   servers: { total: number, running: number } | null
 }
@@ -99,20 +100,19 @@ export interface RuntimeProbe {
 export async function probeRuntime(runtime: Runtime, timeoutMs = 2500): Promise<RuntimeProbe> {
   // The token is what makes `/healthz` include the per-server counts.
   const answer = await localCall(runtime.probeUrl, '/healthz', 'GET', runtime.token, timeoutMs)
-  return { reachable: answer !== null, degraded: answer?.status === 503, servers: readServerCounts(answer?.body) }
-}
-
-function readServerCounts(body: string | undefined): RuntimeProbe['servers'] {
-  if (body === undefined)
-    return null
+  const result: RuntimeProbe = { reachable: answer !== null, degraded: answer?.status === 503, servers: null }
+  if (answer === null)
+    return result
   try {
-    const parsed = JSON.parse(body) as { servers?: { total?: unknown, running?: unknown } }
+    const parsed = JSON.parse(answer.body) as { authRequired?: unknown, servers?: { total?: unknown, running?: unknown } }
     const { total, running } = parsed.servers ?? {}
-    return typeof total === 'number' && typeof running === 'number' ? { total, running } : null
+    if (typeof total === 'number' && typeof running === 'number')
+      result.servers = { total, running }
+    if ((answer.status === 200 || answer.status === 503) && typeof parsed.authRequired === 'boolean')
+      result.authRequired = parsed.authRequired
   }
-  catch {
-    return null
-  }
+  catch { /* An invalid body still tells us the listener answered. */ }
+  return result
 }
 
 export type ConfiguredListener
@@ -201,6 +201,12 @@ export async function requestControl(runtime: Runtime, path: string, timeoutMs =
   return { status: answer.status, body }
 }
 
+// A global agent can inherit HTTP_PROXY / HTTPS_PROXY. Local credentials must always
+// travel directly to the panel. Keep one idle socket per origin for log followers and MCP.
+const agentOptions = { keepAlive: true, maxFreeSockets: 1, timeout: 5000 }
+let localHttp: http.Agent | undefined
+let localHttps: https.Agent | undefined
+
 /**
  * Talks to the panel over loopback with http/https directly: Node's `fetch` cannot accept the
  * self-signed certificate an uploaded TLS pair usually is.
@@ -209,7 +215,11 @@ function localCall(base: string, path: string, method: ControlMethod, token: str
   return new Promise((resolve) => {
     const url = new URL(`${base}${path}`)
     const secure = url.protocol === 'https:'
+    const agent = secure
+      ? localHttps ??= new https.Agent(agentOptions)
+      : localHttp ??= new http.Agent(agentOptions)
     const request = (secure ? https : http).request({
+      agent,
       hostname: url.hostname,
       port: url.port,
       path: `${url.pathname}${url.search}`,

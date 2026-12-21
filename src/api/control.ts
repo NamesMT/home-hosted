@@ -4,9 +4,8 @@ import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
-import { readJobLog, startJobRun, unknownJob, writeJobSecrets } from '#src/api/jobs'
-import { deployFailure, writeServerSecrets } from '#src/api/server-ops'
-import { ConfigError } from '#src/config/settings'
+import { listJobs, readJobLog, recentJobRuns, startJobRun, stopJob, updateJob, writeJobSecrets } from '#src/api/jobs'
+import { deployAndWait, writeServerSecrets } from '#src/api/server-ops'
 import { actionAnswer, statusForAction, unknownServerError } from '#src/helpers/action-result'
 import { afterResponse } from '#src/helpers/deferred'
 import { appFactory } from '#src/helpers/factory'
@@ -39,7 +38,7 @@ function backupPassword(c: { req: { header: (name: string) => string | undefined
 }
 
 const backupQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam }).onUndeclaredKey('reject'))
-const serversListResponse = lazy(() => type({ servers: serverViewSchema.array() }))
+const serversListResponse = lazy(() => type({ 'workspaceId?': 'string', 'servers': serverViewSchema.array() }))
 // A stored entry, as `POST /api/servers` answers it; an answer never rejects a newer field.
 const storedServerResponse = lazy(() => type({ server: serverSchema }).onDeepUndeclaredKey('ignore'))
 const controlSecretsSchema = lazy(() => serverSecretsSchema)
@@ -100,7 +99,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json({ servers: runtime.supervisor.views() })
+        return c.json({ workspaceId: runtime.id, servers: runtime.supervisor.views() })
       },
     )
 
@@ -116,8 +115,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         const { jobs } = workspaceOf(c, deps)
-        const fileError = jobs.fileError
-        return c.json({ jobs: jobs.list(), ...(fileError === null ? {} : { fileError }) })
+        return c.json(listJobs(jobs))
       },
     )
 
@@ -136,15 +134,7 @@ export function createControlRoute(deps: AppDeps) {
       (c) => {
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        let job
-        try {
-          job = jobs.update(id, c.req.valid('json'))
-        }
-        catch (error) {
-          throw error instanceof ConfigError ? new DetailedError(error.message, { statusCode: 400, code: error.code ?? 'INVALID_JOB' }) : error
-        }
-        if (job === null)
-          throw unknownJob(id)
+        const job = updateJob(jobs, id, c.req.valid('json'))
         return c.json({ job })
       },
     )
@@ -164,11 +154,7 @@ export function createControlRoute(deps: AppDeps) {
         const query = c.req.valid('query')
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        const info = jobs.logInfo(id)
-        const lines = await readJobLog(jobs, id, query)
-        return c.json({ jobId: id, enabled: info.enabled, sizeBytes: info.sizeBytes, files: info.files.map(file => file.name), lines })
+        return c.json(await readJobLog(jobs, id, query))
       },
     )
 
@@ -186,9 +172,7 @@ export function createControlRoute(deps: AppDeps) {
       (c) => {
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        return c.json({ runs: jobs.runs(id) })
+        return c.json({ runs: recentJobRuns(jobs, id) })
       },
     )
 
@@ -230,9 +214,7 @@ export function createControlRoute(deps: AppDeps) {
       async (c) => {
         const { jobs } = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        if (!jobs.has(id))
-          throw unknownJob(id)
-        return c.json({ ok: true, stopped: await jobs.stop(id) })
+        return c.json({ ok: true, stopped: await stopJob(jobs, id) })
       },
     )
 
@@ -249,10 +231,8 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.deploy(c.req.valid('param').id)
-        if (result.ok)
-          return c.json({ ok: true })
-        throw deployFailure(result)
+        await deployAndWait(runtime, c.req.valid('param').id)
+        return c.json({ ok: true })
       },
     )
 

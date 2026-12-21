@@ -850,6 +850,8 @@ describe('schemas moved out of their routes', () => {
 
     // Accepted deliberately: a response schema tolerates a newer panel's extra key.
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, extra: true }) instanceof type.errors).toBe(false)
+    expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, authRequired: false }) instanceof type.errors).toBe(false)
+    expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, authRequired: 'false' }) instanceof type.errors).toBe(true)
     expect(healthResponseSchema({ status: 'ok', uptimeMs: 1, servers: { total: 1 } }) instanceof type.errors).toBe(true)
   })
 

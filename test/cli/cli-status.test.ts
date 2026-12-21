@@ -43,6 +43,14 @@ describe('status against a running panel', () => {
     runCli(['down', '--home', home])
   })
 
+  it('lists the live workspace without exposing the runtime record', () => {
+    const { token } = JSON.parse(fs.readFileSync(path.join(home, '.hh', 'run.json'), 'utf8')) as { token: string }
+    const result = runCli(['ls', '--home', home, '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout.includes(token)).toBe(false)
+    expect(JSON.parse(result.stdout)).toMatchObject({ panelRunning: true, workspace: 'default', servers: [{ id: 'web' }] })
+  })
+
   it('prints every path it documents, aligned', () => {
     const result = runCli(['status', '--home', home])
     expect(result.status, result.stderr).toBe(0)

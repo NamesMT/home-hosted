@@ -26,3 +26,6 @@ export function tokenAllows(held: readonly ApiTokenScope[], needed: ApiTokenScop
     || (needed === 'logs' && held.includes('read'))
     || ((needed === 'read' || needed === 'logs') && (held.includes('config') || held.includes('lifecycle')))
 }
+
+/** The header the stdio bridge narrows its scopes with (`home-hosted mcp --scope read`). */
+export const MCP_SCOPE_HEADER = 'x-home-hosted-mcp-scope'
