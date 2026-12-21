@@ -48,6 +48,12 @@ jobs:
           key: vitest-records-${{ github.sha }}
           restore-keys: vitest-records-
 
+      # A vitest default of `availableParallelism() - 1` silently halves the machine on a 2-vCPU
+      # runner, and nothing in the log says how many workers were actually used. Print both.
+      - name: Runner capacity
+        run: |
+          node -e "const os=require('node:os');const n=os.availableParallelism();console.log('availableParallelism:',n,'vCPUs:',os.cpus().length,'-> vitest default maxWorkers:',Math.max(n-1,1))"
+
       - name: Test
         run: |
           record=node_modules/.vite/vitest/green-commit
@@ -59,15 +65,19 @@ jobs:
               since="$candidate"
             fi
           fi
+          # `100%` is one worker per vCPU. vitest defaults to one fewer, which on a 2-vCPU runner
+          # means a single worker for 421 test files. The suite scales near-linearly with workers
+          # (measured locally: 292s at 2, 158s at 4), so this is the setting that matters here.
+          workers="--maxWorkers=100%"
           if [ "$full" = "true" ]; then
-            echo "full suite, with coverage"
-            pnpm exec vitest run --coverage
+            echo "full suite, with coverage ($workers)"
+            pnpm exec vitest run --coverage "$workers"
           elif [ -n "$since" ]; then
-            echo "tests reached by changes since ${since}"
-            HH_TEST_SINCE="$since" pnpm exec vitest run --changed --passWithNoTests
+            echo "tests reached by changes since ${since} ($workers)"
+            HH_TEST_SINCE="$since" pnpm exec vitest run --changed --passWithNoTests "$workers"
           else
-            echo "no usable record of a green run: full suite"
-            pnpm exec vitest run
+            echo "no usable record of a green run: full suite ($workers)"
+            pnpm exec vitest run "$workers"
           fi
 
       - name: Remember this commit as green
