@@ -2,7 +2,7 @@ import type { NannyState, StopConfig } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
-import { NANNY_TRAPPED_SIGNALS, nannyChildPid, nannyIsAlive, nannySpecPath, nannyStatePath, nannyStopOptions, readNannyState, SPEC_SUFFIX } from '#src/providers/nanny'
+import { inspectNanny, NANNY_TRAPPED_SIGNALS, nannyChildPid, nannyIsAlive, nannySpecPath, nannyStatePath, nannyStopOptions, readNannyState, SPEC_SUFFIX, usesNannyProof } from '#src/providers/nanny'
 import { isProcessAlive } from '#src/providers/port'
 import { terminatePid } from '#src/providers/process'
 import { stopSchema, workspaceIdSchema } from '#src/shared/contracts'
@@ -18,6 +18,7 @@ export interface PersistentHandle {
   workspaceId: string
   serverId: string
   state: NannyState
+  unverified?: boolean
   dir: string
 }
 
@@ -62,8 +63,11 @@ export async function livePersistentEntries(hhDir: string): Promise<PersistentHa
       const state = readNannyState(path.join(dir, name))
       if (state === null || state.serverId !== serverId)
         continue
-      if (await nannyIsAlive(state, serverId))
+      const status = await inspectNanny(state, serverId, { statePath: path.join(dir, name) })
+      if (status === 'live')
         found.push({ workspaceId, serverId, state, dir })
+      else if (status === 'orphan' || (status === 'unknown' && usesNannyProof(state)))
+        found.push({ workspaceId, serverId, state, dir, unverified: true })
     }
   }
   return found
@@ -98,6 +102,13 @@ export async function stopPersistentEntries(
   for (const handle of handles) {
     const stop = options.stopFor?.(handle) ?? defaultStop
     const { state, dir, serverId } = handle
+    const statePath = nannyStatePath(dir, serverId)
+    const current = readNannyState(statePath)
+    if (handle.unverified || (usesNannyProof(state) && (!current?.proof || current.proof.key !== state.proof?.key
+      || current.nannyPid !== state.nannyPid || current.childPid !== state.childPid || !await nannyIsAlive(current, serverId, { statePath })))) {
+      results.push({ handle, stopped: false, error: 'Cannot verify the nanny. No signal was sent and its record was kept.' })
+      continue
+    }
     const nanny = await terminate(state.nannyPid, nannyStopOptions(stop))
 
     // A nanny that survived keeps its record: it is the only way a later boot can find it.
@@ -117,6 +128,11 @@ export async function stopPersistentEntries(
     if (child !== null)
       await terminate(child, { signal: 'SIGKILL', killGroup: false, graceMs: 0 })
 
+    const latest = readNannyState(nannyStatePath(dir, serverId))
+    if (latest !== null && (latest.nannyPid !== state.nannyPid || latest.startedAt !== state.startedAt || latest.proof?.key !== state.proof?.key)) {
+      results.push({ handle, stopped: false, error: 'The entry changed while stopping. Its new record was kept.' })
+      continue
+    }
     consumeRecord(dir, serverId)
     results.push({ handle, stopped: true, error: null })
   }

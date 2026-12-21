@@ -5,6 +5,11 @@ What a person must **do** when upgrading, one `## <version>` section per release
 changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
 release with nothing to act on has no section.
 
+## 0.24.9
+
+**Before downgrading below 0.24.9, stop the proxy and run `home-hosted down --with-persistent`.**
+Older panels can mistake idle nannies for stopped services. Upgrading needs no manual step.
+
 ## 0.24.0
 
 **Before downgrading below 0.24, revoke any account granted `logs` or `servers`.** An older release

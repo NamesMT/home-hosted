@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type { LogStream, NannyExit, NannySpec, NannyState } from '#src/shared/contracts'
 import process from 'node:process'
+import { NANNY_PROOF_ENV, serveNannyProof } from '#src/providers/nanny-proof'
 import { describeNannyExit, describeSpawnError, NANNY_HEARTBEAT_MS, NANNY_TRAPPED_SIGNALS, nannyLogFile, writeNannyState } from '#src/providers/nanny-runtime'
 import { spawnManaged, terminate } from '#src/providers/process'
 import { LineSplitter } from '#src/services/log-buffer'
@@ -38,13 +39,16 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
   let lastExit: NannyExit | null = null
   let exitCode = 0
 
+  const identity = () => ({ serverId: id, nannyPid: process.pid, childPid, startedAt, logFile })
+  const useProof = process.env[NANNY_PROOF_ENV] === '1'
+  delete process.env[NANNY_PROOF_ENV]
+  // Bind before spawning. Failure leaves no unsupervised child.
+  const listener = useProof ? await serveNannyProof(identity, statePath) : null
+
   const persistState = (): void => {
     const state: NannyState = {
-      serverId: id,
-      nannyPid: process.pid,
-      childPid,
-      startedAt,
-      logFile,
+      ...identity(),
+      ...(listener === null ? {} : { proof: listener.proof }),
       heartbeatAt: Date.now(),
     }
     if (lastExit !== null)
@@ -119,8 +123,8 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
     stream.once('error', () => resolve())
   })))
 
-  const heartbeat = setInterval(persistState, NANNY_HEARTBEAT_MS)
-  heartbeat.unref()
+  const heartbeat = listener === null ? setInterval(persistState, NANNY_HEARTBEAT_MS) : null
+  heartbeat?.unref()
 
   await new Promise<void>((resolve) => {
     let settled = false
@@ -128,7 +132,9 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
       if (settled)
         return
       settled = true
-      clearInterval(heartbeat)
+      if (heartbeat !== null)
+        clearInterval(heartbeat)
+      listener?.close()
       stdout.flush('stdout')
       stderr.flush('stderr')
       lastExit = { code, signal, at: Date.now(), runtimeMs }

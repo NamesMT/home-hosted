@@ -151,6 +151,8 @@ interface ArchivedWorkspace {
   label: string
 }
 
+interface RunningEntry { workspaceId: string, serverId: string }
+
 export interface BackupSources {
   globalSettingsPath: string
   globalSecretsPath: string
@@ -165,7 +167,7 @@ export interface BackupSources {
   /**
    * The servers running now, so a restore can name whose data it replaced under them. Optional.
    */
-  runningServers?: () => Array<{ workspaceId: string, serverId: string }>
+  runningServers?: () => RunningEntry[] | Promise<RunningEntry[]>
 }
 
 /** A workspace as the source builder needs it: identity, its file locations, its loaded servers. */
@@ -190,7 +192,7 @@ export function buildBackupSources(input: {
   registryPath: string
   includePaths: string[]
   workspaces: BackupWorkspaceInput[]
-  runningServers?: () => Array<{ workspaceId: string, serverId: string }>
+  runningServers?: BackupSources['runningServers']
 }): BackupSources {
   return {
     globalSettingsPath: input.globalSettingsPath,
@@ -791,7 +793,7 @@ export class BackupService {
 
       const global = this.planGlobalItems(ctx)
       this.planWorkspaceItems(ctx)
-      this.planDataItems(ctx, global)
+      await this.planDataItems(ctx, global)
       this.noteRestartRequired(ctx, global)
 
       if (!options.confirm) {
@@ -1130,7 +1132,7 @@ export class BackupService {
    * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
    * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
    */
-  private planDataItems(ctx: RestoreContext, global: ArchivedGlobal): void {
+  private async planDataItems(ctx: RestoreContext, global: ArchivedGlobal): Promise<void> {
     const { plan, sources, staging, manifest, selects } = ctx
     const { addItem } = this.itemWriters(ctx)
 
@@ -1140,7 +1142,7 @@ export class BackupService {
 
     // Running entries, read at plan time so a dry run names the same paths the apply replaces.
     const runningOwners = new Set(
-      (sources.runningServers?.() ?? []).map(entry => `${entry.workspaceId}:${entry.serverId}`),
+      (await sources.runningServers?.() ?? []).map(entry => `${entry.workspaceId}:${entry.serverId}`),
     )
 
     this.planDumpItems(ctx)

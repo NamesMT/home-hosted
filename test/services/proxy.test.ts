@@ -11,6 +11,7 @@ import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { nannyStatePath, writeNannyState } from '#src/providers/nanny'
+import { serveNannyProof } from '#src/providers/nanny-proof'
 import { isProcessAlive } from '#src/providers/port'
 import { setUpstreamResolver } from '#src/services/exposure'
 import { ProxyService } from '#src/services/proxy'
@@ -773,6 +774,25 @@ describe('proxyService', () => {
     })
 
     await expect(service.install()).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+  })
+
+  it('uses a fresh proof instead of heartbeat age for a detached engine', async () => {
+    const { service, options, settings } = await harness()
+    settings.updateProxy({ enabled: true })
+    fs.mkdirSync(options.binDir, { recursive: true })
+    fs.writeFileSync(service.enginePath, 'x')
+    const state = { serverId: 'proxy', nannyPid: process.pid, childPid: null, logFile: '', startedAt: Date.now(), heartbeatAt: 1 }
+    const endpoint = await serveNannyProof(() => state, nannyStatePath(options.stateDir, 'proxy'))
+    try {
+      writeNannyState(nannyStatePath(options.stateDir, 'proxy'), { ...state, proof: endpoint.proof })
+      await service.sync()
+      expect(service.status().state).toBe('starting')
+    }
+    finally {
+      endpoint.close()
+    }
+    await expect(service.stop()).rejects.toMatchObject({ statusCode: 409 })
+    expect(fs.existsSync(nannyStatePath(options.stateDir, 'proxy'))).toBe(true)
   })
 
   it('refuses to install over an engine that is up', async () => {

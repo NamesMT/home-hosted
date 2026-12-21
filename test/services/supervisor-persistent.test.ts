@@ -51,6 +51,26 @@ describe('persistent entries', () => {
     }
   }
 
+  it('blocks a duplicate when a live nanny has unsupported proof metadata', async () => {
+    const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
+    const pid = await fakeNanny(nannyDir, 'keep', { proof: { version: 1, port: 0, key: 'bad' } })
+    expect((await supervisor.start('keep')).ok).toBe(false)
+    expect(view(supervisor, 'keep').status).toBe('conflict')
+    expect(isAlive(pid)).toBe(true)
+  })
+
+  it('keeps an orphan record and refuses a duplicate when the nanny disappeared', async () => {
+    const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
+    const childPid = spawnStub()
+    await fakeNanny(nannyDir, 'keep', { nannyPid: 999_999_999, childPid })
+    const result = await supervisor.start('keep')
+    expect(result.ok).toBe(false)
+    expect(view(supervisor, 'keep').status).toBe('conflict')
+    expect(readNannyState(nannyStatePath(nannyDir, 'keep'))?.childPid).toBe(childPid)
+    expect((await supervisor.stop('keep')).ok).toBe(false)
+    expect(isAlive(childPid)).toBe(true)
+  })
+
   it('stops a live persistent entry the panel never attached to', async () => {
     const { supervisor, nannyDir } = await makeSupervisor([persistentConfig()])
     const pid = await fakeNanny(nannyDir, 'keep')

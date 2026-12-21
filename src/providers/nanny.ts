@@ -8,6 +8,7 @@ import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { NANNY_COMMAND } from '#src/helpers/runtime'
 import { processArgv } from '#src/providers/identity'
+import { NANNY_PROOF_ENV, verifyNannyProof } from '#src/providers/nanny-proof'
 import { processLiveness } from '#src/providers/port'
 import { processCarriesServerId } from '#src/providers/proc'
 import { nannySpecSchema, nannyStateSchema } from '#src/shared/contracts'
@@ -63,7 +64,7 @@ export function writeNannySpec(file: string, spec: NannySpec): Record<string, st
     throw new Error('invalid nanny spec')
   const raw = JSON.stringify(parsed)
   writeFileAtomic(file, raw, { mode: SPEC_MODE })
-  return { [SPEC_DIGEST_ENV]: specDigest(raw) }
+  return { [SPEC_DIGEST_ENV]: specDigest(raw), [NANNY_PROOF_ENV]: '1' }
 }
 
 export function clearNannySpec(file: string): void {
@@ -97,11 +98,25 @@ function readSpecNames(dir: string): string[] {
   }
 }
 
-/** A stale or foreign file reads as "no state", never as a throw. */
-export function readNannyState(file: string): NannyState | null {
+const invalidProof = Symbol('invalid proof')
+type NannyRecord = NannyState & { [invalidProof]?: true }
+
+export function usesNannyProof(state: NannyRecord): boolean {
+  return state.proof !== undefined || state[invalidProof] === true
+}
+
+/** Keep recognizable records with unsupported proofs out of the legacy heartbeat path. */
+export function readNannyState(file: string): NannyRecord | null {
   try {
-    const parsed = nannyStateSchema(JSON.parse(fs.readFileSync(file, 'utf8')))
-    return parsed instanceof type.errors ? null : parsed
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const parsed = nannyStateSchema(raw)
+    if (!(parsed instanceof type.errors))
+      return parsed
+    if (!raw || typeof raw !== 'object' || !('proof' in raw))
+      return null
+    delete raw.proof
+    const base = nannyStateSchema(raw)
+    return base instanceof type.errors ? null : { ...base, [invalidProof]: true }
   }
   catch {
     return null
@@ -112,27 +127,41 @@ export function clearNannyState(file: string): void {
   fs.rmSync(file, { force: true })
 }
 
-/**
- * Is the nanny this state describes still ours? Pids are reused and the heartbeat is written into
- * the file, so `startedAt` settles it first (`processLiveness`), then the environment marker or argv.
- */
-export async function nannyIsAlive(state: NannyState, id: string, options: { readBirth?: (pid: number) => Promise<ProcessBirth | null> } = {}): Promise<boolean> {
-  if (state.nannyPid <= 0)
-    return false
-  // `'recycled'` and `'gone'` are decisive; `'unknown'` carries on, so a platform that cannot report
-  // a birth time does not have its running nanny dismissed.
-  const liveness = await processLiveness(state.nannyPid, state.startedAt, options)
-  if (liveness === 'gone' || liveness === 'recycled')
-    return false
-  if (Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS)
-    return true
-  if (await processCarriesServerId(state.nannyPid, id))
-    return true
+interface InspectionOptions {
+  readBirth?: (pid: number) => Promise<ProcessBirth | null>
+  statePath?: string
+}
+export type NannyStatus = 'live' | 'gone' | 'unknown' | 'orphan'
 
+/** Never turn an unanswered probe into permission to launch another copy or signal an unverified PID. */
+export async function inspectNanny(state: NannyRecord, id: string, options: InspectionOptions = {}): Promise<NannyStatus> {
+  if (state.serverId !== id)
+    return 'unknown'
+  if (state.lastExit !== undefined)
+    return 'gone'
+  const liveness = state.nannyPid > 0 ? await processLiveness(state.nannyPid, state.startedAt, options) : 'gone'
+  if (liveness === 'gone' || liveness === 'recycled') {
+    if (state.childPid !== null && state.childPid > 0) {
+      const child = await processLiveness(state.childPid, state.startedAt, options)
+      if (child === 'live' || child === 'unknown')
+        return 'orphan'
+    }
+    return 'gone'
+  }
+  if (usesNannyProof(state))
+    return options.statePath && await verifyNannyProof(state, options.statePath) ? 'live' : 'unknown'
+
+  // An already-running legacy nanny cannot answer challenges. Keep its original checks.
+  if (Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS || await processCarriesServerId(state.nannyPid, id))
+    return 'live'
   const words = await processArgv(state.nannyPid)
-  return words !== null
-    && words.includes(NANNY_COMMAND)
-    && words.some(word => word.endsWith(`${id}.spec.json`))
+  return words !== null && words.includes(NANNY_COMMAND) && words.some(word => word.endsWith(`${id}.spec.json`))
+    ? 'live'
+    : 'unknown'
+}
+
+export async function nannyIsAlive(state: NannyRecord, id: string, options: InspectionOptions = {}): Promise<boolean> {
+  return await inspectNanny(state, id, options) === 'live'
 }
 
 /**

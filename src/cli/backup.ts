@@ -373,7 +373,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
       return
     }
     // From the state files either way: the panel's backup view has no per-entry running flag.
-    warnRunning(createOfflineBackup().runningNow())
+    warnRunning(await createOfflineBackup().runningNow())
     if (!await consent('Take this backup?'))
       return
   }

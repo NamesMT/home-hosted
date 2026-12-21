@@ -822,7 +822,14 @@ const nannyExitSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type NannyExit = typeof nannyExitSchema.infer
 
-/** A persistent entry's process state, written by its nanny (with a heartbeat) and read by the panel to re-adopt it. */
+/** The public half of one launch's identity. Only the nanny holds the private key. */
+const nannyProofSchema = lazy(() => type({
+  version: '1',
+  port: '1 <= number.integer <= 65535',
+  key: 'string == 60',
+}))
+
+/** Older writers refresh heartbeatAt. A proof-capable nanny writes only at lifecycle transitions. */
 export const nannyStateSchema = lazy(() => type({
   'serverId': 'string',
   'nannyPid': 'number',
@@ -830,6 +837,7 @@ export const nannyStateSchema = lazy(() => type({
   'startedAt': 'number',
   'logFile': 'string',
   'heartbeatAt': 'number',
+  'proof?': nannyProofSchema,
   'lastExit?': nannyExitSchema,
 }).onDeepUndeclaredKey('ignore'))
 export type NannyState = typeof nannyStateSchema.infer

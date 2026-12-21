@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   HEARTBEAT_STALE_MS,
   NANNY_HEARTBEAT_MS,
+  nannyIsAlive,
   nannyLogFile,
   nannySpecPath,
   nannyStatePath,
@@ -122,6 +123,22 @@ async function startNanny(spec: NannySpec, specPath: string, statePath: string):
 }
 
 describe('nanny', () => {
+  it('authenticates the running generation even with an old timestamp and rejects mismatched records', async () => {
+    const home = await tempDir()
+    const file = path.join(home, 'keep.json')
+    const pid = await startNanny(baseSpec(home), path.join(home, 'keep.spec.json'), file)
+    const state = await waitFor('startup record', () => readNannyState(file) ?? undefined)
+    expect(state.proof?.version).toBe(1)
+    expect(state.nannyPid).toBe(pid)
+    const unknownBirth = { statePath: file, readBirth: async () => null }
+    expect(await nannyIsAlive({ ...state, heartbeatAt: 0 }, 'keep', unknownBirth)).toBe(true)
+    expect(await nannyIsAlive(state, 'keep', { ...unknownBirth, statePath: path.join(home, 'other', 'keep.json') })).toBe(false)
+    expect(await nannyIsAlive({ ...state, childPid: process.pid }, 'keep', unknownBirth)).toBe(false)
+    expect(await nannyIsAlive({ ...state, nannyPid: process.pid }, 'keep', unknownBirth)).toBe(false)
+    expect(await nannyIsAlive(state, 'another', unknownBirth)).toBe(false)
+    expect(await nannyIsAlive(state, 'keep', { readBirth: async () => ({ startMs: state.startedAt + 5000, zombie: false }) })).toBe(false)
+  })
+
   /** Node runs a signal handler only between synchronous runs, so an await before spawnManaged makes `pending` live. */
   it('installs its traps before spawning, with no await in between', () => {
     const source = fs.readFileSync(fileURLToPath(new URL('../../src/services/nanny.ts', import.meta.url)), 'utf8')

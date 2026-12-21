@@ -4,6 +4,8 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createOfflineBackup } from '#src/cli/backup-offline'
 import { entryStatePath, readEntryState } from '#src/providers/entry-state'
+import { nannyStatePath, writeNannyState } from '#src/providers/nanny'
+import { serveNannyProof } from '#src/providers/nanny-proof'
 import { runCli } from '../support/run-cli'
 
 const dirs: string[] = []
@@ -101,6 +103,24 @@ describe('the offline backup service', () => {
     expect(state?.bootstrapDone, 'a staged load must not claim the bootstrap ran').toBe(false)
   })
 
+  it('protects an idle or unreachable proof-capable entry during offline restore planning', async () => {
+    const hh = path.join(makeHome(), '.hh')
+    const file = nannyStatePath(path.join(hh, 'default', '.state'), 'app')
+    const state = { serverId: 'app', nannyPid: process.pid, childPid: null, logFile: '', startedAt: Date.now(), heartbeatAt: 1 }
+    const endpoint = await serveNannyProof(() => state, file)
+    const backup = createOfflineBackup({ hhDir: hh, settingsPath: path.join(hh, 'settings.json') })
+    try {
+      writeNannyState(file, { ...state, proof: endpoint.proof })
+      expect(await backup.runningNow()).toContainEqual({ workspaceId: 'default', serverId: 'app' })
+    }
+    finally {
+      endpoint.close()
+    }
+    expect(await backup.runningNow()).toContainEqual({ workspaceId: 'default', serverId: 'app' })
+    writeNannyState(file, { ...state, proof: endpoint.proof, lastExit: { at: Date.now(), code: 0, signal: null, runtimeMs: 10 } })
+    expect(await backup.runningNow()).toEqual([])
+  })
+
   it('reports a persistent entry that is still running, from its state file', async () => {
     const home = makeHome()
     const hh = path.join(home, '.hh')
@@ -117,7 +137,7 @@ describe('the offline backup service', () => {
     })}\n`)
 
     const { runningNow } = createOfflineBackup({ hhDir: hh, settingsPath: path.join(hh, 'settings.json') })
-    expect(runningNow().map(entry => entry.serverId)).toContain('gitea')
+    expect((await runningNow()).map(entry => entry.serverId)).toContain('gitea')
   })
 })
 

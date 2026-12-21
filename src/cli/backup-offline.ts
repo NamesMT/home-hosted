@@ -13,7 +13,7 @@ import {
   ensureStateDir,
 } from '#src/helpers/paths'
 import { entryStatePath, readEntryState, writeEntryState } from '#src/providers/entry-state'
-import { HEARTBEAT_STALE_MS, readNannyState } from '#src/providers/nanny'
+import { HEARTBEAT_STALE_MS, inspectNanny, readNannyState, usesNannyProof } from '#src/providers/nanny'
 import { buildBackupSources, BackupService as Service } from '#src/services/backups'
 
 /**
@@ -27,7 +27,7 @@ function workspaceIds(registry: WorkspaceRegistry): Array<{ id: string, label: s
 }
 
 /** Entries whose nanny is alive, from the state files. Every path comes from `hhDir`, never the module-level helpers. */
-function runningFromDisk(hhDir: string, ids: string[]): Array<{ workspaceId: string, serverId: string }> {
+async function runningFromDisk(hhDir: string, ids: string[]): Promise<Array<{ workspaceId: string, serverId: string }>> {
   const running: Array<{ workspaceId: string, serverId: string }> = []
   for (const workspaceId of ids) {
     const stateDir = path.join(hhDir, workspaceId, '.state')
@@ -45,9 +45,13 @@ function runningFromDisk(hhDir: string, ids: string[]): Array<{ workspaceId: str
       if (serverId.length === 0)
         continue
       const state = readNannyState(path.join(stateDir, name))
-      if (state === null)
+      if (state === null || state.serverId !== serverId || state.lastExit)
         continue
-      if (Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS)
+      // Never overwrite a possibly active application's data just because a probe timed out.
+      const active = usesNannyProof(state)
+        ? await inspectNanny(state, serverId, { statePath: path.join(stateDir, name) }) !== 'gone'
+        : Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS
+      if (active)
         running.push({ workspaceId, serverId })
     }
   }
@@ -57,7 +61,7 @@ function runningFromDisk(hhDir: string, ids: string[]): Array<{ workspaceId: str
 export interface OfflineBackup {
   service: BackupService
   workspaceIds: string[]
-  runningNow: () => Array<{ workspaceId: string, serverId: string }>
+  runningNow: () => ReturnType<typeof runningFromDisk>
 }
 
 /**

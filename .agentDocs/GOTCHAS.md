@@ -23,7 +23,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 
 - **The tick never awaits a stop or restart** — use `restartInBackground`; skip entries already `stopping`/`starting`. (`src/services/supervisor.ts`; `test/services/supervisor-tick.test.ts`)
 - **Every helper child goes through `spawnManaged`** — a bare `spawn` misses `needsShell` (a `.cmd` throws EINVAL) and its own process group. (`src/services/supervisor/spawn.ts`)
-- **`nannyStateSchema` rejects undeclared keys** — a new nanny-state field makes an older panel read the file as missing and spawn a twin.
+- **Nanny state crosses releases** — ignore unknown keys. Never treat an unsupported proof as a legacy heartbeat. (`src/providers/nanny.ts`)
 - **Overlapping `start`/`stop` double-spawn or resurrect** — `start()` sets `starting` before its first await, and `stopping` is cleared on every exit path of `stopEntry()`. (`src/services/supervisor.ts`)
 - **A sample written after an `await` re-checks the run token *and* pid** — capture both before the await and compare both after it, never the status alone. (`src/services/supervisor/health.ts`; `test/services/resource-sampling.test.ts`)
 - **Only the nanny rotates `<id>.log` while its persistent run is alive** — the panel appends with `{ rotate: false }` for that window. (`src/services/log-files.ts`; `test/services/log-files.test.ts`)
@@ -31,7 +31,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **An adopted process is not a `ChildProcess`** — nothing reports its exit; the tick polls liveness.
 - **The argv identity fallback is what `reclaim` kills by** — compare image and arguments literally, and keep one resolver (`resolveSpawn()`). (`src/providers/identity.ts`)
 - **`HHOSTED_SERVER_ID` carries no workspace** — "is this pid ours?" is a panel-wide question; refusals name `workspace/server`. (`src/services/panel.ts`)
-- **A persistent entry has three lifetimes** — reattach needs liveness with start time, a fresh heartbeat and the marker or argv, never the heartbeat alone. (`src/services/nanny.ts`; `test/services/nanny.test.ts`)
+- **A persistent entry has three lifetimes** — check the nanny and the surviving application separately. A missed proof blocks reattachment and replacement. (`src/services/nanny.ts`, `test/services/nanny.test.ts`)
 - **Whether the nanny forwarded a stop follows the configured signal, not the terminator's label** — signal the child when the signal is outside `NANNY_TRAPPED_SIGNALS`. (`src/providers/nanny-sweep.ts`)
 - **A hand-picked state signature publishes nothing for the field it forgot** — `stateSignature` stays `JSON.stringify(state)`; a transition test publishes the state before it. (`src/services/panel.ts`)
 - **A host read on the frame path is paid per entry, per second** — cache it on its own clock, cache only a success (`windowsProgramData`, `lanAddress`), and expose a `forget*()` seam for tests.

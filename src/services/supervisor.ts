@@ -14,7 +14,7 @@ import { computeBackoff } from '#src/helpers/backoff'
 import { logger } from '#src/helpers/logger'
 import { DockerMetrics } from '#src/providers/docker'
 import { clearEntryState, entryStatePath } from '#src/providers/entry-state'
-import { describeNannyExit, describeSpawnError, nannyChildPid, nannyStopOptions, sweepNannySpecs } from '#src/providers/nanny'
+import { describeNannyExit, describeSpawnError, nannyChildPid, nannyIsAlive, nannyStatePath, nannyStopOptions, sweepNannySpecs } from '#src/providers/nanny'
 import { isProcessAlive, killPortHolders, processLiveness } from '#src/providers/port'
 import { ProcessSampler } from '#src/providers/proc'
 import { spawnManaged, terminate, terminatePid } from '#src/providers/process'
@@ -42,6 +42,7 @@ import { forgetRecordedChild, persistEntryState, pidLiveness, reportRecordedChil
 import { restartRelevant } from '#src/services/supervisor/restart-required'
 import { detectCompose, killBootstrap, killDeployStep, resolveSpawn, runBootstrap } from '#src/services/supervisor/spawn'
 import { buildView } from '#src/services/supervisor/view'
+import { errorMessage } from '#src/shared/error-message'
 
 export { serverTemplateVars } from '#src/providers/server-vars'
 export type { SiblingServer, StartResult, SupervisorOptions } from '#src/services/supervisor/entry'
@@ -177,7 +178,7 @@ export class Supervisor {
       }
       // Disabled while the panel was down: adopt the leftover nanny only to stop it.
       try {
-        if (await this.persistent.resume(entry, undefined, true))
+        if (await this.persistent.resume(entry, undefined, true) === 'attached')
           await this.stop(entry.config.id)
       }
       catch (error) {
@@ -299,8 +300,13 @@ export class Supervisor {
     this.publishServer(entry)
 
     // A persistent entry whose nanny is alive is reattached, not restarted.
-    if (entry.config.persistent && await this.persistent.resume(entry, current))
-      return { ok: true }
+    if (entry.config.persistent) {
+      const result = await this.persistent.resume(entry, current)
+      if (result === 'attached')
+        return { ok: true }
+      if (result === 'blocked')
+        return { ok: false, error: entry.lastError! }
+    }
     if (!current())
       return cancelled()
 
@@ -636,9 +642,15 @@ export class Supervisor {
     // A persistent entry this panel never attached to (`--no-autostart`, a hand edit) has no handle;
     // adopt it first, or "stopped" would be answered while the nanny kept running.
     if (entry.config.persistent && entry.child === null && entry.pid === null) {
-      await this.persistent.resume(entry).catch((error: unknown) => {
-        logger.error(`could not reattach the persistent server ${entry.config.id} to stop it`, error)
+      const result = await this.persistent.resume(entry).catch((error: unknown) => {
+        entry.lastError = `Could not check the persistent server: ${errorMessage(error)}`
+        return 'blocked'
       })
+      if (result === 'blocked') {
+        entry.stopping = false
+        entry.stopActor = null
+        return { ok: false, error: entry.lastError! }
+      }
     }
 
     if (entry.child === null && entry.pid === null) {
@@ -662,13 +674,21 @@ export class Supervisor {
     if (orphaned.length > 0)
       this.log(entry, 'system', `still running and depending on this: ${orphaned.map(dependent => dependent.id).join(', ')}`)
 
+    // An adopted nanny is not our ChildProcess. Re-check the current launch before signalling.
+    const nannyState = isPersistentRun(entry) ? this.persistent.readState(entry.config.id) : null
+    if (entry.adopted && entry.nannyPid !== null && (nannyState === null || nannyState.nannyPid !== entry.nannyPid
+      || nannyState.startedAt !== entry.startedAt || !await nannyIsAlive(nannyState, entry.config.id, { statePath: nannyStatePath(this.options.nannyDir, entry.config.id) }))) {
+      entry.stopping = false
+      entry.stopActor = null
+      entry.lastError = 'Could not verify the adopted nanny. No signal was sent.'
+      this.publishServer(entry)
+      return { ok: false, error: entry.lastError }
+    }
     entry.status = 'stopping'
     this.publishServer(entry)
 
     // A persistent entry's server is the nanny's child; a stop the nanny cannot forward (`SIGKILL`,
     // `killGroup: false`) would leave it running, so its pid is read from the state file.
-    const nannyState = isPersistentRun(entry) ? this.persistent.readState(entry.config.id) : null
-
     // An adopted successor is not our child: same shutdown, signalled by pid.
     const stopOptions = isPersistentRun(entry) ? nannyStopOptions(entry.config.stop) : entry.config.stop
     let outcome: 'exited' | 'force-killed' = 'exited'

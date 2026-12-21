@@ -303,8 +303,19 @@ The panel runs the entry under a **nanny** (the same CLI in a hidden mode) that 
 writes its log. The panel reattaches to the nanny on the next boot through
 `.hh/<workspace>/.state/<id>.json`.
 
-The nanny writes state immediately on startup and exit. Its heartbeat refreshes the file every
-20 seconds. When nobody is watching, the panel checks quiet log files every one to two seconds.
+New nannies write state on startup and exit only. Each listens on a random port on `127.0.0.1`.
+When the panel needs to verify a nanny, it checks the process and asks the nanny to sign a fresh
+challenge tied to the state file and both process IDs. The listener accepts no commands.
+
+If verification fails or the application outlives its nanny, the entry shows a conflict. Check the
+reported process before retrying. The panel keeps its record and avoids launching a duplicate.
+Other entries can still start.
+
+Older nannies keep their heartbeat until you restart their entries. Before downgrading to an
+older panel, stop the reverse proxy and run `home-hosted down --with-persistent` with the current
+CLI so the old panel won't mistake an idle process for a stopped one.
+
+When nobody is watching, the panel checks quiet log files every one to two seconds.
 Active logs and live viewers use the 250 ms interval. The panel drains the tail on exit.
 
 Server details show CPU, RSS and process counts for the application tree and its nanny separately.

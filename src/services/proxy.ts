@@ -37,12 +37,14 @@ import { normalizeHost } from '#src/providers/ddns/types'
 import { splitHost } from '#src/providers/ddns/zone'
 import {
   HEARTBEAT_STALE_MS,
+  inspectNanny,
   nannyEntryPoint,
   nannyIsAlive,
   nannySpecPath,
   nannyStatePath,
   readNannyState,
   sweepNannySpecs,
+  usesNannyProof,
   writeNannySpec,
 } from '#src/providers/nanny'
 import { isPortFree, isProcessAlive, listPortHolders, terminatePids } from '#src/providers/port'
@@ -444,7 +446,14 @@ export class ProxyService {
       return
     }
 
-    if (this.live()) {
+    const live = await this.live().catch((error: unknown) => {
+      this.lastError = errorMessage(error)
+      logger.error(`proxy:    ${this.lastError}`)
+      return null
+    })
+    if (live === null)
+      return
+    if (live) {
       logger.info(`proxy:    reattached to the running ${this.config.engine} engine`)
       // A reattached engine still holds the config from before this panel started (after an upgrade, the
       // old shape); applying is a no-op when nothing changed.
@@ -484,13 +493,18 @@ export class ProxyService {
     return state !== null && state.serverId === PROXY_ID ? state : null
   }
 
-  private live(): boolean {
+  private verified: { key: string, at: number } | null = null
+
+  private async live(): Promise<boolean> {
     const state = this.engineState()
     if (state === null)
       return false
-    return state.nannyPid > 0
-      && isProcessAlive(state.nannyPid)
-      && Date.now() - state.heartbeatAt <= HEARTBEAT_STALE_MS
+    const status = await inspectNanny(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
+    if (state.proof)
+      this.verified = status === 'live' ? { key: state.proof.key, at: Date.now() } : null
+    if (status === 'unknown' || status === 'orphan')
+      throw new DetailedError('Cannot verify the existing proxy engine. Its record was kept.', { statusCode: 409, code: 'ENGINE_BUSY' })
+    return status === 'live'
   }
 
   status(): ProxyStatus {
@@ -526,7 +540,7 @@ export class ProxyService {
       return { ...base, state: 'stopped', urls, certExpiryDays, lastError: 'the proxy engine is not installed' }
 
     const state = facts.state
-    if (state === null || state.serverId !== PROXY_ID || state.nannyPid <= 0 || !facts.nannyAlive) {
+    if (state === null || state.serverId !== PROXY_ID || state.nannyPid <= 0 || state.lastExit !== undefined || !facts.nannyAlive) {
       const lastExit = state?.lastExit
       const detail = lastExit === undefined
         ? null
@@ -534,7 +548,10 @@ export class ProxyService {
       const lastError = this.lastError ?? detail
       return { ...base, state: lastError === null ? 'stopped' : 'error', urls, certExpiryDays, lastError }
     }
-    if (Date.now() - state.heartbeatAt > HEARTBEAT_STALE_MS)
+    const verifiedAt = state.proof
+      ? (this.verified?.key === state.proof.key ? this.verified.at : 0)
+      : state.heartbeatAt
+    if ((usesNannyProof(state) && !state.proof) || Date.now() - verifiedAt > HEARTBEAT_STALE_MS)
       return { ...base, state: 'error', urls, certExpiryDays, pid: state.childPid, since: state.startedAt, lastError: 'the engine stopped answering (its nanny is gone)' }
 
     const identity = { pid: state.childPid ?? state.nannyPid, since: state.startedAt, certExpiryDays }
@@ -826,6 +843,12 @@ export class ProxyService {
   private async syncNow(): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
+    // Refresh on the background tick. Status rendering itself never opens a connection.
+    const state = this.facts().state
+    if (state?.proof && !state.lastExit && (this.verified?.key !== state.proof.key || Date.now() - this.verified.at >= 15_000)) {
+      if (!await this.live().catch(() => false))
+        return
+    }
     if (this.status().state !== 'running')
       return
     // Resolve first: the signature embeds the exposure verdict.
@@ -1323,7 +1346,7 @@ export class ProxyService {
       throw new DetailedError('the proxy engine is not installed yet', { statusCode: 400, code: 'ENGINE_MISSING' })
     }
     await this.assertDns01Module()
-    if (this.live()) {
+    if (await this.live()) {
       const admin = this.readAdmin()
       if (admin === null) {
         throw new DetailedError('the engine is already running but its admin endpoint is unknown — stop it first', { statusCode: 409, code: 'ENGINE_ALREADY_RUNNING' })
@@ -1407,6 +1430,8 @@ export class ProxyService {
       this.lastError = failure
       throw new DetailedError(failure, { statusCode: 502, code: 'ENGINE_NOT_READY' })
     }
+    if (this.engineState()?.proof)
+      await this.live()
     if (servedBefore !== null && servedBefore !== text)
       writeFileAtomic(this.options.previousConfigPath, servedBefore, { mode: 0o600 })
     this.recordApplied(rendered)
@@ -1429,9 +1454,14 @@ export class ProxyService {
     if (state !== null && state.serverId === PROXY_ID) {
       // A state file is not proof: pids are recycled and `PROXY_ID` is constant. A live nanny vouches for
       // its `childPid`; an orphaned child is ours only when it carries the nanny's marker.
-      const nanny = await nannyIsAlive(state, PROXY_ID)
-      const child = state.childPid !== null && state.childPid > 0
+      const status = await inspectNanny(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
+      const nanny = status === 'live'
+      if (status === 'unknown' && usesNannyProof(state))
+        throw new DetailedError('Cannot verify the proxy nanny. No signal was sent.', { statusCode: 409, code: 'ENGINE_BUSY' })
+      const child = status !== 'gone' && state.childPid !== null && state.childPid > 0
         && await processCarriesServerId(state.childPid, PROXY_ID)
+      if (status === 'orphan' && !child)
+        throw new DetailedError('The proxy engine may still be running without its nanny. Its record was kept.', { statusCode: 409, code: 'ENGINE_BUSY' })
       const pids = [
         ...(nanny ? [state.nannyPid] : []),
         ...(nanny || child ? [state.childPid] : []),
@@ -1449,6 +1479,7 @@ export class ProxyService {
     }
 
     this.nanny = null
+    this.verified = null
     this.admin = null
     this.certificates.invalidate()
     this.certificateSignature = null
@@ -1475,7 +1506,7 @@ export class ProxyService {
    */
   private async assertPortsFree(...ports: number[]): Promise<void> {
     const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
-    const live = state !== null && await nannyIsAlive(state, PROXY_ID)
+    const live = state !== null && await nannyIsAlive(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
     // The applied record, not `engineRoutes()`: a stopped upstream would empty that set.
     const applied = this.readApplied()
     const binds = new Set([applied?.httpPort ?? null, applied?.httpsPort ?? null].filter((port): port is number => port !== null))

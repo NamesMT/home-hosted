@@ -10,8 +10,8 @@ import {
   clearNannySpec,
   clearNannyState,
   describeNannyExit,
+  inspectNanny,
   nannyEntryPoint,
-  nannyIsAlive,
   nannyLogFile,
   nannySpecPath,
   nannyStatePath,
@@ -169,16 +169,31 @@ export class PersistentEntries {
    * Reattaches to a nanny still running, or reports how it ended while nobody watched; never starts
    * anything. Only boot (`reportAway`) calls an unclean ending a crash.
    */
-  async resume(entry: Entry, current: () => boolean = () => true, reportAway = false): Promise<boolean> {
+  async resume(entry: Entry, current: () => boolean = () => true, reportAway = false): Promise<'attached' | 'absent' | 'blocked'> {
     const id = entry.config.id
     const { history } = this.ctx.options
     const state = this.readState(id)
 
-    const alive = state !== null && state.serverId === id && await nannyIsAlive(state, id)
+    const status = state === null ? 'gone' : await inspectNanny(state, id, { statePath: nannyStatePath(this.ctx.options.nannyDir, id) })
     // A start cancelled meanwhile: the stop that cancelled it does its own reattach.
     if (!current())
-      return false
-    if (alive) {
+      return 'absent'
+    if (state === null)
+      return 'absent'
+    // A probe can race a shutdown or a replacement. Never consume a newer generation.
+    const latest = this.readState(id)
+    if (latest === null)
+      return 'absent'
+    if (status === 'unknown' || status === 'orphan' || latest.nannyPid !== state.nannyPid
+      || latest.startedAt !== state.startedAt || latest.proof?.key !== state.proof?.key) {
+      entry.status = 'conflict'
+      entry.lastError = status === 'orphan'
+        ? `Nanny is gone but application pid ${state.childPid} may still be running. Check the process before retrying.`
+        : 'Could not verify the persistent process. Its record was kept. Retry once it responds.'
+      this.ctx.publishServer(entry)
+      return 'blocked'
+    }
+    if (status === 'live' && latest.lastExit === undefined) {
       entry.adopted = true
       entry.runPersistent = true
       entry.child = null
@@ -194,18 +209,15 @@ export class PersistentEntries {
       this.follow(entry, true)
       this.ctx.log(entry, 'system', `persistent: still running (nanny pid ${state.nannyPid}${child}) — reattached`)
       this.ctx.publishServer(entry)
-      return true
+      return 'attached'
     }
 
-    if (state === null)
-      return false
-
-    // The nanny is gone; its state file is the only witness, read and consumed exactly once.
-    this.consumeExit(entry)
+    // Both processes are gone, or the nanny recorded its child's exit.
+    this.consumeExit(entry, true)
     const exit = entry.nannyExit
     entry.nannyExit = null
     if (exit === null)
-      return false
+      return 'absent'
 
     const detail = exit.code === null && exit.signal === null ? 'it could not start' : describeNannyExit(exit)
     const ranFor = `${Math.max(1, Math.round(exit.runtimeMs / 1000))}s`
@@ -219,16 +231,19 @@ export class PersistentEntries {
       this.ctx.notify(entry, 'crash', entry.lastError)
     }
     this.ctx.publishServer(entry)
-    return false
+    return 'absent'
   }
 
-  /** The nanny's last word onto `entry.nannyExit`, then its state file goes so it is reported once. */
-  consumeExit(entry: Entry): void {
+  /** An unexpected nanny exit may leave the application running. Keep its record for resume. */
+  consumeExit(entry: Entry, confirmedGone = false): void {
     const statePath = nannyStatePath(this.ctx.options.nannyDir, entry.config.id)
     const state = readNannyState(statePath)
-    if (state?.lastExit !== undefined)
-      entry.nannyExit = state.lastExit
-    clearNannyState(statePath)
+    if (state !== null && (confirmedGone || entry.nannyPid === state.nannyPid)) {
+      if (state.lastExit !== undefined)
+        entry.nannyExit = state.lastExit
+      if (state.lastExit !== undefined || confirmedGone)
+        clearNannyState(statePath)
+    }
     // A nanny writes its last lines and exits in one breath; a crash on start fits between two polls.
     this.drain(entry)
   }
