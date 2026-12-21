@@ -65,9 +65,10 @@ jobs:
               since="$candidate"
             fi
           fi
-          # `100%` is one worker per vCPU. vitest defaults to one fewer, which on a 2-vCPU runner
-          # means a single worker for 421 test files. The suite scales near-linearly with workers
-          # (measured locally: 292s at 2, 158s at 4), so this is the setting that matters here.
+          # `100%` is one worker per vCPU. `vitest.config.ts` sets 80% for a developer's machine,
+          # and this flag overrides it; a runner exists to run the suite, so it takes every core.
+          # This repo is public, so `ubuntu-latest` is 4 vCPU, and vitest's own default would be 3.
+          # The suite scales near-linearly (measured: 292s at 2, 203s at 3, 159s at 4).
           workers="--maxWorkers=100%"
           if [ "$full" = "true" ]; then
             echo "full suite, with coverage ($workers)"

@@ -46,6 +46,17 @@ export default defineConfig({
   },
   test: {
     /*
+     * Leave a core for the editor on a developer's machine.
+     *
+     * vitest defaults to `availableParallelism() - 1`, which is already every core but one; on a
+     * 24-core box that is 23 busy cores and an editor that stutters. CI passes `--maxWorkers=100%`
+     * on its own command line, because there the machine exists to run the suite; a CLI flag wins
+     * over this value (vitest's `vitest:config:cli` plugin merges CLI options last).
+     *
+     * Measured here: 19 workers 61s, 23 workers 60s. The 1.7% is worth the quiet.
+     */
+    maxWorkers: '80%',
+    /*
      * The modules each test file loads are recorded, so `--sinceLastRun` (local) and CI's
      * `HH_TEST_SINCE` run (`test/support/changed-since-commit.ts`) select tests by what they really
      * import. `--sinceLastRun` forces its own provider; the commit-based one is used only when asked.
