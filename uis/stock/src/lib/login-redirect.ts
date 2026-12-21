@@ -5,13 +5,6 @@
  * `createWebHistory()`, which needs a `window`.
  */
 
-/** The minimum a session has to answer, so a test needs no full `SessionView`. */
-export interface LoginSession {
-  authRequired?: boolean
-  authenticated?: boolean
-  passwordSet?: boolean
-}
-
 /**
  * Whether the guard should turn this navigation away, and to where.
  *

@@ -42,8 +42,6 @@ const config: KnipConfig = {
     'uis/noc-console/src/composables/useUi.ts': ['exports'],
     'uis/noc-console/src/composables/useControlPlane.ts': ['exports', 'types'],
     'uis/stock/src/composables/useControlPlane.ts': ['exports', 'types'],
-    // Unverified: no in-repo consumer found for LoginSession.
-    'uis/stock/src/lib/login-redirect.ts': ['types'],
     // `ResolvedServersFile` is the return type of a public store method; callers name the shape.
     'src/config/store.ts': ['types'],
     // `requestIp` is re-exported here and imported from `#src/middleware/loopback` by `api/auth`.
