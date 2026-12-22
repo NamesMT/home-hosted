@@ -59,10 +59,33 @@ jobs:
   cross-platform:
     uses: ./.github/workflows/cross-platform.yml
 
+  # Independent checkouts let Linux test while the hosted macOS and Windows runners start.
+  linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Check the requested version
+        run: node scripts/check-release-version.mjs "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          HHOSTED_ALLOW_BREAKING_PATCH: ${{ inputs['allow-breaking-patch'] && '1' || '' }}
+      - name: Lint, types and the full suite with coverage
+        run: pnpm run quickcheck && pnpm exec vitest run --coverage --maxWorkers=100%
+
+  # Only a successful run of both gates can start the build and publishing steps.
   release:
-    needs: [cross-platform]
-    # `always()` so a skipped dependency does not skip this job; the result check is the gate.
-    if: ${{ always() && needs.cross-platform.result == 'success' }}
+    needs: [cross-platform, linux]
     runs-on: ubuntu-latest
     # A few minutes; bounded so a stalled runner does not park a release for 6 hours.
     timeout-minutes: 30
@@ -95,16 +118,6 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
-
-      # A breaking patch needs the `allow-breaking-patch` input, so it is always a recorded decision.
-      - name: Check the requested version
-        run: node scripts/check-release-version.mjs "$VERSION"
-        env:
-          HHOSTED_ALLOW_BREAKING_PATCH: ${{ inputs['allow-breaking-patch'] && '1' || '' }}
-
-      # The one automatic full run with coverage: push CI only runs what its changes reach.
-      - name: Lint, types and the full suite with coverage
-        run: pnpm run quickcheck && pnpm exec vitest run --coverage
 
       - name: Build the CLI, the stock UI and the UI bundles
         run: pnpm run build && pnpm run build:uis

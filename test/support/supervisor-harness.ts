@@ -1,9 +1,12 @@
 /**
  * A real `Supervisor` over a scratch workspace, plus the waits and probes its tests poll with.
- * Each file registers `afterEach(runCleanups)` itself.
+ * Register `aroundEach(withSupervisorScope)` so concurrent tests never share a teardown stack.
  */
+import type { ChildProcess } from 'node:child_process'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { ServerView } from '#src/shared/contracts'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -25,17 +28,58 @@ import { Supervisor } from '#src/services/supervisor'
 import { TlsStore } from '#src/services/tls'
 import { testPort } from './ports'
 
-export const cleanups: Array<() => Promise<void> | void> = []
+type Cleanup = () => Promise<void> | void
+const scope = new AsyncLocalStorage<Cleanup[]>()
 
-/** A scratch dir swept after the test. */
-export async function scratchDir(prefix: string): Promise<string> {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), prefix))
-  cleanups.push(() => fs.promises.rm(dir, { recursive: true, force: true }))
-  return dir
+/** Nested helpers register against the calling test even when several tests await the same tick. */
+export function onCleanup(cleanup: Cleanup): void {
+  const stack = scope.getStore()
+  if (!stack)
+    throw new Error('Register aroundEach(withSupervisorScope) before using supervisor fixtures')
+  stack.push(cleanup)
 }
 
-export async function runCleanups(): Promise<void> {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+export async function withSupervisorScope(run: () => Promise<void>): Promise<void> {
+  const stack: Cleanup[] = []
+  const errors: unknown[] = []
+  try {
+    await scope.run(stack, run)
+  }
+  catch (error) {
+    errors.push(error)
+  }
+  // Unwind in reverse acquisition order. A failed stop must not skip later cleanup.
+  for (const cleanup of stack.reverse()) {
+    try {
+      await cleanup()
+    }
+    catch (error) {
+      errors.push(error)
+    }
+  }
+  if (errors.length === 1)
+    throw errors[0]
+  if (errors.length > 1)
+    throw new AggregateError(errors, 'Supervisor test or teardown failed')
+}
+
+/** Use the handle we spawned. A stop under test may have already reaped the old PID. */
+export function trackChild(child: ChildProcess): number {
+  if (child.pid === undefined)
+    throw new Error('Could not spawn the test child')
+  onCleanup(async () => {
+    if (child.exitCode !== null || child.signalCode !== null)
+      return
+    child.kill('SIGKILL')
+    await once(child, 'exit', { signal: AbortSignal.timeout(10_000) })
+  })
+  return child.pid
+}
+
+export async function scratchDir(prefix: string): Promise<string> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), prefix))
+  onCleanup(() => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }))
+  return dir
 }
 
 /** A port no parallel test can be handed too (see `test/support/ports.ts`). */
@@ -44,10 +88,10 @@ export async function freePort(): Promise<number> {
 }
 
 // Generous: spawned children under a full parallel run on a slow machine can take seconds to speak.
-export async function waitFor<T>(probe: () => T | undefined, timeoutMs = 30000): Promise<T> {
+export async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, timeoutMs = 30000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const value = probe()
+    const value = await probe()
     if (value !== undefined && value !== false)
       return value
     if (Date.now() > deadline)
@@ -86,7 +130,7 @@ export async function makeSupervisor(
   prepare?: (dir: string) => void | Promise<void>,
   existingDir?: string,
 ): Promise<SupervisorHarness> {
-  const dir = existingDir ?? await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-'))
+  const dir = existingDir ?? await scratchDir('hh-sup-')
   // State that must exist *before* the supervisor is constructed (a boot sweep, say).
   if (prepare !== undefined)
     await prepare(dir)
@@ -132,12 +176,9 @@ export async function makeSupervisor(
     forgetServerEnv: serverId => secrets.forgetServerEnv(serverId),
   })
 
-  cleanups.push(async () => {
-    await supervisor.dispose()
-    logFiles.dispose()
-    history.dispose()
-    await fs.promises.rm(dir, { recursive: true, force: true })
-  })
+  onCleanup(() => history.dispose())
+  onCleanup(() => logFiles.dispose())
+  onCleanup(() => supervisor.dispose())
 
   return {
     supervisor,
@@ -173,15 +214,16 @@ export function httpServerConfig(port: number, overrides: Record<string, unknown
 }
 
 /** `spawnNanny()` re-runs this process's entry point (the vitest worker); point it at the real CLI instead. */
-export function armRealNannySpawn(): void {
-  const argv1 = process.argv[1] ?? ''
+export function armRealNannySpawn(): () => void {
+  const argv = process.argv
   const execArgv = process.execArgv
+  process.argv = [...argv]
   process.argv[1] = fileURLToPath(new URL('../../src/cli.ts', import.meta.url))
   process.execArgv = ['--import=tsx']
-  cleanups.push(() => {
-    process.argv[1] = argv1
+  return () => {
+    process.argv = argv
     process.execArgv = execArgv
-  })
+  }
 }
 
 export function view(supervisor: Supervisor, id: string): ServerView {

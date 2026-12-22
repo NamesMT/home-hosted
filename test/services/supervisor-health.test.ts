@@ -1,11 +1,11 @@
 import net from 'node:net'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { freePort, makeSupervisor, portAccepts, runCleanups, view, waitFor, waitForStatus } from '../support/supervisor-harness'
+import { aroundEach, describe, expect, it, vi } from 'vitest'
+import { freePort, makeSupervisor, portAccepts, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
-describe('the health restart budget', () => {
+describe.concurrent('the health restart budget', () => {
   it('stops a permanently unhealthy entry, and says why, instead of restarting it forever', async () => {
     const port = await freePort()
     const harness = await makeSupervisor([{
@@ -48,7 +48,7 @@ describe('the health restart budget', () => {
   })
 })
 
-describe('health of a dead entry', () => {
+describe.concurrent('health of a dead entry', () => {
   it('does not keep a healthy verdict after the process is gone', async () => {
     const port = await freePort()
     const stranger = net.createServer()
@@ -78,7 +78,7 @@ describe('health of a dead entry', () => {
   })
 })
 
-describe('dependsOn readiness', () => {
+describe.concurrent('dependsOn readiness', () => {
   it('starts both sides of a dependsOn cycle without waiting out a timeout', async () => {
     const worker = (id: string, dependsOn: string[]): Record<string, unknown> => ({
       id,
@@ -134,7 +134,7 @@ describe('dependsOn readiness', () => {
   })
 })
 
-describe('http health and dependsOn', () => {
+describe.concurrent('http health and dependsOn', () => {
   it('does not treat a listening-but-failing dependency as ready', async () => {
     const dependsPort = await freePort()
     const brokenPort = await freePort()
@@ -168,7 +168,7 @@ describe('http health and dependsOn', () => {
   })
 })
 
-describe('stopping a dependency', () => {
+describe.concurrent('stopping a dependency', () => {
   it('names the dependents left running, and stays quiet when there are none', async () => {
     const harness = await makeSupervisor([
       { id: 'db', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] },
@@ -193,7 +193,7 @@ describe('stopping a dependency', () => {
   })
 })
 
-describe('the health budget and the recovery it announces', () => {
+describe.concurrent('the health budget and the recovery it announces', () => {
   it('does not announce a restart as served when http mode has not probed yet', async () => {
     const port = await freePort()
     const harness = await makeSupervisor([{
@@ -234,7 +234,6 @@ describe('the health budget and the recovery it announces', () => {
 
     const res = await harness.supervisor.start('flaky')
     expect(res.ok, `the fixture must actually start: ${res.error ?? ''}`).toBe(true)
-    // Not async: waitFor treats any truthy return as done, and a Promise is always truthy.
     const stopped = (): boolean =>
       harness.supervisor.views().some(entry => entry.id === 'flaky' && (entry.status === 'stopped' || entry.status === 'crashed'))
     await waitFor(stopped, 45000)
@@ -245,7 +244,7 @@ describe('the health budget and the recovery it announces', () => {
 })
 
 /** The flag is seeded, not produced by a real give-up: that sequence races the probe against the restart timer. */
-describe('the give-up flag does not outlive the give-up', () => {
+describe.concurrent('the give-up flag does not outlive the give-up', () => {
   it('is cleared by a manual start', async () => {
     const harness = await makeSupervisor([{ id: 'sick', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] }])
 
@@ -262,7 +261,7 @@ describe('the give-up flag does not outlive the give-up', () => {
   }, 60000)
 })
 
-describe('an entry the panel stopped', () => {
+describe.concurrent('an entry the panel stopped', () => {
   it('reports stoppedByPanel for a give-up, and not for a stop someone asked for', async () => {
     const port = await freePort()
     const harness = await makeSupervisor([{
@@ -287,7 +286,7 @@ describe('an entry the panel stopped', () => {
   }, 60000)
 })
 
-describe('an explicit stop clears the health sequence it ends', () => {
+describe.concurrent('an explicit stop clears the health sequence it ends', () => {
   it('forgets when the entry became unhealthy', async () => {
     const port = await freePort()
     const harness = await makeSupervisor([{
@@ -331,7 +330,7 @@ describe('an explicit stop clears the health sequence it ends', () => {
   }, 60000)
 })
 
-describe('an exit clears the health streak of the process it ends', () => {
+describe.concurrent('an exit clears the health streak of the process it ends', () => {
   it('forgets when the entry became unhealthy when the process exits', async () => {
     const port = await freePort()
     const harness = await makeSupervisor([{
@@ -362,7 +361,7 @@ describe('an exit clears the health streak of the process it ends', () => {
   }, 60000)
 })
 
-describe('a portless entry waits for its process to exist', () => {
+describe.concurrent('a portless entry waits for its process to exist', () => {
   it('never publishes running for a command that cannot start', async () => {
     const harness = await makeSupervisor([{
       id: 'ghost',
@@ -414,7 +413,7 @@ describe('a portless entry waits for its process to exist', () => {
   }, 30000)
 })
 
-describe('a dependency that could not start', () => {
+describe.concurrent('a dependency that could not start', () => {
   const worker = (id: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     id,
     command: process.execPath,

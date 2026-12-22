@@ -514,25 +514,27 @@ async function main() {
 
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-    // Reassignable: the mobile pass rebinds it so `walk` and the noise listeners follow the new tab.
-    let page = await context.newPage()
+    const desktopPage = await context.newPage()
 
-    /** Console errors and failed requests are defects; the panel logs neither on a happy path. */
-    const noise = []
-    page.on('pageerror', error => noise.push(`uncaught: ${error.message}`))
-    page.on('console', (message) => {
-      if (message.type() === 'error')
-        noise.push(`console: ${message.text().slice(0, 160)}`)
-    })
-    page.on('requestfailed', (request) => {
-      if (request.url().startsWith(base))
-        noise.push(`request failed: ${request.url().slice(base.length)} (${request.failure()?.errorText ?? '?'})`)
-    })
+    function watchPage(page) {
+      const noise = []
+      page.on('pageerror', error => noise.push(`uncaught: ${error.message}`))
+      page.on('console', (message) => {
+        if (message.type() === 'error')
+          noise.push(`console: ${message.text().slice(0, 160)}`)
+      })
+      page.on('requestfailed', (request) => {
+        if (request.url().startsWith(base))
+          noise.push(`request failed: ${request.url().slice(base.length)} (${request.failure()?.errorText ?? '?'})`)
+      })
+      return noise
+    }
 
+    const desktopNoise = watchPage(desktopPage)
     // Sign in through the API the page uses, also against `HHOSTED_SMOKE_URL` (it may have a password).
     const user = target?.user ?? process.env.HHOSTED_SMOKE_USER ?? 'smoke'
     const secret = target?.secret ?? process.env.HHOSTED_SMOKE_SECRET ?? 'smoke-secret-12'
-    const response = await page.request.post(`${base}/api/auth/login`, { data: { id: user, secret } })
+    const response = await desktopPage.request.post(`${base}/api/auth/login`, { data: { id: user, secret } })
     if (!response.ok())
       fail('login', `POST /api/auth/login answered ${response.status()} — pass HHOSTED_SMOKE_USER/HHOSTED_SMOKE_SECRET`)
 
@@ -540,15 +542,15 @@ async function main() {
     const cookie = (response.headersArray().find(header => header.name.toLowerCase() === 'set-cookie')?.value ?? '').split(';')[0] ?? ''
 
     // The write paths, in scratch workspaces created and removed, before the read-only walk.
-    await exerciseLifecycle(page, base, cookie)
-    await exerciseFormSave(page, base)
+    await exerciseLifecycle(desktopPage, base, cookie)
+    await exerciseFormSave(desktopPage, base)
 
-    const ui = await servedUi(page, base)
+    const ui = await servedUi(desktopPage, base)
     const routes = UIS[ui]
     process.stdout.write(`[smoke] walking ${routes.length} ${ui} routes\n`)
 
     /** Walk one route and assert everything that holds at any window size. */
-    const walk = async (route, label, width) => {
+    const walk = async (page, noise, route, label, width) => {
       const where = `${ui} ${route}${width === null ? '' : ` @${width}`}`
       noise.length = 0
       const response = await page.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' })
@@ -628,35 +630,28 @@ async function main() {
       process.stdout.write(`[smoke] ${where} — ${label}\n`)
     }
 
-    for (const [route, label] of routes)
-      await walk(route, label, null)
-
-    // The same routes at a phone width. A fresh context rather than `setViewportSize`, so a
-    // media-query re-render cannot leave a half-adjusted DOM for the next route.
-    const MOBILE = { width: 390, height: 844 }
-    const mobileContext = await browser.newContext({ viewport: MOBILE })
-    await mobileContext.addCookies(await context.cookies())
-    const mobilePage = await mobileContext.newPage()
-    mobilePage.on('pageerror', error => noise.push(`uncaught: ${error.message}`))
-    mobilePage.on('console', (message) => {
-      if (message.type() === 'error')
-        noise.push(`console: ${message.text().slice(0, 160)}`)
-    })
-    mobilePage.on('requestfailed', (request) => {
-      if (request.url().startsWith(base))
-        noise.push(`request failed: ${request.url().slice(base.length)} (${request.failure()?.errorText ?? '?'})`)
-    })
-
-    // `walk` closes over `page`; rebind it for the mobile pass rather than duplicating the body.
-    const desktopPage = page
-    page = mobilePage
-    try {
-      process.stdout.write(`[smoke] the same ${routes.length} routes at ${MOBILE.width}×${MOBILE.height}\n`)
+    // Only the read-only walks overlap. Each context owns its page and console/request errors.
+    async function walkRoutes(page, noise, width) {
       for (const [route, label] of routes)
-        await walk(route, label, MOBILE.width)
+        await walk(page, noise, route, label, width)
+    }
+
+    const mobile = { width: 390, height: 844 }
+    const mobileContext = await browser.newContext({ viewport: mobile })
+    try {
+      await mobileContext.addCookies(await context.cookies())
+      const mobilePage = await mobileContext.newPage()
+      // Let both walks finish before closing either context, even if a page throws.
+      const walks = await Promise.allSettled([
+        walkRoutes(desktopPage, desktopNoise, null),
+        walkRoutes(mobilePage, watchPage(mobilePage), mobile.width),
+      ])
+      for (const result of walks) {
+        if (result.status === 'rejected')
+          throw result.reason
+      }
     }
     finally {
-      page = desktopPage
       await mobileContext.close()
     }
 
@@ -664,7 +659,7 @@ async function main() {
 
     // The two unauthenticated reads a UI reaches same-origin, and the spec a client builds on.
     for (const [route, name] of [['/openapi/spec.json', 'OpenAPI spec'], ['/healthz', 'healthz']]) {
-      const response = await page.request.get(`${base}${route}`)
+      const response = await desktopPage.request.get(`${base}${route}`)
       if (!response.ok())
         fail(route, `${name} answered ${response.status()}`)
     }

@@ -114,7 +114,7 @@ describe('configWatch', () => {
   })
 
   it('reports a watch it cannot establish instead of throwing', async () => {
-    const missing = path.join(os.tmpdir(), 'hh-watch-nonexistent', 'servers.config.json')
+    const missing = path.join(path.dirname(await makeFile()), 'nonexistent', 'servers.config.json')
     const errors: unknown[] = []
     const watch = new ConfigWatch({
       file: missing,

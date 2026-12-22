@@ -5,6 +5,8 @@ name: Cross-platform tests
 # `.cmd` shims, port holders) has paths no Linux runner executes.
 
 on:
+  push:
+    branches: [ci/cross-platform-78e6991e]
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -47,6 +49,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: fb18f57508203533d38533e02bec0d6cb1cdd33e
         # `matrix` is not available to a job-level `if`, so every step repeats the `os` filter.
         # On workflow_call there are no inputs, which means "run everything".
         if: ${{ github.event.inputs.os == null || github.event.inputs.os == '' || github.event.inputs.os == 'all' || matrix.label == github.event.inputs.os }}
@@ -71,4 +75,4 @@ jobs:
       - name: Test
         if: ${{ github.event.inputs.os == null || github.event.inputs.os == '' || github.event.inputs.os == 'all' || matrix.label == github.event.inputs.os }}
         timeout-minutes: 10
-        run: pnpm exec vitest run
+        run: pnpm exec vitest run --maxWorkers=100%

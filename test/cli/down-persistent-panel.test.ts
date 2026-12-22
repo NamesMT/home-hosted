@@ -7,6 +7,7 @@ import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { isProcessAlive } from '#src/providers/port'
 import { downPersistentFixture } from '../support/down-persistent'
+import { runCliAsync } from '../support/run-cli'
 
 const { home, runCli, spawned, spawnStub, writePersistent } = downPersistentFixture()
 
@@ -114,28 +115,31 @@ describe('down --with-persistent', () => {
     expect(exitCodeForStops([{ stopped: true }, { stopped: false }])).toBe(1)
   })
 
-  /** Linux only for the fixture: pid 1 is unsignalable for a non-root user, and its birth time comes from /proc/1/stat. */
+  // Only the CLI child simulates EPERM. Its target is our own stub, including on privileged runners.
   it.runIf(process.platform === 'linux')('reports a forced stop that failed, keeps the record, and exits 1', async () => {
     const runFile = path.join(home, '.hh', 'run.json')
-
-    function pidOneStartedAt(): number {
-      const ticks = Number(fs.readFileSync('/proc/1/stat', 'utf8').split(') ')[1]!.split(' ')[19])
-      const hz = 100
-      const bootSeconds = Number(/^btime (\d+)$/m.exec(fs.readFileSync('/proc/stat', 'utf8'))![1])
-      return bootSeconds * 1000 + (ticks * 1000) / hz
-    }
-
-    const started = pidOneStartedAt()
+    const pid = spawnStub()
+    const guard = path.join(home, 'deny-stop.cjs')
+    fs.writeFileSync(guard, `
+      const kill = process.kill
+      process.kill = function (target, signal) {
+        if (target === ${pid} && signal !== 0) {
+          process.stderr.write('denied ' + signal + '\\n')
+          throw Object.assign(new Error('permission denied'), { code: 'EPERM' })
+        }
+        return kill.call(process, target, signal)
+      }
+    `)
     fs.mkdirSync(path.dirname(runFile), { recursive: true })
     fs.writeFileSync(runFile, JSON.stringify({
       version: '0.10.0',
-      pid: 1,
+      pid,
       url: 'http://127.0.0.1:1',
       probeUrl: 'http://127.0.0.1:1',
       protocol: 'http',
       port: 1,
       bindHost: '127.0.0.1',
-      startedAt: started,
+      startedAt: Date.now(),
       projectDir: home,
       dataRoot: home,
       configPath: path.join(home, '.hh', 'default', 'servers.config.json'),
@@ -144,15 +148,20 @@ describe('down --with-persistent', () => {
     }))
 
     try {
-      const result = await runCli(['down'])
+      const result = await runCliAsync(['down'], {
+        home,
+        env: { HHOSTED_PROJECT: home, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(guard)}` },
+      })
 
+      expect(result.stderr).toContain('denied SIGTERM')
+      expect(result.stderr).toContain('denied SIGKILL')
       expect(result.status, `a stop that failed must not exit 0\n${result.stderr}`).toBe(1)
-      expect(result.stderr, 'the refusal belongs on stderr').toContain('could not stop pid 1')
-      expect(result.stderr, 'the remedy is part of the refusal').toContain('kill -9 1')
-      expect(result.stdout, 'stdout carries only an answer, and this is not one').not.toContain('could not stop pid 1')
+      expect(result.stderr, 'the refusal belongs on stderr').toContain(`could not stop pid ${pid}`)
+      expect(result.stderr, 'the remedy is part of the refusal').toContain(`kill -9 ${pid}`)
+      expect(result.stdout, 'stdout carries only an answer, and this is not one').not.toContain(`could not stop pid ${pid}`)
       expect(result.stdout).not.toContain('stopped (forced)')
       expect(fs.existsSync(runFile), 'the record of a live panel must be kept').toBe(true)
-      expect(isProcessAlive(1), 'pid 1 was never killable, so it is still alive').toBe(true)
+      expect(isProcessAlive(pid), 'the stub must survive both failed signals').toBe(true)
     }
     finally {
       fs.rmSync(runFile, { force: true })

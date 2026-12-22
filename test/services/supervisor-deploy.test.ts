@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
-import { makeSupervisor, runCleanups, view, waitFor, waitForStatus } from '../support/supervisor-harness'
+import { aroundEach, describe, expect, it } from 'vitest'
+import { makeSupervisor, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
 
 describe('a deploy through the supervisor', () => {
   function deployable(dir: string, steps: Array<{ command: string, args?: string[] }>): Record<string, unknown> {

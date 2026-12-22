@@ -2,28 +2,21 @@ import type { NannyState } from '#src/shared/contracts'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { aroundAll, aroundEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { nannySpecPath, nannyStatePath, readNannyState, writeNannySpec, writeNannyState } from '#src/providers/nanny'
-import { armRealNannySpawn, cleanups, freePort, isAlive, makeSupervisor, portAccepts, runCleanups, scratchDir, view, waitFor, waitForStatus } from '../support/supervisor-harness'
+import { armRealNannySpawn, freePort, isAlive, makeSupervisor, onCleanup, portAccepts, scratchDir, trackChild, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
-afterEach(runCleanups)
+aroundEach(withSupervisorScope)
+// Install the CLI entry once per isolated file so concurrent starts cannot restore it mid-launch.
+beforeAll(armRealNannySpawn)
 
-describe('persistent entries', () => {
+describe.concurrent('persistent entries', () => {
   function spawnStub(): number {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
     child.unref()
-    const pid = child.pid!
-    cleanups.push(() => {
-      try {
-        process.kill(pid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    return pid
+    return trackChild(child)
   }
 
   async function fakeNanny(nannyDir: string, id: string, patch: Partial<NannyState> = {}): Promise<number> {
@@ -197,16 +190,8 @@ describe('persistent entries', () => {
       env: { ...process.env, HHOSTED_SERVER_ID: 'keep' },
       stdio: 'ignore',
     })
-    const successorPid = successor.pid!
-    cleanups.push(() => {
-      try {
-        process.kill(successorPid, 'SIGKILL')
-      }
-      catch {
-      }
-    })
-    while (!(await portAccepts(port)))
-      await new Promise(resolve => setTimeout(resolve, 50))
+    trackChild(successor)
+    await waitFor(() => portAccepts(port))
 
     expect((await supervisor.start('keep')).ok).toBe(true)
     expect(view(supervisor, 'keep').adopted).toBe(true)
@@ -278,7 +263,6 @@ describe('persistent entries', () => {
   })
 
   it('surfaces a persistent entry\'s crash output, not only its exit code', async () => {
-    armRealNannySpawn()
     const detail = 'boom: the entry refuses to start'
     const { supervisor } = await makeSupervisor([
       persistentConfig({
@@ -288,6 +272,7 @@ describe('persistent entries', () => {
       }),
     ])
 
+    onCleanup(() => supervisor.stopAll({ withPersistent: true }))
     await supervisor.start('keep')
     await waitFor(() => view(supervisor, 'keep').status === 'crashed')
 
@@ -297,18 +282,29 @@ describe('persistent entries', () => {
   })
 })
 
-/** Drives a #!/bin/sh `docker` shim on PATH, so skipped on Windows; test/providers/docker.test.ts uses a real daemon. */
-describe('a docker-backed entry', () => {
-  const posixShim = it.runIf(process.platform !== 'win32')
+/** Only change PATH outside the concurrent cases. A read-only shim serves the whole metrics suite. */
+function useDockerShim(dir: string): void {
+  const original = process.env.PATH
+  process.env.PATH = `${dir}${path.delimiter}${original ?? ''}`
+  onCleanup(() => {
+    if (original === undefined)
+      delete process.env.PATH
+    else
+      process.env.PATH = original
+  })
+}
 
-  async function withDockerShim(rss: string, body: (dir: string) => Promise<void>): Promise<void> {
-    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-docker-'))
-    const project = path.join(dir, 'blog')
-    await fs.promises.mkdir(project, { recursive: true })
+describe.skipIf(process.platform === 'win32')('a docker-backed entry', () => {
+  let project: string
+
+  aroundAll(run => withSupervisorScope(async () => {
+    const dir = await scratchDir('hh-sup-docker-')
+    project = path.join(dir, 'blog')
+    await fs.promises.mkdir(project)
     await fs.promises.writeFile(path.join(project, 'compose.yaml'), 'services: {}\n')
 
     const stats = [
-      JSON.stringify({ CPUPerc: '91.50%', ID: 'aaaa11112222', MemUsage: `${rss} / 1GiB`, Name: 'blog-web-1', PIDs: '1' }),
+      JSON.stringify({ CPUPerc: '91.50%', ID: 'aaaa11112222', MemUsage: '64MiB / 1GiB', Name: 'blog-web-1', PIDs: '1' }),
       JSON.stringify({ CPUPerc: '1.00%', ID: 'bbbb33334444', MemUsage: '1MiB / 1GiB', Name: 'blog-db-1', PIDs: '2' }),
     ].join('\n')
     const ps = [
@@ -327,14 +323,9 @@ esac
 exit 0
 `, { mode: 0o755 })
 
-    const original = process.env.PATH
-    process.env.PATH = `${dir}${path.delimiter}${original ?? ''}`
-    cleanups.push(async () => {
-      process.env.PATH = original
-      await fs.promises.rm(dir, { recursive: true, force: true })
-    })
-    await body(project)
-  }
+    useDockerShim(dir)
+    await run()
+  }))
 
   function composeConfig(project: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
@@ -348,87 +339,79 @@ exit 0
     }
   }
 
-  posixShim('reports the containers’ summed CPU and RSS, not the wrapper’s', async () => {
-    await withDockerShim('64MiB', async (project) => {
-      const { supervisor } = await makeSupervisor([composeConfig(project)])
-      await supervisor.start('blog')
-      await waitForStatus(supervisor, 'blog', 'running')
+  it.concurrent('reports the containers’ summed CPU and RSS, not the wrapper’s', async () => {
+    const { supervisor } = await makeSupervisor([composeConfig(project)])
+    await supervisor.start('blog')
+    await waitForStatus(supervisor, 'blog', 'running')
 
-      const sampled = await waitFor(() => {
-        const live = view(supervisor, 'blog')
-        return live.resources?.rssBytes === 65 * 1024 * 1024 ? live : undefined
-      }, 25000)
-      expect(sampled.resources!.cpuPercent, 'the busy container’s CPU, summed with the idle one').toBeCloseTo(92.5, 1)
-      expect(sampled.resources!.processes).toBe(3)
+    const sampled = await waitFor(() => {
+      const live = view(supervisor, 'blog')
+      return live.resources?.rssBytes === 65 * 1024 * 1024 ? live : undefined
+    }, 25000)
+    expect(sampled.resources!.cpuPercent, 'the busy container’s CPU, summed with the idle one').toBeCloseTo(92.5, 1)
+    expect(sampled.resources!.processes).toBe(3)
 
-      const { ProcessSampler } = await import('#src/providers/proc')
-      const tree = await new ProcessSampler().sample(view(supervisor, 'blog').pid!)
-      expect(tree!.rssBytes, 'the wrapper is a different reading, which is why the tree sample was wrong').toBeLessThan(20 * 1024 * 1024)
-    })
+    const { ProcessSampler } = await import('#src/providers/proc')
+    const tree = await new ProcessSampler().sample(view(supervisor, 'blog').pid!)
+    expect(tree!.rssBytes, 'the wrapper is a different reading, which is why the tree sample was wrong').toBeLessThan(20 * 1024 * 1024)
   }, 90000)
 
-  posixShim('fires resources.maxRssBytes on the summed container RSS', async () => {
-    await withDockerShim('64MiB', async (project) => {
-      const harness = await makeSupervisor([composeConfig(project, {
-        // 8 MB: above this shell's own tree, far below the 65 MB the containers report.
-        resources: { maxRssBytes: 8 * 1024 * 1024 },
-      })])
+  it.concurrent('fires resources.maxRssBytes on the summed container RSS', async () => {
+    const harness = await makeSupervisor([composeConfig(project, {
+      // 8 MB: above this shell's own tree, far below the 65 MB the containers report.
+      resources: { maxRssBytes: 8 * 1024 * 1024 },
+    })])
 
-      const sent: string[] = []
-      const original = harness.notifications.notify.bind(harness.notifications)
-      vi.spyOn(harness.notifications, 'notify').mockImplementation((event) => {
-        sent.push(event.reason)
-        original(event)
-      })
-
-      await harness.supervisor.start('blog')
-      await waitForStatus(harness.supervisor, 'blog', 'running')
-
-      // The ceiling's restart resets the entry, so the notification text is the stable evidence that it fired.
-      await waitFor(() => sent.includes('rss'), 40000)
-      const logged = harness.supervisor.logLines('blog').map(line => line.text).join('\n')
-      expect(logged, 'the message must name what was measured').toContain('containers use 65MB, over the 8MB limit')
+    const sent: string[] = []
+    const original = harness.notifications.notify.bind(harness.notifications)
+    vi.spyOn(harness.notifications, 'notify').mockImplementation((event) => {
+      sent.push(event.reason)
+      original(event)
     })
+
+    await harness.supervisor.start('blog')
+    await waitForStatus(harness.supervisor, 'blog', 'running')
+
+    // The ceiling's restart resets the entry, so the notification text is the stable evidence that it fired.
+    await waitFor(() => sent.includes('rss'), 40000)
+    const logged = harness.supervisor.logLines('blog').map(line => line.text).join('\n')
+    expect(logged, 'the message must name what was measured').toContain('containers use 65MB, over the 8MB limit')
   }, 120000)
 
-  posixShim('does not hold a compose entry to its ceiling on the wrapper tree', async () => {
-    await withDockerShim('64MiB', async (project) => {
-      await fs.promises.writeFile(path.join(path.dirname(project), 'ps.out'), '')
-      const harness = await makeSupervisor([composeConfig(project, { resources: { maxRssBytes: 1 } })])
-      const sent: string[] = []
-      vi.spyOn(harness.notifications, 'notify').mockImplementation((event) => {
-        sent.push(event.reason)
-      })
-
-      await harness.supervisor.start('blog')
-      await waitForStatus(harness.supervisor, 'blog', 'running')
-      // Long enough for two resource samples of the wrapper, each far over a 1-byte limit.
-      await waitFor(() => view(harness.supervisor, 'blog').resources?.rssBytes !== undefined ? true : undefined, 20000)
-      await new Promise(resolve => setTimeout(resolve, 6000))
-      expect(sent, 'the wrapper tree is not what the ceiling measures').not.toContain('rss')
+  it.concurrent('does not hold a compose entry to its ceiling on the wrapper tree', async () => {
+    // No containers match this project. Other cases still see the blog containers.
+    const harness = await makeSupervisor([composeConfig(project, { args: ['compose', '-p', 'unlisted', 'up'], resources: { maxRssBytes: 1 } })])
+    const sent: string[] = []
+    vi.spyOn(harness.notifications, 'notify').mockImplementation((event) => {
+      sent.push(event.reason)
     })
+
+    await harness.supervisor.start('blog')
+    await waitForStatus(harness.supervisor, 'blog', 'running')
+    // Long enough for two resource samples of the wrapper, each far over a 1-byte limit.
+    const first = await waitFor(() => view(harness.supervisor, 'blog').resources?.sampledAt, 20000)
+    await waitFor(() => (view(harness.supervisor, 'blog').resources?.sampledAt ?? 0) > first, 20000)
+    expect(sent, 'the wrapper tree is not what the ceiling measures').not.toContain('rss')
   }, 120000)
 
-  posixShim('leaves a non-docker entry on the process-tree sample', async () => {
-    await withDockerShim('64MiB', async () => {
-      const { supervisor } = await makeSupervisor([{
-        id: 'wrapped',
-        command: process.execPath,
-        args: ['-e', 'setInterval(() => {}, 1000)'],
-        port: null,
-        restart: { enabled: false },
-      }])
-      await supervisor.start('wrapped')
-      await waitForStatus(supervisor, 'wrapped', 'running')
+  it.concurrent('leaves a non-docker entry on the process-tree sample', async () => {
+    const { supervisor } = await makeSupervisor([{
+      id: 'wrapped',
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      port: null,
+      restart: { enabled: false },
+    }])
+    await supervisor.start('wrapped')
+    await waitForStatus(supervisor, 'wrapped', 'running')
 
-      const sampled = await waitFor(() => {
-        const live = view(supervisor, 'wrapped')
-        return live.resources === null ? undefined : live
-      }, 25000)
-      expect(sampled.resources!.processes, 'a non-docker entry is still measured by its own tree').toBe(1)
-      expect(sampled.resources!.rssBytes).toBeLessThan(64 * 1024 * 1024)
-      expect(sampled.resources!.cpuPercent ?? 0, 'the container shim’s 91.5% must not leak in').toBeLessThan(50)
-    })
+    const sampled = await waitFor(() => {
+      const live = view(supervisor, 'wrapped')
+      return live.resources === null ? undefined : live
+    }, 25000)
+    expect(sampled.resources!.processes, 'a non-docker entry is still measured by its own tree').toBe(1)
+    expect(sampled.resources!.rssBytes).toBeLessThan(64 * 1024 * 1024)
+    expect(sampled.resources!.cpuPercent ?? 0, 'the container shim’s 91.5% must not leak in').toBeLessThan(50)
   }, 90000)
 })
 
@@ -438,7 +421,7 @@ describe('stopping a docker-backed entry that this panel did not spawn', () => {
 
   /** `survivors` are names `docker stop` will not remove, so a shim exiting 0 cannot pass for a stop. */
   async function withStack(body: (dir: string, running: () => string[], survivors: string[]) => Promise<void>, options: { survivors?: string[], gate?: boolean } = {}): Promise<void> {
-    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-sup-stack-'))
+    const dir = await scratchDir('hh-sup-stack-')
     const project = path.join(dir, 'blog')
     await fs.promises.mkdir(project, { recursive: true })
     await fs.promises.writeFile(path.join(project, 'compose.yaml'), 'services: {}\n')
@@ -475,12 +458,7 @@ esac
 exit 0
 `, { mode: 0o755 })
 
-    const original = process.env.PATH
-    process.env.PATH = `${dir}${path.delimiter}${original ?? ''}`
-    cleanups.push(async () => {
-      process.env.PATH = original
-      await fs.promises.rm(dir, { recursive: true, force: true })
-    })
+    useDockerShim(dir)
     await body(project, () => fs.readFileSync(path.join(dir, 'running'), 'utf8').split('\n').filter(Boolean), options.survivors ?? [])
   }
 
@@ -617,15 +595,43 @@ exit 0
   }, 60000)
 })
 
-describe('a stop during an in-flight start', () => {
+describe.concurrent('a health probe in flight across a stop', () => {
+  it('does not report its verdict against the stopped entry', async () => {
+    const port = await freePort()
+    const { supervisor, history } = await makeSupervisor([{
+      id: 'w',
+      command: process.execPath,
+      // Accepts and never answers, so an http probe hangs until its timeout.
+      args: ['-e', 'require("node:http").createServer(() => console.log("probe received")).listen(Number(process.env.P), "127.0.0.1")'],
+      env: { P: String(port) },
+      port,
+      restart: { enabled: false },
+      health: { enabled: true, mode: 'http', intervalMs: 500, timeoutMs: 2500, unhealthyThreshold: 1, forceRestartAfterMs: 0, startTimeoutMs: 8000 },
+    }])
+
+    await supervisor.start('w', { actor: 'user' })
+    await waitForStatus(supervisor, 'w', 'running')
+    await waitFor(() => supervisor.logLines('w').some(line => line.text === 'probe received'), 10000)
+    expect((await supervisor.stop('w')).ok).toBe(true)
+    await new Promise(resolve => setTimeout(resolve, 3000))
+
+    expect(view(supervisor, 'w').health).not.toBe('unhealthy')
+    expect(view(supervisor, 'w').unhealthySince).toBeNull()
+    expect(history.all().filter(event => event.type === 'unhealthy')).toEqual([])
+  }, 20000)
+})
+
+describe.concurrent('a stop during an in-flight start', () => {
   async function bootstrapped(bootMs = 3000): Promise<{ config: Record<string, unknown>, workerFile: string, bootFile: string }> {
     const dir = await scratchDir('hh-cancel-')
     const workerFile = path.join(dir, 'worker.pid')
     const bootFile = path.join(dir, 'boot.pid')
-    cleanups.push(() => {
+    onCleanup(() => {
       for (const file of [workerFile, bootFile]) {
         try {
-          process.kill(Number(fs.readFileSync(file, 'utf8')), 'SIGKILL')
+          const pid = Number(fs.readFileSync(file, 'utf8'))
+          if (Number.isSafeInteger(pid) && pid > 1)
+            process.kill(pid, 'SIGKILL')
         }
         catch {
         }
@@ -696,7 +702,7 @@ describe('a stop during an in-flight start', () => {
     const port = await freePort()
     const holder = net.createServer()
     await new Promise<void>(resolve => holder.listen(port, '127.0.0.1', resolve))
-    cleanups.push(() => new Promise<void>(resolve => holder.close(() => resolve())))
+    onCleanup(() => new Promise<void>(resolve => holder.close(() => resolve())))
     const { config, workerFile } = await bootstrapped()
     const { supervisor } = await makeSupervisor([{ ...config, bootstrap: null, port, onPortConflict: 'warn' }])
 
@@ -739,7 +745,7 @@ describe('a stop during an in-flight start', () => {
     const port = await freePort()
     const holder = net.createServer()
     await new Promise<void>(resolve => holder.listen(port, '127.0.0.1', resolve))
-    cleanups.push(() => new Promise<void>(resolve => holder.close(() => resolve())))
+    onCleanup(() => new Promise<void>(resolve => holder.close(() => resolve())))
     const { config, workerFile } = await bootstrapped()
     const { supervisor } = await makeSupervisor([{ ...config, bootstrap: null, port, onPortConflict: 'warn' }])
 
@@ -752,9 +758,8 @@ describe('a stop during an in-flight start', () => {
   })
 })
 
-describe('a persistent entry whose nanny died while the panel was away', () => {
+describe.concurrent('a persistent entry whose nanny died while the panel was away', () => {
   it('is starting, then running, once a new nanny is attached', async () => {
-    armRealNannySpawn()
     const { supervisor, nannyDir } = await makeSupervisor([{
       id: 'keep',
       command: process.execPath,
@@ -763,6 +768,7 @@ describe('a persistent entry whose nanny died while the panel was away', () => {
       autostart: false,
       health: { enabled: false },
     }])
+    onCleanup(() => supervisor.stopAll({ withPersistent: true }))
     const dead = spawn(process.execPath, ['-e', ''])
     await new Promise(resolve => dead.once('exit', resolve))
     writeNannyState(nannyStatePath(nannyDir, 'keep'), {
@@ -782,89 +788,49 @@ describe('a persistent entry whose nanny died while the panel was away', () => {
   }, 20000)
 })
 
-/** POSIX only: it counts the SIGTERMs a trapping child receives. */
-describe.skipIf(process.platform === 'win32')('a persistent entry’s stop signal', () => {
+/** The marker exists only after the worker has installed its signal handler. */
+async function trappingChild() {
+  const out = path.join(await scratchDir('hh-sig-'), 'signals.txt')
+  const harness = await makeSupervisor([{
+    id: 'keep',
+    command: process.execPath,
+    args: ['-e', [
+      'const fs = require("node:fs")',
+      'process.on("SIGTERM", () => { fs.appendFileSync(process.env.OUT, "TERM\\n"); setTimeout(() => process.exit(0), 300) })',
+      'fs.writeFileSync(process.env.OUT, "")',
+      'setInterval(() => {}, 1000)',
+    ].join('; ')],
+    env: { OUT: out },
+    persistent: true,
+    autostart: false,
+    health: { enabled: false },
+    stop: { signal: 'SIGTERM', killGroup: true, graceMs: 3000 },
+  }])
+  const { supervisor } = harness
+  onCleanup(() => supervisor.stopAll({ withPersistent: true }))
+  expect((await supervisor.start('keep', { actor: 'user' })).ok).toBe(true)
+  await waitForStatus(supervisor, 'keep', 'running')
+  await waitFor(() => supervisor.logLines('keep').some(line => line.text.includes('runs this entry')))
+  await waitFor(() => fs.existsSync(out))
+  return { ...harness, out }
+}
+
+describe.skipIf(process.platform === 'win32')('a persistent entry’s stop signal', { concurrent: true }, () => {
   it('reaches the child exactly once', async () => {
-    armRealNannySpawn()
-    const dir = await scratchDir('hh-sig-')
-    const out = path.join(dir, 'signals.txt')
-    const { supervisor } = await makeSupervisor([{
-      id: 'keep',
-      command: process.execPath,
-      args: ['-e', 'process.on("SIGTERM", () => { require("fs").appendFileSync(process.env.OUT, "TERM\\n"); setTimeout(() => process.exit(0), 300) }); setInterval(() => {}, 1000)'],
-      env: { OUT: out },
-      persistent: true,
-      autostart: false,
-      health: { enabled: false },
-      stop: { signal: 'SIGTERM', killGroup: true, graceMs: 3000 },
-    }])
-
-    expect((await supervisor.start('keep', { actor: 'user' })).ok).toBe(true)
-    await waitForStatus(supervisor, 'keep', 'running')
-    // The child has to be up and trapping before the stop, or the count says nothing.
-    await waitFor(() => supervisor.logLines('keep').some(line => line.text.includes('runs this entry')))
-    await new Promise(resolve => setTimeout(resolve, 500))
+    const { supervisor, out } = await trappingChild()
     expect((await supervisor.stop('keep')).ok).toBe(true)
-    await new Promise(resolve => setTimeout(resolve, 300))
-
     expect(fs.readFileSync(out, 'utf8')).toBe('TERM\n')
   }, 20000)
 })
 
 /** POSIX only: it counts the SIGTERMs a trapping child receives. */
-describe.skipIf(process.platform === 'win32')('turning persistent off while it runs', () => {
+describe.skipIf(process.platform === 'win32')('turning persistent off while it runs', { concurrent: true }, () => {
   it('stops the running nanny as a nanny, and leaves nothing to misreport later', async () => {
-    armRealNannySpawn()
-    const dir = await scratchDir('hh-flip-')
-    const out = path.join(dir, 'signals.txt')
-    const { supervisor, store, history, nannyDir } = await makeSupervisor([{
-      id: 'keep',
-      command: process.execPath,
-      args: ['-e', 'process.on("SIGTERM", () => { require("fs").appendFileSync(process.env.OUT, "TERM\\n"); setTimeout(() => process.exit(0), 300) }); setInterval(() => {}, 1000)'],
-      env: { OUT: out },
-      persistent: true,
-      autostart: false,
-      health: { enabled: false },
-      stop: { signal: 'SIGTERM', killGroup: true, graceMs: 3000 },
-    }])
-
-    expect((await supervisor.start('keep', { actor: 'user' })).ok).toBe(true)
-    await waitForStatus(supervisor, 'keep', 'running')
-    await waitFor(() => supervisor.logLines('keep').some(line => line.text.includes('runs this entry')))
-    await new Promise(resolve => setTimeout(resolve, 500))
-
+    const { supervisor, store, history, nannyDir, out } = await trappingChild()
     store.updateServer('keep', { persistent: false })
     expect((await supervisor.stop('keep')).ok).toBe(true)
-    await new Promise(resolve => setTimeout(resolve, 300))
-
     expect(fs.readFileSync(out, 'utf8'), 'the child got one SIGTERM, as a nanny\'s stop sends').toBe('TERM\n')
     expect(fs.existsSync(nannyStatePath(nannyDir, 'keep')), 'the nanny\'s teardown ran').toBe(false)
     expect(history.all().some(event => event.serverId === 'keep' && event.type === 'crash')).toBe(false)
-  }, 20000)
-})
-
-describe('a health probe in flight across a stop', () => {
-  it('does not report its verdict against the stopped entry', async () => {
-    const port = await freePort()
-    const { supervisor, history } = await makeSupervisor([{
-      id: 'w',
-      command: process.execPath,
-      // Accepts and never answers, so an http probe hangs until its timeout.
-      args: ['-e', 'require("net").createServer(() => {}).listen(Number(process.env.P), "127.0.0.1")'],
-      env: { P: String(port) },
-      port,
-      restart: { enabled: false },
-      health: { enabled: true, mode: 'http', intervalMs: 500, timeoutMs: 2500, unhealthyThreshold: 1, forceRestartAfterMs: 0, startTimeoutMs: 8000 },
-    }])
-
-    await supervisor.start('w', { actor: 'user' })
-    await waitForStatus(supervisor, 'w', 'running')
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    expect((await supervisor.stop('w')).ok).toBe(true)
-    await new Promise(resolve => setTimeout(resolve, 3000))
-
-    expect(view(supervisor, 'w').health).not.toBe('unhealthy')
-    expect(view(supervisor, 'w').unhealthySince).toBeNull()
-    expect(history.all().filter(event => event.type === 'unhealthy')).toEqual([])
   }, 20000)
 })
