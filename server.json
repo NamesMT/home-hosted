@@ -8,12 +8,12 @@
     "source": "github",
     "id": "1381441289"
   },
-  "version": "0.24.8",
+  "version": "0.24.9",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "home-hosted",
-      "version": "0.24.8",
+      "version": "0.24.9",
       "transport": {
         "type": "stdio"
       },

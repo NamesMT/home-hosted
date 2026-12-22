@@ -1,6 +1,59 @@
 # Changelog
 
 
+## v0.24.9
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.8...v0.24.9)
+
+### 🚀 Enhancements
+
+- **api:** Let agents find the routes, and say why a read was refused ([c3cf53bb](https://github.com/NamesMT/home-hosted/commit/c3cf53bb))
+- **bench:** Run every task twice, and report the spread ([40ade34c](https://github.com/NamesMT/home-hosted/commit/40ade34c))
+
+### 🔥 Performance
+
+- Integrate lightweight nannies, runtime-aware spawning, and five supervisor optimizations ([8fa4e711](https://github.com/NamesMT/home-hosted/commit/8fa4e711))
+- **nanny:** Replace periodic state writes with on-demand identity checks ([78e6991e](https://github.com/NamesMT/home-hosted/commit/78e6991e))
+- **cli:** Launch directly and streamline authenticated panel requests ([9d61bf0a](https://github.com/NamesMT/home-hosted/commit/9d61bf0a))
+
+### 🩹 Fixes
+
+- **test:** Drop the test that read the gitignored run output ([842d24a0](https://github.com/NamesMT/home-hosted/commit/842d24a0))
+- Rotation, spec order and benchmark evidence from an external review ([51ef22e4](https://github.com/NamesMT/home-hosted/commit/51ef22e4))
+- **bench:** Grade a correct answer via a detour as fractional, not zero ([d6f54ff8](https://github.com/NamesMT/home-hosted/commit/d6f54ff8))
+- **bench:** Separate panel reachability from channel evidence ([708ec370](https://github.com/NamesMT/home-hosted/commit/708ec370))
+- **api:** Isolate Scalar layout and keep local control routes private in OpenAPI ([c110660a](https://github.com/NamesMT/home-hosted/commit/c110660a))
+- **cli:** Guard panel shutdown and trim read-only startup ([9545b78b](https://github.com/NamesMT/home-hosted/commit/9545b78b))
+- **cli:** Recover truncated runtime locks after interrupted writes ([18b80834](https://github.com/NamesMT/home-hosted/commit/18b80834))
+
+### 📖 Documentation
+
+- **bench:** Publish the measured matrix and the route index ([d5c24aee](https://github.com/NamesMT/home-hosted/commit/d5c24aee))
+- **bench:** Publish the single-run channel-evidence matrix ([1bd1dd41](https://github.com/NamesMT/home-hosted/commit/1bd1dd41))
+- Remove stale and verbose commentary ([47e8c827](https://github.com/NamesMT/home-hosted/commit/47e8c827))
+
+### 🏡 Chore
+
+- **ui:** Remove unused LoginSession type ([28a28763](https://github.com/NamesMT/home-hosted/commit/28a28763))
+
+### ✅ Tests
+
+- Drop the sleeps, duplicate runners and a stale guard ([52b004b4](https://github.com/NamesMT/home-hosted/commit/52b004b4))
+- Use 80% of the cores locally, 100% on CI ([03e2c2ba](https://github.com/NamesMT/home-hosted/commit/03e2c2ba))
+- Check rotated log modes according to platform semantics ([691194f7](https://github.com/NamesMT/home-hosted/commit/691194f7))
+- **cli:** Wait for the live auth policy before checking status ([871514b3](https://github.com/NamesMT/home-hosted/commit/871514b3))
+- **ci:** Isolate concurrent suites and run independent release and smoke checks in parallel ([7318ae38](https://github.com/NamesMT/home-hosted/commit/7318ae38))
+- **supervisor:** Isolate teardown and overlap independent lifecycle and sampling tests ([fb18f575](https://github.com/NamesMT/home-hosted/commit/fb18f575))
+
+### 🤖 CI
+
+- Use every vCPU, and say how many there are ([155a1aac](https://github.com/NamesMT/home-hosted/commit/155a1aac))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.8
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.7...v0.24.8)
