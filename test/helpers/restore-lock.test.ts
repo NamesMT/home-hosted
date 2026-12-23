@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { acquireRestoreLock, acquireStateLock, processBirthSync } from '#src/helpers/restore-lock'
 
 const dirs: string[] = []
@@ -117,11 +117,17 @@ describe('the restore lock', () => {
       throw new Error('the lock must be free')
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     try {
-      lock.startedChild(child.pid!)
+      lock.startedChild(child.pid!, 60_000)
       const file = path.join(dir, 'backup-copy.lock')
       // The holder was killed: only its program is left.
-      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pid: 2 ** 30 }))
+      const orphaned = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pid: 2 ** 30 })
+      fs.writeFileSync(file, orphaned)
       expect(acquireStateLock(dir, 'backup-copy.lock', 'copy')).toHaveProperty('heldBy')
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+      const late = acquireStateLock(dir, 'backup-copy.lock', 'copy')
+      now.mockRestore()
+      expect(late, 'past its time, nobody waits for it').toHaveProperty('release')
+      fs.writeFileSync(file, orphaned)
       const gone = new Promise(resolve => child.once('exit', resolve))
       child.kill('SIGKILL')
       await gone

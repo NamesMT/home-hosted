@@ -167,7 +167,7 @@ export class OffsiteCopies {
       const startedAt = Date.now()
       // Written first, so a panel killed mid-copy does not leave an archive that looks never tried.
       this.record(current, { status: 'failed', reason: INTERRUPTED })
-      const failure = offsiteProblem(config) ?? await this.send(current, config, lock.startedChild).catch((error: unknown) => errorMessage(error))
+      const failure = offsiteProblem(config) ?? await this.send(current, config, lock).catch((error: unknown) => errorMessage(error))
       if (this.abort.signal.aborted)
         return
       this.running = null
@@ -180,9 +180,18 @@ export class OffsiteCopies {
   }
 
   /** Runs the command, then the check when there is one; null when both worked, else the reason. */
-  private async send(archive: OffsiteArchive, config: BackupOffsiteConfig, onStart: (pid: number) => void): Promise<string | null> {
+  private async send(archive: OffsiteArchive, config: BackupOffsiteConfig, lock: RestoreLock): Promise<string | null> {
+    const started = (timeoutMs: number) => (pid: number): void => {
+      try {
+        lock.startedChild(pid, timeoutMs)
+      }
+      catch (error) {
+        // The lock still names this process, which is enough unless it is killed. The copy goes on.
+        logger.warn('could not write the running copy into its lock file', error)
+      }
+    }
     const vars = { archive: archive.file, name: archive.name }
-    const sent = await runArgvCommand({ command: config.command.trim(), args: resolveTemplates(config.args, vars), timeoutMs: config.timeoutMs, signal: this.abort.signal, onStart })
+    const sent = await runArgvCommand({ command: config.command.trim(), args: resolveTemplates(config.args, vars), timeoutMs: config.timeoutMs, signal: this.abort.signal, onStart: started(config.timeoutMs) })
     if (!sent.ok)
       return failed('copy', sent, printable(sent.stderr) || printable(sent.stdout))
 
@@ -190,7 +199,7 @@ export class OffsiteCopies {
     if (verify.command.trim().length === 0)
       return null
     const find = verify.expectSha256 ? await sha256(archive.file) : undefined
-    const checked = await runArgvCommand({ command: verify.command.trim(), args: resolveTemplates(verify.args, vars), timeoutMs: verify.timeoutMs, signal: this.abort.signal, find, onStart })
+    const checked = await runArgvCommand({ command: verify.command.trim(), args: resolveTemplates(verify.args, vars), timeoutMs: verify.timeoutMs, signal: this.abort.signal, find, onStart: started(verify.timeoutMs) })
     if (!checked.ok)
       // Never its stdout: a check may print the archive itself.
       return failed('verify', checked, printable(checked.stderr))

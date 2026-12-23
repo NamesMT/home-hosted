@@ -133,6 +133,27 @@ describe('the off-site copy', () => {
     await vi.waitFor(() => expect(pids.filter(alive)).toEqual([]), { timeout: 5000 })
   })
 
+  it('still ends a hung command when its lock file could not be updated', async () => {
+    const { service, config, mode, log } = setup()
+    config.offsite!.args = mode('hang')
+    config.offsite!.timeoutMs = 2500
+    const rename = fs.renameSync.bind(fs)
+    let refused = 0
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (!String(to).endsWith('backup-copy.lock'))
+        return rename(from, to)
+      refused++
+      throw Object.assign(new Error('not permitted'), { code: 'EPERM' })
+    })
+    cleanups.push(() => spy.mockRestore())
+    await take(service)
+    await service.copiesIdle()
+    expect(refused).toBeGreaterThan(0)
+    expect(service.view().copies?.last?.reason).toContain('timed out after 3 s')
+    const pids = log()[0]!.split(' ').slice(1).map(Number)
+    await vi.waitFor(() => expect(pids.filter(alive)).toEqual([]), { timeout: 5000 })
+  })
+
   it('gives the command neither the panel\'s environment secrets nor the password', async () => {
     vi.stubEnv('HHOSTED_TOKEN', 'panel-token')
     vi.stubEnv('HHOSTED_BACKUP_PASSWORD', PASSWORD)

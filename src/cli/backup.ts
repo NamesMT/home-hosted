@@ -430,7 +430,6 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     const result = await service.create({ password: options.password, include, exclude })
     if (!result.ok)
       fail(result.error ?? 'the backup failed')
-    await (await import('#src/cli/audit')).auditCli('backup create', { id: result.file?.name })
     // No panel is up to finish an off-site copy, so this process does.
     if (service.view().offsite?.enabled === true)
       process.stderr.write(`${dim('the archive is written; copying it off the machine…')}\n`)
@@ -442,6 +441,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
     for (const signal of signals)
       process.once(signal, stop)
+    await (await import('#src/cli/audit')).auditCli('backup create', { id: result.file?.name })
     await service.copiesIdle()
     for (const signal of signals)
       process.removeListener(signal, stop)

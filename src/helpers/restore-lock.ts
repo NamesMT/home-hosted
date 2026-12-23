@@ -25,13 +25,16 @@ export interface LockRecord {
   /** The holder's own birth time, where the platform reports one. */
   birthAt?: number | null
   /** A program the holder started for this work: it holds the lock too, for a holder killed before it. */
-  child?: { pid: number, birthAt: number | null }
+  child?: { pid: number, birthAt: number | null, until: number }
 }
 
 export interface RestoreLock {
   release: () => void
-  /** Names the program doing the work, which may outlive this process. */
-  startedChild: (pid: number) => void
+  /**
+   * Names the program doing the work, which may outlive this process, and how long it may run. Past
+   * that nobody waits for it: with its holder gone, nothing else would ever end the wait.
+   */
+  startedChild: (pid: number, timeoutMs: number) => void
   replaced?: LockRecord
 }
 
@@ -46,7 +49,7 @@ function readRecord(file: string): LockRecord | null {
       startedAt: parsed.startedAt,
       action: typeof parsed.action === 'string' ? parsed.action : 'restore',
       birthAt: typeof parsed.birthAt === 'number' ? parsed.birthAt : null,
-      ...(typeof parsed.child?.pid === 'number' ? { child: { pid: parsed.child.pid, birthAt: typeof parsed.child.birthAt === 'number' ? parsed.child.birthAt : null } } : {}),
+      ...(typeof parsed.child?.pid === 'number' && typeof parsed.child.until === 'number' ? { child: { pid: parsed.child.pid, birthAt: typeof parsed.child.birthAt === 'number' ? parsed.child.birthAt : null, until: parsed.child.until } } : {}),
     }
   }
   catch {
@@ -144,7 +147,8 @@ export function restoreLockHolder(hhDir: string): LockRecord | null {
 }
 
 function isLiveHolder(record: LockRecord, staleAfterMs = STALE_AFTER_MS): boolean {
-  const working = isSameProcess(record) || (record.child !== undefined && isSameProcess({ ...record.child, startedAt: record.startedAt }))
+  const { child } = record
+  const working = isSameProcess(record) || (child !== undefined && Date.now() <= child.until && isSameProcess({ ...child, startedAt: record.startedAt }))
   return working && Date.now() - record.startedAt <= staleAfterMs
 }
 
@@ -213,9 +217,9 @@ export function acquireStateLock(hhDir: string, name: StateLockName, action: str
 
   let released = false
   return {
-    startedChild: (pid) => {
+    startedChild: (pid, timeoutMs) => {
       if (!released && readRecord(file)?.startedAt === mine.startedAt)
-        writeFileAtomic(file, `${JSON.stringify({ ...mine, child: { pid, birthAt: processBirthSync(pid) } })}\n`, { mode: 0o600 })
+        writeFileAtomic(file, `${JSON.stringify({ ...mine, child: { pid, birthAt: processBirthSync(pid), until: Date.now() + timeoutMs } })}\n`, { mode: 0o600 })
     },
     release: () => {
       if (released)

@@ -16,7 +16,7 @@ export interface ArgvCommand {
   timeoutMs: number
   /** Looked for in the whole of stdout, ignoring case, however much is printed. */
   find?: string
-  /** Told once the program runs. */
+  /** Told once the program runs. Must not throw: nothing watches the program yet. */
   onStart?: (pid: number) => void
   /** Aborting kills the program and everything it started. */
   signal?: AbortSignal
