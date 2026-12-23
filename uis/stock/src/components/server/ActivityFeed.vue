@@ -2,6 +2,7 @@
 import type { HistoryEvent, ServerView } from '@shared/contracts'
 import type { HistoryType } from '@/lib/status'
 import { CircleAlert, CircleCheck, Download, Play, RotateCw, Square, TriangleAlert } from '@lucide/vue'
+import { originLabel } from '@shared/origin-label'
 import { computed } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useWorkspaces } from '@/composables/useWorkspaces'
@@ -95,6 +96,9 @@ const rows = computed<Row[]>(() => {
           <RouterLink :to="workspacePath(row.workspaceId, 'servers', row.serverId)" class="truncate text-2xs text-muted hover:text-accent" :title="props.qualify ? `${row.workspaceLabel}/${row.label}` : row.label">
             <span v-if="props.qualify" class="text-faint">{{ row.workspaceLabel }}/</span>{{ row.label }}
           </RouterLink>
+        </p>
+        <p v-if="originLabel(row)" class="mt-0.5 truncate text-2xs text-muted" :title="t('settings.audit.clientHint')">
+          {{ originLabel(row) }}
         </p>
         <p class="mt-0.5 truncate font-mono text-2xs text-faint" :title="row.detail">
           {{ row.detail }}

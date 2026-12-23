@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HistoryEvent } from '@shared/contracts'
+import { originLabel } from '@shared/origin-label'
 import { formatAgo, formatDuration } from '@/lib/format'
 
 defineProps<{ events: HistoryEvent[], now: number }>()
@@ -27,6 +28,7 @@ const tone: Record<HistoryEvent['type'], string> = {
         <span class="chip" :class="`chip--${tone[event.type]}`">{{ event.type }}</span>
       </span>
       <span class="history__detail" :title="event.detail">{{ event.detail }}</span>
+      <span v-if="originLabel(event)" class="faint">{{ originLabel(event) }}</span>
       <span v-if="event.runtimeMs !== undefined" class="faint">up {{ formatDuration(event.runtimeMs) }}</span>
     </div>
   </div>

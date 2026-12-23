@@ -8,6 +8,7 @@ import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import AccountsSection from '@/components/AccountsSection.vue'
+import AuditSection from '@/components/AuditSection.vue'
 import BackupDialog from '@/components/BackupDialog.vue'
 import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
@@ -871,6 +872,7 @@ async function revertUi(): Promise<void> {
             </div>
 
             <AccountsSection :workspaces="workspaces" :servers="declaredServers" />
+            <AuditSection />
 
             <!--
               A note, and **no controls**: the table above creates, lists and revokes tokens. These

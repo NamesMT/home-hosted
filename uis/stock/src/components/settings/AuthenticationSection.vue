@@ -4,6 +4,7 @@ import type { AuthForm } from '@/components/settings/settingsForm'
 import { WEAK_PASSWORD_LENGTH } from '@shared/password-policy'
 import { computed, ref } from 'vue'
 import AccountsSection from '@/components/settings/AccountsSection.vue'
+import AuditSection from '@/components/settings/AuditSection.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
 import { numberModel, secondsModel } from '@/components/settings/settingsForm'
@@ -133,6 +134,8 @@ async function clearPasswordValue(): Promise<void> {
   </FieldGroup>
 
   <AccountsSection :workspaces="props.workspaces" :servers="props.servers" />
+
+  <AuditSection />
 
   <div class="space-y-2">
     <Notice v-if="usingDefault" tone="warn" :title="t('settings.auth.defaultPasswordTitle')">

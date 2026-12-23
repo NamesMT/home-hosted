@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { JobRun, LogLine } from '@shared/contracts'
+import { originLabel } from '@shared/origin-label'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { outcomeText, outcomeTone } from '@/components/job/jobForm'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -110,7 +111,7 @@ function took(run: JobRun): string {
               {{ outcomeText(run.outcome) }}
             </ToneBadge>
             <span class="text-ink">{{ formatDateTime(run.startedAt) }}</span>
-            <span class="text-faint">{{ took(run) }} · {{ t(`jobs.trigger.${run.trigger}`) }}</span>
+            <span class="text-faint">{{ took(run) }} · {{ t(`jobs.trigger.${run.trigger}`) }}<template v-if="originLabel(run)"> · {{ originLabel(run) }}</template></span>
           </button>
         </li>
       </ul>

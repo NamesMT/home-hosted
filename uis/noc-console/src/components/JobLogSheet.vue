@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { JobRow } from '@shared/api-client'
 import type { JobRun, LogLine } from '@shared/contracts'
+import { originLabel } from '@shared/origin-label'
 import { formatAgo, formatDateTimeIso, formatDuration } from '@shared/ui-format'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import LogPane from '@/components/LogPane.vue'
@@ -144,7 +145,7 @@ function took(run: JobRun): string {
                 >
                   <span class="chip" :class="`chip--${outcomeChip(run.outcome).tone}`">{{ outcomeChip(run.outcome).text }}</span>
                   <span class="mono">{{ formatAgo(run.startedAt, now) }}</span>
-                  <span class="faint">{{ run.trigger }} · {{ took(run) }}</span>
+                  <span class="faint">{{ run.trigger }}{{ originLabel(run) ? ` by ${originLabel(run)}` : '' }} · {{ took(run) }}</span>
                 </button>
               </li>
             </ul>
