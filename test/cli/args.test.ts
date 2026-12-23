@@ -102,6 +102,11 @@ describe('resolveInvocation', () => {
     })
   })
 
+  it('leaves a server\'s own command alone, whatever its flags say', () => {
+    for (const flag of ['-v', '--version', '-h', '--help'])
+      expect(resolveInvocation(['status', 'web', '--', 'node', flag], commands)).toEqual({ kind: 'command', argv: ['status', 'web', '--', 'node', flag] })
+  })
+
   it('answers help and version, at the top level and on a command', () => {
     for (const argv of [['help'], ['--help'], ['-h']])
       expect(resolveInvocation(argv, commands), argv.join(' ')).toEqual({ kind: 'help' })

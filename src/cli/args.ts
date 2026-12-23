@@ -94,6 +94,9 @@ export function resolveInvocation(argv: string[], commands: readonly string[]): 
     return { kind: 'help', command: first }
 
   for (const arg of argv.slice(1)) {
+    // What follows is a server's or job's own command: `add web -- node -v`.
+    if (arg === '--')
+      break
     if (HELP_FLAGS.has(arg))
       return { kind: 'help', command: first }
     if (VERSION_FLAGS.has(arg))
