@@ -8,8 +8,9 @@ update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand a
 
 ## 0.24.10
 
-**Switch off "Scheduled backup failed" in a workspace whose destinations should not hear about it.** It
-is on for every existing destination, "Own settings" ones included, because it goes to all workspaces.
+**Switch off "Scheduled backup failed" and "Certificate expiring" in a workspace whose destinations
+should not hear about them.** Both are new, go to every workspace, and are on for existing destinations,
+"Own settings" ones included.
 
 ## 0.24.9
 

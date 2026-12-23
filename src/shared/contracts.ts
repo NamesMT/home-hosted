@@ -484,6 +484,8 @@ const notificationPolicyShape = {
   onDdns: 'boolean = true',
   /** Scheduled backup failures, and the recovery. */
   onBackup: 'boolean = true',
+  /** Certificates near their end that nothing renewed, and the recovery. */
+  onCertificate: 'boolean = true',
   /** Per server *and* reason, so a flapping server cannot spam the chat. */
   cooldownMs: 'number >= 0 = 120000',
 } as const
@@ -707,6 +709,7 @@ const notificationPolicyPatchShape = {
   onHost: 'boolean?',
   onDdns: 'boolean?',
   onBackup: 'boolean?',
+  onCertificate: 'boolean?',
   cooldownMs: 'number >= 0?',
 } as const
 
@@ -958,6 +961,8 @@ const notificationPolicyStatusShape = {
   onDdns: 'boolean?',
   /** Optional for an older panel. */
   onBackup: 'boolean?',
+  /** Optional for an older panel. */
+  onCertificate: 'boolean?',
   cooldownMs: 'number',
 } as const
 

@@ -17,11 +17,25 @@ const LOG_TAIL_BYTES = 64 * 1024
 /** How long a certificate snapshot is trusted; a pair saved or cleared here drops it at once. */
 const CERT_SNAPSHOT_MS = 15_000
 
+/** The certificate behind a name, as far as its end goes. */
+export interface ServedCertificate {
+  /** One per certificate: names that share it share this. */
+  id: string
+  /** Who renews it: the engine by itself, or a person. */
+  source: 'engine' | 'uploaded' | 'panel'
+  notAfter: number
+  lifetimeMs: number
+  /** What the engine last logged about obtaining or renewing it. */
+  failure: string | null
+}
+
 interface CertSnapshot {
   at: number
   key: string
   days: number | null
   issued: Map<string, { notAfter: number, issuer: string }>
+  /** The freshest issued certificate per name: the engine keeps an older CA's beside it until long after it expired. */
+  freshest: Map<string, { notAfter: number, lifetimeMs: number }>
   local: Map<string, { notAfter: number, lifetimeMs: number }>
   views: ProxyCertificateView[]
   /** The last thing the engine logged about obtaining a certificate, per name. */
@@ -147,7 +161,7 @@ export class CertificateDesk {
     if (this.certCache !== null && this.certCache.key === key && Date.now() - this.certCache.at < CERT_SNAPSHOT_MS)
       return this.certCache
     const views = this.readCertificateViews()
-    const issued = this.readIssuedCertificates()
+    const { issued, freshest } = this.readIssuedCertificates()
     const local = this.readLocalCertificates()
     const values = [...issued.values()]
     const soonest = values.length === 0 ? null : Math.min(...values.map(entry => entry.notAfter))
@@ -156,6 +170,7 @@ export class CertificateDesk {
       key,
       days: soonest === null ? null : Math.floor((soonest - Date.now()) / 86_400_000),
       issued,
+      freshest,
       local,
       views,
       failures: this.readObtainFailures(),
@@ -270,6 +285,39 @@ export class CertificateDesk {
       : { state: 'failed', message: failure }
   }
 
+  /**
+   * Each enabled route's name with the certificate behind it, `null` while it has none. The engine's own
+   * CA is left out: its certificates last hours and renew constantly.
+   */
+  servedCertificates(): Map<string, ServedCertificate | null> {
+    const served = new Map<string, ServedCertificate | null>()
+    for (const route of this.config.routes) {
+      const name = route.host.toLowerCase()
+      if (!route.enabled || route.tls === 'off' || (route.tls !== 'manual' && !isPublicHost(route.host)))
+        continue
+      if ((served.get(name) ?? null) === null)
+        served.set(name, route.tls === 'manual' ? this.uploadedFor(name) : this.issuedFor(name))
+    }
+    return served
+  }
+
+  /** The usable pair, else the one that expired last: an expired pair is no candidate, yet it is the news. */
+  private uploadedFor(name: string): ServedCertificate | null {
+    const pair = this.bestCover(name) ?? this.certificateViews()
+      .filter(entry => entry.validTo !== null && Date.parse(entry.validTo) < Date.now() && coversHost(entry.hosts, name))
+      .sort((a, b) => Date.parse(b.validTo!) - Date.parse(a.validTo!))[0]
+    const { validFrom, validTo } = pair === undefined ? { validFrom: null, validTo: null } : this.pairStore(pair.id).status(true)
+    if (pair === undefined || validFrom === null || validTo === null)
+      return null
+    const notAfter = Date.parse(validTo)
+    return { id: `uploaded:${pair.id}`, source: 'uploaded', notAfter, lifetimeMs: notAfter - Date.parse(validFrom), failure: null }
+  }
+
+  private issuedFor(name: string): ServedCertificate | null {
+    const issued = this.certSnapshot().freshest.get(name)
+    return issued === undefined ? null : { id: `engine:${name}`, source: 'engine', ...issued, failure: this.obtainFailures().get(name) ?? null }
+  }
+
   private issuedCertificates(): Map<string, { notAfter: number, issuer: string }> {
     return this.certSnapshot().issued
   }
@@ -306,8 +354,9 @@ export class CertificateDesk {
     return found
   }
 
-  private readIssuedCertificates(): Map<string, { notAfter: number, issuer: string }> {
-    const found = new Map<string, { notAfter: number, issuer: string }>()
+  private readIssuedCertificates(): Pick<CertSnapshot, 'issued' | 'freshest'> {
+    const found: CertSnapshot['issued'] = new Map()
+    const freshest: CertSnapshot['freshest'] = new Map()
     const root = path.join(this.deps.engineDir, 'data', 'certificates')
     const walk = (dir: string, inside: boolean): void => {
       let entries: fs.Dirent[]
@@ -335,6 +384,8 @@ export class CertificateDesk {
             const known = found.get(host)
             if (known === undefined || info.notAfter < known.notAfter)
               found.set(host, info)
+            if (info.notAfter > (freshest.get(host)?.notAfter ?? 0))
+              freshest.set(host, { notAfter: info.notAfter, lifetimeMs: info.notAfter - new Date(x509.validFrom).getTime() })
           }
         }
         catch {
@@ -343,7 +394,7 @@ export class CertificateDesk {
       }
     }
     walk(root, false)
-    return found
+    return { issued: found, freshest }
   }
 
   private obtainFailures(): Map<string, string> {
@@ -403,10 +454,10 @@ export class CertificateDesk {
       const identifier = typeof inner.identifier === 'string' ? inner.identifier.toLowerCase() : null
       if (identifier === null)
         continue
-      if (inner.logger === 'tls.obtain' && typeof inner.error === 'string')
+      if ((inner.logger === 'tls.obtain' || inner.logger === 'tls.renew') && typeof inner.error === 'string')
         failures.set(identifier, inner.error)
       // Only a CA issuance clears a failure: the engine's own CA answering is the fallback itself.
-      if (inner.msg === 'certificate obtained successfully' && inner.issuer !== 'local')
+      if ((inner.msg === 'certificate obtained successfully' || inner.msg === 'certificate renewed successfully') && inner.issuer !== 'local')
         failures.delete(identifier)
     }
     return failures

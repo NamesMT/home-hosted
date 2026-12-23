@@ -3,6 +3,7 @@ import type { GlobalSettingsStore } from '#src/config/settings'
 import type { ProxyAdminTransport, ProxyEngine } from '#src/providers/proxy'
 import type { ChallengeAccount } from '#src/services/acme-challenge'
 import type { ControlEndpoint } from '#src/services/control-server'
+import type { ServedCertificate } from '#src/services/proxy-certificates/certificates'
 import type { ProxyConfigInput, ProxyUpstreamRoute } from '#src/services/proxy-config'
 import type {
   ProxyCertificateState,
@@ -236,6 +237,11 @@ export class ProxyService {
   /** Kept on this class rather than called on the desk: it is the seam the sync tests stub. */
   certificateFor(route: ProxyRoute): { state: ProxyCertificateState, message: string | null, retryInMinutes?: number } {
     return this.certificates.certificateFor(route)
+  }
+
+  /** What the expiry alert watches; empty while the proxy is off. */
+  servedCertificates(): Map<string, ServedCertificate | null> {
+    return this.config.enabled ? this.certificates.servedCertificates() : new Map()
   }
 
   get engine(): ProxyEngine {

@@ -739,10 +739,10 @@ describe('dynamic DNS schema', () => {
     expect(settingsPatchSchema({ notifications: { defaults: {} } } as unknown) instanceof type.errors).toBe(true)
   })
 
-  it('carries the backup alert into the general policy, defaulting on', () => {
-    expect(unwrap(notificationDefaultsSchema({})).onBackup).toBe(true)
-    const patch = unwrap(workspaceSettingsPatchSchema({ notifications: { defaults: { onBackup: false } } }))
-    expect(patch.notifications?.defaults).toEqual({ onBackup: false })
+  it.each(['onBackup', 'onCertificate'] as const)('carries %s into the general policy, defaulting on', (toggle) => {
+    expect(unwrap(notificationDefaultsSchema({}))[toggle]).toBe(true)
+    const patch = unwrap(workspaceSettingsPatchSchema({ notifications: { defaults: { [toggle]: false } } }))
+    expect(patch.notifications?.defaults).toEqual({ [toggle]: false })
   })
 
   it('lets a state frame from a panel without DDNS still parse', () => {

@@ -60,7 +60,7 @@ function live(overrides: { notifications?: NotificationView } = {}): { logs: Wor
   return {
     logs: { persist: true, maxBytes: 2_000_000, keep: 3 },
     notifications: overrides.notifications ?? {
-      defaults: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, cooldownMs: 120_000 },
+      defaults: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 },
       destinations: [destination()],
     },
   }
@@ -79,11 +79,11 @@ function formFrom(source = live()) {
 }
 
 describe('policyConfig', () => {
-  it('reads an absent onBackup as on, and sends it only when off', () => {
+  it.each(['onBackup', 'onCertificate'] as const)('reads an absent %s as on, and sends it only when off', (toggle) => {
     const own = destinationConfig({ ...destination(), useOwnSettings: true } as never)
-    expect(own.onBackup).toBe(true)
-    expect(destinationWire(own)).not.toHaveProperty('onBackup')
-    expect(destinationWire({ ...own, onBackup: false })).toMatchObject({ onBackup: false })
+    expect(own[toggle]).toBe(true)
+    expect(destinationWire(own)).not.toHaveProperty(toggle)
+    expect(destinationWire({ ...own, [toggle]: false })).toMatchObject({ [toggle]: false })
   })
 
   it('reads an absent onDdns as on', () => {

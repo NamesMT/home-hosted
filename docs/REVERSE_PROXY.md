@@ -98,7 +98,8 @@ With the proxy on 4480/4443, **80 has to reach 4480 and 443 has to reach 4443**,
 sees the challenge and the name never gets its certificate.
 
 The route table shows where each name stands: *issued* · *pending* · *failed* (with the engine's
-reason) · *local* (the engine CA) · *uploaded*.
+reason) · *local* (the engine CA) · *uploaded*. A certificate that nears its end unrenewed also
+[sends a notification](./NOTIFICATIONS.md#panel-wide-alerts).
 
 - **A name with no certificate yet is still reachable**: the handshake completes with an untrusted
   certificate from the engine's own CA, and plain HTTP answers with a page naming the ports to forward.

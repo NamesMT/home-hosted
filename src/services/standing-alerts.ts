@@ -10,6 +10,8 @@ export interface AlertItem {
   label: string
   /** One line: the reason. */
   detail: string
+  /** What to do about it; items that share one print it once. */
+  hint?: string
   /** What the item covers, kept in the record for whoever decides that it is over. */
   names?: string[]
 }

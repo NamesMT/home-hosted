@@ -38,7 +38,7 @@ const dirs: string[] = []
 /** Detected at module load: it.runIf is evaluated at collection, before beforeAll runs. */
 
 /** Expiry is tested by moving the clock: -not_before/-not_after need OpenSSL 3.2, newer than CI's. */
-function makePair(host: string): { certificate: string, privateKey: string } {
+function makePair(host: string, days = 3): { certificate: string, privateKey: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-proxy-pair-'))
   try {
     execFileSync('openssl', [
@@ -56,7 +56,7 @@ function makePair(host: string): { certificate: string, privateKey: string } {
       '-addext',
       `subjectAltName=DNS:${host}`,
       '-days',
-      '3',
+      String(days),
     ], { stdio: 'ignore' })
     return {
       certificate: fs.readFileSync(path.join(dir, 'cert.pem'), 'utf8'),
@@ -1109,6 +1109,54 @@ describe('proxyService', () => {
     expect(fs.existsSync(path.join(root, 'acme-v02.api.letsencrypt.org-directory', 'git.example.com'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'local', 'git.example.com'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'local', 'media.example.com'))).toBe(true)
+  })
+
+  it.runIf(hasOpenssl)('names the certificate behind each route for the expiry alert', async () => {
+    const { service, options, settings } = await harness()
+    const pair = makePair('shop.example.com')
+    service.saveCertificate('shop', 'Shop', pair.certificate, pair.privateKey)
+    const external = { target: 'external', url: 'http://10.0.0.5:3000' } as const
+    settings.updateProxy({
+      enabled: true,
+      routes: [
+        { id: 'shop', host: 'Shop.Example.com', tls: 'manual', ...external },
+        { id: 'shop-api', host: 'shop.example.com', path: '/api', tls: 'manual', ...external },
+        { id: 'git', host: 'git.example.com', ...external },
+        { id: 'new', host: 'new.example.com', ...external },
+        { id: 'plain', host: 'plain.example.com', tls: 'off', ...external },
+        { id: 'lan', host: 'nas.lan', ...external },
+        { id: 'off', host: 'off.example.com', enabled: false, ...external },
+      ],
+    })
+    const issued = path.join(options.engineDir, 'data', 'certificates', 'acme-v02.api.letsencrypt.org-directory', 'git.example.com')
+    fs.mkdirSync(issued, { recursive: true })
+    fs.writeFileSync(path.join(issued, 'git.example.com.crt'), makePair('git.example.com').certificate)
+    // Left behind by CAs used before, read ahead of and after the current one: they end sooner and serve nothing.
+    for (const ca of ['aaa.old-ca.test-directory', 'zzz.old-ca.test-directory']) {
+      const previous = path.join(options.engineDir, 'data', 'certificates', ca, 'git.example.com')
+      fs.mkdirSync(previous, { recursive: true })
+      fs.writeFileSync(path.join(previous, 'git.example.com.crt'), makePair('git.example.com', 1).certificate)
+    }
+    fs.mkdirSync(options.logDir, { recursive: true })
+    fs.writeFileSync(path.join(options.logDir, 'proxy.log'), `${JSON.stringify({ text: JSON.stringify({ logger: 'tls.renew', msg: 'could not get certificate from issuer', identifier: 'git.example.com', error: 'HTTP 403' }) })}\n`)
+    expireCertificates(service)
+
+    const served = service.servedCertificates()
+    expect([...served.keys()].sort()).toEqual(['git.example.com', 'new.example.com', 'shop.example.com'])
+    expect(served.get('shop.example.com')).toMatchObject({ id: 'uploaded:shop', source: 'uploaded', lifetimeMs: 3 * 86_400_000 })
+    expect(served.get('git.example.com')).toMatchObject({ id: 'engine:git.example.com', source: 'engine', failure: 'HTTP 403', lifetimeMs: 3 * 86_400_000 })
+    expect(served.get('new.example.com')).toBeNull()
+
+    vi.useFakeTimers({ now: Date.now() + 5 * 86_400_000, toFake: ['Date'] })
+    try {
+      expireCertificates(service)
+      expect(service.servedCertificates().get('shop.example.com'), 'an expired pair is still the one to report').toMatchObject({ id: 'uploaded:shop' })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+    settings.updateProxy({ enabled: false })
+    expect(service.servedCertificates().size).toBe(0)
   })
 
   it('takes every route on the name out for a retry, and forgets it in the case Caddy stores it', async () => {

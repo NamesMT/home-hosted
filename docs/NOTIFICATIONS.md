@@ -62,6 +62,7 @@ it.
 | host thresholds breached, and recovered | `onHost` | ✅ |
 | a [dynamic DNS](./DDNS.md) record changed, or a pass failed | `onDdns` | ✅ |
 | the [scheduled backup](./BACKUPS.md#automatic-backups) started failing, and works again | `onBackup` | ✅ |
+| a certificate is close to its end and nothing renewed it, and it is renewed | `onCertificate` | ✅ |
 
 A job that succeeded or that a person stopped sends nothing. A **forced restart** is two messages: the
 restart, then its outcome (serving again, or a crash). Host thresholds — disk, memory, swap, load,
@@ -69,14 +70,25 @@ temperature — are set in **Global settings → Host vitals**.
 
 ### Panel-wide alerts
 
-Host vitals and scheduled backups belong to the panel, not to one workspace, so **every workspace's**
+Host vitals, scheduled backups and certificates belong to the panel, not to one workspace, so **every workspace's**
 destinations get them. Switch the toggle off where you do not want them.
 
 - **Scheduled backup**: one message when it starts failing, with the reason, and one when it works
-  again. Further failures in between are silent, across panel restarts too (`.hh/.alerts/`). Output of
+  again. Further failures in between are silent. Output of
   a `dump` hook is left out, since it may hold a credential; the Backups settings show it. A backup you
   take by hand sends nothing, and switching the schedule off closes the alert silently.
-- The cooldown below does not apply to it. A message no destination accepted is tried again
+- **Certificate**: one message when **14 days** are left, or a sixth of its lifetime when that is less
+  (a 6-day certificate: 1 day), and one when its names have a good certificate again. It watches what
+  enabled [proxy routes](./REVERSE_PROXY.md#https) serve, and the panel's own TLS pair:
+  - An automatic certificate renews with a third of its lifetime left (30 days of 90), so a message
+    means renewal has been failing for about two weeks. It must stay that way for an hour first, so an
+    engine that was off gets time to renew.
+  - One certificate on several names or routes is one message; certificates found together share one.
+  - The engine's own CA (local names, and the fallback) and a name that never got a certificate send
+    nothing; the Reverse Proxy page shows those.
+  - A route that is removed or disabled closes its alert silently.
+- What was sent is kept in `.hh/.alerts/`, so a panel restart repeats nothing.
+- The cooldown below does not apply to these two. A message no destination accepted is tried again
   after 5 minutes, then ever more slowly, up to once a day.
 
 ## Webhooks

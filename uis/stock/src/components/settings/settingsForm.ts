@@ -129,6 +129,7 @@ export interface PolicyForm {
   onHost: boolean
   onDdns: boolean
   onBackup: boolean
+  onCertificate: boolean
   cooldownMs: number
 }
 
@@ -225,6 +226,7 @@ export function createWorkspaceForm(): WorkspaceSettingsForm {
       onHost: true,
       onDdns: true,
       onBackup: true,
+      onCertificate: true,
       cooldownMs: 120_000,
     },
     // Filled from the live status on load; empty until then.
@@ -447,7 +449,7 @@ export function logsPatch(current: LogsConfig, form: LogsForm, filled?: unknown)
 }
 
 /** The general block as the form holds it. */
-export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean, onBackup?: boolean }): PolicyForm {
+export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean }): PolicyForm {
   return {
     onCrash: status.onCrash,
     onUnhealthy: status.onUnhealthy,
@@ -457,6 +459,7 @@ export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'o
     // A panel from before DDNS sends no flag; the form treats that as "on".
     onDdns: status.onDdns ?? true,
     onBackup: status.onBackup ?? true,
+    onCertificate: status.onCertificate ?? true,
     cooldownMs: status.cooldownMs,
   }
 }
@@ -490,8 +493,8 @@ export function policyPatch(current: NotificationDefaults, form: PolicyForm): Pa
  * A destination's own policy on the wire. The newer toggles travel only when off: the list is replaced,
  * so absent means on, and an older panel refuses a key it does not know.
  */
-function policyWire({ onBackup, ...policy }: PolicyForm): Record<string, unknown> {
-  return { ...policy, ...(onBackup ? {} : { onBackup }) }
+function policyWire({ onBackup, onCertificate, ...policy }: PolicyForm): Record<string, unknown> {
+  return { ...policy, ...(onBackup ? {} : { onBackup }), ...(onCertificate ? {} : { onCertificate }) }
 }
 
 /** One destination as the API takes it: an inheriting one sends no policy columns. */

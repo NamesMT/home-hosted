@@ -22,6 +22,7 @@ export interface PolicyDraft {
   onHost: boolean
   onDdns: boolean
   onBackup: boolean
+  onCertificate: boolean
   cooldownMs: number
 }
 
@@ -66,7 +67,7 @@ export function cloneHealth(health: ServerDefaults['health']): ServerDefaults['h
 }
 
 /** The general block as the form holds it. */
-export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup'> & { onDdns?: boolean, onBackup?: boolean }): PolicyDraft {
+export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup' | 'onCertificate'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean }): PolicyDraft {
   return {
     onCrash: status.onCrash,
     onUnhealthy: status.onUnhealthy,
@@ -76,6 +77,7 @@ export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup'> & 
     // A panel from before DDNS sends no flag; absent means "on".
     onDdns: status.onDdns !== false,
     onBackup: status.onBackup !== false,
+    onCertificate: status.onCertificate !== false,
     cooldownMs: status.cooldownMs,
   }
 }
@@ -98,8 +100,9 @@ export function destinationWire(entry: DestinationDraft): Record<string, unknown
     ...(entry.useOwnSettings
       ? { onCrash: entry.onCrash, onUnhealthy: entry.onUnhealthy, onForcedRestart: entry.onForcedRestart, onRecovered: entry.onRecovered, onHost: entry.onHost, onDdns: entry.onDdns, cooldownMs: entry.cooldownMs }
       : {}),
-    // Sent only when off: the list is replaced, so absent means on, and an older panel refuses the key.
+    // Sent only when off: the list is replaced, so absent means on, and an older panel refuses the keys.
     ...(entry.useOwnSettings && entry.onBackup === false ? { onBackup: false } : {}),
+    ...(entry.useOwnSettings && entry.onCertificate === false ? { onCertificate: false } : {}),
   }
 }
 

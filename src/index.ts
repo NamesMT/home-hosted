@@ -49,6 +49,7 @@ import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
 import { BackupAlerts } from '#src/services/backup-alerts'
 import { BackupService } from '#src/services/backups'
+import { CertificateAlerts, panelCertificate } from '#src/services/certificate-alerts'
 import { ConfigWatch } from '#src/services/config-watch'
 import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { EventHub } from '#src/services/events'
@@ -307,6 +308,16 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   // Panel-wide, like the host's: every workspace's destinations get it.
   const announce = (event: NotificationEvent): Promise<AnnounceOutcome> => announceAll((panel?.workspaces() ?? []).map(workspace => workspace.notifications), event)
   const backupAlerts = new BackupAlerts({ file: path.join(alertsDir, 'backup.json'), announce })
+  const certificateAlerts = new CertificateAlerts({
+    file: path.join(alertsDir, 'certificates.json'),
+    announce,
+    served: () => {
+      const served = proxy.servedCertificates()
+      if (settings.control.tls.enabled)
+        served.set('this panel', panelCertificate(tls.status(true)))
+      return served
+    },
+  })
 
   // The panel and backups need each other; one closure bridges the pair.
   const backups = new BackupService({
@@ -328,7 +339,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     backups,
     ui,
     hostMonitor,
-    alerts: [backupAlerts],
+    alerts: [backupAlerts, certificateAlerts],
     hub,
     updates: new UpdateCheckService({ enabled: () => settings.control.updateCheck, file: updateCheckPath, running: appVersion() }),
     control: () => controlServer.endpoint,

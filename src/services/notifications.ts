@@ -5,7 +5,7 @@ import { formatTelegramMessage, listTelegramChats, sendTelegramMessage, verifyTe
 import { sendWebhook, targetProblem } from '#src/providers/webhook'
 import { errorMessage } from '#src/shared/error-message'
 
-export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered'
+export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed'
 
 /** `unwanted`: no destination has this event switched on. */
 export type AnnounceOutcome = 'sent' | 'failed' | 'unwanted'
@@ -35,6 +35,8 @@ const REASON_LABEL: Record<NotificationReason, string> = {
   'job-failed': 'job run failed',
   'backup-failed': 'failed',
   'backup-recovered': 'is working again',
+  'certificate-expiring': 'needs attention',
+  'certificate-renewed': 'is valid again',
 }
 
 const TITLE: Record<NotificationReason, string> = {
@@ -52,6 +54,8 @@ const TITLE: Record<NotificationReason, string> = {
   'job-failed': '🔴 job run failed',
   'backup-failed': '🔴 scheduled backup failed',
   'backup-recovered': '🟢 scheduled backup recovered',
+  'certificate-expiring': '🟠 certificate expiring',
+  'certificate-renewed': '🟢 certificate renewed',
 }
 
 type NotificationPolicy = NotificationDefaults
@@ -74,6 +78,8 @@ const COVERS: Record<NotificationReason, (policy: NotificationPolicy) => boolean
   'job-failed': policy => policy.onCrash,
   'backup-failed': policy => policy.onBackup,
   'backup-recovered': policy => policy.onBackup,
+  'certificate-expiring': policy => policy.onCertificate,
+  'certificate-renewed': policy => policy.onCertificate,
 }
 
 /**
@@ -169,6 +175,7 @@ export class NotificationService {
         onHost: target.onHost,
         onDdns: target.onDdns,
         onBackup: target.onBackup,
+        onCertificate: target.onCertificate,
         cooldownMs: target.cooldownMs,
       }
     }

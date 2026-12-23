@@ -82,6 +82,7 @@ function blank(kind: DestinationForm['kind']): DestinationForm {
       onHost: true,
       onDdns: true,
       onBackup: true,
+      onCertificate: true,
       cooldownMs: 120_000,
     },
   }
