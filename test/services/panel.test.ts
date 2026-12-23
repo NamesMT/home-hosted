@@ -26,17 +26,18 @@ describe('panelService', () => {
       // Cancelled first, then deleted: the order resolveDeleteTarget's guards exercise.
       expect(first!.notifications).not.toBe(second!.notifications)
       for (const runtime of [first!, second!])
-        runtime.store.updateNotifications({ destinations: [{ kind: 'telegram', id: 'tg', enabled: true, chatId: '1', cooldownMs: 60_000 }] })
+        runtime.store.updateNotifications({ destinations: [{ kind: 'webhook', id: 'hook', enabled: true, url: 'https://hooks.example.com/a', useOwnSettings: true, cooldownMs: 60_000 }] })
       const flap: NotificationEvent = { serverId: 'api', label: 'api', reason: 'crash', detail: 'boom' }
-      const now = 1_000_000
-      first!.notifications.markSent(flap, now)
-      expect(first!.notifications.shouldNotify(flap, now + 1), 'the same workspace is cooled down').toBe(false)
-      expect(second!.notifications.shouldNotify(flap, now + 1), 'another workspace must not be').toBe(true)
+      vi.stubGlobal('fetch', async () => new Response('ok'))
+      expect(await first!.notifications.dispatch(flap)).toBe(true)
+      expect(first!.notifications.shouldNotify(flap), 'the same workspace is cooled down').toBe(false)
+      expect(second!.notifications.shouldNotify(flap), 'another workspace must not be').toBe(true)
 
       expect(panel.workspace('staging')?.label).toBe('Staging')
       expect(panel.workspace('ghost')).toBeUndefined()
     }
     finally {
+      vi.unstubAllGlobals()
       await dispose()
     }
   })

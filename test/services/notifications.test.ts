@@ -19,6 +19,7 @@ afterEach(async () => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   forgetBots()
 })
 
@@ -109,10 +110,11 @@ describe('notification policy', () => {
 
   it('applies a cooldown per server and reason', async () => {
     const service = await makeService({ telegram: { enabled: true, chatId: '1', cooldownMs: 60000 }, token: 'token' })
-    const now = 1_000_000
+    stubApi('token', 'sendMessage', async () => ({}))
 
-    expect(service.shouldNotify(crash, now)).toBe(true)
-    service.markSent(crash, now)
+    expect(service.shouldNotify(crash)).toBe(true)
+    expect(await service.dispatch(crash)).toBe(true)
+    const now = Date.now()
 
     expect(service.shouldNotify(crash, now + 1000)).toBe(false)
     expect(service.shouldNotify(crash, now + 61000)).toBe(true)
@@ -537,10 +539,11 @@ describe('a list of destinations', () => {
 
   it('throttles per destination, so one going quiet does not silence another', async () => {
     const service = await makeService([{ ...phone, cooldownMs: 60_000 }, { ...chat, cooldownMs: 0 }])
-    const now = 1_000_000
-    expect(service.targetsFor(crash, now)).toHaveLength(2)
+    vi.stubGlobal('fetch', async () => new Response('ok'))
+    expect(service.targetsFor(crash)).toHaveLength(2)
 
-    service.markSent(crash, now)
+    expect(await service.dispatch(crash)).toBe(true)
+    const now = Date.now()
     expect(
       service.targetsFor(crash, now + 1).map(target => target.id),
       'the phone is inside its window, the chat is not',

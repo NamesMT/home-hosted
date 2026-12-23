@@ -199,14 +199,9 @@ export class NotificationService {
     return this.targetsFor(event, now).length > 0
   }
 
-  markSent(event: NotificationEvent, now = Date.now()): void {
-    for (const target of this.targetsFor(event, now))
-      this.armCooldown(target, event, now)
-  }
-
   /** Returns the deadline it set, so a failed send can undo it. */
-  private armCooldown(target: NotificationTarget, event: NotificationEvent, now = Date.now()): number {
-    const until = now + this.effectivePolicy(target).cooldownMs
+  private armCooldown(target: NotificationTarget, event: NotificationEvent): number {
+    const until = Date.now() + this.effectivePolicy(target).cooldownMs
     this.cooldowns.set(this.cooldownKey(target, event), until)
     return until
   }
