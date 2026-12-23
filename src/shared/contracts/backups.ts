@@ -9,10 +9,10 @@ export const backupCopySchema = lazy(() => type({
   'archive': 'string',
   'automatic': 'boolean',
   /**
-   * `copied`: the command exited 0; `refused`: a plain archive that may not leave; `skipped`: a newer
+   * `copied`: the command exited 0; `verified`: the check passed too; `refused`: a plain archive that may not leave; `skipped`: a newer
    * one was ready first.
    */
-  'status': '"running" | "copied" | "failed" | "refused" | "skipped"',
+  'status': '"running" | "copied" | "verified" | "failed" | "refused" | "skipped"',
   'at': 'number',
   /** In words; for a failed command, with its last output lines. */
   'reason?': 'string',

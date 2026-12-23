@@ -1,4 +1,5 @@
 import type { AuthStatus, BackupsView, ControlView } from '@shared/contracts'
+import { offsiteForm } from '@shared/backup-offsite-form'
 import { describe, expect, it } from 'vitest'
 import { authConfig, buildGlobalPatch, repairGlobalForm, toWireTrustProxy } from '../src/lib/settingsPatch'
 
@@ -89,6 +90,7 @@ function formFrom(view: ControlView, backups = backupsView()) {
       scheduleKeep: backups.schedule?.keep ?? 7,
       scheduleScope: backups.schedule?.scope ?? null,
       scheduleEncrypt: backups.schedule?.encrypt === true,
+      offsite: offsiteForm(backups.offsite),
     },
   }
 }
@@ -199,6 +201,18 @@ describe('an edited block', () => {
     })
     expect(patch.control).toEqual({ label: 'renamed here' })
     expect(patch.control).not.toHaveProperty('allowedHosts')
+  })
+})
+
+describe('the off-site copy', () => {
+  it('travels as its changed fields only, under `backups.offsite`', () => {
+    const view = controlView()
+    const backups = backupsView()
+    const form = formFrom(view, backups)
+    const filled = formFrom(view, backups)
+    Object.assign(form.backups.offsite, { command: 'rclone', args: 'copy\n{archive}\nremote:b' })
+    const patch = buildGlobalPatch({ form, view, configured: { host: hostConfig(), backups }, snapshots: { backups: filled.backups } })
+    expect(patch).toEqual({ backups: { offsite: { command: 'rclone', args: ['copy', '{archive}', 'remote:b'] } } })
   })
 })
 

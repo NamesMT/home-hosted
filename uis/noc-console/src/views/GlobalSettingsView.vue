@@ -2,6 +2,7 @@
 import type { AuthStatus, BackupScope, BackupsView, ControlView } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
 import type { BackupFile, BackupPathEntry, SettingsSaveResult, SettingsView } from '@/lib/api'
+import { offsiteForm } from '@shared/backup-offsite-form'
 import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
@@ -12,6 +13,7 @@ import AuditSection from '@/components/AuditSection.vue'
 import BackupDialog from '@/components/BackupDialog.vue'
 import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import OffsiteCopy from '@/components/OffsiteCopy.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
 import ScheduleEncryption from '@/components/ScheduleEncryption.vue'
 import ScheduleScope from '@/components/ScheduleScope.vue'
@@ -23,7 +25,7 @@ import { useSession } from '@/composables/useSession'
 import { changesOpen, flash } from '@/composables/useUi'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
-import { describeScope } from '@/lib/backupSelection'
+import { describeCopy, describeScope } from '@/lib/backupSelection'
 import { waitForEndpoint } from '@/lib/endpoint'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { secondsOf } from '@/lib/forms'
@@ -89,6 +91,7 @@ const form = reactive({
     // `null` is the whole default scope — what an untouched schedule has always captured.
     scheduleScope: null as BackupScope | null,
     scheduleEncrypt: false,
+    offsite: offsiteForm(undefined),
   },
   auth: {
     enabled: false,
@@ -161,6 +164,7 @@ function fillBackups(): boolean {
     scheduleKeep: configured.backups.schedule?.keep ?? 7,
     scheduleScope: configured.backups.schedule?.scope ?? null,
     scheduleEncrypt: configured.backups.schedule?.encrypt === true,
+    offsite: offsiteForm(configured.backups.offsite),
   })
   return true
 }
@@ -187,7 +191,7 @@ function blockSnapshot(block: FormBlock): unknown {
     case 'control': return { ...form.control }
     case 'auth': return { ...form.auth }
     case 'host': return { ...form.host }
-    case 'backups': return { ...form.backups }
+    case 'backups': return { ...form.backups, offsite: { ...form.backups.offsite } }
   }
 }
 
@@ -312,6 +316,7 @@ const currentSnapshot = computed<Patch>(() => {
           keep: configured.backups.keep,
           includePaths: configured.backups.includePaths,
           schedule: configured.backups.schedule ?? {},
+          offsite: configured.backups.offsite ?? {},
         },
   }
 })
@@ -481,6 +486,9 @@ const selection = useBackupSelection()
 // than when a dialog opens — one fetch serves the list, the tree and the scope editor.
 onMounted(() => { void selection.load() })
 const backupsView = computed<BackupsView | null>(() => control.backups.value)
+
+// A copy ends long after its archive appeared, so the list's copy status is fetched again when it does.
+watch(() => [backupsView.value?.copies?.running, backupsView.value?.copies?.last?.at].join(), () => { void selection.load() })
 
 /** Every declared data path, flattened out of the two-level entry tree. */
 const backupPaths = computed<BackupPathEntry[]>(() =>
@@ -1018,6 +1026,8 @@ async function revertUi(): Promise<void> {
                   @changed="control.refresh()"
                 />
               </template>
+              <!-- Absent on an older panel, which would refuse the setting. -->
+              <OffsiteCopy v-if="backupsView?.copies !== undefined" v-model:form="form.backups.offsite" :copies="backupsView.copies" />
               <label class="field grid__full">
                 <span class="field__label">extra paths <small>one per line</small></span>
                 <textarea v-model="form.backups.includePaths" rows="2" spellcheck="false" placeholder="{home}/myapp-data" />
@@ -1090,6 +1100,9 @@ async function revertUi(): Promise<void> {
                     <td class="id tbl__keep">
                       {{ file.name }}
                       <span v-if="file.encrypted" class="chip chip--warn">encrypted</span>
+                      <div v-if="file.copy !== undefined" class="dim">
+                        {{ describeCopy(file.copy) }}
+                      </div>
                     </td>
                     <td class="num">
                       {{ formatBytes(file.sizeBytes) }}

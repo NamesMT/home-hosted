@@ -1,5 +1,6 @@
-import type { BackupScheduleConfig, BackupScope, BackupSelection } from '@shared/contracts'
+import type { BackupCopy, BackupScheduleConfig, BackupScope, BackupSelection } from '@shared/contracts'
 import { sameScope, scopeOf } from '@shared/backup-scope'
+import { formatDateTime } from '@/lib/format'
 
 /** One thing a backup can capture, as the dialog offers it. */
 export interface CaptureItem {
@@ -77,6 +78,20 @@ export function describeScope(scope: BackupScope | null): string {
   const count = scope.ids.length
   const items = `${count} item${count === 1 ? '' : 's'}`
   return scope.mode === 'only' ? `only ${items} selected` : `everything except ${items}`
+}
+
+const COPY_STATUS: Record<BackupCopy['status'], string> = {
+  running: 'copying off-site since',
+  copied: 'copied off-site',
+  verified: 'copied off-site and checked',
+  failed: 'off-site copy failed',
+  refused: 'not sent off-site',
+  skipped: 'off-site copy skipped',
+}
+
+/** How one archive's off-site copy went, when, and why it did not work. */
+export function describeCopy(copy: BackupCopy): string {
+  return `${COPY_STATUS[copy.status]} ${formatDateTime(copy.at)}${copy.reason === undefined ? '' : ` — ${copy.reason}`}`
 }
 
 /** The schedule fields as the page edits them: hours on screen, milliseconds in the file. */

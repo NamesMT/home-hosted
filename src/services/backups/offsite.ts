@@ -1,6 +1,8 @@
 import type { BackupCopiesView, BackupCopy, BackupOffsiteConfig } from '#src/shared/contracts'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
@@ -53,6 +55,8 @@ export function offsiteProblem(config: BackupOffsiteConfig): string | null {
   // A command naming no archive sends something this service neither chose nor checked for encryption.
   if (!config.args.some(arg => arg.includes('{archive}')))
     return 'the off-site copy arguments must contain {archive}, the path of the archive to send'
+  if (config.verify.command.trim().length === 0 && (config.verify.expectSha256 || config.verify.args.length > 0))
+    return 'the check of the off-site copy names no program to run'
   return null
 }
 
@@ -171,23 +175,35 @@ export class OffsiteCopies {
       const startedAt = Date.now()
       // Written first, so a panel killed mid-copy does not leave an archive that looks never tried.
       this.record(current, { status: 'failed', reason: INTERRUPTED })
-      const failure = offsiteProblem(config) ?? await this.send(current, config)
+      const failure = offsiteProblem(config) ?? await this.send(current, config).catch((error: unknown) => errorMessage(error))
       if (this.abort.signal.aborted)
         return
       this.running = null
       const durationMs = Date.now() - startedAt
-      this.finish(current, failure === null ? { status: 'copied', durationMs } : { status: 'failed', reason: failure, durationMs })
+      this.finish(current, failure === null ? { status: config.verify.command.trim().length === 0 ? 'copied' : 'verified', durationMs } : { status: 'failed', reason: failure, durationMs })
     }
     finally {
       lock.release()
     }
   }
 
-  /** Runs the command; null when it worked, else the reason. */
+  /** Runs the command, then the check when there is one; null when both worked, else the reason. */
   private async send(archive: OffsiteArchive, config: BackupOffsiteConfig): Promise<string | null> {
     const vars = { archive: archive.file, name: archive.name }
     const sent = await runArgvCommand({ command: config.command, args: resolveTemplates(config.args, vars), timeoutMs: config.timeoutMs, signal: this.abort.signal })
-    return sent.ok ? null : failed('copy', sent)
+    if (!sent.ok)
+      return failed('copy', sent)
+
+    const verify = config.verify
+    if (verify.command.trim().length === 0)
+      return null
+    const find = verify.expectSha256 ? await sha256(archive.file) : undefined
+    const checked = await runArgvCommand({ command: verify.command, args: resolveTemplates(verify.args, vars), timeoutMs: verify.timeoutMs, signal: this.abort.signal, find })
+    if (!checked.ok)
+      return failed('verify', checked)
+    return find === undefined || checked.found
+      ? null
+      : `the verify command did not print this archive's SHA-256 (${find}), so the copy may be missing or damaged`
   }
 
   /** One copy at a time on this state directory: the offline CLI and a panel started meanwhile take turns. */
@@ -213,8 +229,6 @@ export class OffsiteCopies {
     // The reason can quote the command's output, so the log only says where to look.
     if (bad)
       logger.warn(`the off-site copy of ${archive.name} ${result.status === 'refused' ? 'was refused' : 'failed'} — \`backup list\` and the Backups page say why`)
-    else
-      logger.info(`${archive.name} was copied off the machine`)
 
     if (!archive.automatic || bad === (before !== undefined))
       return
@@ -272,7 +286,13 @@ export class OffsiteCopies {
   }
 }
 
-function failed(what: 'copy', result: { error?: string, output: string }): string {
+async function sha256(file: string): Promise<string> {
+  const hash = crypto.createHash('sha256')
+  await pipeline(fs.createReadStream(file), hash)
+  return hash.digest('hex')
+}
+
+function failed(what: 'copy' | 'verify', result: { error?: string, output: string }): string {
   const said = outputSummary(result.output)
   return `the ${what} command failed (${result.error ?? 'no exit code'})${said.length === 0 ? '' : `: ${said}`}`
 }

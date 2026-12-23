@@ -178,3 +178,29 @@ describe('the backup list column', () => {
       expect(line).not.toContain('03:11:43')
   })
 })
+
+describe('the off-site copy with no panel running', () => {
+  it('is finished by `backup create`, and its result is in both lists', async () => {
+    const home = makeHome()
+    const remote = path.join(home, 'remote')
+    fs.mkdirSync(remote)
+    const script = path.join(import.meta.dirname, '../support/offsite-copy.mjs')
+    fs.writeFileSync(path.join(home, '.hh', 'settings.json'), JSON.stringify({
+      control: {},
+      backups: { offsite: { enabled: true, allowUnencrypted: true, command: process.execPath, args: [script, 'copy', '{archive}', remote] } },
+    }))
+
+    const created = await runCli(['backup', 'create', '--all', '--confirm'], { home })
+    expect(created.status, created.stderr).toBe(0)
+    expect(created.stdout).toMatch(/off-site copy: .*copied/)
+    expect(fs.readdirSync(remote).filter(name => name.endsWith('.zip'))).toHaveLength(1)
+
+    const json = await runCli(['backup', 'create', '--all', '--confirm', '--json'], { home })
+    expect(JSON.parse(json.stdout), 'nothing but the answer on stdout').toMatchObject({ file: { copy: { status: 'copied' } } })
+
+    const text = await runCli(['backup', 'list'], { home })
+    expect(text.stdout).toMatch(/off-site copy: .*copied/)
+    const listed = await runCli(['backup', 'list', '--json'], { home })
+    expect(JSON.parse(listed.stdout)).toMatchObject({ files: [{ copy: { status: 'copied', automatic: false } }, { copy: { status: 'copied' } }] })
+  })
+})

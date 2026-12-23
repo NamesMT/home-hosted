@@ -1,5 +1,7 @@
+import type { OffsiteForm } from '@shared/backup-offsite-form'
 import type { AuthStatus, BackupScope, BackupsView, ControlView, HostConfig, SettingsPatch } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
+import { offsiteForm, offsitePatch } from '@shared/backup-offsite-form'
 import { linesToArray, listToArray } from '@shared/fields'
 import { repairNumbers } from '@shared/form-repair'
 import { diffFields, patchSinceFilled } from '@shared/patch-diff'
@@ -62,6 +64,7 @@ export interface BackupsForm {
   /** `null` is the whole default scope — what an untouched schedule has always captured. */
   scheduleScope: BackupScope | null
   scheduleEncrypt: boolean
+  offsite: OffsiteForm
 }
 
 export interface GlobalSettingsForm {
@@ -219,6 +222,7 @@ export function buildGlobalPatch(input: {
       },
     )
 
+    const offsite = offsitePatch(filledBackups?.offsite ?? offsiteForm(configured.backups.offsite), form.backups.offsite)
     const liveBackups = configured.backups as unknown as Patch
     const backupsPatch = {
       ...patchSinceFilled(
@@ -229,6 +233,7 @@ export function buildGlobalPatch(input: {
         { enabled: form.backups.enabled, keep: form.backups.keep, includePaths: splitList(form.backups.includePaths) },
       ),
       ...diffFields(liveBackups, { schedule: ownSchedule }, ['schedule']),
+      ...(offsite === undefined ? {} : { offsite }),
     }
     if (Object.keys(backupsPatch).length > 0)
       patch.backups = backupsPatch as SettingsPatch['backups']

@@ -15,6 +15,9 @@ switch (mode) {
     fs.copyFileSync(archive, file)
     setTimeout(() => log(`end ${path.basename(archive)}`), Number(extra ?? 0))
     break
+  case 'damage':
+    fs.writeFileSync(file, fs.readFileSync(archive).subarray(0, -1))
+    break
   case 'fail':
     for (let i = 0; i < 5000; i++)
       process.stdout.write(`noise ${i}\n`)

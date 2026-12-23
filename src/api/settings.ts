@@ -10,6 +10,7 @@ import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
 import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
+import { mergeGroup } from '#src/config/patch'
 import { ConfigError } from '#src/config/store'
 import { displayHost } from '#src/helpers/bind'
 import { afterResponse } from '#src/helpers/deferred'
@@ -157,7 +158,7 @@ export function createSettingsRoute(deps: AppDeps) {
       const offsite = patch.backups?.offsite
       if (offsite !== undefined) {
         requireWholePanel(c, 'the off-site backup copy')
-        const next = backupOffsiteSchema.assert({ ...settings.backups.offsite, ...offsite })
+        const next = backupOffsiteSchema.assert(mergeGroup(settings.backups.offsite ?? {}, offsite))
         const problem = next.enabled ? offsiteProblem(next) : null
         if (problem !== null)
           throw new DetailedError(problem, { statusCode: 400, code: 'INVALID_SETTINGS' })

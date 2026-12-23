@@ -614,6 +614,15 @@ export type BackupScheduleConfig = typeof backupScheduleSchema.infer
 /** A second is the least that can start a program; a day bounds a hung upload. */
 const offsiteTimeoutSchema = lazy(() => type('1000 <= number.integer <= 86400000'))
 
+/** Checks a copy after it was sent, with the same placeholders. An empty `command` means no check. */
+const offsiteVerifySchema = lazy(() => type({
+  command: 'string <= 1024 = ""',
+  args: type('string <= 4096').array().atMostLength(64).default(() => []),
+  timeoutMs: offsiteTimeoutSchema.default(3_600_000),
+  /** Its output must also contain the archive's SHA-256, as `sha256sum` and `rclone hashsum` print it. */
+  expectSha256: 'boolean = false',
+}).onUndeclaredKey('reject'))
+
 /**
  * Sending each finished archive to a second place: one program and its argument list, never a shell.
  * `{archive}` is the archive's path and `{name}` its file name. No `env` on purpose: this file is no
@@ -626,6 +635,7 @@ export const backupOffsiteSchema = lazy(() => type({
   timeoutMs: offsiteTimeoutSchema.default(3_600_000),
   /** An archive can hold secrets, so a plain one stays on the machine unless this says otherwise. */
   allowUnencrypted: 'boolean = false',
+  verify: offsiteVerifySchema.default(() => ({})),
 }).onUndeclaredKey('reject'))
 export type BackupOffsiteConfig = typeof backupOffsiteSchema.infer
 
@@ -786,6 +796,12 @@ const backupOffsitePatchSchema = lazy(() => type({
   args: type('string <= 4096').array().atMostLength(64).optional(),
   timeoutMs: offsiteTimeoutSchema.optional(),
   allowUnencrypted: 'boolean?',
+  verify: type({
+    command: 'string <= 1024?',
+    args: type('string <= 4096').array().atMostLength(64).optional(),
+    timeoutMs: offsiteTimeoutSchema.optional(),
+    expectSha256: 'boolean?',
+  }).onUndeclaredKey('reject').optional(),
 }).onUndeclaredKey('reject'))
 
 const backupsPatchSchema = lazy(() => type({

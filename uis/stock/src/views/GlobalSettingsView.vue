@@ -120,7 +120,7 @@ const currentSnapshot = computed<Record<string, unknown>>(() => {
     host: host ?? {},
     backups: backups === null
       ? {}
-      : { enabled: backups.enabled, keep: backups.keep, includePaths: backups.includePaths, schedule: backups.schedule ?? {} },
+      : { enabled: backups.enabled, keep: backups.keep, includePaths: backups.includePaths, schedule: backups.schedule ?? {}, offsite: backups.offsite ?? {} },
   }
 })
 

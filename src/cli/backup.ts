@@ -1,4 +1,5 @@
 import type { requestControl, Runtime } from '#src/helpers/daemon'
+import type { BackupCopy } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -21,10 +22,13 @@ interface BackupFileView {
   createdAt: number | null
   /** Only the panel's view carries it; the service's own list does not. */
   automatic?: boolean
+  encrypted?: boolean
+  /** The off-site copy; absent when none was tried, and from an older panel. */
+  copy?: BackupCopy
 }
 
 interface CreatedBody {
-  file?: { name: string, sizeBytes: number }
+  file?: { name: string, sizeBytes: number, copy?: BackupCopy }
   warnings?: string[]
 }
 
@@ -321,6 +325,25 @@ function printList(view: { files?: BackupFileView[], dir?: string } | null, json
     // Local time for a person; the archive name stays UTC because it is the retention key.
     const when = file.createdAt == null ? '' : formatDateTimeIso(file.createdAt)
     process.stdout.write(`  ${file.name.padEnd(36)} ${human(file.sizeBytes).padStart(8)}  ${dim(when)}${file.automatic ? dim(' auto') : ''}\n`)
+    const copy = copyLine(file.copy)
+    if (copy !== null)
+      process.stdout.write(`    ${copy}\n`)
+  }
+}
+
+/** One line under an archive: how its off-site copy went, when, and why it did not work. */
+export function copyLine(copy: BackupCopy | undefined): string | null {
+  if (copy === undefined)
+    return null
+  const when = dim(formatDateTimeIso(copy.at))
+  const why = copy.reason === undefined ? '' : ` — ${copy.reason}`
+  switch (copy.status) {
+    case 'running': return `off-site copy: running since ${when}`
+    case 'copied': return `off-site copy: ${green('copied')} ${when}`
+    case 'verified': return `off-site copy: ${green('copied and verified')} ${when}`
+    case 'skipped': return `off-site copy: skipped ${when}${why}`
+    case 'refused': return `off-site copy: ${paint('31', 'refused')} ${when}${why}`
+    default: return `off-site copy: ${paint('31', 'failed')} ${when}${why}`
   }
 }
 
@@ -408,8 +431,11 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     if (!result.ok)
       fail(result.error ?? 'the backup failed')
     // No panel is up to finish an off-site copy, so this process does.
+    if (service.view().offsite?.enabled === true)
+      process.stderr.write(`${dim('the archive is written; copying it off the machine…')}\n`)
     await service.copiesIdle()
-    return { file: result.file, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
+    const copy = service.list().find(file => file.name === result.file?.name)?.copy
+    return { file: result.file === undefined ? undefined : { ...result.file, ...(copy === undefined ? {} : { copy }) }, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
   })()
 
   const file = created?.file
@@ -421,6 +447,9 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     return
   }
   process.stdout.write(`${green('backup created')} ${file.name} ${dim(`(${human(file.sizeBytes)})`)}\n`)
+  const copy = copyLine(file.copy)
+  if (copy !== null)
+    process.stdout.write(`${copy}\n`)
   for (const warning of warnings)
     process.stderr.write(`warning: ${warning}\n`)
 }

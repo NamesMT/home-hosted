@@ -1,3 +1,4 @@
+import type { OffsiteForm } from '@shared/backup-offsite-form'
 import type {
   AuthStatus,
   BackupScheduleConfig,
@@ -16,6 +17,7 @@ import type {
 } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
 import type { WritableComputedRef } from 'vue'
+import { offsiteForm, offsitePatch } from '@shared/backup-offsite-form'
 import { sameScope } from '@shared/backup-scope'
 import { healthSchema, restartSchema, stopSchema } from '@shared/contracts'
 import { arrayToLines, linesToArray, listToArray } from '@shared/fields'
@@ -95,6 +97,7 @@ export interface BackupsForm {
    */
   scheduleScope: BackupScope | null
   scheduleEncrypt: boolean
+  offsite: OffsiteForm
 }
 
 export interface GlobalSettingsForm {
@@ -200,7 +203,7 @@ export function createGlobalForm(): GlobalSettingsForm {
       tempCommand: '',
       tempCommandTimeoutMs: 5000,
     },
-    backups: { enabled: true, keep: 5, includePaths: '', scheduleEnabled: false, scheduleHours: 24, scheduleKeep: 7, scheduleScope: null, scheduleEncrypt: false },
+    backups: { enabled: true, keep: 5, includePaths: '', scheduleEnabled: false, scheduleHours: 24, scheduleKeep: 7, scheduleScope: null, scheduleEncrypt: false, offsite: offsiteForm(undefined) },
   }
 }
 
@@ -303,7 +306,7 @@ export function hostBaseline(config: HostConfig): HostForm {
 /** The schema's own defaults, for a panel that predates the schedule and sends none. */
 const SCHEMA_SCHEDULE: BackupScheduleConfig = { intervalMs: 0, keep: 7 }
 
-export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | 'includePaths'> & { schedule?: BackupScheduleConfig }): BackupsForm {
+export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | 'includePaths' | 'offsite'> & { schedule?: BackupScheduleConfig }): BackupsForm {
   // Absent means an older panel: it is "off", which is what the schema default says, and the
   // form must not invent a schedule the panel cannot honour.
   const schedule = policy.schedule ?? SCHEMA_SCHEDULE
@@ -319,6 +322,7 @@ export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | '
     // An older panel sends no `scope`, and that means the full default — not "nothing".
     scheduleScope: schedule.scope ?? null,
     scheduleEncrypt: schedule.encrypt === true,
+    offsite: offsiteForm(policy.offsite),
   }
 }
 
@@ -342,7 +346,7 @@ export function hostPatch(current: HostConfig, form: HostForm, filled?: unknown)
 }
 
 export function backupsPatch(
-  current: Pick<BackupsView, 'enabled' | 'keep' | 'includePaths'> & { schedule?: BackupScheduleConfig },
+  current: Pick<BackupsView, 'enabled' | 'keep' | 'includePaths' | 'offsite'> & { schedule?: BackupScheduleConfig },
   form: BackupsForm,
   filled?: unknown,
 ): Patch {
@@ -371,7 +375,8 @@ export function backupsPatch(
     filled === undefined ? undefined : { enabled: baseline.enabled, keep: baseline.keep, includePaths: splitList(baseline.includePaths) },
     { enabled: form.enabled, keep: form.keep, includePaths: splitList(form.includePaths) },
   )
-  return { ...top, ...diffFields(live, { schedule }, ['schedule']) }
+  const offsite = offsitePatch(baseline.offsite, form.offsite)
+  return { ...top, ...diffFields(live, { schedule }, ['schedule']), ...(offsite === undefined ? {} : { offsite }) }
 }
 
 /** The control block as the wire carries it. */
@@ -572,7 +577,7 @@ export function globalBlockSnapshot(form: GlobalSettingsForm, block: GlobalFormB
   switch (block) {
     case 'control': return { ...form.control, auth: { ...form.auth } }
     case 'host': return { ...form.host }
-    case 'backups': return { ...form.backups }
+    case 'backups': return { ...form.backups, offsite: { ...form.backups.offsite } }
   }
 }
 

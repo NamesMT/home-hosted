@@ -45,8 +45,8 @@ const forget = (): Promise<void> => run(() => api.clearBackupPassword())
   <div class="grid gap-3 sm:col-span-2">
     <ToggleSwitch
       v-model="encrypt"
-      :label="t('settings.backups.encrypt')"
-      :hint="props.passwordSet ? t('settings.backups.encryptHint') : t('settings.backups.encryptNeedsPassword')"
+      :label="t('settings.backupEncryption.encrypt')"
+      :hint="props.passwordSet ? t('settings.backupEncryption.encryptHint') : t('settings.backupEncryption.encryptNeedsPassword')"
       :disabled="!props.passwordSet && !encrypt"
     />
     <form class="flex flex-wrap items-end gap-1.5" @submit.prevent="store()">
@@ -55,17 +55,17 @@ const forget = (): Promise<void> => run(() => api.clearBackupPassword())
         type="password"
         autocomplete="new-password"
         maxlength="512"
-        :label="t('settings.backups.password')"
-        :placeholder="props.passwordSet ? t('settings.backups.passwordStored') : t('settings.backups.passwordMissing')"
+        :label="t('settings.backupEncryption.password')"
+        :placeholder="props.passwordSet ? t('settings.backupEncryption.passwordStored') : t('settings.backupEncryption.passwordMissing')"
       />
       <AppButton size="xs" type="submit" :disabled="busy || password.length === 0">
-        {{ t('settings.backups.passwordSave') }}
+        {{ t('settings.backupEncryption.passwordSave') }}
       </AppButton>
       <ConfirmButton
         v-if="props.passwordSet"
-        :label="t('settings.backups.passwordClear')"
-        :title="t('settings.backups.passwordClear')"
-        :hint="t('settings.backups.passwordClearHint')"
+        :label="t('settings.backupEncryption.passwordClear')"
+        :title="t('settings.backupEncryption.passwordClear')"
+        :hint="t('settings.backupEncryption.passwordClearHint')"
         :disabled="busy"
         @confirm="forget()"
       />
@@ -73,8 +73,8 @@ const forget = (): Promise<void> => run(() => api.clearBackupPassword())
     <Notice v-if="error !== null" tone="danger">
       {{ error }}
     </Notice>
-    <Notice tone="warn" :title="t('settings.backups.passwordKeepTitle')">
-      {{ t('settings.backups.passwordKeepText') }}
+    <Notice tone="warn" :title="t('settings.backupEncryption.passwordKeepTitle')">
+      {{ t('settings.backupEncryption.passwordKeepText') }}
     </Notice>
   </div>
 </template>

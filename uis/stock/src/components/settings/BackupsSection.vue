@@ -3,10 +3,11 @@ import type { BackupsView, WorkspaceView } from '@shared/contracts'
 import type { BackupsForm } from '@/components/settings/settingsForm'
 import { Archive, Download, RotateCcw } from '@lucide/vue'
 import { errorMessage } from '@shared/error-message'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import BackupDialog from '@/components/settings/BackupDialog.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
+import OffsiteCopy from '@/components/settings/OffsiteCopy.vue'
 import RestoreDialog from '@/components/settings/RestoreDialog.vue'
 import ScheduleEncryption from '@/components/settings/ScheduleEncryption.vue'
 import ScheduleScope from '@/components/settings/ScheduleScope.vue'
@@ -25,6 +26,7 @@ import { useBackupSelection } from '@/composables/useBackupSelection'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { t } from '@/i18n'
 import * as api from '@/lib/api'
+import { copyStatusLine } from '@/lib/backup-copy'
 import { cn } from '@/lib/cn'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { captureItemDetail, kindLabel, panelNote, panelText } from '@/lib/panel-text'
@@ -52,6 +54,9 @@ const selection = useBackupSelection()
 // The archive list is page content, not dialog content — the page must show what is on disk without
 // anyone opening a dialog first. (The capture *tree* is dialog-gated; one fetch serves both.)
 onMounted(() => { void selection.load() })
+
+// A copy ends long after its archive appeared, so the list's copy status is fetched again when it does.
+watch(() => [props.state?.copies?.running, props.state?.copies?.last?.at].join(), () => { void selection.load() })
 
 const keep = numberModel(() => form.value.keep, value => (form.value.keep = value), 5)
 const scheduleHours = numberModel(() => form.value.scheduleHours, value => (form.value.scheduleHours = value), 24)
@@ -183,6 +188,8 @@ async function removeBackup(name: string): Promise<void> {
           @changed="control.refresh()"
         />
       </template>
+      <!-- Absent on an older panel, which would refuse the setting. -->
+      <OffsiteCopy v-if="props.state?.copies !== undefined" v-model:form="form.offsite" :copies="props.state.copies" />
       <TextAreaField
         v-model="form.includePaths"
         :label="t('settings.backups.extraPaths')"
@@ -328,6 +335,9 @@ async function removeBackup(name: string): Promise<void> {
             </div>
             <p class="mt-0.5 font-mono text-2xs tabular-nums text-muted">
               {{ formatBytes(file.sizeBytes) }} · {{ formatDateTime(file.createdAt) }}
+            </p>
+            <p v-if="file.copy !== undefined" class="mt-0.5 break-words text-2xs text-muted">
+              {{ copyStatusLine(file.copy) }}
             </p>
           </div>
           <div class="flex items-center gap-1.5">

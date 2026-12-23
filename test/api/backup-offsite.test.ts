@@ -30,15 +30,17 @@ describe('the off-site copy setting', () => {
     const created = await app()
     expect((await save(created, GOOD)).status).toBe(200)
     expect((await save(created, { timeoutMs: 60_000 })).status).toBe(200)
+    expect((await save(created, { verify: { command: 'rclone', args: ['hashsum', 'sha256', 'remote:backups/{name}'] } })).status).toBe(200)
+    expect((await save(created, { verify: { expectSha256: true } })).status, 'one key keeps the others').toBe(200)
     const view = await (await created.app.request('/api/settings')).json() as { backups: { offsite: unknown, copies: unknown } }
-    expect(view.backups.offsite).toMatchObject({ ...GOOD, timeoutMs: 60_000, allowUnencrypted: false })
+    expect(view.backups.offsite).toMatchObject({ ...GOOD, timeoutMs: 60_000, allowUnencrypted: false, verify: { command: 'rclone', expectSha256: true } })
     expect(view.backups.copies).toEqual({})
   })
 
   it('refuses one that cannot send the archive, and leaves the saved one alone', async () => {
     const created = await app()
     await save(created, GOOD)
-    for (const bad of [{ command: '' }, { args: ['copy', '/srv/backups', 'remote:'] }, { timeoutMs: 5 }, { env: { TOKEN: 'x' } }])
+    for (const bad of [{ command: '' }, { args: ['copy', '/srv/backups', 'remote:'] }, { timeoutMs: 5 }, { verify: { expectSha256: true } }, { env: { TOKEN: 'x' } }])
       expect((await save(created, bad)).status, JSON.stringify(bad)).toBe(400)
     expect(created.settings.backups.offsite).toMatchObject(GOOD)
   })

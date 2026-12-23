@@ -149,6 +149,52 @@ describe('the off-site copy', () => {
   })
 })
 
+describe('the check of a copy', () => {
+  const verify = (mode: (name: string) => string[], name: string, expectSha256: boolean) =>
+    ({ command: process.execPath, args: mode(name), timeoutMs: 60_000, expectSha256 })
+
+  it('finds the hash in the whole output, and says the copy is verified', async () => {
+    const { service, config, mode } = setup()
+    config.offsite!.verify = verify(mode, 'sha', true)
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last).toMatchObject({ status: 'verified' })
+  })
+
+  it('fails when the copy is damaged, though the command exits 0', async () => {
+    const { service, config, mode, changes } = setup()
+    // Sends the archive, then damages what arrived.
+    config.offsite!.args = mode('damage')
+    config.offsite!.verify = verify(mode, 'sha', true)
+    const name = await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last).toMatchObject({ status: 'failed', reason: expect.stringContaining('SHA-256') })
+    expect(changes.map(change => change.state)).toEqual(['failing'])
+    expect(service.resolve(name)).not.toBeNull()
+
+    config.offsite!.verify.expectSha256 = false
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last, 'the exit status alone is a weaker check').toMatchObject({ status: 'verified' })
+  })
+
+  it('goes by the exit status, and is not reached when the copy failed', async () => {
+    const { service, config, mode, log } = setup()
+    config.offsite!.verify = verify(mode, 'fail', false)
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last?.reason).toMatch(/^the verify command failed \(exit 7\)/)
+
+    config.offsite!.args = mode('fail')
+    config.offsite!.verify = verify(mode, 'env', false)
+    const before = log().length
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last?.reason).toMatch(/^the copy command failed/)
+    expect(log()).toHaveLength(before)
+  })
+})
+
 describe('copies take turns', () => {
   it('never overlap, and a newer automatic archive replaces one still waiting', async () => {
     const { service, config, mode, log } = setup({}, { schedule: { intervalMs: 0, keep: 1 } })
