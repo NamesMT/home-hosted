@@ -98,13 +98,19 @@ streams one document per line.
 
 ### Look first
 
+Start at the top and stop when you know the cause.
+
 | What | Command |
 | --- | --- |
-| address, liveness and API access | \`{{hh}} status --json\` |
+| is the panel up, how many servers run, API access | \`{{hh}} status --json\` |
 | which workspace | \`{{hh}} workspace ls\` |
 | declared servers and their state | \`{{hh}} ls --workspace <workspace>\` |
 | one server's declaration and live state | \`{{hh}} show <id> --workspace <workspace>\` |
+| why it failed, in its own words | \`{{hh}} logs <id> --search error --since 2h\` (\`--stream stderr\`, \`--timestamps\`) |
+| what the panel noted: exits, retries | \`{{hh}} logs <id> --stream system --timestamps\` |
 | live CPU and memory | \`{{hh}} usage\` |
+
+A filter reads the whole log and then keeps the last \`--lines\`, so search before raising \`--lines\`.
 
 With \`authRequired: false\`, direct loopback calls to \`/api\` need no credential. Use the reported
 local origin; prefer an assigned credential over anonymous or owner access. A missing field is unknown.
@@ -119,7 +125,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 | --- | --- |
 | start, stop or restart one server | \`{{hh}} start <id>\`, \`{{hh}} stop <id>\`, \`{{hh}} restart <id>\` |
 | release a verified stale listener after approval | \`{{hh}} free-port <id>\`, or \`{{hh}} start <id> --free-port\` |
-| why it died | \`{{hh}} logs <id> --lines 200\` (\`--follow\` to watch) |
+| watch it | \`{{hh}} logs <id> --follow\` |
 | supervise a new service | \`{{hh}} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`{{hh}} start <id>\` |
 | change fields | \`{{hh}} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
 | remove one | \`{{hh}} rm <id> --yes\` (stops it first; ask the user before you do) |
@@ -130,6 +136,8 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 
 ### Get these right
 
+- **Exit 0 from \`start\` or \`restart <id>\` means running, not healthy.** Add \`--json\` and read \`status\` and
+  \`health\` (always \`unknown\` with no port); a refusal is the same document with \`ok: false\` and \`error\`, and exits 1.
 - **Identify the listener first.** Stop a managed server through its workspace. \`free-port\`
   can terminate an unrelated process or stop a Docker container. Ask first. If ownership is unclear,
   leave it running and report the conflict.

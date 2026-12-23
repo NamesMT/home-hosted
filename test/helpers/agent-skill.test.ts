@@ -89,6 +89,14 @@ describe('renderAgentSkill', () => {
     expect(body.slice(0, body.indexOf('## The shared account'))).toContain('(#the-shared-account)')
   })
 
+  it('leads with status, then searches the log before reading more of it', () => {
+    const look = body.slice(body.indexOf('### Look first'), body.indexOf('### Act through it'))
+    const order = ['status --json', 'ls --workspace', 'show <id>', 'logs <id> --search'].map(command => look.indexOf(`HHCMD ${command}`))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(body).toMatch(/means running, not healthy/)
+  })
+
   it('names only commands and flags this release has', () => {
     const cli = fs.readFileSync(path.join(process.cwd(), 'src', 'cli.ts'), 'utf8')
     const synopsis = /const SYNOPSIS: Record<string, string> = \{([\s\S]*?)\n\}/.exec(cli)?.[1] ?? ''
