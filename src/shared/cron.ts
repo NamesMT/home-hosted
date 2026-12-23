@@ -4,7 +4,7 @@ export interface CronSpec {
   hours: Set<number>
   daysOfMonth: Set<number>
   months: Set<number>
-  /** `0` and `7` both mean Sunday, so both are in here. */
+  /** 0–6; a `7` in the text is stored as `0`, Sunday. */
   daysOfWeek: Set<number>
   /** Vixie cron: when **both** day fields are restricted, a day matching *either* is due. */
   domRestricted: boolean
@@ -41,11 +41,9 @@ const FIELD_COUNT_MESSAGE = 'a cron expression has 5 fields (minute hour day-of-
 function parseAtom(text: string, field: FieldSpec, raw: string): { value: number } | { problem: string } {
   const lower = text.toLowerCase()
   // `indexOf` answers -1 for an unknown name, and -1 must not be read as a name.
-  const named = field.names === undefined ? -1 : (field.names as readonly string[]).indexOf(lower)
-  if (named >= 0) {
-    const value = field.nameBase === 1 ? named + 1 : named
-    return { value }
-  }
+  const named = field.names?.indexOf(lower) ?? -1
+  if (named >= 0)
+    return { value: named + (field.nameBase ?? 0) }
   // A name this field does not know is a typo, not a number: say which names exist.
   if (/^[a-z]+$/.test(lower)) {
     return {
@@ -335,8 +333,6 @@ function stepOf(set: Set<number>, start: number, size: number): number | null {
   if (sorted.length < 2 || sorted[0] !== start)
     return null
   const step = sorted[1]! - sorted[0]!
-  if (step < 1)
-    return null
   for (const [index, value] of sorted.entries()) {
     if (value !== start + index * step)
       return null
@@ -361,13 +357,11 @@ export function cronSummary(spec: CronSpec): CronSummary {
     return { kind: 'everyMinutes', minutes: everyMinute }
   if (minute !== null && hourWide && dayWide && weekdayWide && monthWide)
     return { kind: 'hourly', minute }
-  if (minute === null && spec.minutes.size === ALL_MINUTES && hourWide && dayWide && weekdayWide && monthWide)
-    return { kind: 'everyMinutes', minutes: 1 }
   if (minute !== null && hour !== null && dayWide && weekdayWide && monthWide)
     return { kind: 'daily', hour, minute }
-  if (minute !== null && hour !== null && dayWide && !weekdayWide && spec.daysOfWeek.size > 0 && monthWide)
+  if (minute !== null && hour !== null && dayWide && !weekdayWide && monthWide)
     return { kind: 'weekly', days: [...spec.daysOfWeek].sort((a, b) => a - b), hour, minute }
-  if (minute !== null && hour !== null && day !== null && !dayWide && weekdayWide && monthWide)
+  if (minute !== null && hour !== null && day !== null && weekdayWide && monthWide)
     return { kind: 'monthly', day, hour, minute }
   return { kind: 'custom' }
 }

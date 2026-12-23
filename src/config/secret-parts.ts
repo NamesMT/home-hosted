@@ -16,13 +16,8 @@ export const KNOWN_SECRET_KEYS: Record<SecretScope, string[]> = {
   workspace: ['telegram', 'ddns'],
 }
 
-/** Where a secret this release knows lives. Everything else is scoped by its own file. */
-const KNOWN_SCOPES: Record<string, SecretScope> = {
-  password: 'global',
-  apiToken: 'global',
-  telegram: 'workspace',
-  ddns: 'workspace',
-}
+/** Never offered as an unknown key, even when found in the other scope's file. */
+const ALL_KNOWN_KEYS = new Set(Object.values(KNOWN_SECRET_KEYS).flat())
 
 /** A part carrying more than its own key: `ddnsKdf` is how the sealed DDNS entries are opened. */
 const EXTRA_FIELDS: Record<string, string[]> = { ddns: ['ddns', 'ddnsKdf'] }
@@ -46,7 +41,7 @@ export function secretParts(scope: SecretScope, present: string[]): SecretPart[]
   // A key another part carries (`ddnsKdf`) is offered alone only when its owner is missing.
   const consumed = new Set(parts.flatMap(part => part.fields))
   const rest = [...keys]
-    .filter(key => KNOWN_SCOPES[key] === undefined && !known.includes(key) && !consumed.has(key))
+    .filter(key => !ALL_KNOWN_KEYS.has(key) && !consumed.has(key))
     .sort()
   return [...parts, ...rest.map(key => ({ key, fields: [key], scope }))]
 }

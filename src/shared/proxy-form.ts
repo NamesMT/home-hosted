@@ -20,8 +20,8 @@ const HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*
 
 const LOCAL_LISTENER = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?<authority>[^/?#]+)/i
 
-export /** The reserved and homelab TLDs a public CA cannot serve (`isPublicHost` in the panel). */
-const LOCAL_TLDS = ['.localhost', '.local', '.internal', '.home.arpa', '.lan', '.home', '.test', '.invalid', '.example']
+/** The reserved and homelab TLDs a public CA cannot serve. */
+export const LOCAL_TLDS = ['.localhost', '.local', '.internal', '.home.arpa', '.lan', '.home', '.test', '.invalid', '.example']
 
 export interface ListenerDraft {
   enabled: boolean
@@ -214,9 +214,9 @@ export function applyRouteDraft(routes: readonly RouteDraft[], edited: RouteDraf
   return routes.map(route => (route.id === edited.id ? next : route))
 }
 
-/** Nameservers as typed: split on commas or newlines, trimmed, empties dropped. */
+/** Nameservers as typed: split on commas or any whitespace, empties dropped. */
 export function parseResolvers(value: string): string[] {
-  return value.split(/[\s,]+/).map(entry => entry.trim()).filter(entry => entry.length > 0)
+  return value.split(/[\s,]+/).filter(entry => entry.length > 0)
 }
 
 /** The whole patch a save sends, or `null` when nothing changed. */
@@ -279,13 +279,12 @@ export function routesPatch(
 ): ProxyRoutePatch[] | null {
   if (filled === undefined)
     return routesEqual(current, drafts) ? null : toProxyRoutes(drafts)
-  const merged = mergeReplacedList({
+  return mergeReplacedList({
     filled: filled.map(toRouteWire),
     draft: toProxyRoutes(drafts),
     live: current.map(toRouteWire),
     key: route => route.id,
   })
-  return merged
 }
 
 /** Routes both this form and another client changed: a merge cannot keep both edits, so the save refuses. */
@@ -360,8 +359,8 @@ export function uniqueCertificateId(base: string, taken: readonly string[]): str
   return uniqueId(base, taken)
 }
 
-export /** An id no other entry uses: the panel refuses duplicates outright. */
-function uniqueId(base: string, taken: readonly string[]): string {
+/** An id no other entry uses: the panel refuses duplicates outright. */
+export function uniqueId(base: string, taken: readonly string[]): string {
   const used = new Set(taken)
   if (!used.has(base))
     return base

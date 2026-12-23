@@ -10,8 +10,7 @@ import { CLIENT_HEADER, clientLabel } from '#src/shared/client-label'
 
 /**
  * Reachable before sign-in: the session routes, logout so an expired browser can still clear its
- * cookie, and the three `/api/openapi/*` shims. The shims answer without a session because they only
- * point at the document, which is public at `/openapi/*` exactly as it was before the shims existed.
+ * cookie, and the three `/api/openapi/*` shims, which only point at the public document.
  */
 export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout', '/api/openapi/spec.json', '/api/openapi/index.json', '/api/openapi/ui'])
 
@@ -44,6 +43,11 @@ export function requestIdentity(c: Context, auth: AuthService, options: { slide?
   }, { ...options, ip: requestIp(c) })
 }
 
+/** The identity the guard resolved. Read it instead of asking again: `requestIdentity` can slide the session. */
+export function guardIdentity(c: Context): AuthIdentity | undefined {
+  return c.get('identity') as AuthIdentity | undefined
+}
+
 /** Where to look next: a caller on this machine has the owner routes, a remote one needs a token. */
 function refusalHint(c: Context, auth: AuthService): string {
   const owner = `. From this machine, the owner CLI (\`${invocation()}\`) or the \`/_hh\` channel needs no account and answers the same question.`
@@ -52,6 +56,7 @@ function refusalHint(c: Context, auth: AuthService): string {
     : ` From anywhere else, create one with \`${invocation()} account create <id> --scope read,lifecycle,config,proxy,admin\` and send it.`
   return isLoopbackRequest(c) ? owner : remote
 }
+
 /**
  * Why this caller may not use `/api`, or null. A stream re-asks on every ping, so it cannot outlive
  * a sign-out or an expired session.
@@ -78,7 +83,6 @@ export function accessRefusal(c: Context, auth: AuthService, identity: AuthIdent
 
 export interface AuthGuardDeps {
   auth: AuthService
-  now?: () => number
 }
 
 /**
@@ -97,14 +101,8 @@ export function createAuthGuard(deps: AuthGuardDeps): MiddlewareHandler {
         const origin = c.req.header('origin')
         if (origin !== undefined) {
           const requestHost = c.req.header('host') ?? new URL(c.req.url).host
-          let originHost: string | null = null
-          try {
-            originHost = new URL(origin).host
-          }
-          catch {
-            originHost = null
-          }
-          if (originHost === null || originHost !== requestHost)
+          // An `Origin` that does not parse (`null`, from a sandboxed page) matches no host.
+          if (!URL.canParse(origin) || new URL(origin).host !== requestHost)
             throw new DetailedError('cross-origin request rejected', { statusCode: 403, code: 'CROSS_ORIGIN' })
         }
       }
@@ -147,7 +145,7 @@ export function requestOrigin(c: Context, auth: AuthService): ActionOrigin {
   if (injected !== undefined)
     return injected as ActionOrigin
   // The guard's own answer: a request that ended its session no longer resolves to it.
-  const identity = (c.get('identity') as AuthIdentity | undefined) ?? requestIdentity(c, auth)
+  const identity = guardIdentity(c) ?? requestIdentity(c, auth)
   const client = clientLabel(c.req.header(CLIENT_HEADER))
   return {
     actor: identity.method === 'token' ? 'agent' : 'user',
@@ -156,5 +154,3 @@ export function requestOrigin(c: Context, auth: AuthService): ActionOrigin {
     ...(client === undefined ? {} : { client }),
   }
 }
-
-export { isLoopbackRequest, requestIp } from '#src/middleware/loopback'

@@ -1,8 +1,7 @@
 import type { Context, Next } from 'hono'
 import type { ApiTokenScope } from '#src/config/secrets'
-import type { AuthIdentity } from '#src/services/auth'
 import { DetailedError } from '@namesmt/utils'
-import { PUBLIC_API_PATHS } from '#src/middleware/auth'
+import { guardIdentity, PUBLIC_API_PATHS } from '#src/middleware/auth'
 import { tokenAllows } from '#src/shared/api-scopes'
 import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
 
@@ -170,8 +169,6 @@ function ruleFor(method: string, path: string): { rule: TokenScopeRule, id?: str
   return null
 }
 
-export { tokenAllows }
-
 export function declaredTokenScopes(): Array<{ route: string, scope: ApiTokenScope, workspaceScoped: TokenScopeRule['workspaceScoped'] }> {
   return Object.entries(RULES).map(([route, rule]) => ({ route, scope: rule.scope, workspaceScoped: rule.workspaceScoped }))
 }
@@ -187,8 +184,7 @@ export interface TokenScopeGuardDeps {
  */
 export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
   return async (c: Context, next: Next) => {
-    const identity = c.get('identity') as AuthIdentity | undefined
-    const account = identity?.account
+    const account = guardIdentity(c)?.account
     if (account === undefined) {
       await next()
       return
@@ -213,7 +209,8 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
       )
     }
 
-    // An omitted or empty `?workspace=` acts on the default workspace, so the limit is checked against it.
+    // An omitted or empty `?workspace=` acts on the default workspace, so the limits are checked against it.
+    const asked = c.req.query('workspace') || undefined
     if (rule.workspaceScoped !== false && account.workspaces !== undefined) {
       if (rule.workspaceScoped === 'all') {
         throw new DetailedError(
@@ -231,11 +228,10 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
         }
       }
       else {
-        const asked = c.req.query('workspace')
-        const target = asked !== undefined && asked.length > 0 ? asked : deps.defaultWorkspaceId()
+        const target = asked ?? deps.defaultWorkspaceId()
         if (!account.workspaces.includes(target)) {
           throw new DetailedError(
-            asked === undefined || asked.length === 0
+            asked === undefined
               ? `this account is limited to ${account.workspaces.join(', ')} — a request naming no workspace acts on "${target}", which it may not use`
               : `this account is limited to ${account.workspaces.join(', ')} — it cannot act on "${asked}"`,
             { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: account.workspaces } },
@@ -247,8 +243,7 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
     if (rule.serverScoped !== undefined && account.servers !== undefined) {
       if (rule.serverScoped === 'all')
         throw new DetailedError(bulkGrantMessage(), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers } })
-      const asked = c.req.query('workspace')
-      const workspaceId = asked !== undefined && asked.length > 0 ? asked : deps.defaultWorkspaceId()
+      const workspaceId = asked ?? deps.defaultWorkspaceId()
       const serverId = match.id
       if (serverId === undefined || !grantAllowsServer(account, workspaceId, serverId)) {
         throw new DetailedError(

@@ -5,7 +5,6 @@ import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { applyPatch, PROXY_MERGE_KEYS } from '#src/config/patch'
-import { ConfigError } from '#src/config/settings'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
@@ -27,10 +26,9 @@ import { validateProxyConfig } from '#src/shared/proxy-validate'
 
 const certificateParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 
-/** The patch, applied to the live config the way the store would apply it. */
+/** The patch, merged into the live config as the store will, so what is validated is what is committed. */
 function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): ProxyConfig {
   const merged: Record<string, unknown> = { ...current }
-  // The same merge the store will apply, so what is validated is what is committed.
   applyPatch(merged, patch, PROXY_MERGE_KEYS)
   const parsed = proxyConfigSchema(merged)
   if (parsed instanceof type.errors)
@@ -145,11 +143,7 @@ export function createProxyRoute(deps: AppDeps) {
       validate('json', proxyPatchSchema),
       async (c) => {
         const limit = workspaceLimit(c)
-        /**
-         * A workspace limit confines the rows of the route table, not the engine's own knobs. A patch
-         * replaces the list, so rows outside the limit are kept in place, and a row naming a workspace
-         * outside the limit is refused.
-         */
+        // A workspace limit confines the rows of the route table, not the engine's own knobs.
         let patch = c.req.valid('json')
         if (limit !== null && patch.routes !== undefined)
           patch = { ...patch, routes: limitedRoutes(proxy().config.routes, patch.routes, limit) }
@@ -160,9 +154,7 @@ export function createProxyRoute(deps: AppDeps) {
           proxy().update(patch)
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw configFailure(error, 'INVALID_PROXY')
-          throw error
+          throw configFailure(error, 'INVALID_PROXY')
         }
 
         // Saved is saved: an engine that then fails to apply is reported in the answer, not as a failed

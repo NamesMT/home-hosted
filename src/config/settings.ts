@@ -62,6 +62,17 @@ export function assertSaveable(
   throw changedOnDisk(file)
 }
 
+/** Patches one group of `draft` in place and returns it validated; a refusal throws before anything is written. */
+export function draftGroup<T>(draft: Record<string, unknown>, key: string, patch: object, mergeKeys: Set<string>, schema: unknown): T {
+  const group = { ...(draft[key] as Record<string, unknown> | undefined) }
+  applyPatch(group, patch as Record<string, unknown>, mergeKeys)
+  draft[key] = group
+  const parsed = parseTolerant(group, schema as (input: unknown) => unknown, key, [])
+  if (parsed.error !== null)
+    throw new ConfigError(`${key}: ${parsed.error}`)
+  return parsed.value as T
+}
+
 /** The panel-wide settings file (`$HHOSTED_HOME/.hh/settings.json`). */
 export class GlobalSettingsStore {
   private raw: Record<string, unknown> = {}
@@ -242,58 +253,34 @@ export class GlobalSettingsStore {
       ['control', patch.control, CONTROL_MERGE_KEYS, controlSchema],
     ] as const
     for (const [key, value, mergeKeys, schema] of groups) {
-      if (value === undefined)
-        continue
-      draft[key] = { ...(draft[key] as Record<string, unknown> ?? {}) }
-      applyPatch(draft[key] as Record<string, unknown>, value as Record<string, unknown>, mergeKeys)
-      this.parseGroup(schema as unknown as (input: unknown) => unknown, draft[key] as Record<string, unknown>, key)
+      if (value !== undefined)
+        draftGroup(draft, key, value, mergeKeys, schema)
     }
     this.commit(draft)
   }
 
   updateControl(patch: NonNullable<SettingsPatch['control']>): ControlConfig {
-    const draft = structuredClone(this.raw)
-    draft.control = { ...(draft.control as Record<string, unknown> ?? {}) }
-    applyPatch(draft.control as Record<string, unknown>, patch as Record<string, unknown>, CONTROL_MERGE_KEYS)
-
-    const control = this.parseGroup<ControlConfig>(controlSchema as unknown as (input: unknown) => unknown, draft.control as Record<string, unknown>, 'control')
-
-    this.commit(draft)
-    return control
+    return this.updateGroup('control', patch, CONTROL_MERGE_KEYS, controlSchema)
   }
 
   updateHost(patch: NonNullable<SettingsPatch['host']>): HostConfig {
-    const draft = structuredClone(this.raw)
-    draft.host = { ...(draft.host as Record<string, unknown> ?? {}) }
-    applyPatch(draft.host as Record<string, unknown>, patch as Record<string, unknown>, EMPTY_MERGE_KEYS)
-
-    const host = this.parseGroup<HostConfig>(hostSchema as unknown as (input: unknown) => unknown, draft.host as Record<string, unknown>, 'host')
-
-    this.commit(draft)
-    return host
+    return this.updateGroup('host', patch, EMPTY_MERGE_KEYS, hostSchema)
   }
 
   updateBackups(patch: NonNullable<SettingsPatch['backups']>): BackupsConfig {
-    const draft = structuredClone(this.raw)
-    draft.backups = { ...(draft.backups as Record<string, unknown> ?? {}) }
-    applyPatch(draft.backups as Record<string, unknown>, patch as Record<string, unknown>, BACKUP_MERGE_KEYS)
-
-    const backups = this.parseGroup<BackupsConfig>(backupsSchema as unknown as (input: unknown) => unknown, draft.backups as Record<string, unknown>, 'backups')
-
-    this.commit(draft)
-    return backups
+    return this.updateGroup('backups', patch, BACKUP_MERGE_KEYS, backupsSchema)
   }
 
   /** The reverse proxy. `routes` is a list a patch replaces; `dns01` merges key by key. */
   updateProxy(patch: ProxyPatch): ProxyConfig {
+    return this.updateGroup('proxy', patch, PROXY_MERGE_KEYS, proxyConfigSchema)
+  }
+
+  private updateGroup<T>(key: string, patch: object, mergeKeys: Set<string>, schema: unknown): T {
     const draft = structuredClone(this.raw)
-    draft.proxy = { ...(draft.proxy as Record<string, unknown> ?? {}) }
-    applyPatch(draft.proxy as Record<string, unknown>, patch as Record<string, unknown>, PROXY_MERGE_KEYS)
-
-    const proxy = this.parseGroup<ProxyConfig>(proxyConfigSchema as unknown as (input: unknown) => unknown, draft.proxy as Record<string, unknown>, 'proxy')
-
+    const group = draftGroup<T>(draft, key, patch, mergeKeys, schema)
     this.commit(draft)
-    return proxy
+    return group
   }
 
   writeJsonSchema(): void {
@@ -302,13 +289,6 @@ export class GlobalSettingsStore {
     const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null
     if (current !== schema)
       writeFileAtomic(target, schema)
-  }
-
-  private parseGroup<T>(schema: (input: unknown) => unknown, value: Record<string, unknown>, label: string): T {
-    const parsed = parseTolerant(value, schema, label, [])
-    if (parsed.error !== null)
-      throw new ConfigError(`${label}: ${parsed.error}`)
-    return parsed.value as T
   }
 
   private commit(draft: Record<string, unknown>): void {

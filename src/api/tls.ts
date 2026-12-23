@@ -63,7 +63,6 @@ export function createTlsRoute(deps: AppDeps) {
             const result = await deps.controlServer.restart()
             if (!result.ok)
               logger.error(`could not reload TLS after removing the pair: ${result.error ?? 'unknown error'}`)
-            // Not `endpoint.url`: it is computed at boot and may name the old protocol.
             else logger.info(`control panel reloaded — ${deps.panel.settings.control.tls.enabled && deps.tls.servable() !== null ? 'https' : 'http'}`)
           }, error => logger.error('tls reload failed', error))
         }

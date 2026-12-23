@@ -3,7 +3,7 @@ import type { AppDeps } from '#src/app'
 import type { AuthIdentity } from '#src/services/auth'
 import { DetailedError } from '@namesmt/utils'
 import { invocation } from '#src/cli/io'
-import { accessRefusal, requestIdentity } from '#src/middleware/auth'
+import { accessRefusal, guardIdentity, requestIdentity } from '#src/middleware/auth'
 
 /**
  * The one rule for an operation a bearer credential must not perform (it could escalate past its
@@ -18,8 +18,7 @@ import { accessRefusal, requestIdentity } from '#src/middleware/auth'
  * `hint` is the CLI command that does the same from the machine.
  */
 export function requireSession(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint = `${invocation()} account`): AuthIdentity {
-  // Reuse the guard's resolved identity: a second `requestIdentity` would slide the session.
-  const identity = ((c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined) ?? requestIdentity(c, deps.auth)
+  const identity = guardIdentity(c) ?? requestIdentity(c, deps.auth)
   if (identity.method === 'token')
     throw new DetailedError(`${what} needs a signed-in session, not an API token — sign in at the panel, or run \`${hint}\` on the machine`, { statusCode: 403, code: 'SESSION_REQUIRED' })
   if (!identity.authenticated) {

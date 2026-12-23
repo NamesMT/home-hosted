@@ -13,17 +13,20 @@ export interface ApiErrorBody {
 }
 
 /**
- * A store's refusal as the API answers it: `code` for an invalid value, and `409
- * CONFIG_CHANGED_ON_DISK` when the file was edited since the panel read it (a retry succeeds).
+ * What to throw for a failed store write. A `ConfigError` becomes `code`, or `409
+ * CONFIG_CHANGED_ON_DISK` when the file was edited since the panel read it (a retry succeeds);
+ * anything else comes back unchanged.
  */
-export function configFailure(error: ConfigError, code: string, statusCode = 400): DetailedError {
+export function configFailure(error: unknown, code: string, statusCode = 400): unknown {
+  if (!(error instanceof ConfigError))
+    return error
   if (error.code === 'CONFIG_CHANGED_ON_DISK')
     return new DetailedError(error.message, { statusCode: 409, code: error.code })
   return new DetailedError(error.message, { statusCode, code })
 }
 
 export const errorHandler: HonoErrorHandler = (raw, c) => {
-  const error = raw instanceof ConfigError && raw.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(raw, raw.code) : raw
+  const error: unknown = raw instanceof ConfigError && raw.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(raw, raw.code) : raw
   const body = toErrorBody(error)
   const status = statusOf(error)
 

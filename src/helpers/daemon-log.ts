@@ -96,10 +96,31 @@ function withoutTrailingBlank(lines: string[]): string[] {
 
 /**
  * The last `lines` lines across the whole rotation, oldest first, reading only the tail when it can.
- * `end` leaves out what the current file has past that byte.
+ * `end` leaves out what the current file has past that byte. Files are listed from the directory, not
+ * from `keep`: a rotation above a lowered ceiling still exists until the next prune.
  */
 export function readLog(file: string, lines: number, end = Number.POSITIVE_INFINITY): string[] {
-  return readRotated(file, lines, end)
+  const files = rotationFiles(file)
+  if (files.length === 0)
+    return []
+
+  if (lines <= 0)
+    return [...logLines(file, end)]
+
+  // Concatenate bytes, not arrays of lines: a rotation's unterminated last line joins the next file's first.
+  const chunks: Buffer[] = []
+  let newlines = 0
+  for (const candidate of files) {
+    const chunk = readTail(candidate, lines + 1, candidate === file ? end : Number.POSITIVE_INFINITY)
+    // A file that exists but cannot be read: fall back to reading everything.
+    if (chunk === null)
+      return [...logLines(file, end)]
+    chunks.unshift(chunk)
+    newlines += countNewlines(chunk)
+    if (newlines >= lines + 1)
+      break
+  }
+  return withoutTrailingBlank(Buffer.concat(chunks).toString('utf8').split('\n')).slice(-lines)
 }
 
 /** Every line of the whole rotation, oldest first, holding one block at a time. Unreadable files are skipped. */
@@ -197,34 +218,6 @@ function readTail(file: string, lines: number, limit: number): Buffer | null {
   finally {
     fs.closeSync(handle)
   }
-}
-
-/**
- * The last `lines` lines across `<id>.log`, `<id>.log.1` … `<id>.log.<keep>`. Listed from the
- * directory, not from `keep`: a rotation above a lowered ceiling still exists until the next prune.
- */
-function readRotated(file: string, lines: number, end: number): string[] {
-  const files = rotationFiles(file)
-  if (files.length === 0)
-    return []
-
-  if (lines <= 0)
-    return [...logLines(file, end)]
-
-  // Concatenate bytes, not arrays of lines: a rotation's unterminated last line joins the next file's first.
-  const chunks: Buffer[] = []
-  let newlines = 0
-  for (const candidate of files) {
-    const chunk = readTail(candidate, lines + 1, candidate === file ? end : Number.POSITIVE_INFINITY)
-    // A file that exists but cannot be read: fall back to reading everything.
-    if (chunk === null)
-      return [...logLines(file, end)]
-    chunks.unshift(chunk)
-    newlines += countNewlines(chunk)
-    if (newlines >= lines + 1)
-      break
-  }
-  return withoutTrailingBlank(Buffer.concat(chunks).toString('utf8').split('\n')).slice(-lines)
 }
 
 /** The files one log is spread across, newest first, numerically ordered (`.10` after `.2`). */

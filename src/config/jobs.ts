@@ -10,12 +10,6 @@ import { cronProblem } from '#src/shared/cron'
 import { errorMessage } from '#src/shared/error-message'
 import { isRecord } from '#src/shared/shape'
 
-/**
- * A workspace's jobs, read from `jobs.config.json`. Each job is checked on its own: a broken one
- * becomes a row with a `problem` and the rest still run. The parsed file is cached and re-read only
- * when `refresh()` sees it change, so the 1 Hz tick and the state frame cost no syscall.
- */
-
 export type JobEntry
   = | { ok: true, job: JobConfig }
     | { ok: false, id: string, problem: string, raw: Record<string, unknown> }
@@ -29,6 +23,11 @@ export interface JobsSnapshot {
 
 const EMPTY: JobsSnapshot = { entries: [], fileError: null }
 
+/**
+ * A workspace's jobs, read from `jobs.config.json`. Each job is checked on its own: a broken one
+ * becomes a row with a `problem` and the rest still run. The parsed file is cached and re-read only
+ * when `refresh()` sees it change, so the 1 Hz tick and the state frame cost no syscall.
+ */
 export class JobStore {
   private snapshot: JobsSnapshot | null = null
   /** The raw entries the snapshot came from, so a write keeps a broken entry as the person left it. */

@@ -2,9 +2,19 @@ import type { Fixture } from './fixture'
 import fs from 'node:fs'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConfigError, GlobalSettingsStore } from '#src/config/settings'
 import { settingsSavedSchema, settingsViewSchema, workspaceSettingsSavedSchema, workspaceSettingsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
+
+/** The settings group the parser refuses, for a refusal no request body can cause. */
+const refusal = vi.hoisted(() => ({ group: null as string | null }))
+vi.mock('#src/config/parse', async (importOriginal) => {
+  const real = await importOriginal<typeof import('#src/config/parse')>()
+  return {
+    ...real,
+    parseTolerant: (...args: Parameters<typeof real.parseTolerant>) =>
+      args[2] === refusal.group ? { value: null, error: 'refused for the test' } : real.parseTolerant(...args),
+  }
+})
 
 const fixtures: Fixture[] = []
 
@@ -226,16 +236,11 @@ describe('a patch the store refuses part of', () => {
 
   it('writes no panel group when a later one is refused', async () => {
     const created = await app()
-    const prototype = GlobalSettingsStore.prototype as unknown as { parseGroup: (...args: unknown[]) => unknown }
-    const real = prototype.parseGroup
-    vi.spyOn(prototype, 'parseGroup').mockImplementation(function (this: unknown, ...args: unknown[]) {
-      if (args[2] === 'control')
-        throw new ConfigError('control: refused for the test')
-      return real.apply(this, args)
-    })
     const before = created.settings.host.intervalMs
+    refusal.group = 'control'
     const response = await patch(created, { host: { intervalMs: before + 5000 }, control: { label: 'x' } })
-    vi.restoreAllMocks()
+    refusal.group = null
+    expect(await response.clone().json()).toMatchObject({ message: 'control: refused for the test' })
     expect(response.status).toBe(400)
     expect(created.settings.host.intervalMs).toBe(before)
   })

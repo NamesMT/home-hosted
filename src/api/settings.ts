@@ -1,6 +1,5 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
-import type { AuthIdentity } from '#src/services/auth'
 import type { WorkspaceRuntime } from '#src/services/panel'
 import type { SettingsPatch } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
@@ -11,7 +10,6 @@ import { describeRoute } from 'hono-openapi'
 import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { mergeGroup } from '#src/config/patch'
-import { ConfigError } from '#src/config/store'
 import { displayHost } from '#src/helpers/bind'
 import { afterResponse } from '#src/helpers/deferred'
 import { configFailure } from '#src/helpers/error'
@@ -20,6 +18,7 @@ import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { guardIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { offsiteProblem } from '#src/services/backups/offsite'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
@@ -52,8 +51,7 @@ function sanitizeName(name: string): string {
  * them: an archive holds every workspace, and the temperature command runs for the whole panel.
  */
 function requireWholePanel(c: Context, what: string): void {
-  const identity = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
-  const workspaces = identity?.account?.workspaces
+  const workspaces = guardIdentity(c)?.account?.workspaces
   if (workspaces !== undefined) {
     throw new DetailedError(
       `this account is limited to ${workspaces.join(', ')} — ${what} spans every workspace, and a workspace limit cannot narrow it`,
@@ -170,9 +168,7 @@ export function createSettingsRoute(deps: AppDeps) {
           settings.updateGroups(patch)
       }
       catch (error) {
-        if (error instanceof ConfigError)
-          throw configFailure(error, 'INVALID_SETTINGS')
-        throw error
+        throw configFailure(error, 'INVALID_SETTINGS')
       }
 
       // Who may use the panel can change with `auth` (on/off, session lifetime): open streams re-ask.
@@ -186,8 +182,8 @@ export function createSettingsRoute(deps: AppDeps) {
       let targetUrl: string | null = null
 
       if (endpointChanged || proxyChanged || tlsChanged) {
-      // Moving the listener kills the connection serving this response, so it happens afterwards; a
-      // failure reverts the config and shows as `restartRequired`.
+        // Moving the listener kills the connection serving this response, so it happens afterwards; a
+        // failure reverts the config and shows as `restartRequired`.
         const nextProtocol = tlsChanged ? (next.tls.enabled ? 'https' : 'http') : deps.controlServer.endpoint.protocol
         targetUrl = `${nextProtocol}://${displayHost(next.host)}:${next.port}`
 
@@ -212,7 +208,7 @@ export function createSettingsRoute(deps: AppDeps) {
       }
 
       return c.json({
-      // `control` is the listener live now; `targetUrl` is where it is about to be.
+        // `control` is the listener live now; `targetUrl` is where it is about to be.
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
         backups: narrowBackupsFor(deps.backups.view(), workspaceLimit(c)),
@@ -243,9 +239,7 @@ export function createSettingsRoute(deps: AppDeps) {
       return c.json({ ok: true })
     })
 
-  /**
-   * Replace the panel's UI with an uploaded static build, validated and staged before the swap.
-   */
+    /** Replace the panel's UI with an uploaded static build, validated and staged before the swap. */
     .post('/settings/ui', describeRoute({
       tags: ['panel'],
       summary: 'Replace the panel UI with an uploaded static build',
@@ -333,9 +327,7 @@ export function createSettingsRoute(deps: AppDeps) {
             runtime.secrets.forgetTelegramTokens(runtime.store.notifications.destinations.map(destination => destination.id))
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw configFailure(error, 'INVALID_SETTINGS')
-          throw error
+          throw configFailure(error, 'INVALID_SETTINGS')
         }
 
         return c.json(buildWorkspaceSettings(runtime))

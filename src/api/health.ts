@@ -38,7 +38,6 @@ export function createHealthRoute(deps: AppDeps) {
         const state = deps.panel.getState()
         // Every workspace's servers, so a crash anywhere degrades the panel.
         const servers = state.workspaces.flatMap(workspace => workspace.servers)
-        // One predicate, shared with the UIs (`#src/shared/server-attention`).
         const broken = servers.filter(needsAttention)
         // Detail is for a signed-in browser, an API token, or the local channel's token (what `status`
         // holds); the status line stays public.

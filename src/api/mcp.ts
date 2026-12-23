@@ -24,11 +24,11 @@ import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { appVersion } from '#src/helpers/version'
-import { handleMcpMessage, headerMismatch, httpStatusFor, MCP_SCOPE_HEADER, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
+import { handleMcpMessage, headerMismatch, httpStatusFor, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
 import { McpApiError } from '#src/mcp/tools'
-import { INTERNAL_FREE_PORT, INTERNAL_IDENTITY, INTERNAL_ORIGIN } from '#src/middleware/auth'
+import { guardIdentity, INTERNAL_FREE_PORT, INTERNAL_IDENTITY, INTERNAL_ORIGIN } from '#src/middleware/auth'
 import { requireLocalControl } from '#src/middleware/local-control'
-import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
+import { API_TOKEN_SCOPES, MCP_SCOPE_HEADER } from '#src/shared/api-scopes'
 import { CLIENT_HEADER, clientLabel } from '#src/shared/client-label'
 import { lazy } from '#src/shared/lazy'
 import { clientName } from '#src/shared/mcp-client-name'
@@ -118,8 +118,6 @@ async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTo
     ...(account === undefined ? {} : { account }),
     ...(client === undefined ? {} : { client }),
   }
-  // One message per POST (2025-06-18 on); an older client's batch is answered item by item.
-  const batch = Array.isArray(message) ? message : null
   const context = {
     version: appVersion(),
     scopes,
@@ -132,8 +130,9 @@ async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTo
       ...call,
     }),
   }
-  if (batch !== null) {
-    const answers = (await Promise.all(batch.map(item => handleMcpMessage(item, context)))).filter(item => item !== null)
+  // One message per POST (2025-06-18 on); an older client's batch is answered item by item.
+  if (Array.isArray(message)) {
+    const answers = (await Promise.all(message.map(item => handleMcpMessage(item, context)))).filter(item => item !== null)
     return answers.length === 0 ? c.body(null, 202) : c.json(answers)
   }
 
@@ -157,7 +156,7 @@ function notAllowed(c: Context): never {
 export function createMcpApiRoute(self: AppSelf, deps: Pick<AppDeps, 'mcpCalls'> = {}) {
   return appFactory.createApp()
     .post('/mcp', describeRoute(mcpDoc), async (c) => {
-      const outer = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
+      const outer = guardIdentity(c)
       // The guard let this caller through. One it let through without a credential (authentication
       // off, on this machine) acts with every scope, exactly as it would on any other route.
       const identity: AuthIdentity = outer?.authenticated === true ? outer : { authenticated: true, method: 'token', session: null }

@@ -1,9 +1,9 @@
 import type { Context } from 'hono'
-import type { AuthIdentity } from '#src/services/auth'
 import type { WorkspaceRuntime } from '#src/services/panel'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { WorkspaceError } from '#src/config/workspaces'
+import { guardIdentity } from '#src/middleware/auth'
 import { lazy } from '#src/shared/lazy'
 
 /**
@@ -42,31 +42,23 @@ export function workspaceOf(c: Context, deps: { panel: { requireWorkspace: (id?:
 }
 
 /**
- * The workspaces a credential may read, or `null` for no narrowing.
- *
- * The token-scope guard checks routes that name a workspace. A panel-wide route that publishes
- * per-workspace data asks this instead, so the guard, the feed, the scrape and the snapshots agree.
- * A session of a limited account is narrowed too.
+ * The workspaces a credential (a session too) may read, or `null` for no narrowing. The token-scope
+ * guard checks routes that name a workspace; a panel-wide route publishing per-workspace data asks this.
  */
 export function workspaceLimit(c: Context): string[] | null {
-  // Reuse the guard's resolved identity: a second `requestIdentity` would slide the session.
-  const identity = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
-  return identity?.account?.workspaces ?? null
+  return guardIdentity(c)?.account?.workspaces ?? null
 }
 
-export function limitAllows(limit: string[] | null, workspaceId: string): boolean {
+export function limitAllows(limit: readonly string[] | null, workspaceId: string): boolean {
   return limit === null || limit.includes(workspaceId)
 }
 
 /**
- * The workspaces whose config declares `serverId`, asking each store as it is now. An id is unique only
- * inside its workspace, so this is how a caller that guessed the wrong one is sent to the right one.
- *
- * A credential limited to some workspaces is told only about those: naming the others would hand it a
- * map of workspaces it may not use, and the error would answer a question the limit forbids.
+ * The workspaces whose config declares `serverId`, to send a caller that guessed the wrong one to the
+ * right one. A limited credential is told only about the workspaces it may use.
  */
 export function workspacesDeclaring(panel: { workspaces: () => readonly WorkspaceRuntime[] }, serverId: string, limit: readonly string[] | null): string[] {
   return panel.workspaces()
-    .filter(runtime => (limit === null || limit.includes(runtime.id)) && runtime.store.getServer(serverId) !== undefined)
+    .filter(runtime => limitAllows(limit, runtime.id) && runtime.store.getServer(serverId) !== undefined)
     .map(runtime => runtime.id)
 }

@@ -62,6 +62,19 @@ const oneJob = lazy(() => type({ 'id': jobId, 'workspace?': workspace }).onUndec
 
 const enc = encodeURIComponent
 
+/** The request options that carry a tool's `workspace` argument, which every id is read within. */
+function inWorkspaceOf(args: Record<string, unknown>): { query: { workspace: string | undefined } } {
+  return { query: { workspace: args.workspace as string | undefined } }
+}
+
+function serverPath(args: Record<string, unknown>, action = ''): string {
+  return `/api/servers/${enc(args.id as string)}${action}`
+}
+
+function jobPath(args: Record<string, unknown>, action = ''): string {
+  return `/api/jobs/${enc(args.id as string)}${action}`
+}
+
 const changesInput = lazy(() => type('object').describe('only the fields to change; `env` merges key by key and a null value removes a variable; a list such as `args` is replaced whole'))
 
 /**
@@ -203,7 +216,7 @@ async function startAndWait(api: McpApi, args: Record<string, unknown>, accept: 
   for (;;) {
     let view: ServerView
     try {
-      view = (await api.request('GET', `/api/servers/${enc(id)}`, { query: { workspace: args.workspace as string | undefined } }) as { server: ServerView }).server
+      view = (await api.request('GET', `/api/servers/${enc(id)}`, inWorkspaceOf(args)) as { server: ServerView }).server
     }
     catch (error) {
       if (!(error instanceof McpApiError))
@@ -403,7 +416,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: inWorkspace,
     run: async (args, api) => {
-      const { servers } = await api.request('GET', '/api/servers', { query: { workspace: args.workspace as string | undefined } }) as { servers: ServerView[] }
+      const { servers } = await api.request('GET', '/api/servers', inWorkspaceOf(args)) as { servers: ServerView[] }
       return data({ servers: servers.map(serverRow) })
     },
   },
@@ -415,7 +428,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: oneServer,
     run: async (args, api) => {
-      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } }) as { server: ServerView }
+      const { server } = await api.request('GET', serverPath(args), inWorkspaceOf(args)) as { server: ServerView }
       const { history: _history, resources: _resources, ...rest } = server
       return data({ server: {
         ...rest,
@@ -433,8 +446,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: oneServer,
     run: async (args, api) => {
-      const query = { workspace: args.workspace as string | undefined }
-      const { server } = await api.request('GET', `/api/servers/${enc(args.id as string)}`, { query }) as { server: { id: string, workspaceId: string, history: ServerHistory } }
+      const { query } = inWorkspaceOf(args)
+      const { server } = await api.request('GET', serverPath(args), { query }) as { server: { id: string, workspaceId: string, history: ServerHistory } }
       return historyAnswer(server.id, server.workspaceId, server.history)
     },
   },
@@ -462,8 +475,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'freePort?': type('boolean').describe('free the port first when a stale process holds it'), 'waitSeconds?': waitSeconds }).onUndeclaredKey('reject')),
     run: async (args, api) => {
-      const query = { workspace: args.workspace as string | undefined }
-      const accept = (): Promise<unknown> => api.request('POST', `/api/servers/${enc(args.id as string)}/start`, { query, freePortBeforeStart: args.freePort === true })
+      const { query } = inWorkspaceOf(args)
+      const accept = (): Promise<unknown> => api.request('POST', serverPath(args, '/start'), { query, freePortBeforeStart: args.freePort === true })
       return args.waitSeconds !== undefined
         ? startAndWait(api, args, accept)
         : action(await accept(), `${String(args.id)} start accepted; verify status and health with get_server`)
@@ -476,7 +489,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneServer,
-    run: async (args, api) => action(await api.request('POST', `/api/servers/${enc(args.id as string)}/stop`, { query: { workspace: args.workspace as string | undefined } }), `${String(args.id)} stopped`),
+    run: async (args, api) => action(await api.request('POST', serverPath(args, '/stop'), inWorkspaceOf(args)), `${String(args.id)} stopped`),
   },
   {
     name: 'restart_server',
@@ -486,7 +499,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'waitSeconds?': waitSeconds }).onUndeclaredKey('reject')),
     run: async (args, api) => {
-      const accept = (): Promise<unknown> => api.request('POST', `/api/servers/${enc(args.id as string)}/restart`, { query: { workspace: args.workspace as string | undefined } })
+      const accept = (): Promise<unknown> => api.request('POST', serverPath(args, '/restart'), inWorkspaceOf(args))
       return args.waitSeconds !== undefined
         ? startAndWait(api, args, accept)
         : action(await accept(), `${String(args.id)} restart accepted; verify status and health with get_server`)
@@ -499,7 +512,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneServer,
-    run: async (args, api) => action(await api.request('POST', `/api/servers/${enc(args.id as string)}/free-port`, { query: { workspace: args.workspace as string | undefined } }), 'port freed'),
+    run: async (args, api) => action(await api.request('POST', serverPath(args, '/free-port'), inWorkspaceOf(args)), 'port freed'),
   },
   {
     name: 'deploy_server',
@@ -508,7 +521,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     input: oneServer,
-    run: async (args, api) => data(await api.request('POST', `/api/servers/${enc(args.id as string)}/deploy`, { query: { workspace: args.workspace as string | undefined } }) as Record<string, unknown>),
+    run: async (args, api) => data(await api.request('POST', serverPath(args, '/deploy'), inWorkspaceOf(args)) as Record<string, unknown>),
   },
   {
     name: 'add_server',
@@ -542,8 +555,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),
     run: async (args, api) => {
-      const path = `/api/servers/${enc(args.id as string)}`
-      const query = { workspace: args.workspace as string | undefined }
+      const path = serverPath(args)
+      const { query } = inWorkspaceOf(args)
       const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { server: { config: { env?: Record<string, string> } } }).server.config.env)
       const written = await api.request('PATCH', path, { query, body }) as { warnings?: string[] }
       // PATCH answers the stored entry; the view is what knows whether the running process is stale.
@@ -563,7 +576,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneServer,
     run: async (args, api) => {
-      await api.request('DELETE', `/api/servers/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } })
+      await api.request('DELETE', serverPath(args), inWorkspaceOf(args))
       return { text: `${String(args.id)} removed`, structured: { ok: true } }
     },
   },
@@ -575,7 +588,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: inWorkspace,
     run: async (args, api) => {
-      const list = await api.request('GET', '/api/jobs', { query: { workspace: args.workspace as string | undefined } }) as { jobs: Array<Record<string, unknown>>, fileError?: string }
+      const list = await api.request('GET', '/api/jobs', inWorkspaceOf(args)) as { jobs: Array<Record<string, unknown>>, fileError?: string }
       const jobs = list.jobs.map(({ lastRunAt: _a, lastExitCode: _b, ...job }) => job)
       return data({ jobs, ...(list.fileError === undefined ? {} : { fileError: list.fileError }) })
     },
@@ -614,8 +627,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': jobId, 'workspace?': workspace, 'changes': changesInput }).onUndeclaredKey('reject')),
     run: async (args, api) => {
-      const path = `/api/jobs/${enc(args.id as string)}`
-      const query = { workspace: args.workspace as string | undefined }
+      const path = jobPath(args)
+      const { query } = inWorkspaceOf(args)
       const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { job: { env?: Record<string, string> } }).job.env)
       return writeAnswer(await api.request('PATCH', path, { query, body }), (args.changes as { env?: unknown }).env)
     },
@@ -628,7 +641,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneJob,
     run: async (args, api) => {
-      await api.request('DELETE', `/api/jobs/${enc(args.id as string)}`, { query: { workspace: args.workspace as string | undefined } })
+      await api.request('DELETE', jobPath(args), inWorkspaceOf(args))
       return { text: `${String(args.id)} removed`, structured: { ok: true } }
     },
   },
@@ -639,7 +652,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     input: oneJob,
-    run: async (args, api) => data(await api.request('POST', `/api/jobs/${enc(args.id as string)}/run`, { query: { workspace: args.workspace as string | undefined } }) as Record<string, unknown>),
+    run: async (args, api) => data(await api.request('POST', jobPath(args, '/run'), inWorkspaceOf(args)) as Record<string, unknown>),
   },
   {
     name: 'job_log',
@@ -649,7 +662,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: lazy(() => type({ 'id': jobId, 'workspace?': workspace, 'lines?': type('50 <= number.integer <= 5000').describe('how many lines; default 100') }).onUndeclaredKey('reject')),
     run: async (args, api) => {
-      const log = await api.request('GET', `/api/jobs/${enc(args.id as string)}/log`, { query: { workspace: args.workspace as string | undefined, tail: (args.lines as number | undefined) ?? 100 } }) as { enabled: boolean, lines: Array<{ stream: string, text: string }> }
+      const log = await api.request('GET', jobPath(args, '/log'), { query: { workspace: args.workspace as string | undefined, tail: (args.lines as number | undefined) ?? 100 } }) as { enabled: boolean, lines: Array<{ stream: string, text: string }> }
       if (!log.enabled)
         return { text: 'this workspace does not keep job logs (logs.persist is off)' }
       return { text: log.lines.length === 0 ? '(no output yet)' : outputText(sourceOf('job', args.id as string, args.workspace as string | undefined), log.lines) }

@@ -94,6 +94,3 @@ export const logHistoryViewSchema = lazy(() => type({
   lines: logLineSchema.array(),
 }))
 export type LogHistoryView = typeof logHistoryViewSchema.infer
-
-/** The same answer under the name the route table used; one schema, so the two cannot drift. */
-export const logLinesResponseSchema = logHistoryViewSchema

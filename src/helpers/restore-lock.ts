@@ -5,9 +5,9 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { ensureStateDir } from '#src/helpers/paths'
 
 /**
- * A lock file that stops two restores — the panel's and the offline CLI's alike — from writing the
- * same host at once. A dead holder is detected by pid *and* start time, so a recycled pid is not
- * mistaken for a live one.
+ * A lock file that stops the panel and the offline CLI from doing the same exclusive work at once: a
+ * restore, an off-site copy, a secrets write. A dead holder is detected by pid *and* start time, so a
+ * recycled pid is not mistaken for a live one.
  */
 
 /** How long a restore may hold the lock before another waits no longer on it. */

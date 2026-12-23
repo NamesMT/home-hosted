@@ -247,8 +247,7 @@ async function cancelBody(reader: ReadableStreamDefaultReader<Uint8Array>): Prom
  *
  * `id` is the frame's `id:` line — the panel-wide sequence — and it is on every frame the panel
  * sends. A consumer that keeps the last one can hand it back as `events({ since })` to resume. It is
- * **absent**, not `null`, on a frame that carried no `id:` line, so a body without one yields the
- * same objects it always did.
+ * **absent**, not `null`, on a frame that carried no `id:` line.
  */
 export async function* readEventStream(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string, data: string, id?: string }> {
   const decoder = new TextDecoder()

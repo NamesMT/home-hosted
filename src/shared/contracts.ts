@@ -4,9 +4,7 @@ import { backupEntrySchema, backupFileSchema, backupsViewSchema } from './contra
 import { ddnsStatusSchema } from './contracts/ddns'
 import { proxyViewSchema } from './contracts/proxy'
 import { HOST_ALERT_DEFAULTS, LOAD_ALERT_PER_CPU_DEFAULT } from './host-readings'
-
 import { lazy } from './lazy'
-
 import { integerParam } from './query-params'
 
 /** Schemas shared by the control plane and the UIs: server entries, panel settings, API DTOs, SSE frames. */
@@ -202,14 +200,12 @@ export const secretEnvNamesSchema = lazy(() => type(secretEnvNameSchema.array())
 
 /** Uniqueness is checked here, not by a schema narrow, so the schema still renders to JSON Schema. */
 export function duplicateSecretEnvNames(names: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const name of names) {
-    if (seen.has(name))
-      duplicates.add(name)
-    seen.add(name)
-  }
-  return [...duplicates]
+  return duplicatesIn(names)
+}
+
+/** Each repeated value once, in order. */
+function duplicatesIn(values: readonly string[]): string[] {
+  return [...new Set(values.filter((value, index) => values.indexOf(value) !== index))]
 }
 
 /** Only the shape (exactly five fields); `cronProblem()` checks the contents at every write. */
@@ -547,14 +543,7 @@ export const notificationsSchema = lazy(() => type({
 
 /** Ids that appear more than once, so a write can refuse them (a schema narrow would break JSON Schema). */
 export function duplicateWebhookIds(targets: ReadonlyArray<{ id: string }>): string[] {
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const target of targets) {
-    if (seen.has(target.id))
-      duplicates.add(target.id)
-    seen.add(target.id)
-  }
-  return [...duplicates]
+  return duplicatesIn(targets.map(target => target.id))
 }
 export type NotificationsConfig = typeof notificationsSchema.infer
 
@@ -1640,7 +1629,6 @@ export {
   jobLogViewSchema,
   logHistoryQuerySchema,
   logHistoryViewSchema,
-  logLinesResponseSchema,
   logPageQuerySchema,
   logServersViewSchema,
 } from './contracts/logs'

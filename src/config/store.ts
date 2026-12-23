@@ -15,7 +15,7 @@ import path from 'node:path'
 import { type } from 'arktype'
 import { invocation } from '#src/cli/io'
 import { planConfigMigrations, UNSTAMPED_SCHEMA } from '#src/config/migrations'
-import { parseServersFile, parseTolerant, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
+import { parseServersFile, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
 import { applyPatch, DDNS_MERGE_KEYS, EMPTY_MERGE_KEYS, NOTIFICATION_MERGE_KEYS, SERVER_MERGE_KEYS } from '#src/config/patch'
 import {
   ddnsConfigSchema,
@@ -28,7 +28,7 @@ import {
   workspaceSettingsSchema,
 } from '#src/config/schema'
 import { SEED_SERVERS_FILE, SEED_WORKSPACE_SETTINGS } from '#src/config/seed'
-import { assertSaveable, ConfigError } from '#src/config/settings'
+import { assertSaveable, ConfigError, draftGroup } from '#src/config/settings'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { validateDdnsConfig } from '#src/providers/ddns'
@@ -319,22 +319,14 @@ export class WorkspaceStore {
 
   updateDefaults(patch: NonNullable<WorkspaceSettingsPatch['defaults']>): ServerDefaults {
     const draft = structuredClone(this.rawSettings)
-    draft.defaults = { ...(draft.defaults as Record<string, unknown> ?? {}) }
-    applyPatch(draft.defaults as Record<string, unknown>, patch as Record<string, unknown>, SERVER_MERGE_KEYS)
-
-    const defaults = this.parseGroup<ServerDefaults>(defaultsSchema as unknown as (input: unknown) => unknown, draft.defaults as Record<string, unknown>, 'defaults')
-
+    const defaults = draftGroup<ServerDefaults>(draft, 'defaults', patch, SERVER_MERGE_KEYS, defaultsSchema)
     this.commitSettings(draft)
     return defaults
   }
 
   updateLogs(patch: NonNullable<WorkspaceSettingsPatch['logs']>): LogsConfig {
     const draft = structuredClone(this.rawSettings)
-    draft.logs = { ...(draft.logs as Record<string, unknown> ?? {}) }
-    applyPatch(draft.logs as Record<string, unknown>, patch as Record<string, unknown>, EMPTY_MERGE_KEYS)
-
-    const logs = this.parseGroup<LogsConfig>(logsSchema as unknown as (input: unknown) => unknown, draft.logs as Record<string, unknown>, 'logs')
-
+    const logs = draftGroup<LogsConfig>(draft, 'logs', patch, EMPTY_MERGE_KEYS, logsSchema)
     this.commitSettings(draft)
     return logs
   }
@@ -352,26 +344,17 @@ export class WorkspaceStore {
    */
   updateSettingsGroups(patch: Pick<WorkspaceSettingsPatch, 'defaults' | 'logs' | 'notifications'>): void {
     const draft = structuredClone(this.rawSettings)
-    if (patch.defaults !== undefined) {
-      draft.defaults = { ...(draft.defaults as Record<string, unknown> ?? {}) }
-      applyPatch(draft.defaults as Record<string, unknown>, patch.defaults as Record<string, unknown>, SERVER_MERGE_KEYS)
-      this.parseGroup(defaultsSchema as unknown as (input: unknown) => unknown, draft.defaults as Record<string, unknown>, 'defaults')
-    }
-    if (patch.logs !== undefined) {
-      draft.logs = { ...(draft.logs as Record<string, unknown> ?? {}) }
-      applyPatch(draft.logs as Record<string, unknown>, patch.logs as Record<string, unknown>, EMPTY_MERGE_KEYS)
-      this.parseGroup(logsSchema as unknown as (input: unknown) => unknown, draft.logs as Record<string, unknown>, 'logs')
-    }
+    if (patch.defaults !== undefined)
+      draftGroup(draft, 'defaults', patch.defaults, SERVER_MERGE_KEYS, defaultsSchema)
+    if (patch.logs !== undefined)
+      draftGroup(draft, 'logs', patch.logs, EMPTY_MERGE_KEYS, logsSchema)
     if (patch.notifications !== undefined)
       this.draftNotifications(draft, patch.notifications)
     this.commitSettings(draft)
   }
 
   private draftNotifications(draft: Record<string, unknown>, patch: NonNullable<WorkspaceSettingsPatch['notifications']>): NotificationsConfig {
-    draft.notifications = { ...(draft.notifications as Record<string, unknown> ?? {}) }
-    applyPatch(draft.notifications as Record<string, unknown>, patch as Record<string, unknown>, NOTIFICATION_MERGE_KEYS)
-
-    const notifications = this.parseGroup<NotificationsConfig>(notificationsSchema as unknown as (input: unknown) => unknown, draft.notifications as Record<string, unknown>, 'notifications')
+    const notifications = draftGroup<NotificationsConfig>(draft, 'notifications', patch, NOTIFICATION_MERGE_KEYS, notificationsSchema)
 
     // Ids key the cooldown and last result; refused here because a schema predicate breaks `toJsonSchema`.
     const duplicates = duplicateWebhookIds(notifications.destinations)
@@ -393,10 +376,7 @@ export class WorkspaceStore {
   /** Merges the nested groups and replaces the `accounts` and `domains` lists whole. */
   updateDdns(patch: DdnsPatch): DdnsConfig {
     const draft = structuredClone(this.rawSettings)
-    draft.ddns = { ...(draft.ddns as Record<string, unknown> ?? {}) }
-    applyPatch(draft.ddns as Record<string, unknown>, patch as Record<string, unknown>, DDNS_MERGE_KEYS)
-
-    const parsed = this.parseGroup<DdnsConfig>(ddnsConfigSchema as unknown as (input: unknown) => unknown, draft.ddns as Record<string, unknown>, 'ddns')
+    const parsed = draftGroup<DdnsConfig>(draft, 'ddns', patch, DDNS_MERGE_KEYS, ddnsConfigSchema)
 
     const problems = validateDdnsConfig(parsed)
     if (problems.length > 0)
@@ -423,16 +403,13 @@ export class WorkspaceStore {
   putServer(input: Record<string, unknown>): { server: ServerConfig, created: boolean } {
     const draft = structuredClone(this.rawServers)
     const list = (draft.servers as Record<string, unknown>[] | undefined) ?? (draft.servers = [])
-    const index = list.findIndex(entry => entry.id === input.id)
-    const created = index < 0
+    const found = list.findIndex(entry => entry.id === input.id)
+    const created = found < 0
 
     // Replace in place to keep the list order; a create appends.
-    if (created)
-      list.push(structuredClone(input))
-    else
-      list[index] = structuredClone(input)
-
-    const validated = this.validateServer(list[created ? list.length - 1 : index]!, `servers[${created ? list.length - 1 : index}]`)
+    const index = created ? list.length : found
+    list[index] = structuredClone(input)
+    const validated = this.validateServer(list[index]!, `servers[${index}]`)
     this.commitServers(draft)
     return { server: validated, created }
   }
@@ -458,13 +435,6 @@ export class WorkspaceStore {
     const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
     if (current !== text)
       writeFileAtomic(file, text)
-  }
-
-  private parseGroup<T>(schema: (input: unknown) => unknown, value: Record<string, unknown>, label: string): T {
-    const parsed = parseTolerant(value, schema, label, [])
-    if (parsed.error !== null)
-      throw new ConfigError(`${label}: ${parsed.error}`)
-    return parsed.value as T
   }
 
   /** One entry against the schema and `serverKindProblems`, which sees the entry's own keys before defaults merge in. */

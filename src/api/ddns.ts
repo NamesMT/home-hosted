@@ -4,7 +4,6 @@ import type { DdnsConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
-import { ConfigError } from '#src/config/store'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
@@ -72,9 +71,7 @@ export function createDdnsRoute(deps: AppDeps) {
           runtime.store.updateDdns(config)
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw configFailure(error, 'INVALID_DDNS')
-          throw error
+          throw configFailure(error, 'INVALID_DDNS')
         }
 
         // A removed account takes its stored secret with it.

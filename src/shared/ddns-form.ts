@@ -11,19 +11,15 @@ export type DraftConfig = Omit<DdnsConfig, 'domains' | 'accounts'> & { domains: 
 
 let counter = 0
 
-function newDraftKey(): string {
+export function newDraftDomainKey(): string {
   counter += 1
   return `ddns-row-${counter}`
-}
-
-export function newDraftDomainKey(): string {
-  return newDraftKey()
 }
 
 /** A detached, plain copy of a config the form may hold reactively (see `clonePlain`). */
 export function cloneDdnsConfig(config: DdnsConfig | DraftConfig): DraftConfig {
   const clone = clonePlain(config) as DraftConfig
-  clone.domains = clone.domains.map(domain => ({ ...domain, key: (domain as DraftDomain).key ?? newDraftKey() }))
+  clone.domains = clone.domains.map(domain => ({ ...domain, key: (domain as DraftDomain).key ?? newDraftDomainKey() }))
   return clone
 }
 

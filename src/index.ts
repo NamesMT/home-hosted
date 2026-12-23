@@ -50,7 +50,6 @@ import { AuthService } from '#src/services/auth'
 import { BackupAlerts } from '#src/services/backup-alerts'
 import { BackupService } from '#src/services/backups'
 import { CertificateAlerts, panelCertificate } from '#src/services/certificate-alerts'
-import { ConfigWatch } from '#src/services/config-watch'
 import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { EventHub } from '#src/services/events'
 import { checkExposure, checkProxyExposure, proxyTrustWarning } from '#src/services/exposure'
@@ -506,8 +505,6 @@ function printEffectiveConfig(settings: GlobalSettingsStore, registry: Workspace
 
   process.stdout.write(`${JSON.stringify({ settings: settings.rawConfig, workspaces }, null, 2)}\n`)
 }
-
-export { ConfigWatch }
 
 /** `.hh` is the owner's alone; tightened on every boot so an older home is fixed too. */
 function restrictStateDir(): void {

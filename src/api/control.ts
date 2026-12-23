@@ -15,17 +15,11 @@ import { addServerEntry } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { localOrigin, requireLocalControl } from '#src/middleware/local-control'
-
 import { selectionOf } from '#src/shared/backup-scope'
 import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
-/**
- * The local control channel used by `down`, `start`, `stop` and friends: outside `/api`, guarded by
- * the `run.json` token plus a loopback check.
- */
-/** The local channel's query keys, declared so a typo is refused. */
 const shutdownQuery = lazy(() => type({ 'withPersistent?': booleanParam }).onUndeclaredKey('reject'))
 /**
  * A backup password travels in this header, never the query string, which lands in access logs and
@@ -41,7 +35,6 @@ const backupQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string
 const serversListResponse = lazy(() => type({ 'workspaceId?': 'string', 'servers': serverViewSchema.array() }))
 // A stored entry, as `POST /api/servers` answers it; an answer never rejects a newer field.
 const storedServerResponse = lazy(() => type({ server: serverSchema }).onDeepUndeclaredKey('ignore'))
-const controlSecretsSchema = lazy(() => serverSecretsSchema)
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const controlJobResponse = lazy(() => type({ job: jobEntryViewSchema }))
 const controlJobPatch = lazy(() => type({ enabled: 'boolean' }).onUndeclaredKey('reject'))
@@ -50,6 +43,18 @@ const controlRunQuery = lazy(() => type({ 'detach?': booleanParam }).merge(works
 const controlJobLogQuery = lazy(() => type({ 'run?': 'string >= 1' }).merge(logPageQuerySchema).merge(workspaceQuerySchema))
 const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string' }).onUndeclaredKey('reject'))
 
+const FORBIDDEN = { description: 'Bad token, or not a local caller' }
+const CANNOT_ACT = { description: 'The entry cannot act right now; `code` names why (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED`, else `ACTION_FAILED`)' }
+
+/** A comma-separated `include`/`exclude`. */
+function idList(value: string | undefined): string[] | undefined {
+  return value?.split(',').filter(part => part.length > 0)
+}
+
+/**
+ * The local control channel used by `down`, `start`, `stop` and friends: outside `/api`, guarded by
+ * the `run.json` token plus a loopback check.
+ */
 export function createControlRoute(deps: AppDeps) {
   return appFactory.createApp()
     .post(
@@ -58,7 +63,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Stop the panel and everything it supervises (local token required)',
-        responses: { 200: { description: 'Stopping', content: jsonBody(okResponseSchema) }, 403: { description: 'Bad token, or not a local caller' } },
+        responses: { 200: { description: 'Stopping', content: jsonBody(okResponseSchema) }, 403: FORBIDDEN },
       }),
       validate('query', shutdownQuery),
       (c) => {
@@ -77,7 +82,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Start one server, without a session (local token required)',
-        responses: { 200: { description: 'Started', content: jsonBody(actionResultSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: { description: 'No such server' }, 409: { description: 'The entry cannot act right now; `code` names why (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED`, else `ACTION_FAILED`)' } },
+        responses: { 200: { description: 'Started', content: jsonBody(actionResultSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' }, 409: CANNOT_ACT },
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
@@ -94,7 +99,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Every server in one workspace with its live state (local token required)',
-        responses: { 200: { description: 'The servers', content: jsonBody(serversListResponse) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The servers', content: jsonBody(serversListResponse) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
@@ -110,7 +115,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Every job in one workspace, with what each is doing (local token required)',
-        responses: { 200: { description: 'The jobs', content: jsonBody(jobsListSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The jobs', content: jsonBody(jobsListSchema) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
@@ -126,7 +131,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Enable or disable a job (local token required)',
-        responses: { 200: { description: 'The job', content: jsonBody(controlJobResponse) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The job', content: jsonBody(controlJobResponse) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
@@ -146,7 +151,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'A job\'s own log lines, or one run\'s, with cursors (local token required)',
-        responses: { 200: { description: 'Lines', content: jsonBody(jobLogViewSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'Lines', content: jsonBody(jobLogViewSchema) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', controlJobLogQuery),
       validate('param', idParam),
@@ -165,7 +170,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'A job\'s recent runs, newest first (local token required)',
-        responses: { 200: { description: 'The runs', content: jsonBody(jobRunsListSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The runs', content: jsonBody(jobRunsListSchema) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
@@ -186,7 +191,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Run a job now, and wait for it unless detached (local token required)',
-        responses: { 200: { description: 'Ran', content: jsonBody(jobRunStartedSchema) }, 202: { description: 'Started, with `?detach=true`', content: jsonBody(jobRunStartedSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+        responses: { 200: { description: 'Ran', content: jsonBody(jobRunStartedSchema) }, 202: { description: 'Started, with `?detach=true`', content: jsonBody(jobRunStartedSchema) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
       }),
       validate('query', controlRunQuery),
       validate('param', idParam),
@@ -207,7 +212,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Stop a job\'s run in flight (local token required)',
-        responses: { 200: { description: 'Stopped, or nothing was running', content: jsonBody(controlStopResponse) }, 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'Stopped, or nothing was running', content: jsonBody(controlStopResponse) }, 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
@@ -225,7 +230,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Run a server\'s deploy steps and wait for the outcome (local token required)',
-        responses: { 200: { description: 'Deployed', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+        responses: { 200: { description: 'Deployed', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
@@ -246,11 +251,11 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Set or clear a server\'s secret environment values (local token required)',
-        responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
-      validate('json', controlSecretsSchema),
+      validate('json', serverSecretsSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
         writeServerSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
@@ -265,11 +270,11 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Set or clear a job\'s secret environment values (local token required)',
-        responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
-      validate('json', controlSecretsSchema),
+      validate('json', serverSecretsSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
         writeJobSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
@@ -287,7 +292,7 @@ export function createControlRoute(deps: AppDeps) {
         responses: {
           201: { description: 'Created; not started', content: jsonBody(storedServerResponse) },
           400: ERROR_RESPONSES[400],
-          403: { description: 'Bad token, or not a local caller' },
+          403: FORBIDDEN,
           409: { description: 'An entry with this id already exists (`SERVER_EXISTS`), or the config changed on disk (`CONFIG_CHANGED_ON_DISK`)', content: ERROR_RESPONSES[409].content },
         },
       }),
@@ -306,7 +311,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'One server\'s live state, without a session (local token required)',
-        responses: { 200: { description: 'The view', content: jsonBody(serverViewSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: { description: 'No such server' } },
+        responses: { 200: { description: 'The view', content: jsonBody(serverViewSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' } },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
@@ -325,7 +330,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Stop one server, without a session (local token required)',
-        responses: { 200: { description: 'Stopped', content: jsonBody(actionResultSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: { description: 'No such server' }, 409: { description: 'The entry cannot act right now; `code` names why (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED`, else `ACTION_FAILED`)' } },
+        responses: { 200: { description: 'Stopped', content: jsonBody(actionResultSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' }, 409: CANNOT_ACT },
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
@@ -341,7 +346,7 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Restart one server, without a session (local token required)',
-        responses: { 200: { description: 'Restarted', content: jsonBody(actionResultSchema) }, 403: { description: 'Bad token, or not a local caller' }, 404: { description: 'No such server' }, 409: { description: 'The entry cannot act right now; `code` names why (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED`, else `ACTION_FAILED`)' } },
+        responses: { 200: { description: 'Restarted', content: jsonBody(actionResultSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' }, 409: CANNOT_ACT },
       }),
       validate('query', workspaceQuerySchema),
       async (c) => {
@@ -360,7 +365,7 @@ export function createControlRoute(deps: AppDeps) {
         summary: 'Free one server\'s port, without a session (local token required)',
         responses: {
           200: { description: 'What was signalled', content: jsonBody(freePortResultSchema) },
-          403: { description: 'Bad token, or not a local caller' },
+          403: FORBIDDEN,
           404: { description: 'No such server' },
           409: { description: 'Nothing to free, or the holder is supervised by this panel' },
         },
@@ -380,27 +385,21 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'List the stored backup archives (local token required)',
-        responses: { 200: { description: 'The archives', content: jsonBody(backupSelectionSchema) }, 403: { description: 'Bad token, or not a local caller' } },
+        responses: { 200: { description: 'The archives', content: jsonBody(backupSelectionSchema) }, 403: FORBIDDEN },
       }),
-      (c) => {
-        return c.json(deps.backups.selection())
-      },
+      c => c.json(deps.backups.selection()),
     )
 
-    /**
-     * Every server's live resource reading — `home-hosted usage`. Absent readings stay absent, never `0`.
-     */
+    /** Every server's live resource reading — `home-hosted usage`. */
     .get(
       '/usage',
       requireLocalControl(deps.runtimeToken, 'read resource usage'),
       describeRoute({
         tags: ['panel'],
         summary: 'Every server\'s live CPU and memory (local token required)',
-        responses: { 200: { description: 'The readings', content: jsonBody(usageViewSchema) }, 403: { description: 'Bad token, or not a local caller' } },
+        responses: { 200: { description: 'The readings', content: jsonBody(usageViewSchema) }, 403: FORBIDDEN },
       }),
-      (c) => {
-        return c.json(buildUsage(deps))
-      },
+      c => c.json(buildUsage(deps)),
     )
 
     .post(
@@ -409,16 +408,16 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Plan a backup, or create it with `confirm=true` (local token required)',
-        responses: { 200: { description: 'Without `confirm=true`, the plan (`apply: false`) and nothing written; with it, the archive created', content: jsonBody(backupLocalResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' } },
+        responses: { 200: { description: 'Without `confirm=true`, the plan (`apply: false`) and nothing written; with it, the archive created', content: jsonBody(backupLocalResponseSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN },
       }),
       validate('query', backupQuery),
       async (c) => {
         // Query, not body: the local request helper sends none. Loopback only, like the token.
         const password = backupPassword(c)
-        const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
-        const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-        // Without `confirm` this answers the plan and writes nothing.
-        if (c.req.valid('query').confirm !== true) {
+        const query = c.req.valid('query')
+        const include = idList(query.include)
+        const exclude = idList(query.exclude)
+        if (query.confirm !== true) {
           const view = deps.backups.selection()
           const includePaths = deps.backups.view().includePaths
           // The service's own selection rule, so the plan matches what an apply writes.
@@ -445,13 +444,13 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Plan or apply a restore from a stored archive or a file on this machine (local token required)',
-        responses: { 200: { description: 'The plan', content: jsonBody(restorePlanSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'Bad token, or not a local caller' }, 404: ERROR_RESPONSES[404] },
+        responses: { 200: { description: 'The plan', content: jsonBody(restorePlanSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', restoreQuery),
       async (c) => {
-        const confirm = c.req.valid('query').confirm === true
-        const name = c.req.valid('query').name
-        const from = c.req.valid('query').from
+        const query = c.req.valid('query')
+        const { name, from } = query
+        const options = { confirm: query.confirm === true, password: backupPassword(c), include: idList(query.include), exclude: idList(query.exclude) }
         // `name` (in the backups directory) or `from` (any file) — exactly one. `from` only changes where
         // bytes are read from: writes still go only to declared paths, checked by `admitArchive`.
         if (from !== undefined && from.length > 0 && name !== undefined && name.length > 0)
@@ -463,17 +462,13 @@ export function createControlRoute(deps: AppDeps) {
           const archive = deps.backups.resolve(name)
           if (archive === null)
             throw new DetailedError(`no backup named "${name}"`, { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
-          const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
-          const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-          return c.json(await deps.backups.restore(archive, { confirm, password: backupPassword(c), include, exclude }))
+          return c.json(await deps.backups.restore(archive, options))
         }
 
         // Absolute only: this process's working directory is not the caller's.
         if (!path.isAbsolute(from))
           throw new DetailedError('from must be an absolute path — the panel would resolve a relative one against its own directory', { statusCode: 400, code: 'FROM_NOT_ABSOLUTE' })
-        const include = c.req.valid('query').include?.split(',').filter(part => part.length > 0)
-        const exclude = c.req.valid('query').exclude?.split(',').filter(part => part.length > 0)
-        return c.json(await deps.backups.restore(from, { confirm, password: backupPassword(c), include, exclude }))
+        return c.json(await deps.backups.restore(from, options))
       },
     )
 }

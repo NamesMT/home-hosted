@@ -40,11 +40,10 @@ function withCursors(lines: LogLine[]): PositionedLine[] {
 }
 
 /**
- * Orders a cursor against a line's position. A bare millisecond spans every line in it: it sorts
- * after them as an `after` bound would need and before them as a `before` bound would — so it is
- * compared as "the whole millisecond", which keeps the older `?since=<ts>` meaning.
+ * Orders a cursor against a line's position. A bare millisecond equals every line in it, which keeps
+ * the older `?since=<ts>` meaning.
  */
-function compareCursor(cursor: LogCursor | { ts: number, n: number }, position: { ts: number, n: number | null }): number {
+function compareCursor(cursor: LogCursor, position: { ts: number, n: number | null }): number {
   if (cursor.ts !== position.ts)
     return cursor.ts - position.ts
   if (cursor.n === null || position.n === null)

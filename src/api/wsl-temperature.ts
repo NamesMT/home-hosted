@@ -14,16 +14,8 @@ import { booleanParam } from '#src/shared/query-params'
 
 const installQuery = lazy(() => type({ 'download?': booleanParam }).onUndeclaredKey('reject'))
 
-/**
- * The helper's location, or null when the Windows drive is not mounted. It lives on the Windows
- * side: `powershell.exe` cannot read the guest's Linux home.
- */
-function scriptPath(): string | null {
-  return wslScriptPath()
-}
-
 function status(deps: AppDeps): WslTemperatureStatus {
-  return wslTemperatureStatus(scriptPath(), deps.panel.settings.host.tempCommand)
+  return wslTemperatureStatus(wslScriptPath(), deps.panel.settings.host.tempCommand)
 }
 
 /**
@@ -89,7 +81,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
             code: 'NOT_WSL',
           })
         }
-        const target = scriptPath()
+        const target = wslScriptPath()
         if (target === null)
           throw new DetailedError('the Windows drive is not mounted at /mnt/c, so the helper cannot be written where powershell.exe can read it', { statusCode: 400, code: 'WINDOWS_DRIVE_MISSING' })
         try {
@@ -139,10 +131,11 @@ export function createWslTemperatureRoute(deps: AppDeps) {
       }),
       async (c) => {
         deps.panel.settings.updateHost({ tempCommand: '' })
+        const helper = wslScriptPath()
         // The setting is cleared either way, but a surviving file must be reported.
-        const removed = removeWslTemperatureScript(scriptPath())
+        const removed = removeWslTemperatureScript(helper)
         if (!removed)
-          throw new DetailedError(`the setting is cleared, but the helper at ${scriptPath()} could not be deleted — it is owned by another account. Remove it from an elevated PowerShell: Remove-Item -LiteralPath '${scriptPath()}' -Force`, { statusCode: 400, code: 'SCRIPT_WRITE_FAILED' })
+          throw new DetailedError(`the setting is cleared, but the helper at ${helper} could not be deleted — it is owned by another account. Remove it from an elevated PowerShell: Remove-Item -LiteralPath '${helper}' -Force`, { statusCode: 400, code: 'SCRIPT_WRITE_FAILED' })
         return c.json(status(deps))
       },
     )

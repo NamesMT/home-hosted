@@ -172,7 +172,7 @@ function lifecycle<T>(group: object, filled: T): T {
  * kept from the config by position.
  */
 function deployPayload(text: string, restart: boolean, filled: ServerConfig) {
-  const lines = text.split('\n').map(line => line.trim()).filter(line => line.length > 0)
+  const lines = linesToArray(text)
   if (lines.length === 0)
     return null
   return {

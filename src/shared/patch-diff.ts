@@ -82,11 +82,7 @@ export function replacedListConflicts<T>({ filled, draft, live, key }: ReplacedL
     const id = key(base)
     const held = draftByKey.get(id)
     const now = liveByKey.get(id)
-    if (held === undefined)
-      continue
-    if (now === undefined)
-      continue
-    if (!same(base, held) && !same(base, now))
+    if (held !== undefined && now !== undefined && !same(base, held) && !same(base, now))
       clashes.push(id)
   }
   return clashes

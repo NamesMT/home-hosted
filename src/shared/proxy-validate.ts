@@ -1,6 +1,5 @@
 import type { ProxyConfig } from './contracts'
-import { canonicalRoutePath } from '#src/shared/proxy-form'
-import { isPublicHost, routeKey, upstreamTarget } from './proxy-form'
+import { canonicalRoutePath, isPublicHost, routeKey, upstreamTarget } from './proxy-form'
 
 /** What a route's `dnsAccount` resolves to, for the save-time check. */
 export interface DnsAccountCheck {
@@ -36,11 +35,8 @@ export function validateProxyConfig(config: ProxyConfig, dnsAccount?: (ref: stri
       errors.push(`"${route.host}" has a label longer than 63 characters`)
 
     // A prefix is a plain path: `?`/`#` would start a query or fragment, `*` is a Caddy wildcard.
-    if (route.path.length > 0) {
-      const canonical = canonicalRoutePath(route.path)
-      if (/[\s?#*]/.test(canonical))
-        errors.push(`route "${route.id}" has a path with a space, "?", "#" or "*" in it — a prefix is a plain path like /app`)
-    }
+    if (/[\s?#*]/.test(canonicalRoutePath(route.path)))
+      errors.push(`route "${route.id}" has a path with a space, "?", "#" or "*" in it — a prefix is a plain path like /app`)
 
     const key = routeKey(route)
     if (seen.has(key))

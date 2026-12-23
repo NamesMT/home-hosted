@@ -24,10 +24,7 @@ function labels(server: ServerView): string {
   return `server="${labelValue(server.id)}",workspace="${labelValue(server.workspaceId ?? '')}"`
 }
 
-/**
- * Prometheus text for whatever scrapes the panel; under `/api`, so it needs auth. Every per-server
- * sample carries a `workspace` label.
- */
+/** Prometheus text for whatever scrapes the panel; under `/api`, so it needs auth. */
 export function createMetricsRoute(deps: AppDeps) {
   return appFactory.createApp()
     .get('/metrics', describeRoute({
@@ -47,6 +44,8 @@ export function createMetricsRoute(deps: AppDeps) {
           return
         lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, ...samples)
       }
+      const reading = (name: string, help: string, value: number | null, digits: number): void =>
+        metric(name, help, value === null ? [] : [`${name} ${value.toFixed(digits)}`])
 
       metric('hh_control_up', 'Control plane is serving', ['hh_control_up 1'])
       metric('hh_servers', 'Configured servers', [`hh_servers ${servers.length}`])
@@ -54,8 +53,6 @@ export function createMetricsRoute(deps: AppDeps) {
       const up = servers.map(server => `hh_server_up{${labels(server)}} ${server.status === 'running' ? 1 : 0}`)
       metric('hh_server_up', 'Server process is running', up)
 
-      // The retry budget of the current crash sequence, reset by a requested start: not a counter, so
-      // no `_total`, and the HELP says so.
       const restarts = servers.map(server => `hh_server_restarts{${labels(server)}} ${server.restarts}`)
       metric('hh_server_restarts', 'Restart attempts spent on the current crash sequence; a start someone asked for resets it to 0', restarts)
 
@@ -89,18 +86,10 @@ export function createMetricsRoute(deps: AppDeps) {
       metric('hh_host_disk_used_percent', 'Disk usage percent per configured path', disks)
 
       // `cpuUsedPercent` is `null` on the first sample. `loadAvg` is a task count, not a share.
-      metric('hh_host_cpu_used_percent', 'Share of this machine\'s CPU capacity in use, 0-100', host.cpuUsedPercent === null
-        ? []
-        : [`hh_host_cpu_used_percent ${host.cpuUsedPercent.toFixed(2)}`])
-      metric('hh_host_memory_used_percent', 'Memory usage percent', host.memoryUsedPercent === null
-        ? []
-        : [`hh_host_memory_used_percent ${host.memoryUsedPercent.toFixed(2)}`])
-      metric('hh_host_swap_used_percent', 'Swap usage percent', host.swapUsedPercent === null
-        ? []
-        : [`hh_host_swap_used_percent ${host.swapUsedPercent.toFixed(2)}`])
-      metric('hh_host_load1_per_cpu', '1 minute load average per cpu', host.loadPerCpu === null
-        ? []
-        : [`hh_host_load1_per_cpu ${host.loadPerCpu.toFixed(3)}`])
+      reading('hh_host_cpu_used_percent', 'Share of this machine\'s CPU capacity in use, 0-100', host.cpuUsedPercent, 2)
+      reading('hh_host_memory_used_percent', 'Memory usage percent', host.memoryUsedPercent, 2)
+      reading('hh_host_swap_used_percent', 'Swap usage percent', host.swapUsedPercent, 2)
+      reading('hh_host_load1_per_cpu', '1 minute load average per cpu', host.loadPerCpu, 3)
 
       return c.text(`${lines.join('\n')}\n`, 200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' })
     })

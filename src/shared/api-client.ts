@@ -104,19 +104,12 @@ export function refusalMessage(payload: unknown): string {
   return said.length === 0 ? advice : `${said} — ${advice}`
 }
 
-/** Validated at the boundary: contract drift fails loudly here, not in the UI. */
 export async function proxyView(payload: unknown): Promise<ProxyView> {
-  const parsed = proxyViewSchema(payload)
-  if (parsed instanceof type.errors)
-    throw new Error(`proxy contract mismatch: ${parsed.summary}`)
-  return parsed as ProxyView
+  return boundary(proxyViewSchema, payload, 'proxy') as ProxyView
 }
 
 export async function ddnsView(payload: unknown): Promise<DdnsView> {
-  const parsed = ddnsViewSchema(payload)
-  if (parsed instanceof type.errors)
-    throw new Error(`ddns contract mismatch: ${parsed.summary}`)
-  return parsed as DdnsView
+  return boundary(ddnsViewSchema, payload, 'ddns') as DdnsView
 }
 
 export function proxyAction(action: 'start' | 'stop' | 'apply' | 'revert'): Promise<ProxyView> {
@@ -204,16 +197,12 @@ export function listAccounts(): Promise<{ accounts: AccountRow[], scopes?: Scope
 }
 
 export function createAccount(body: { id: string, label?: string, scopes: string[], workspaces?: string[], servers?: string[], secret?: string }): Promise<{ account: AccountRow, secret: string }> {
-  const parsed = accountCreateSchema(body)
-  if (parsed instanceof type.errors)
-    throw new Error(parsed.summary)
+  const parsed = outgoing(accountCreateSchema, body)
   return request('/api/auth/accounts', { method: 'POST', body: JSON.stringify(parsed) })
 }
 
 export function updateAccount(id: string, body: { label?: string, scopes?: string[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }): Promise<{ account: AccountRow }> {
-  const parsed = accountPatchSchema(body)
-  if (parsed instanceof type.errors)
-    throw new Error(parsed.summary)
+  const parsed = outgoing(accountPatchSchema, body)
   return request(`/api/auth/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(parsed) })
 }
 
@@ -224,9 +213,7 @@ export function revokeAccount(id: string): Promise<{ ok: boolean }> {
 /** Changes **your own** secret, proving the current one. */
 export function setMySecret(currentSecret: string | undefined, newSecret: string): Promise<{ ok: boolean }> {
   const body = currentSecret === undefined ? { newSecret } : { currentSecret, newSecret }
-  const parsed = accountSecretSchema(body)
-  if (parsed instanceof type.errors)
-    throw new Error(parsed.summary)
+  const parsed = outgoing(accountSecretSchema, body)
   return request('/api/auth/accounts/me/secret', { method: 'POST', body: JSON.stringify(parsed) })
 }
 
@@ -280,9 +267,7 @@ export async function installProxyEngine(version = ''): Promise<ProxyView> {
 }
 
 export function login(id: string, secret: string): Promise<SessionView> {
-  const parsed = loginSchema({ id, secret })
-  if (parsed instanceof type.errors)
-    throw new Error(parsed.summary)
+  const parsed = outgoing(loginSchema, { id, secret })
   return request<SessionView>('/api/auth/login', { method: 'POST', body: JSON.stringify(parsed) })
 }
 
@@ -291,9 +276,7 @@ export function logout(): Promise<unknown> {
 }
 
 export async function patchProxy(patch: ProxyPatch): Promise<ProxyView> {
-  const parsed = proxyPatchSchema(patch)
-  if (parsed instanceof type.errors)
-    throw new Error(parsed.summary)
+  const parsed = outgoing(proxyPatchSchema, patch)
   return proxyView(await request<unknown>('/api/proxy', { method: 'PATCH', body: JSON.stringify(parsed) }))
 }
 
@@ -349,9 +332,7 @@ export function stopProxy(): Promise<ProxyView> {
 }
 
 export async function uploadProxyCertificate(id: string, label: string, certificate: string, privateKey: string): Promise<ProxyView> {
-  const body = proxyCertificateUploadSchema({ label, certificate, privateKey })
-  if (body instanceof type.errors)
-    throw new Error(body.summary)
+  const body = outgoing(proxyCertificateUploadSchema, { label, certificate, privateKey })
   return proxyView(await request<unknown>(`/api/proxy/certificates/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }))
 }
 
@@ -391,7 +372,7 @@ export function scoped(path: string, workspace?: string | null, extra?: URLSearc
   return `${path}${path.includes('?') ? '&' : '?'}${query}`
 }
 
-/** A contract mismatch names the thing that drifted, rather than surfacing as a render error. */
+/** Validated here, so contract drift names what drifted instead of surfacing as a render error. */
 function boundary<T>(schema: (value: unknown) => T | type.errors, payload: unknown, what: string): T {
   const parsed = schema(payload)
   if (parsed instanceof type.errors)
@@ -432,7 +413,6 @@ export interface WorkspaceRemoved {
 const workspaceAnswerSchema = type({ workspace: workspaceViewSchema })
 const workspaceRemovedSchema = type({ ok: 'boolean', removed: 'unknown' })
 
-/** Validated at the boundary: contract drift fails loudly here, not in the UI. */
 export async function fetchState(): Promise<AppStateView> {
   const payload = await request<unknown>('/api/state')
   // Tolerant of an enum value a newer panel added: one unknown status must not blank the UI.
@@ -489,16 +469,20 @@ export async function fetchLogServers(workspace?: string | null): Promise<LogSer
   return parsed.servers as LogServerInfo[]
 }
 
-export async function fetchLogHistory(id: string, query: LogQuery, workspace?: string | null): Promise<LogHistoryView> {
+/** A blank filter is left out. */
+function logParams({ tail, search, stream }: LogQuery): URLSearchParams {
   const params = new URLSearchParams()
-  if (query.tail !== undefined)
-    params.set('tail', String(query.tail))
-  if (query.search !== undefined && query.search.length > 0)
-    params.set('search', query.search)
-  if (query.stream !== undefined && query.stream.length > 0)
-    params.set('stream', query.stream)
+  if (tail !== undefined)
+    params.set('tail', String(tail))
+  if (search)
+    params.set('search', search)
+  if (stream)
+    params.set('stream', stream)
+  return params
+}
 
-  const payload = await request<unknown>(scoped(`/api/logs/${encodeURIComponent(id)}`, workspace, params))
+export async function fetchLogHistory(id: string, query: LogQuery, workspace?: string | null): Promise<LogHistoryView> {
+  const payload = await request<unknown>(scoped(`/api/logs/${encodeURIComponent(id)}`, workspace, logParams(query)))
   return boundary(logHistoryViewSchema, payload, 'log history') as LogHistoryView
 }
 
@@ -639,19 +623,8 @@ export function fetchJobRun(id: string, runId: string, workspace: string | null)
 }
 
 /** A job's whole log, across runs. */
-export function fetchJobLog(
-  id: string,
-  query: { tail?: number, search?: string, stream?: string },
-  workspace: string | null,
-): Promise<JobLogView> {
-  const params = new URLSearchParams()
-  if (query.tail !== undefined)
-    params.set('tail', String(query.tail))
-  if (query.search !== undefined && query.search.length > 0)
-    params.set('search', query.search)
-  if (query.stream !== undefined && query.stream.length > 0)
-    params.set('stream', query.stream)
-  return request<JobLogView>(scoped(`/api/jobs/${encodeURIComponent(id)}/log`, workspace, params))
+export function fetchJobLog(id: string, query: LogQuery, workspace: string | null): Promise<JobLogView> {
+  return request<JobLogView>(scoped(`/api/jobs/${encodeURIComponent(id)}/log`, workspace, logParams(query)))
 }
 
 /** Write-only: the panel never echoes a value; `unset` clears one, and an undeclared name is refused. */

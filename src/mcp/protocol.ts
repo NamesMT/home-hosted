@@ -14,8 +14,6 @@ import { type } from 'arktype'
 import { MCP_TOOLS, McpApiError, mcpInstructions } from '#src/mcp/tools'
 import { tokenAllows } from '#src/shared/api-scopes'
 
-export { MCP_SCOPE_HEADER } from '#src/shared/api-scopes'
-
 export const MODERN_VERSIONS = ['2026-07-28'] as const
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
 export const SUPPORTED_VERSIONS: readonly string[] = [...MODERN_VERSIONS, ...LEGACY_VERSIONS]
@@ -208,11 +206,7 @@ async function callTool(params: Record<string, unknown>, context: McpContext): P
   function record(call: Omit<McpCallObservation, 'tool' | 'durationMs'>): void {
     // Observation is a side channel: a recorder that throws must not change what the tool answered.
     try {
-      context.observe?.({
-        tool: tool!.name,
-        ...call,
-        durationMs: Date.now() - started,
-      })
+      context.observe?.({ tool: tool!.name, ...call, durationMs: Date.now() - started })
     }
     catch {
     }

@@ -84,7 +84,7 @@ describe('rotateInPlace', () => {
       rotateInPlace(file)
       writeThrough(fd, 'after the second rotation\n')
 
-      // The bug this covers: a rename left no active file and moved later output into the backup.
+      // A rename would leave no active file and move later output into the backup.
       expect(fs.existsSync(file)).toBe(true)
       expect(fs.readFileSync(file, 'utf8')).toContain('after the second rotation')
       // The backup is the capped tail of what was written since, not an unbounded history.

@@ -5,6 +5,18 @@ import { unknownServerError } from '#src/helpers/action-result'
 
 /** What `/_hh` and `/api` both do for a server's secrets and deploy, so the two channels cannot drift. */
 
+/** Refuses secret names the entry's `secretEnv` does not list: declaring is the consent. */
+export function requireDeclared(names: string[], secretEnv: readonly string[], owner: 'server' | 'job'): void {
+  const undeclared = names.filter(name => !secretEnv.includes(name))
+  if (undeclared.length === 0)
+    return
+  const one = undeclared.length === 1
+  throw new DetailedError(
+    `${undeclared.map(name => `"${name}"`).join(', ')} ${one ? 'is' : 'are'} not declared in this ${owner}'s secretEnv — add ${one ? 'the name' : 'the names'} to the ${owner === 'job' ? 'job' : 'entry'} first`,
+    { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
+  )
+}
+
 /**
  * Writes a server's secret environment. A name the entry's `secretEnv` does not declare is refused,
  * so a stale value from a former entry of the same id never reaches a child. `set` merges over what
@@ -15,15 +27,8 @@ export function writeServerSecrets(runtime: WorkspaceRuntime, id: string, body: 
   if (!entry)
     throw unknownServerError(id)
 
-  const declared = new Set(entry.secretEnv)
   const writing = Object.keys(body.set ?? {})
-  const undeclared = writing.filter(name => !declared.has(name))
-  if (undeclared.length > 0) {
-    throw new DetailedError(
-      `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this server's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the entry first`,
-      { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-    )
-  }
+  requireDeclared(writing, entry.secretEnv, 'server')
 
   const clearing = body.unset ?? []
   if (clearing.length > 0)

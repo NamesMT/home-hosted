@@ -29,11 +29,6 @@ const nameParam = lazy(() => type({ name: 'string >= 1' }))
 /** `confirm=true` applies; anything else would silently plan, so a typo is refused instead. */
 const restoreQuery = lazy(() => type({ 'confirm?': booleanParam }).onUndeclaredKey('reject'))
 
-/** A backup that failed to be created is a bad request, not a server fault. */
-function backupFailed(error: string | undefined): DetailedError {
-  return new DetailedError(error ?? 'the backup failed', { statusCode: 400, code: 'BACKUP_FAILED' })
-}
-
 export function createBackupsRoute(deps: AppDeps) {
   return appFactory.createApp()
     .get(
@@ -59,7 +54,7 @@ export function createBackupsRoute(deps: AppDeps) {
         // `include` and `exclude` together: the exclusion applies after the selection, as in the CLI.
         const result = await deps.backups.create({ password: body.password, include: body.include, exclude: body.exclude })
         if (!result.ok)
-          throw backupFailed(result.error)
+          throw new DetailedError(result.error ?? 'the backup failed', { statusCode: 400, code: 'BACKUP_FAILED' })
         return c.json({ file: result.file, files: deps.backups.list(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }, 201)
       },
     )
@@ -217,7 +212,6 @@ export function createBackupsRoute(deps: AppDeps) {
         return c.json(plan)
       }
       finally {
-      // An uploaded archive is only needed for this request.
         if (uploadedTo !== null)
           fs.rmSync(uploadedTo, { force: true })
       }

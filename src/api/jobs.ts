@@ -6,6 +6,7 @@ import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { pageLogLines } from '#src/api/logs'
+import { requireDeclared } from '#src/api/server-ops'
 import { ConfigError } from '#src/config/settings'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
@@ -15,8 +16,6 @@ import { requestOrigin } from '#src/middleware/auth'
 import { jobCreateSchema, jobEntryViewSchema, jobLogViewSchema, jobPatchSchema, jobRunDetailSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, serverSecretsSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
-
-/** `/api/jobs` — a workspace's short-lived commands on cron schedules. */
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const runParam = lazy(() => type({ id: 'string >= 1', runId: 'string >= 1' }))
@@ -39,6 +38,10 @@ function jobFailure(error: unknown): unknown {
 
 function unknownJob(id: string): DetailedError {
   return new DetailedError(`no job with the id "${id}"`, { statusCode: 404, code: 'UNKNOWN_JOB' })
+}
+
+function unknownRun(id: string, runId: string): DetailedError {
+  return new DetailedError(`job "${id}" has no run "${runId}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
 }
 
 // Both transports validate their own inputs and authorise the workspace before calling these operations.
@@ -99,13 +102,14 @@ export async function readJobLog(jobs: JobsService, id: string, query: { run?: s
   if (query.run !== undefined) {
     const detail = await jobs.runDetail(id, query.run)
     if (detail === null)
-      throw new DetailedError(`job "${id}" has no run "${query.run}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
+      throw unknownRun(id, query.run)
     reader = async () => detail.lines
   }
   const { lines } = await pageLogLines(reader, query, `the job's log file, ${jobs.logPath(id)}`)
   return { jobId: id, enabled: info.enabled, sizeBytes: info.sizeBytes, files: info.files.map(file => file.name), lines }
 }
 
+/** `/api/jobs` — a workspace's short-lived commands on cron schedules. */
 export function createJobsRoute(deps: AppDeps) {
   const jobsOf = (c: Context): JobsService => workspaceOf(c, deps).jobs
 
@@ -287,7 +291,7 @@ export function createJobsRoute(deps: AppDeps) {
           throw unknownJob(id)
         const detail = await jobs.runDetail(id, runId)
         if (detail === null)
-          throw new DetailedError(`job "${id}" has no run "${runId}" — only its last runs are kept`, { statusCode: 404, code: 'UNKNOWN_JOB_RUN' })
+          throw unknownRun(id, runId)
         return c.json(detail)
       },
     )
@@ -345,15 +349,8 @@ export function writeJobSecrets(
   const job = runtime.jobs.get(id)
   if (job === null)
     throw unknownJob(id)
-  const declared = new Set(job.secretEnv)
   const writing = Object.keys(body.set ?? {})
-  const undeclared = writing.filter(name => !declared.has(name))
-  if (undeclared.length > 0) {
-    throw new DetailedError(
-      `${undeclared.map(name => `"${name}"`).join(', ')} ${undeclared.length === 1 ? 'is' : 'are'} not declared in this job's secretEnv — add ${undeclared.length === 1 ? 'the name' : 'the names'} to the job first`,
-      { statusCode: 400, code: 'INVALID_INPUT', detail: [{ path: 'set', message: `declare ${undeclared.join(', ')} in secretEnv` }] },
-    )
-  }
+  requireDeclared(writing, job.secretEnv, 'job')
   const clearing = body.unset ?? []
   if (clearing.length > 0)
     runtime.secrets.unsetJobEnv(id, clearing)

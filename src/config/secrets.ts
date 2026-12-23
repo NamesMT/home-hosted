@@ -13,7 +13,7 @@ import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
-import { accountIdProblem, credentialFields, generateAccountSecret, migrateLegacyAccounts, readAccounts } from './accounts'
+import { accountIdProblem, credentialFields, generateAccountSecret, migrateLegacyAccounts, readAccounts, readIds, readScopes } from './accounts'
 
 /** Re-exported from `#src/shared/api-scopes`, which `src/cli.ts` can import without loading state. */
 export { API_TOKEN_SCOPES, type ApiTokenScope, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
@@ -169,7 +169,7 @@ export interface SecretsFile {
 const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'backupPassword', 'version'])
 
 function unknownTopLevel(parsed: unknown): Record<string, unknown> {
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+  if (!isRecord(parsed))
     return {}
   return Object.fromEntries(Object.entries(parsed).filter(([key]) => !KNOWN_SECRET_KEYS.has(key)))
 }
@@ -329,7 +329,7 @@ function readStoredDdns(value: unknown): Record<string, StoredDdnsRecord> {
   return out
 }
 
-/** Read tolerantly; the legacy single `apiToken` becomes `default`/`admin` so an upgrade removes no access. */
+/** Read tolerantly: a malformed entry is skipped and a duplicate id keeps the first. */
 function readNamedTokens(value: unknown): NamedApiTokenRecord[] {
   if (!Array.isArray(value))
     return []
@@ -341,20 +341,14 @@ function readNamedTokens(value: unknown): NamedApiTokenRecord[] {
     if (seen.has(entry.id))
       continue
     seen.add(entry.id)
-    const scopes = Array.isArray(entry.scopes)
-      ? entry.scopes.filter((scope): scope is ApiTokenScope => typeof scope === 'string' && (API_TOKEN_SCOPES as readonly string[]).includes(scope))
-      : []
-    const workspaces = Array.isArray(entry.workspaces)
-      ? entry.workspaces.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : undefined
+    const workspaces = readIds(entry.workspaces)
     tokens.push({
       algo: 'sha256',
       id: entry.id,
       name: entry.name,
       hash: entry.hash,
       hint: typeof entry.hint === 'string' ? entry.hint : '',
-      // A hand-edit with no scopes would authenticate for nothing; `read` is the least it can mean.
-      scopes: scopes.length === 0 ? ['read'] : scopes,
+      scopes: readScopes(entry.scopes),
       updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(typeof entry.lastUsedAt === 'number' ? { lastUsedAt: entry.lastUsedAt } : {}),
@@ -835,12 +829,8 @@ export class SecretsStore {
     if (known === null || (known.lastUsedAt !== undefined && Math.abs(now - known.lastUsedAt) < 60_000))
       return
     this.exclusive(() => {
-      this.writeAccounts(this.accounts.map(entry => entry.id === id ? { ...entry, lastUsedAt: now } : entry), { touchUpdatedAt: false })
+      this.writeAccounts(this.accounts.map(entry => entry.id === id ? { ...entry, lastUsedAt: now } : entry))
     }, 0)
-  }
-
-  get initialAccount(): AccountRecord | null {
-    return this.accounts.find(entry => entry.isDefault === true && typeof entry.initial === 'string' && entry.initial.length > 0) ?? null
   }
 
   get initialPassword(): string | null {
@@ -853,17 +843,12 @@ export class SecretsStore {
     return this.verifyAccountSecret(record.id, LEGACY_DEFAULT_PASSWORD) ? LEGACY_DEFAULT_PASSWORD : null
   }
 
-  get accountCount(): number {
-    return this.accounts.length
-  }
-
   get anyAccountEnabled(): boolean {
     return this.accounts.some(entry => entry.enabled)
   }
 
   /** One writer for every mutation, clearing the legacy fields so a migration cannot resurrect a revoked credential. */
-  private writeAccounts(accounts: AccountRecord[], options: { touchUpdatedAt?: boolean } = {}): void {
-    void options
+  private writeAccounts(accounts: AccountRecord[]): void {
     this.save({ ...this.load(), accounts, password: null, apiToken: null, apiTokens: [] })
   }
 
@@ -963,10 +948,6 @@ export class SecretsStore {
     this.forgetEnvOf('jobEnv', jobId)
   }
 
-  renameServerEnv(from: string, to: string): void {
-    this.renameEnvOf('serverEnv', from, to)
-  }
-
   private setEnvOf(map: 'serverEnv' | 'jobEnv', what: string, id: string, values: Record<string, string>): void {
     return this.exclusive(() => {
       // The panel-wide secrets file must never gain a workspace's values.
@@ -1005,19 +986,6 @@ export class SecretsStore {
         return
       const next = { ...current[map] }
       delete next[id]
-      this.save({ ...current, [map]: next })
-    })
-  }
-
-  private renameEnvOf(map: 'serverEnv' | 'jobEnv', from: string, to: string): void {
-    return this.exclusive(() => {
-      const current = this.load()
-      const values = current[map][from]
-      if (values === undefined)
-        return
-      const next = { ...current[map] }
-      delete next[from]
-      next[to] = values
       this.save({ ...current, [map]: next })
     })
   }

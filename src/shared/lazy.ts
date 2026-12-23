@@ -11,8 +11,8 @@ export function lazyBuilds(): number {
 }
 
 /**
- * Every lazy schema declared, exported or not, so a test can build them all: a definition error no
- * longer fails the import. One thunk per module-scope schema.
+ * Every lazy schema declared, exported or not, so a test can build them all: a definition error does
+ * not fail the import. One thunk per module-scope schema.
  */
 const declared: Array<() => unknown> = []
 

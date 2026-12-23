@@ -1,3 +1,4 @@
+import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { StreamFrame } from '#src/helpers/event-stream'
 import type { WorkspaceRuntime } from '#src/services/panel'
@@ -25,10 +26,6 @@ import { booleanParam, integerParam } from '#src/shared/query-params'
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const serverResponse = lazy(() => type({ server: serverViewSchema }))
 const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
-/** A write answers the stored `ServerConfig`, not a view. */
-// `serverSchema` rejects undeclared keys at every depth (it validates writes); an answer must not,
-// or a generated client refuses the next field a newer panel adds.
-const storedServerResponse = lazy(() => serverWriteResponseSchema)
 /** `?wait=false` answers at once; omitted means wait for the outcome, which is what a script wants. */
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
 const deployResultSchema = lazy(() => type({ ok: 'boolean' }))
@@ -37,13 +34,14 @@ const bufferedLogsQuery = lazy(() => logQuerySchema.merge(workspaceQuerySchema))
 const streamQuery = lazy(() => type({
   'since?': integerParam(0, 9_999_999_999_999),
 }).merge(workspaceQuerySchema))
+/** `stop-all`'s own query: the workspace (as the merge argument, to stay strict), plus `withPersistent`. */
+const stopAllQuery = lazy(() => type({ 'withPersistent?': booleanParam }).merge(workspaceQuerySchema))
+
 /** A create or `PUT` answer, with `warnings` when the entry cannot start (omitted when none). */
 function withWarnings(answer: { server: ServerConfig }): { server: ServerConfig, warnings?: string[] } {
   const warnings = serverWarnings(answer.server)
   return warnings.length === 0 ? answer : { ...answer, warnings }
 }
-/** `stop-all`'s own query: the workspace (as the merge argument, to stay strict), plus `withPersistent`. */
-const stopAllQuery = lazy(() => type({ 'withPersistent?': booleanParam }).merge(workspaceQuerySchema))
 
 async function freeServerPort(runtime: WorkspaceRuntime, id: string) {
   const result = await runtime.supervisor.freePort(id)
@@ -58,6 +56,9 @@ async function freeServerPort(runtime: WorkspaceRuntime, id: string) {
 }
 
 export function createServersRoute(deps: AppDeps) {
+  /** The 404 for a missing id, naming the workspaces the caller may see that do declare it. */
+  const unknownHere = (c: Context, id: string) => unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+
   return appFactory.createApp()
     .get(
       '/',
@@ -79,7 +80,7 @@ export function createServersRoute(deps: AppDeps) {
         tags: ['servers'],
         summary: 'Add a server to a workspace',
         responses: {
-          201: { description: 'Created. An `autostart` entry is not started: autostart applies when the panel starts — start it with `POST /api/servers/{id}/start`', content: jsonBody(storedServerResponse) },
+          201: { description: 'Created. An `autostart` entry is not started: autostart applies when the panel starts — start it with `POST /api/servers/{id}/start`', content: jsonBody(serverWriteResponseSchema) },
           400: ERROR_RESPONSES[400],
           409: { description: 'An entry with this id already exists (`SERVER_EXISTS`), or the config file was edited on disk since the panel read it (`CONFIG_CHANGED_ON_DISK`)', content: ERROR_RESPONSES[409].content },
         },
@@ -103,8 +104,8 @@ export function createServersRoute(deps: AppDeps) {
         tags: ['servers'],
         summary: 'Create or replace one entry (idempotent)',
         responses: {
-          200: { description: 'Replaced', content: jsonBody(storedServerResponse) },
-          201: { description: 'Created', content: jsonBody(storedServerResponse) },
+          200: { description: 'Replaced', content: jsonBody(serverWriteResponseSchema) },
+          201: { description: 'Created', content: jsonBody(serverWriteResponseSchema) },
           400: ERROR_RESPONSES[400],
           409: ERROR_RESPONSES[409],
         },
@@ -125,9 +126,7 @@ export function createServersRoute(deps: AppDeps) {
           return c.json(withWarnings({ server: result.server }), result.created ? 201 : 200)
         }
         catch (error) {
-          if (error instanceof ConfigError)
-            throw configFailure(error, 'INVALID_SERVER')
-          throw error
+          throw configFailure(error, 'INVALID_SERVER')
         }
       },
     )
@@ -196,7 +195,7 @@ export function createServersRoute(deps: AppDeps) {
         const { id } = c.req.valid('param')
         const server = runtime.supervisor.views().find(entry => entry.id === id)
         if (!server)
-          throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+          throw unknownHere(c, id)
         return c.json({ server })
       },
     )
@@ -210,7 +209,7 @@ export function createServersRoute(deps: AppDeps) {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
-          throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+          throw unknownHere(c, id)
 
         return c.json({ lines: runtime.supervisor.logLines(id, c.req.valid('query').limit) })
       },
@@ -230,7 +229,7 @@ export function createServersRoute(deps: AppDeps) {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
-          throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+          throw unknownHere(c, id)
 
         const since = resumePoint(c, c.req.valid('query').since)
 
@@ -239,11 +238,10 @@ export function createServersRoute(deps: AppDeps) {
           const server = runtime.supervisor.views().find(entry => entry.id === id)
           send({ type: 'server', ts: Date.now(), workspaceId: runtime.id, serverId: id, server } as StreamFrame)
           // A fresh stream is seeded with buffered lines; a resume's replay already carries them.
-          if (resumeFrom === null)
+          if (resumeFrom === null) {
             send({ type: 'log', ts: Date.now(), workspaceId: runtime.id, serverId: id, lines: runtime.supervisor.logLines(id, 200) } as StreamFrame)
-
-          if (resumeFrom === null)
             return deps.hub.subscribe(serverKey(runtime.id, id), send)
+          }
           return deps.hub.subscribeFrom(serverKey(runtime.id, id), resumeFrom, send)
         }, { since, currentSeq: () => deps.hub.lastSeq })
       },
@@ -298,7 +296,7 @@ export function createServersRoute(deps: AppDeps) {
         const { id } = c.req.valid('param')
         // An id that never existed must not answer `{"ok":true}`.
         if (!runtime.store.getServer(id))
-          throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+          throw unknownHere(c, id)
         runtime.supervisor.clearLogs(id)
         return c.json({ ok: true })
       },
@@ -330,7 +328,7 @@ export function createServersRoute(deps: AppDeps) {
 
     .patch(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'Edit a server', responses: { 200: { description: 'The server', content: jsonBody(storedServerResponse) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
+      describeRoute({ tags: ['servers'], summary: 'Edit a server', responses: { 200: { description: 'The server', content: jsonBody(serverWriteResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', serverPatchSchema),
@@ -370,10 +368,9 @@ export function createServersRoute(deps: AppDeps) {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
         if (!runtime.store.getServer(id))
-          throw unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
+          throw unknownHere(c, id)
 
-        const waiting = c.req.valid('query').wait
-        if (waiting === false) {
+        if (c.req.valid('query').wait === false) {
           // Not awaited: the answer is "accepted", and the log and history carry the outcome.
           void runtime.supervisor.deploy(id, requestOrigin(c, deps.auth)).catch((error: unknown) => logger.error(`the deploy for ${id} failed`, error))
           return c.json({ ok: true }, 202)

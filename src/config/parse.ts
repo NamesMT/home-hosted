@@ -159,7 +159,7 @@ function parseGrouped<T>(raw: unknown, label: string, definition: GroupedParse<T
     const parsed = parseTolerant(raw[name] ?? {}, schema, name, unknownKeys)
     if (parsed.error !== null)
       errors.push(`${name}: ${parsed.error}`)
-    groups[name] = parsed.value ?? schema({})
+    groups[name] = parsed.value
   }
 
   if (errors.length > 0)
@@ -274,7 +274,6 @@ export function parseServersFile(raw: unknown, defaults: Record<string, unknown>
     result.servers.push({ ...rest, port: server.port ?? null, ...(entryLabel === null || entryLabel === undefined ? {} : { label: entryLabel }) })
   })
 
-  // Cross-field problems are reported, never fatal: supervision still runs.
   warnings.push(...validateCrossField(result.servers))
 
   return result

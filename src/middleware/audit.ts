@@ -1,10 +1,11 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import type { AuditLog } from '#src/services/audit-log'
-import type { AuthIdentity, AuthService } from '#src/services/auth'
+import type { AuthService } from '#src/services/auth'
 import type { ActionOrigin } from '#src/shared/contracts'
 import { matchedRoutes } from 'hono/route'
-import { requestOrigin } from '#src/middleware/auth'
+import { guardIdentity, requestOrigin } from '#src/middleware/auth'
 import { localControlRefusal, localOrigin } from '#src/middleware/local-control'
+import { isRecord } from '#src/shared/shape'
 
 /** Reads by another verb, or a session's own housekeeping: recording them would only bury the changes. */
 const NOT_CHANGES = new Set(['POST /api/mcp', 'POST /_hh/mcp', 'POST /api/auth/logout'])
@@ -107,7 +108,7 @@ function targetOf(route: string, path: string): string | undefined {
 function originFor(c: Context, deps: { auth: AuthService, runtimeToken: string }, action: string): ActionOrigin | null {
   if (c.req.path.startsWith('/_hh/'))
     return localControlRefusal(c, deps.runtimeToken) === null ? localOrigin(c) : null
-  const identity = c.get('identity') as AuthIdentity | undefined
+  const identity = guardIdentity(c)
   // The guard skips the sign-in route; its handler leaves the identity once the secret was right.
   if (action === 'POST /api/auth/login' ? identity === undefined : identity === undefined || (!identity.authenticated && c.res.status === 401))
     return null
@@ -120,19 +121,15 @@ function isPlan(c: Context, route: string): boolean {
     && !['1', 'true'].includes(c.req.query('confirm') ?? '')
 }
 
+/** The keys of the JSON body a handler already read (Hono keeps it). */
 async function bodyKeys(c: Context): Promise<string[] | undefined> {
-  const keys = Object.keys(await body(c) ?? {})
-  return keys.length === 0 ? undefined : keys
-}
-
-/** The JSON body a handler already read (Hono keeps it); `null` when there is none. */
-async function body(c: Context): Promise<Record<string, unknown> | null> {
   try {
     const value: unknown = await c.req.json()
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+    const keys = isRecord(value) ? Object.keys(value) : []
+    return keys.length === 0 ? undefined : keys
   }
   catch {
-    return null
+    return undefined
   }
 }
 

@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { makeFixture } from './fixture'
 
 /**
- * The index and the spec share one cached document. Before that, a second generator ran with reduced
- * metadata, so whichever route a client asked for first decided the security schemes, tags and
- * servers every later client saw.
+ * The index and the spec share one cached document, so the route a client asks for first never decides
+ * the security schemes, tags and servers later clients see.
  */
 describe('openapi generation order', () => {
   it('returns the same complete specification regardless of which route came first', async () => {

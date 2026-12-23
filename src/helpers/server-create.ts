@@ -1,7 +1,6 @@
 import type { WorkspaceStore } from '#src/config/store'
 import type { ServerConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
-import { ConfigError } from '#src/config/store'
 import { configFailure } from '#src/helpers/error'
 
 /**
@@ -16,9 +15,7 @@ export function addServerEntry(store: WorkspaceStore, input: Record<string, unkn
     return store.addServer(input)
   }
   catch (error) {
-    if (error instanceof ConfigError)
-      throw configFailure(error, 'INVALID_SERVER')
-    throw error
+    throw configFailure(error, 'INVALID_SERVER')
   }
 }
 

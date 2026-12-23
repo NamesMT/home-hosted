@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { makeFixture } from './fixture'
 
 /**
- * A refused read teaches where to look next. The bench showed an agent asking /api/state of an
- * owner panel with no token, reading 'authentication required' and guessing at routes afterwards.
+ * A refused read teaches where to look next: told only 'authentication required', an agent goes on to
+ * guess at routes.
  */
 describe('the authentication refusal', () => {
   it('points a caller on this machine at the owner routes that need no account', async () => {

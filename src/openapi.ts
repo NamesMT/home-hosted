@@ -11,9 +11,8 @@ import { openApiReferencePage } from '#src/openapi-reference'
 import { actionResultSchema, apiErrorSchema, appStateSchema, serverViewSchema, sseLogFrameSchema, sseMessageSchema, ssePingFrameSchema, sseServerFrameSchema, sseStateFrameSchema } from '#src/shared/contracts'
 
 /**
- * The document lives outside `/api`, where nothing is guarded by a session, and stays public as it was.
- * `/api/openapi/*` mirrors it as three public shims: an agent that expects the spec under `/api` finds
- * the document instead of a JSON 404, and the shim redirects rather than copying it.
+ * The document lives outside `/api`, where nothing is guarded by a session. `/api/openapi/*` redirects
+ * to it, for an agent that expects the spec under `/api`.
  */
 const PREFIX = '/openapi'
 
@@ -109,9 +108,8 @@ function liftNamedSchemas(spec: Record<string, unknown>, rendered: Record<string
  * `/openapi/ui` needs no session, so a UI author can read it before logging in.
  */
 export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
-  // One document, one configuration. The index derives from it: a second `generateSpecs` call with
-  // its own metadata shared this cache, so whichever route a client asked for first decided the
-  // security schemes, tags and servers every later client saw.
+  // One document, and the index derives from it: `generateSpecs` shares a cache between calls, so a
+  // second call with other metadata would let the first caller decide what every later one sees.
   let spec: Record<string, unknown> | undefined
   // Shared, so two requests racing on a cold cache build one document rather than two.
   let building: Promise<Record<string, unknown>> | undefined
@@ -137,12 +135,7 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
   }
 
   return appFactory.createApp()
-    .get(
-      `${PREFIX}/spec.json`,
-      async (c) => {
-        return c.json(await documentFor(c))
-      },
-    )
+    .get(`${PREFIX}/spec.json`, async c => c.json(await documentFor(c)))
     // The path list alone, derived from that same document: `/api` first because a tool cuts the text,
     // then the other public paths. Each group is alphabetical.
     .get(`${PREFIX}/index.json`, async (c) => {
@@ -158,9 +151,6 @@ export function setupOpenAPI(app: Parameters<typeof generateSpecs>[0]) {
       // Works offline; the CDN browser is an optional enhancement (see `src/openapi-reference.ts`).
       c => c.html(openApiReferencePage(`${PREFIX}/spec.json`)),
     )
-    // The public shims under `/api`, for an agent that looks for the document there. A 308 keeps the
-    // query string; a client that does not follow redirects sees an empty body, so this points a reader
-    // at the real document rather than serving a second copy of it.
     .get(`${SHIM_PREFIX}/spec.json`, c => shimTo(c, 'spec.json'))
     .get(`${SHIM_PREFIX}/index.json`, c => shimTo(c, 'index.json'))
     .get(`${SHIM_PREFIX}/ui`, c => shimTo(c, 'ui'))
@@ -237,8 +227,7 @@ function markExtensibleEnums(node: unknown, insideRequest = false): void {
     record['x-extensible-enum'] = record.enum
   for (const [key, child] of Object.entries(record)) {
     // In a request body or a parameter the enum is genuinely closed.
-    const request = key === 'requestBody' || key === 'parameters'
-    markExtensibleEnums(child, insideRequest || request)
+    markExtensibleEnums(child, insideRequest || key === 'requestBody' || key === 'parameters')
   }
 }
 
@@ -263,16 +252,13 @@ export function finishSpec(spec: Record<string, unknown>, rendered: Record<strin
         responses['411'] ??= { description: 'A chunked body without a `Content-Length` (`LENGTH_REQUIRED`)' }
         responses['413'] ??= { description: 'The body is larger than this route accepts (`PAYLOAD_TOO_LARGE`, or `UPLOAD_TOO_LARGE` for an upload)' }
       }
-      /** A `const: false` parameter is a key the route refuses by name: a promise it never keeps. */
-      const refused = (parameter: { schema?: unknown }): boolean => (parameter.schema as { const?: unknown } | undefined)?.const === false
-      if (Array.isArray(operation.parameters)) {
-        operation.parameters = (operation.parameters as Array<{ schema?: unknown }>).filter(parameter => !refused(parameter))
-      }
-      // A route that only refuses the key never resolves a workspace, so it can never answer
-      // UNKNOWN_WORKSPACE: `/api/state` is panel-wide, and its refusal is a 400 that says so.
-      const parameters = (operation.parameters ?? []) as Array<{ name?: string, in?: string, schema?: unknown }>
-      const narrowing = parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace')
-      if (narrowing) {
+      // A `const: false` parameter is a key the route refuses by name (`?workspace=` on the panel-wide
+      // `/api/state`), so it is left out and the route never answers UNKNOWN_WORKSPACE.
+      const parameters = ((operation.parameters ?? []) as Array<{ name?: string, in?: string, schema?: { const?: unknown } }>)
+        .filter(parameter => parameter.schema?.const !== false)
+      if (Array.isArray(operation.parameters))
+        operation.parameters = parameters
+      if (parameters.some(parameter => parameter.in === 'query' && parameter.name === 'workspace')) {
         const existing = responses['404']
         if (existing === undefined)
           responses['404'] = { description: '`?workspace=` names no workspace (`UNKNOWN_WORKSPACE`)' }
@@ -297,8 +283,7 @@ export function finishSpec(spec: Record<string, unknown>, rendered: Record<strin
     }
   }
 
-  if (rendered !== undefined)
-    liftNamedSchemas(spec, rendered)
+  liftNamedSchemas(spec, rendered)
   // After the lift, so a component's enum is widened once rather than at each `$ref`.
   markExtensibleEnums(spec)
   return spec

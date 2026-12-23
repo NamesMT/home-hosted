@@ -18,8 +18,6 @@ import { credentialOf, credentialRefusals } from '#src/shared/meta'
 /** Panel-wide: `?workspace=` stays declared but refused, so the message can say so and the spec agrees. */
 const stateQuery = lazy(() => type({ 'workspace?': type.unit(false).describe('panel-wide: drop ?workspace= and read every workspace from this one snapshot') }).onUndeclaredKey('reject'))
 
-/** The SSE `event:` names, derived per request: computing them builds `lazy()` schemas. */
-
 /**
  * `GET /api/meta`: what this panel is, who is asking, and what that credential may not do. Derived
  * per request, so a settings save shows on the next call.

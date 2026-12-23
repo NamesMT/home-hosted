@@ -27,7 +27,6 @@ const CONTENT_TYPES: Record<string, string> = {
 export interface StaticRouteOptions {
   /** Resolved per request, so a UI installed at runtime takes effect on refresh. */
   dir: string | (() => string)
-  entry?: string
 }
 
 /**
@@ -36,7 +35,6 @@ export interface StaticRouteOptions {
  */
 export function createStaticRoute(options: StaticRouteOptions): Hono {
   const route = new Hono()
-  const entry = options.entry ?? 'index.html'
   const currentRoot = (): string => path.resolve(typeof options.dir === 'function' ? options.dir() : options.dir)
 
   route.get('*', async (c) => {
@@ -59,7 +57,7 @@ export function createStaticRoute(options: StaticRouteOptions): Hono {
     if (!isClientRoute(pathname, c.req.header('accept')))
       throw noRoute(c)
 
-    const indexFile = path.join(root, entry)
+    const indexFile = path.join(root, 'index.html')
     if (fs.existsSync(indexFile)) {
       const response = await serveFile(c, indexFile, '/')
       if (response !== null)

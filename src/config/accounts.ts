@@ -46,6 +46,17 @@ export function credentialFields(secret: string, generated: boolean): Pick<Accou
   }
 }
 
+/** The known scopes in a stored list. With none, a credential would authenticate for nothing, so it reads as `read`. */
+export function readScopes(value: unknown): ApiTokenScope[] {
+  const scopes = (readIds(value) ?? []).filter((scope): scope is ApiTokenScope => (API_TOKEN_SCOPES as readonly string[]).includes(scope))
+  return scopes.length === 0 ? ['read'] : scopes
+}
+
+/** The non-empty strings in a stored id list; `undefined` when there is no list. */
+export function readIds(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.length > 0) : undefined
+}
+
 /**
  * The accounts, read tolerantly. A record with no scopes means `read`, an absent `enabled` means
  * enabled (a pre-0.15 account could not be disabled), and a duplicate id keeps the first.
@@ -61,16 +72,9 @@ export function readAccounts(value: unknown): AccountRecord[] {
     if (seen.has(entry.id))
       continue
     seen.add(entry.id)
-    const scopes = Array.isArray(entry.scopes)
-      ? entry.scopes.filter((scope): scope is ApiTokenScope => typeof scope === 'string' && (API_TOKEN_SCOPES as readonly string[]).includes(scope))
-      : []
-    const workspaces = Array.isArray(entry.workspaces)
-      ? entry.workspaces.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : undefined
+    const workspaces = readIds(entry.workspaces)
     // Kept even when empty: `[]` is "no server", which a start or restart must refuse.
-    const servers = Array.isArray(entry.servers)
-      ? entry.servers.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : undefined
+    const servers = readIds(entry.servers)
     const algo = entry.algo === 'scrypt' ? 'scrypt' : 'sha256'
     const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : (typeof entry.updatedAt === 'number' ? entry.updatedAt : 0)
     accounts.push({
@@ -81,8 +85,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
       ...(algo === 'scrypt' && typeof entry.salt === 'string' ? { salt: entry.salt } : {}),
       ...(algo === 'scrypt' && typeof entry.keylen === 'number' ? { keylen: entry.keylen } : {}),
       ...(algo === 'scrypt' && isRecord(entry.cost) ? { cost: { N: Number(entry.cost.N), r: Number(entry.cost.r), p: Number(entry.cost.p) } } : {}),
-      // A hand-edit with no scopes would authenticate for nothing; `read` is the least it can mean.
-      scopes: scopes.length === 0 ? ['read'] : scopes,
+      scopes: readScopes(entry.scopes),
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(servers === undefined ? {} : { servers }),
@@ -128,15 +131,14 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
   }
 
   for (const token of contents.apiTokens) {
-    if (taken.has(token.id)) {
-      // Keep the token as the secret: it is what a script is holding.
+    if (taken.has(token.id))
       continue
-    }
     taken.add(token.id)
     accounts.push({
       id: token.id,
       label: token.name,
       algo: 'sha256',
+      // The token itself stays the secret: it is what a script is holding.
       hash: token.hash,
       scopes: token.scopes.length === 0 ? [...API_TOKEN_SCOPES] : token.scopes,
       enabled: true,
