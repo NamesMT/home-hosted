@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { isInside } from '#src/helpers/path-inside'
 import { isZipArchive, listZip } from '#src/providers/archive'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -78,15 +79,6 @@ export async function admitArchive(archivePath: string): Promise<ArchiveAdmissio
     return { ok: false, error: `the archive contains unexpected entries (e.g. ${invalid.slice(0, 3).map(entry => entry.name).join(', ')})` }
 
   return { ok: true, entries }
-}
-
-/** True when `child` is `parent` itself or lives underneath it. */
-export function isInside(parent: string, child: string): boolean {
-  if (parent === child)
-    return true
-  // `path.relative` is case-insensitive on Windows and empty for a case-only difference.
-  const relative = path.relative(parent, child)
-  return !path.isAbsolute(relative) && (relative.length === 0 || !relative.startsWith('..'))
 }
 
 /** Resolves symlinks on the deepest existing ancestor, keeping the rest verbatim. */

@@ -7,6 +7,7 @@ import { Readable, Writable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import { BlobReader, configure, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import { eventLoopSlicer } from '#src/helpers/copy-tree'
+import { isInside } from '#src/helpers/path-inside'
 
 /**
  * `Readable.toWeb` and zip.js type `ReadableStream` under different declarations depending on the
@@ -231,11 +232,6 @@ function permissionBits(unixMode: number | undefined): number | null {
   return bits === 0 ? null : bits
 }
 
-function isUnderResolved(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child)
-  return relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..'))
-}
-
 /**
  * Sorted, deterministic walk with directory loops broken. Best-effort: a directory that vanishes
  * mid-walk is left out rather than failing the backup. A link resolving outside `root` is left out
@@ -279,7 +275,7 @@ async function walk(root: string): Promise<WalkedFile[]> {
     catch {
       return
     }
-    if (!isUnderResolved(realRoot, real))
+    if (!isInside(realRoot, real))
       return
 
     if (stats.isDirectory()) {

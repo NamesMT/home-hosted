@@ -10,12 +10,13 @@ import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
+import { isInside } from '#src/helpers/path-inside'
 import { projectDir } from '#src/helpers/paths'
 import { acquireRestoreLock, acquireStateLock } from '#src/helpers/restore-lock'
 import { appVersion } from '#src/helpers/version'
 import * as archive from '#src/providers/archive'
 import { createZip as createZipFile, extractZip, isZipArchive, listZip } from '#src/providers/archive'
-import { admitArchive, BackupService, isInside, isInsideResolved, isSafeArchiveEntry, resolveBackupPaths, slugifyPath } from '#src/services/backups'
+import { admitArchive, BackupService, isInsideResolved, isSafeArchiveEntry, resolveBackupPaths, slugifyPath } from '#src/services/backups'
 import { JobsService } from '#src/services/jobs'
 import { backupsSchema, serverSchema } from '#src/shared/contracts'
 
@@ -1922,6 +1923,7 @@ describe('archive entry allowlist', () => {
     expect(isInside('/a/b', '/a/bc')).toBe(false)
     expect(isInside('/a/b', '/a/b/../c')).toBe(false)
     expect(isInside('/a/b', '/a')).toBe(false)
+    expect(isInside('/a/b', '/a/b/..data/x'), 'a name may start with two dots').toBe(true)
   })
 })
 

@@ -5,10 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { expandEnv } from '#src/helpers/env-file'
+import { isInside } from '#src/helpers/path-inside'
 import { projectDir, resolveUserPath } from '#src/helpers/paths'
 import { resolveTemplate } from '#src/helpers/template'
 import { serverTemplateVars } from '#src/providers/server-vars'
-import { isInside } from '#src/services/backups/archive-safety'
 
 /** One declared data path, with the verdict the UI shows. */
 export interface BackupPath {
