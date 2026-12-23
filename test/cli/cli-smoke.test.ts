@@ -23,7 +23,7 @@ describe('cli smoke', () => {
     expect(help.stdout).toContain('Environment')
     for (const section of ['Options for logs', 'Options for usage', 'Arguments for backup', 'Options for setup-temp', 'Options for ui-update', 'Options for restart'])
       expect(help.stdout, section).toContain(section)
-    for (const text of ['--free-port', 'HHOSTED_MIGRATE', 'HHOSTED_DDNS_SECRET', 'saved to settings.json'])
+    for (const text of ['--free-port', 'HHOSTED_MIGRATE', 'HHOSTED_DDNS_SECRET', 'HHOSTED_CLIENT', 'saved to settings.json', 'Kill what holds port N', '- blocks all'])
       expect(help.stdout, text).toContain(text)
     expect(help.stdout).not.toContain('\x1B[')
   })

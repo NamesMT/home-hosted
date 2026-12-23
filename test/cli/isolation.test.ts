@@ -34,6 +34,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs', 'mcpClient', 'mcpClientConfig', 'MCP_CLIENTS', 'McpClient']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView', 'otherWorkspacesLine', 'portLine']),
+  'usage': new Set(['usageLines']),
   'server-ref': new Set(['readRef', 'plainId']),
   'entry-ref': new Set(['parseEntryRef', 'workspaceFlag', 'EntryRef']),
   'log-filter': new Set(['matchesLog', 'parseLogFilter', 'parseSearch', 'parseSince', 'LogFilter', 'LogRow']),
@@ -120,7 +121,6 @@ describe('the pure-symbol table covers the files that exist', () => {
       'ui-revert',
       'ui-switch',
       'ui-update',
-      'usage',
       'workspace',
     ])
     expect(unclassified.filter(module => !known.has(module)), 'a new CLI module needs a decision here').toEqual([])

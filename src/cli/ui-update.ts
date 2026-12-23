@@ -275,7 +275,7 @@ function printCheck(
     return
   }
   if (candidates.length === 0) {
-    io.write(`up to date — no release carries ${identity.asset ?? identity.name}.zip\n`)
+    io.write(`up to date — no release carries ${impliedAsset(identity)}\n`)
     return
   }
   io.write(`${candidates.length} release(s) available:\n`)

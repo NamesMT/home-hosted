@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { stripVTControlCharacters } from 'node:util'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, invocation, paint, printJson } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
@@ -58,6 +59,16 @@ function toJson(body: { servers?: UsageEntry[], sampledAt?: number }): Record<st
   return { ...(body.sampledAt === undefined ? {} : { sampledAt: body.sampledAt }), servers }
 }
 
+/** The header and one line per row; the cells may be coloured, so widths count what is seen. */
+export function usageLines(rows: string[][]): string[] {
+  const headers = ['SERVER', 'STATUS', 'CPU', 'MEMORY', 'PROCS', 'STARTS', 'CRASH', 'UP']
+  const seen = (text: string): number => stripVTControlCharacters(text).length
+  const widths = headers.map((header, index) => Math.max(header.length, ...rows.map(row => seen(row[index] ?? ''))))
+  const line = (columns: string[]): string =>
+    columns.map((column, index) => column + ' '.repeat(widths[index]! - seen(column))).join('  ').trimEnd()
+  return [bold(line(headers)), ...rows.map(line)]
+}
+
 export async function runUsage(input: { json?: boolean }): Promise<void> {
   const { readRuntime, requestControl, runtimeIsAlive, runtimeIsGone, clearRuntime } = await import('#src/helpers/daemon')
 
@@ -100,15 +111,8 @@ export async function runUsage(input: { json?: boolean }): Promise<void> {
     cell(entry.uptimeRatio, value => `${Math.round(value * 100)}%`),
   ])
 
-  const headers = ['SERVER', 'STATUS', 'CPU', 'MEMORY', 'PROCS', 'STARTS', 'CRASH', 'UP']
-  const widths = headers.map((header, index) =>
-    Math.max(header.length, ...rows.map(row => (row[index] ?? '').length)))
-  const line = (columns: string[]): string =>
-    columns.map((column, index) => column.padEnd(widths[index]!)).join('  ').trimEnd()
-
-  process.stdout.write(`${bold(line(headers))}\n`)
-  for (const row of rows)
-    process.stdout.write(`${line(row)}\n`)
+  for (const line of usageLines(rows))
+    process.stdout.write(`${line}\n`)
 
   if (body.sampledAt === undefined)
     process.stdout.write(`${dim('no host sample yet — readings appear once the panel has sampled')}\n`)

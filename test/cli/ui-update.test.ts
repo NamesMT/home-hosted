@@ -499,6 +499,22 @@ describe('uiUpdate', () => {
     expect(fs.readFileSync(path.join(root, '.hh', '.ui', 'ui.json'), 'utf8')).toBe(before)
   })
 
+  it('names the asset once when no release carries it', async () => {
+    const root = tempDir('hh-ui-cli-')
+    process.env.HHOSTED_HOME = root
+    fs.mkdirSync(path.join(root, '.hh', '.ui'), { recursive: true })
+    vi.stubGlobal('fetch', async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }))
+    let printed = ''
+    for (const meta of [{ name: 'other', asset: 'my-ui.zip' }, { name: 'my-ui' }]) {
+      fs.writeFileSync(path.join(root, '.hh', '.ui', 'ui.json'), JSON.stringify({ ...meta, repo: 'someone/their-ui', tag: 'v1.0.0' }))
+      vi.resetModules()
+      const { uiUpdate } = await import('#src/cli/ui-update')
+      printed = ''
+      await uiUpdate(['--check'], { ...io, write: (text: string) => { printed += text } })
+      expect(printed).toContain('no release carries my-ui.zip\n')
+    }
+  })
+
   it('refuses to pick between releases when it cannot ask', async () => {
     const root = tempDir('hh-ui-cli-')
     process.env.HHOSTED_HOME = root

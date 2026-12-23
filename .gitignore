@@ -25,7 +25,7 @@ dist/
 .DS_Store
 .fleet
 .idea
-# rooted on purpose: a bare `logs` also matches e.g. web/src/components/logs/,
+# rooted on purpose: a bare `logs` also matches a source folder of that name,
 # which silently untracks source and hides it from Tailwind's source detection
 /temp/
 /tmp/
@@ -72,7 +72,7 @@ dist/
 .env.*
 # ...except a template that only names the variables: it is what a person copies.
 !.env.example
-# a local state directory, e.g. `HOME_HOSTED_HOME=./state`, is never committed:
+# a local state directory, e.g. `HHOSTED_HOME=./state`, is never committed:
 # config, password hash, logs, TLS keys and backups all live there
 state/
 .dev-state/

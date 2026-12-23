@@ -447,7 +447,7 @@ function serverCommand(action: ServerAction) {
       workspace: { type: 'string', alias: 'w', description: 'the workspace to act in (default: the panel\'s default workspace)' },
       json: { type: 'boolean', description: 'print one document on stdout' },
       ...(withFreePort
-        ? { 'free-port': { type: 'boolean', description: 'free the port first, then start (what the panel\'s Free port button does)' } }
+        ? { 'free-port': { type: 'boolean', description: 'free the port first, then start (what the panel\'s "Kill what holds port N" button does)' } }
         : {}),
     },
     run: async ({ args }) => {

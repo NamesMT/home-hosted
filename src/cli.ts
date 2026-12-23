@@ -172,7 +172,7 @@ const START_SECTION: OptionSection = {
   lines: [
     ['<id>', 'the server id from servers.config.json'],
     ['-w, --workspace <id>', 'the workspace to act in (default: the default workspace)'],
-    ['--free-port', 'free the port first, then start — the panel\'s Free port button'],
+    ['--free-port', 'free the port first, then start — what the panel\'s "Kill what holds port N" button does'],
     ['--json', 'print one document: ok, id, workspaceId, status, health; a refusal adds error and code, and exits 1'],
   ],
 }
@@ -201,7 +201,7 @@ const ACCOUNT_SECTION: OptionSection = {
     ['create <id>', 'a new account; the secret is generated and shown once (HHOSTED_SECRET sets your own)'],
     ['--scope <scopes>', `comma-separated, any of ${SCOPES.join(', ')} (default: all)`],
     ['-w, --workspace <ids>', 'limit it to those workspaces (default: every workspace)'],
-    ['--servers <ids>', 'limit start, stop, restart and deploy to these ids; none blocks all, edit with an empty string to clear'],
+    ['--servers <ids>', 'limit start, stop, restart and deploy to these ids; - blocks all, edit with an empty string to clear'],
     ['ls', 'the ids, labels, scopes and whether each is enabled — never a secret'],
     ['--label <text>', 'create/edit: a human label (default: the id)'],
     ['edit <id>', 'change --scope, -w (\'\' clears the limit), --label, or --enable/--disable'],
@@ -451,6 +451,7 @@ const ENVIRONMENT_SECTION: OptionSection = {
     ['HHOSTED_SECRET', 'the secret for a non-interactive account create/secret/reset'],
     ['HHOSTED_BACKUP_PASSWORD', 'the password for backup create/restore/password, without a prompt'],
     ['HHOSTED_MIGRATE', '`allow` lets migrate apply without asking, for an unattended run'],
+    ['HHOSTED_CLIENT', 'a name for a script or agent, shown beside its changes in the history and audit log'],
     ['HHOSTED_DDNS_SECRET', 'the key DDNS credentials are sealed with'],
     ['GITHUB_TOKEN', 'a GitHub token for ui-switch and ui-update (GH_TOKEN also works)'],
   ],
