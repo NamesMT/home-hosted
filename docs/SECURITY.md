@@ -98,8 +98,8 @@ processes or stop a Docker container. A combined MCP start checks the grant **be
 > **Scopes are not a boundary against someone holding the credential.** `admin` can do anything the
 > panel's user can on this machine, and so can `config` inside its workspaces: `POST /api/jobs` with a
 > `schedule` runs a command on its next occurrence, an entry with `autostart` runs at the next boot,
-> and `PATCH /api/settings` sets `host.tempCommand`, which the host monitor runs every sample. Give a
-> monitor `read`, never `config`, and treat a leaked credential as that user until you revoke it.
+> and, without a workspace limit, `PATCH /api/settings` sets `host.tempCommand`, which the host monitor
+> runs every sample. Give a monitor `read`, never `config`, and treat a leaked credential as that user until you revoke it.
 
 **What `read` can see and do.** `GET /api/host/temperature` runs `host.tempCommand` to answer, so the
 result is cached for a few seconds and concurrent callers share one probe. A monitor can also read the
@@ -107,7 +107,8 @@ result is cached for a few seconds and concurrent callers share one probe. A mon
 (provider, zone and account names) — never a credential value or a certificate key. Give a monitor an
 account limited to the workspaces whose hostnames it may know.
 
-**Workspace limits apply to workspace-scoped routes**, not panel-wide settings or host access.
+**Workspace limits apply to workspace-scoped routes**, not to panel-wide settings, except the backup
+policy and the temperature command, which a limited account cannot change.
 On a scoped route, an account limited to `default` cannot act on `staging`. Leaving
 `?workspace=` out means the default workspace and is checked as such;
 `PATCH`/`DELETE /api/workspaces/:id` check the id in the path (creating a workspace and listing the
@@ -204,7 +205,8 @@ in the panel itself, upload a PEM pair under Global settings → TLS.
 [Copying archives off the machine](./BACKUPS.md#a-copy-off-the-machine) runs a program you name, as the
 panel's own user. Setting it takes `config` **without a workspace limit**: `config` can already run
 commands through servers, jobs and hooks, but the archive this command receives holds every workspace,
-which a limited account may not read. The same rule covers the automatic-backup password and switch.
+which a limited account may not read. The same rule covers the rest of the backup policy and the
+automatic-backup password.
 
 The program is started with an argument list, never through a shell, and without the panel's `HHOSTED_*`
 variables. Its arguments sit in `settings.json` and are visible to anyone with `read`, so keep

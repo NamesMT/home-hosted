@@ -48,8 +48,8 @@ function sanitizeName(name: string): string {
 }
 
 /**
- * `PATCH /api/settings` is open to an account limited to some workspaces, but an archive holds all of
- * them: whoever is refused the archives is refused what protects them or sends them away.
+ * `PATCH /api/settings` is open to an account limited to some workspaces, except for what reaches past
+ * them: an archive holds every workspace, and the temperature command runs for the whole panel.
  */
 function requireWholePanel(c: Context, what: string): void {
   const identity = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
@@ -149,15 +149,15 @@ export function createSettingsRoute(deps: AppDeps) {
         }
       }
 
-      if (patch.backups?.schedule?.encrypt !== undefined)
-        requireWholePanel(c, 'how automatic backups are encrypted')
+      if (patch.host?.tempCommand !== undefined)
+        requireWholePanel(c, 'the temperature command')
+      if (patch.backups !== undefined)
+        requireWholePanel(c, 'the backup policy')
       if (patch.backups?.schedule?.encrypt === true && !deps.secrets.backupPasswordSet)
         throw new DetailedError('store a backup password before switching the encryption of automatic backups on', { statusCode: 400, code: 'INVALID_SETTINGS' })
 
-      // The off-site command runs as the panel and is handed every workspace's data.
       const offsite = patch.backups?.offsite
       if (offsite !== undefined) {
-        requireWholePanel(c, 'the off-site backup copy')
         const next = backupOffsiteSchema.assert(mergeGroup(settings.backups.offsite ?? {}, offsite))
         const problem = next.enabled ? offsiteProblem(next) : null
         if (problem !== null)

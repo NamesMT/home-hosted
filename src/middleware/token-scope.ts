@@ -103,8 +103,9 @@ const RULES: Record<string, TokenScopeRule> = {
   // The password opens every automatic archive, so it follows the archive routes.
   'PUT /api/settings/backup-password': { scope: 'config', workspaceScoped: 'all' },
   'DELETE /api/settings/backup-password': { scope: 'config', workspaceScoped: 'all' },
-  'POST /api/host/temperature': { scope: 'config', workspaceScoped: false },
-  'DELETE /api/host/temperature': { scope: 'config', workspaceScoped: false },
+  // It sets the command the host monitor runs, for the whole panel.
+  'POST /api/host/temperature': { scope: 'config', workspaceScoped: 'all' },
+  'DELETE /api/host/temperature': { scope: 'config', workspaceScoped: 'all' },
 
   // ── Admin: everything a stolen token would use to take the panel over ──────────────────────────
   // Every account's doings, in every workspace.

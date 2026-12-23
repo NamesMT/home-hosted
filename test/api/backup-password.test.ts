@@ -58,6 +58,17 @@ describe('the backup password routes', () => {
     expect(created.globalSecrets.backupPasswordSet).toBe(false)
   })
 
+  it('keeps the backup policy and the temperature command from an account limited to a workspace', async () => {
+    const created = await app('correct-horse-battery')
+    const lab = mint(created, 'lab', ['config'], ['lab'])
+    const patch = async (body: unknown, headers: Record<string, string>): Promise<number> => (await send(created, 'PATCH', '/api/settings', body, headers)).status
+    expect(await patch({ host: { tempCommand: 'id' } }, lab)).toBe(403)
+    expect(await patch({ backups: { includePaths: ['/etc'] } }, lab)).toBe(403)
+    expect((await send(created, 'DELETE', '/api/host/temperature', undefined, lab)).status).toBe(403)
+    expect(await patch({ host: { diskUsedPercent: 80 } }, lab)).toBe(200)
+    expect(await patch({ host: { tempCommand: 'echo 40' }, backups: { keep: 3 } }, mint(created, 'whole', ['config']))).toBe(200)
+  })
+
   it('is closed to an account without config, and to one limited to a workspace', async () => {
     const created = await app('correct-horse-battery')
     created.globalSecrets.setBackupPassword(PASSWORD)
