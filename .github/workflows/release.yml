@@ -141,8 +141,10 @@ jobs:
           # The MCP registry entry ships with the package, so its version travels with the bump.
           # changelogen already committed the bump: sync, then amend rather than add a second commit.
           node scripts/check-release-version.mjs --sync-mcp
-          git add server.json
-          git commit --amend --no-edit --quiet || { echo "::error::server.json could not be folded into the release commit"; exit 1; }
+          # What an older panel's update check shows as "you must act", read from the npm manifest.
+          node scripts/upgrade-notes.mjs --write "$VERSION"
+          git add server.json package.json
+          git commit --amend --no-edit --quiet || { echo "::error::server.json and package.json could not be folded into the release commit"; exit 1; }
           git tag -f -a "$TAG" -m "$TAG"
           node scripts/check-release-version.mjs --verify-mcp "$VERSION"
 

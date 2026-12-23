@@ -3,7 +3,8 @@
 What a person must **do** when upgrading, one `## <version>` section per release.
 `scripts/release-notes.mjs` puts every section up to the released version, oldest first, above the
 changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
-release with nothing to act on has no section.
+release with nothing to act on has no section. Panels show the bold sentences as plain text in their
+update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
 ## 0.24.9
 

@@ -10,6 +10,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import semver from 'semver'
+import { upgradingSections } from './upgrading.mjs'
 
 const version = (process.argv[2] ?? '').trim().replace(/^v/, '')
 if (semver.valid(version) !== version) {
@@ -45,27 +46,7 @@ if (!changelog) {
   process.exit(1)
 }
 
-function migrationsTo(version) {
-  const upgrading = path.join(fileURLToPath(new URL('..', import.meta.url)), '.agentDocs', 'UPGRADING.md')
-  if (!fs.existsSync(upgrading))
-    return []
-  const source = fs.readFileSync(upgrading, 'utf8').split(/\r\n|\r|\n/)
-  const headings = source
-    .map((line, index) => ({ line, index }))
-    .map(({ line, index }) => ({ matched: /^##\s+v?(\d+(?:\.\d+){2}(?:-[0-9A-Za-z.-]+)?)\s*$/.exec(line), index }))
-    .filter(entry => entry.matched !== null)
-    .map(entry => ({ index: entry.index, version: entry.matched[1] }))
-
-  return headings
-    .map((heading, index) => ({
-      version: heading.version,
-      body: source.slice(heading.index + 1, headings[index + 1]?.index).join('\n').trim(),
-    }))
-    .filter(entry => entry.body && semver.valid(entry.version) && semver.lte(entry.version, version))
-    .sort((left, right) => semver.compare(left.version, right.version))
-}
-
-const migrations = migrationsTo(version)
+const migrations = upgradingSections(version)
 // Several sections get a sub-heading each, so a reader can tell which release each belongs to.
 const migration = migrations.length === 0
   ? null

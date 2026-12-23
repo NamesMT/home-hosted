@@ -75,6 +75,17 @@ The CHANGELOG lists what changed, never what a person must do. Anything someone 
 up to the released version into the release body (`test/scripts/release-notes.test.ts`). Write **one
 section for the version actually dispatched**, however many migrations the release contains.
 
+Panels with the update check on show the same notes before anyone upgrades. The workflow runs
+`node scripts/upgrade-notes.mjs --write <version>`, which copies the **bold sentence opening each
+paragraph** into `package.json#upgradeNotes` (`{ "0.24.0": ["…"] }`) and folds it into the release
+commit; npm serves that field with the version's metadata. Never write the field by hand. So, in a section:
+
+- open every action with one bold sentence that stands alone, at most 300 characters. A section without
+  one, or with a longer one, fails the release.
+- start advice about going back with `**Before downgrading`; it stays out of the field.
+
+`node scripts/upgrade-notes.mjs <version>` prints what panels will show; run it before you dispatch.
+
 ## The MCP registry
 
 `server.json` is what the [MCP registry](https://modelcontextprotocol.io/registry) lists: the same package,
