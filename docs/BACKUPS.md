@@ -84,8 +84,161 @@ Manual backups keep asking for their own password.
 
 ## A copy off the machine
 
-Each finished archive, automatic or manual, can be handed to a program that sends it elsewhere. An
-unencrypted archive is refused unless you allow it.
+Archives on the machine they protect are lost with it. The panel can hand each finished archive,
+automatic or manual, to a program you already use (rclone, scp, restic), and then check the copy.
+
+Set it in Global settings → Backups → **Copy each archive off this machine**, or over the API. An array
+in a `PATCH` replaces the whole array; every other key you leave out stays as it is.
+
+```jsonc
+// PATCH /api/settings
+{
+  "backups": {
+    "offsite": {
+      "enabled": true,
+      "command": "rclone",
+      "args": ["copyto", "{archive}", "offsite:backups/{name}"],
+      "timeoutMs": 3600000, // default 1 hour, up to 1 day
+      "allowUnencrypted": false, // the default
+      "verify": { // optional
+        "command": "rclone",
+        "args": ["hashsum", "sha256", "offsite:backups/{name}", "--download"],
+        "expectSha256": true
+      }
+    }
+  }
+}
+```
+
+- `{archive}` is the archive's full path and `{name}` its file name. The copy arguments must contain
+  `{archive}`.
+- **There is no shell**: one argument per line (or array item), with no quotes, `~`, `$VAR`, pipes or `&&`.
+- **An unencrypted archive is refused** unless you allow it, because it can hold secrets.
+  [Encrypt automatic backups](#encrypted-automatic-backups) instead, unless the tool encrypts by itself.
+- **Keep credentials in the tool's own config**, never in the arguments: those are stored in
+  `settings.json` and visible in the process list. The tool must also work with nobody there to answer.
+- One copy runs at a time. If a newer archive is ready before a waiting one starts, the newer one goes
+  and the older is marked skipped. Retention leaves an archive alone until its copy ends.
+- **A failed copy never touches the local archive**, and is not retried; the next archive is sent as usual.
+- The panel never deletes anything at the second place, so set retention there yourself.
+- Only an account that can change panel settings and is not limited to some workspaces may set this
+  ([SECURITY.md](./SECURITY.md#the-off-site-backup-command)).
+
+### Checking the copy
+
+Without a check, "copied" means only that the program exited 0. The check program runs after each copy:
+any other exit code fails it, and with `expectSha256` its output must also contain the archive's
+SHA-256. That proves the bytes arrived when the program reads them back from the second place.
+
+The last result, its time and the reason are on the Backups page, in `GET /api/settings`
+(`backups.copies`), and under each archive in `backup list` (`copy` in `--json`):
+
+| Status | Meaning |
+| --- | --- |
+| `copied` | the program exited 0; no check is set |
+| `verified` | the check passed too |
+| `failed` | the program or the check failed, timed out, or the panel stopped during the copy |
+| `refused` | the archive is not encrypted, and unencrypted copies are not allowed |
+| `skipped` | a newer archive was ready before its turn |
+| `running` | in progress |
+
+`copies.failing` stays from the first automatic copy that fails or is refused until the next that works.
+
+### rclone
+
+Any cloud rclone knows. Run `rclone config` first **as the user the panel runs as**, then use the
+example above. `--download` reads the file back and hashes it here; leave it out if the remote stores
+SHA-256 itself, to save the traffic.
+
+```bash
+rclone lsf offsite:backups                                             # what is there
+rclone copyto offsite:backups/auto-….zip ./auto-….zip                  # fetch one
+home-hosted backup restore --from ./auto-….zip --all --confirm
+```
+
+### scp
+
+Needs key authentication, a host key already accepted, and the target directory in place.
+`BatchMode=yes` makes it fail instead of waiting for a password.
+
+```json
+{
+  "backups": {
+    "offsite": {
+      "enabled": true,
+      "command": "scp",
+      "args": ["-o", "BatchMode=yes", "{archive}", "me@nas.lan:backups/{name}"],
+      "verify": {
+        "command": "ssh",
+        "args": ["-o", "BatchMode=yes", "me@nas.lan", "sha256sum backups/{name}"],
+        "expectSha256": true
+      }
+    }
+  }
+}
+```
+
+On a macOS target, use `shasum -a 256 backups/{name}`.
+
+```bash
+scp me@nas.lan:backups/auto-….zip .
+home-hosted backup restore --from ./auto-….zip --all --confirm
+```
+
+### restic
+
+restic encrypts what it stores, so allowing unencrypted archives is reasonable here, and lets it
+deduplicate more. Keep a copy of **its** password elsewhere too. Create the repository first:
+`restic -r /mnt/nas/hh --password-file /home/me/.restic-pw init`.
+
+```json
+{
+  "backups": {
+    "offsite": {
+      "enabled": true,
+      "allowUnencrypted": true,
+      "command": "restic",
+      "args": ["-r", "/mnt/nas/hh", "--password-file", "/home/me/.restic-pw", "backup", "--tag", "home-hosted", "{archive}"],
+      "verify": {
+        "command": "restic",
+        "args": ["-r", "/mnt/nas/hh", "--password-file", "/home/me/.restic-pw", "dump", "--path", "{archive}", "latest", "{archive}"]
+      }
+    }
+  }
+}
+```
+
+The check reads the archive back out of the repository. restic verifies what it reads, so its exit code
+is enough; leave `expectSha256` off, as `dump` prints the file and not a hash.
+
+```bash
+restic -r /mnt/nas/hh --password-file ~/.restic-pw snapshots --tag home-hosted
+restic -r /mnt/nas/hh --password-file ~/.restic-pw restore <snapshot-id> --target ./back
+home-hosted backup restore --from ./back/…/auto-….zip --all --confirm      # under its original path
+
+# Every archive has its own path, so group by tag when thinning them out:
+restic -r /mnt/nas/hh --password-file ~/.restic-pw forget --tag home-hosted --group-by host,tags --keep-last 30 --prune
+```
+
+### Restoring from the copy
+
+Fetch the archive as above, then `backup restore --from <file>`, or upload it on the Backups page. An
+encrypted one asks for the password you kept elsewhere. Try it once before you need it.
+
+The restored settings include the off-site command, so the new machine copies to the **same place**
+once the tool is set up there. Set the backup password again too: no archive carries it.
+
+### On Windows
+
+- Name a real program: `rclone`, `restic` or `scp` found on the panel's `PATH`, or a full path such as
+  `C:\\Tools\\rclone.exe` in JSON (single backslashes on the page). A `.cmd` or `.bat` file is refused,
+  because it would run through `cmd.exe`; for a script, use `powershell.exe` with `-NoProfile`, `-File`,
+  the script's path, `{archive}`.
+- `scp` and `ssh` come with the OpenSSH Client feature, in `C:\Windows\System32\OpenSSH`.
+- A panel running as another user, such as a service, does not see your `rclone` config or SSH keys. Point
+  at them: `--config` for rclone, `-i` for scp and ssh.
+- restic stores Windows paths in its own form, so use `check --read-data-subset=5%` as the check there.
+  It tests the repository, not this one archive.
 
 ## Restoring
 

@@ -392,7 +392,8 @@ history window — a flapping server climbs even while its CPU looks idle.
 ## Backups, UIs and temperature
 
 - **`backup`** — `list`, `create`, `restore`, all with the panel stopped too:
-  [BACKUPS.md](./BACKUPS.md).
+  [BACKUPS.md](./BACKUPS.md). `list` also says how each archive's off-site copy went; with the panel
+  stopped, `create` waits for that copy.
 - **`ui-switch`** installs a UI from a release asset (`--repo`, `--tag`, `--asset`, `--list`) or a zip
   (`--file <path|url>`). **`ui-update`** follows the
   installed UI's releases (`--check` only reports); **`ui-revert`** goes back to the stock UI. Both

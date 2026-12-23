@@ -225,12 +225,13 @@ and `/healthz` operation with its body and responses.
 | `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |
 | `GET /api/servers/:id/stream` | one server's SSE: `server` frame, then its last 200 `log` lines, then live frames | ✅ |
 | `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&after=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `after`/`before` are **log cursors**, exclusive on both ends: pass back a line's `cursor` (`<ts>:<n>`, the `n`th line of millisecond `ts`) and paging neither repeats nor skips a line. **Not** the `?since=<seq>` of the event streams: here `?since=` is the older name for `?after=`, and a bare `<ts>` stands for that whole millisecond. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
-| `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups, UI | |
+| `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups ([off-site copies](./BACKUPS.md#a-copy-off-the-machine) too), UI | |
 | `GET`/`PATCH /api/settings/workspace` | server defaults, log retention, notifications | ✅ |
 | `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |
 | `PUT`/`DELETE /api/notifications/destinations/:id/token`, `POST …/{test,detect-chats}`, `POST /api/notifications/test-webhook` | notification credentials and test sends | ✅ |
 | `GET`/`PATCH /api/proxy`, `POST /api/proxy/{engine,start,stop,apply,revert}`, `POST /api/proxy/routes/:id/retry-certificate`, `PUT`/`DELETE /api/proxy/certificates/:id` | the reverse proxy ([REVERSE_PROXY.md](./REVERSE_PROXY.md)). A limited account sees only its own workspaces' routes and DNS accounts; a `PATCH` row naming another workspace, or a changed or new row naming none (`panel`/`external`), is `403 TOKEN_SCOPE`; the rows it may not touch stay where they are. A `PATCH` or engine install that saved but the engine did not apply answers `200` with `applyError` | |
 | `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `GET /api/backups/:name/download` | archives; `GET` is the selection model, fetch it when a dialog opens. A restore only plans unless `?confirm=true` | |
+| `PUT`/`DELETE /api/settings/backup-password` | the automatic backups' password; write-only, `backups.schedulePasswordSet` says whether one is stored | |
 | `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
 | `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
 | `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |

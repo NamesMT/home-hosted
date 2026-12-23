@@ -41,7 +41,7 @@ Releasing: [`.agentDocs/RELEASING.md`](.agentDocs/RELEASING.md), with upgrade no
 | add a DDNS provider | one file in `src/providers/ddns/` + a line in its `index.ts` | the settings form and validation follow from the provider's metadata; `docs/DDNS.md` |
 | add a notification channel | `src/services/notifications.ts`, `src/providers/telegram.ts` / `webhook.ts` | `docs/NOTIFICATIONS.md` |
 | raise a panel-wide alert once per change of state | `src/services/standing-alerts.ts` (the durable record), `backup-alerts.ts`, `certificate-alerts.ts` | `ScheduleReporter` in `backups.ts` is the hook for a scheduled backup; `docs/NOTIFICATIONS.md` |
-| touch backups/restore | `src/services/backups.ts`, `src/providers/archive.ts`, `src/helpers/copy-tree.ts` | `src/cli/backup.ts` (CLI), `docs/BACKUPS.md` |
+| touch backups/restore | `src/services/backups.ts`, `src/services/backups/offsite.ts` (off-site copies), `src/providers/archive.ts`, `src/helpers/copy-tree.ts` | `src/cli/backup.ts` (CLI), `docs/BACKUPS.md` |
 | touch the reverse proxy | `src/services/proxy.ts` (engine, routes, sync), `src/services/proxy-config.ts` (Caddy JSON) | `src/shared/proxy-form.ts` (both UIs' form), `docs/REVERSE_PROXY.md` |
 | add a CLI command | `src/cli/<command>.ts`, registered lazily in `src/cli.ts` (`subCommands`, help text) | output helpers in `src/cli/io.ts` (`fail`, `refusal`, `invocation`); `docs/CLI.md` + the README CLI table |
 | change the published client | `src/client.ts` (runtime, imports the server for types only) | `vite.client.config.ts` (bundle), `scripts/build-types.mjs` (declarations, `#src` rewritten); `test/api/client.test.ts`; `docs/API.md` |
