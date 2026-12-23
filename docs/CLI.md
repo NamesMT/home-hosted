@@ -429,12 +429,18 @@ expect.
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
   routine repair. It asks for explicit approval before changing autostart or persistence.
-- **Verify the result.** After start, restart or deploy, check `get_server` for status and health.
-  Start and restart acknowledge the request, not readiness. A deploy can succeed even if its restart
+- **Wait for readiness.** `start_server` and `restart_server` take `waitSeconds` (1 to 50; many clients
+  drop a request at 60). The answer says `ready`, `running` (no health check, so nothing confirms it
+  serves), `starting`, or what went wrong with the last error. Still starting is not an error.
+- **Verify the result.** Without `waitSeconds`, start and restart acknowledge the request, not readiness.
+  After them, or after a deploy, check `get_server` for status and health. A deploy can succeed even if its restart
   is refused. `stop_server` names dependents still running. After `run_job`, match the returned `runId`
   to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.
+- **Search the logs.** `server_logs` takes `search`, `stream` (`stdout`, `stderr`, `system`) and `after`,
+  the cursor an earlier answer ended with, to read only what is new. These read the kept log files. With
+  `logs.persist` off they filter the lines still in memory, and the answer says so.
 - `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,
   crashes, and the last events with who caused each. It leaves out the event's `detail`, because a
   `start` event records the command line; `server_logs` answers *what it printed*.

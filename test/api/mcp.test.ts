@@ -63,6 +63,26 @@ describe('the remote endpoint, POST /api/mcp', () => {
     expect(result.body.result.isError).toBe(false)
   })
 
+  it('searches the log files with a logs-only credential, and continues from the cursor it returned', async () => {
+    const created = await fixture()
+    const headers = bearer(created, ['logs'])
+    const read = async (args: Record<string, unknown>): Promise<string> => (await rpc(created, headers, 'tools/call', { name: 'server_logs', arguments: { id: 'web', ...args } })).body.result.content[0].text
+    for (const [index, text] of ['ready', 'boom one', 'boom two'].entries())
+      created.logFiles.append('web', { ts: 1000 + Math.min(index, 1), stream: 'stderr', text })
+    created.logFiles.flush()
+
+    const found = await read({ search: 'BOOM', stream: 'stderr' })
+    expect(found).toContain('boom one')
+    expect(found).not.toContain('ready')
+    expect(found).toContain('cursor: 1001:1')
+
+    created.logFiles.append('web', { ts: 1001, stream: 'stdout', text: 'after the crash' })
+    created.logFiles.flush()
+    const next = await read({ after: '1001:1' })
+    expect(next).toContain('after the crash')
+    expect(next).not.toContain('boom')
+  })
+
   it('names still-running dependents in the stop text, not only the structured reply', async () => {
     const created = await fixture()
     vi.spyOn(created.supervisor, 'stop').mockImplementation(async () => ({ ok: true, dependents: ['worker', 'proxy'] }))
