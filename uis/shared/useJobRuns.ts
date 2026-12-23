@@ -74,15 +74,18 @@ export function useJobRuns(source: JobRunsSource) {
     if (source.jobId().length === 0)
       return
     const token = ++runsRequest
+    const key = jobKey()
+    // A closing dialog may name no job any more, with no newer request to replace this one.
+    const stale = (): boolean => token !== runsRequest || jobKey() !== key
     error.value = null
     try {
       const answer = await source.listJobRuns(source.jobId(), source.workspaceId())
-      if (token !== runsRequest)
+      if (stale())
         return
       runs.value = answer.runs
     }
     catch (caught) {
-      if (token === runsRequest)
+      if (!stale())
         error.value = errorMessage(caught)
       return
     }
@@ -104,7 +107,8 @@ export function useJobRuns(source: JobRunsSource) {
   /** The job the state above is about. A closing dialog names none, and keeps its content until it is gone. */
   let shownKey: string | null = null
 
-  watch(() => [source.open(), jobKey(), source.revision()] as const, ([open, key]) => {
+  // Separate sources: one getter returning an array counts as changed on every state frame.
+  watch([source.open, jobKey, source.revision], ([open, key]) => {
     if (!open)
       return
     if (shownKey !== key) {

@@ -79,3 +79,44 @@ it('keeps its content while a dialog that names no job closes', async () => {
   expect(runs.runs.value).toHaveLength(1)
   expect(runs.lines.value).toHaveLength(1)
 })
+
+it('reads the list again for a new run, not for every new frame', async () => {
+  const list = vi.fn(async () => ({ runs: [run('r')] }))
+  const shown = reactive({ job: { id: 'job', last: 'r1' } })
+  scope.run(() => useJobRuns({
+    open: () => true,
+    workspaceId: () => 'one',
+    jobId: () => shown.job.id,
+    revision: () => shown.job.last,
+    listJobRuns: list,
+    fetchJobRun: async () => detail('r', 'x'),
+  }))
+  await settle()
+  for (let frame = 0; frame < 5; frame++) {
+    shown.job = { id: 'job', last: 'r1' }
+    await settle()
+  }
+  expect(list).toHaveBeenCalledTimes(1)
+  shown.job = { id: 'job', last: 'r2' }
+  await settle()
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('asks for no output once the dialog names no job', async () => {
+  let answer!: (value: { runs: ReturnType<typeof run>[] }) => void
+  const fetchJobRun = vi.fn(async () => detail('r', 'x'))
+  const shown = reactive({ open: true, jobId: 'job' })
+  scope.run(() => useJobRuns({
+    open: () => shown.open,
+    workspaceId: () => 'one',
+    jobId: () => shown.jobId,
+    revision: () => '',
+    listJobRuns: () => new Promise((resolve) => { answer = resolve }),
+    fetchJobRun,
+  }))
+  await settle()
+  Object.assign(shown, { open: false, jobId: '' })
+  answer({ runs: [run('r')] })
+  await settle()
+  expect(fetchJobRun).not.toHaveBeenCalled()
+})
