@@ -245,6 +245,11 @@ home-hosted workspace rm media                  # stops its servers, deletes its
 
 Everything but `ls` needs a running panel. Every other command picks a workspace with `-w <id>`.
 
+`show` and `job runs` only read, so they also take the `<workspace>/<id>` that `status` prints
+(`home-hosted show media/jellyfin`); a different `-w` beside it is refused. Every command that changes
+something takes a plain id and prints the `-w` form to paste. An unknown id names the workspace that
+does declare it.
+
 ## What `status` tells you
 
 ```text

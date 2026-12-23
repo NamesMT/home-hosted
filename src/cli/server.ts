@@ -3,6 +3,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
+import { plainId, unknownRefusal } from '#src/cli/server-ref'
 
 /**
  * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
@@ -48,10 +49,13 @@ function workspaceQuery(workspace?: string): string {
   return workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
 }
 
-/** `unknown server "x"`, with the nearest id this workspace declares and where to list them. */
-async function unknownServer(runtime: Runtime, reason: string, id: string, workspace?: string): Promise<never> {
+/** `unknown server "x"`, with the workspace that does declare it, or the nearest id in this one. */
+async function unknownServer(runtime: Runtime, action: string, reason: string, id: string, workspace?: string): Promise<never> {
   const { requestControl } = await import('#src/helpers/daemon')
   const { nearestWord } = await import('#src/cli/nearest')
+  const refusal = await unknownRefusal(reason, { kind: 'server', id, command: action })
+  if (refusal !== reason)
+    refuse(refusal, { code: 'UNKNOWN_SERVER' })
   const answer = await requestControl(runtime, `/_hh/servers${workspaceQuery(workspace)}`, 5000, 'GET')
   const ids = answer?.status === 200 ? ((answer.body as { servers?: Array<{ id: string }> } | null)?.servers ?? []).map(entry => entry.id) : []
   const nearest = nearestWord(id, ids)
@@ -83,7 +87,7 @@ async function callServerAction(action: string, id: string, workspace?: string, 
     if (options.tolerateFree === true && reason !== undefined && NOTHING_LISTENING.test(reason))
       return { ...body, ok: true }
     if (body.code === 'UNKNOWN_SERVER')
-      await unknownServer(runtime, reason ?? `unknown server "${id}"`, id, workspace)
+      await unknownServer(runtime, action, reason ?? `unknown server "${id}"`, id, workspace)
     if (reason !== undefined)
       refuse(reason, { code: body.code, answered: true })
     // A panel from before this command answers a bare 404.
@@ -237,7 +241,7 @@ async function serverAction(action: ServerAction, id: string, workspace?: string
     if (runtime !== null && await runtimeIsAlive(runtime)) {
       const before = await readView(runtime, id, workspace)
       if (before?.status === 404 && before.view.code === 'UNKNOWN_SERVER')
-        await unknownServer(runtime, before.view.message ?? `unknown server "${id}"`, id, workspace)
+        await unknownServer(runtime, action, before.view.message ?? `unknown server "${id}"`, id, workspace)
       if (before?.status === 200 && before.view.status !== undefined && ALREADY[action].includes(before.view.status)) {
         return {
           lines: [`${green(action === 'start' ? 'already running' : 'already stopped')} ${label(id, workspace)}${before.view.status === 'starting' ? dim(' (still starting)') : ''}`],
@@ -441,6 +445,7 @@ function serverCommand(action: ServerAction) {
       if (id.length === 0)
         fail(`${action} needs a server id — \`${invocation()} ls\` lists them`)
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
+      plainId(id, action, withFreePort && args['free-port'] === true ? ' --free-port' : '')
       await runServerAction(action, id, workspace, { json: args.json === true, freePort: withFreePort && args['free-port'] === true })
     },
   })
@@ -458,6 +463,7 @@ export const freePortCommand = defineCommand({
     if (id.length === 0)
       fail(`free-port needs a server id — \`${invocation()} ls\` lists them`)
     const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
+    plainId(id, 'free-port')
     await report(id, workspace, args.json === true, () => freePort(id, workspace))
   },
 })

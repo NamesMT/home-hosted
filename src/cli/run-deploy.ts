@@ -1,6 +1,7 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { declaredElsewhere, plainId, unknownRefusal } from '#src/cli/server-ref'
 
 /**
  * `home-hosted deploy <id>` — run an entry's deploy steps; waits, and exits 1 on failure. Through the
@@ -20,6 +21,7 @@ export const deployCommand = defineCommand({
     const id = String(args.id ?? '')
     if (id.length === 0)
       fail(`which server? \`${invocation()} deploy <id>\``)
+    plainId(id, 'deploy')
     const workspace = typeof args.workspace === 'string' ? args.workspace : undefined
 
     const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
@@ -33,9 +35,8 @@ export const deployCommand = defineCommand({
         fail(`the control panel is not answering on ${recorded.probeUrl}`)
       if (answer.status !== 200) {
         const body = answer.body as { message?: string, code?: string } | null
-        if (body?.code === 'DEPLOY_RUNNING' || body?.code === 'NO_DEPLOY' || body?.code === 'UNKNOWN_SERVER')
-          fail(body.message ?? `the panel answered ${answer.status}`)
-        fail(body?.message ?? `the panel answered ${answer.status}`)
+        const message = body?.message ?? `the panel answered ${answer.status}`
+        fail(body?.code === 'UNKNOWN_SERVER' ? await unknownRefusal(message, { kind: 'server', id, command: 'deploy' }) : message)
       }
       if (args.json === true) {
         printJson({ server: id, ok: true })
@@ -57,7 +58,7 @@ export const deployCommand = defineCommand({
       fail(`cannot read the config for workspace "${workspaceId}": ${store.configError}`)
     const entry = store.getServer(id)
     if (entry === undefined)
-      fail(`unknown server "${id}" in workspace "${workspaceId}"`)
+      fail(`unknown server "${id}" in workspace "${workspaceId}"${await declaredElsewhere({ kind: 'server', id, command: 'deploy' })}`)
     if (entry.deploy === undefined || entry.deploy === null)
       fail(`server "${id}" has no deploy steps — add a \`deploy\` block to its entry`)
 

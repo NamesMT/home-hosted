@@ -11,6 +11,7 @@ import { confirmed, dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { requirePanelApi } from '#src/cli/panel-api'
 import { buildPatch, hasPatchFlags, validatePatch } from '#src/cli/patch-args'
 import { patchArgs, patchFlagsFrom } from '#src/cli/server-config'
+import { plainId } from '#src/cli/server-ref'
 
 const workspaceArg = { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the panel\'s default workspace)' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
@@ -20,7 +21,8 @@ function requireId(id: unknown, usage: string): string {
   const value = typeof id === 'string' ? id.trim() : ''
   if (value.length === 0)
     fail(`which job? \`${invocation()} job ${usage}\``)
-  return value
+  // Every command here changes a job; `usage` starts with its name.
+  return plainId(value, `job ${usage.split(' ')[0]}`)
 }
 
 const jobAddArgs = {
@@ -70,7 +72,7 @@ export const jobEditCommand = defineCommand({
       fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} job edit ${id} --set timeoutSeconds=600\``)
     const workspace = args.workspace?.trim()
     // The job as it stands, so `--set env.X=…` keeps the job's other variables.
-    const job = (await requirePanelApi('GET', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace }, why: WHY })).job as Record<string, unknown>
+    const job = (await requirePanelApi('GET', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace }, why: WHY, about: { kind: 'job', id, command: 'job edit' } })).job as Record<string, unknown>
     // A broken job's view does not carry its fields, so a dotted key could not keep their siblings.
     const built = buildPatch(flags, { current: job.problem === undefined ? job : null })
     if ('error' in built)
@@ -95,7 +97,7 @@ export const jobRmCommand = defineCommand({
     const id = requireId(args.id, 'rm <id>')
     if (!await confirmed(`remove job ${id}, stopping a run in flight`, args.yes === true))
       fail('nothing removed')
-    const answer = await requirePanelApi('DELETE', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace: args.workspace?.trim() }, why: WHY })
+    const answer = await requirePanelApi('DELETE', `/api/jobs/${encodeURIComponent(id)}`, { query: { workspace: args.workspace?.trim() }, why: WHY, about: { kind: 'job', id, command: 'job rm' } })
     if (args.json === true)
       return printJson(answer)
     process.stdout.write(`${green('removed')} job ${id}\n`)

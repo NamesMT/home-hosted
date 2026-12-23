@@ -325,6 +325,7 @@ const ADD_SECTION: OptionSection = {
 const EDIT_SECTION: OptionSection = {
   heading: 'Options for show, edit and rm',
   lines: [
+    ['<id>', 'the server; show also takes <workspace>/<id>'],
     ['--set <key=value>', 'a dotted key into the entry (port=8081, env.NODE_ENV=production, restart.maxRetries=5); a JSON value is parsed, anything else is text; repeatable'],
     ['--unset <key>', 'clear a field, or one key of a group (env.DEBUG, health.http.path); repeatable'],
     ['--patch <file|->', 'a JSON object of fields; restart, health and stop merge key by key, anything else is replaced whole'],
@@ -412,8 +413,8 @@ const JOB_SECTION: OptionSection = {
     ['--detach', 'with run: start it and return at once'],
     ['stop <id>', 'end the run in flight'],
     ['enable|disable <id>', 'switch its schedule on or off'],
-    ['runs <id>', 'its recent runs, newest first'],
-    ['log <id>', 'what its runs wrote, newest last; <workspace>/<id> works too'],
+    ['runs <id>', 'its recent runs, newest first; also takes <workspace>/<id>'],
+    ['log <id>', 'what its runs wrote, newest last; also takes <workspace>/<id>'],
     ['--lines <n>', 'with log: how many lines, 1 to 5000 (default 500)'],
     ['--search <text>', 'with log: only lines containing it, in any case, among the last 5000'],
     ['--run <runId>', 'with log: only that run\'s lines'],

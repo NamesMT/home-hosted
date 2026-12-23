@@ -2,6 +2,7 @@ import process from 'node:process'
 import { defineCommand, parseArgs } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
 import { envSecretNote, patchArgs, patchFlagsFrom } from '#src/cli/server-config'
+import { plainId } from '#src/cli/server-ref'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -193,6 +194,7 @@ export const addCommand = defineCommand({
     // The id comes from the pre-`--` words, re-parsed with the same flag definitions so a flag's value is
     // not taken as the positional.
     const declared = parseArgs(declarationAfterDashes(rawArgs), addArgs)
+    plainId(String(declared.id ?? '').trim(), 'add')
     await runAdd({
       id: typeof declared.id === 'string' ? declared.id : undefined,
       port: args.port,

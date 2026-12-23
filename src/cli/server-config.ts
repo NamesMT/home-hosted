@@ -9,8 +9,9 @@ import type { PatchFlags } from '#src/cli/patch-args'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, confirmed, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
-import { answered, panelApi } from '#src/cli/panel-api'
+import { answered, answeredAbout, panelApi } from '#src/cli/panel-api'
 import { buildPatch, flattenFields, hasPatchFlags, repeatedFlag, validatePatch } from '#src/cli/patch-args'
+import { declaredElsewhere, plainId, readRef } from '#src/cli/server-ref'
 import { shellQuote } from '#src/helpers/shell'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 
@@ -66,7 +67,7 @@ export async function runShow(id: string, options: { workspace?: string, json?: 
   let config: Record<string, unknown>
   let state: Record<string, unknown> | null = null
   if (live !== null) {
-    const view = answered(live).server as Record<string, unknown>
+    const view = (await answeredAbout(live, { kind: 'server', id, command: 'show' })).server as Record<string, unknown>
     config = view.config as Record<string, unknown>
     state = view
   }
@@ -75,7 +76,7 @@ export async function runShow(id: string, options: { workspace?: string, json?: 
     const { store } = await openOfflineStore(options.workspace, { write: false })
     const found = store.getServer(id)
     if (found === undefined)
-      fail(`unknown server "${id}" in ${store.path}`)
+      fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command: 'show' })}`)
     config = found as unknown as Record<string, unknown>
   }
   if (options.json === true) {
@@ -93,15 +94,15 @@ export async function runShow(id: string, options: { workspace?: string, json?: 
 }
 
 /** The entry as it stands: live from the panel, or from the config while it is down. */
-async function currentEntry(id: string, workspace?: string): Promise<Record<string, unknown>> {
+async function currentEntry(id: string, command: string, workspace?: string): Promise<Record<string, unknown>> {
   const live = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace } })
   if (live !== null)
-    return (answered(live).server as { config: Record<string, unknown> }).config
+    return ((await answeredAbout(live, { kind: 'server', id, command })).server as { config: Record<string, unknown> }).config
   const { openOfflineStore } = await import('#src/cli/offline-store')
   const { store } = await openOfflineStore(workspace, { write: false })
   const found = store.getServer(id)
   if (found === undefined)
-    fail(`unknown server "${id}" in ${store.path}`)
+    fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command })}`)
   return found as unknown as Record<string, unknown>
 }
 
@@ -121,7 +122,7 @@ async function afterEdit(id: string, workspace: string | undefined, flag: string
 export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean }): Promise<void> {
   if (!hasPatchFlags(flags))
     fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
-  const current = await currentEntry(id, options.workspace)
+  const current = await currentEntry(id, 'edit', options.workspace)
   const { SERVER_MERGE_KEYS } = await import('#src/config/patch')
   const built = buildPatch(flags, { current, mergeKeys: SERVER_MERGE_KEYS })
   if ('error' in built)
@@ -175,14 +176,14 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
     fail('nothing removed')
   const live = await panelApi('DELETE', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
   if (live !== null) {
-    answered(live)
+    await answeredAbout(live, { kind: 'server', id, command: 'rm' })
   }
   else {
     const { openOfflineStore } = await import('#src/cli/offline-store')
     const { store } = await openOfflineStore(options.workspace)
     const entry = store.getServer(id)
     if (entry === undefined)
-      fail(`unknown server "${id}" in ${store.path}`)
+      fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command: 'rm' })}`)
     // A persistent entry runs under its own supervisor while the panel is down: removing its
     // declaration would orphan a running process nothing then owns.
     if (entry.persistent === true)
@@ -202,7 +203,8 @@ export const showCommand = defineCommand({
   meta: { name: 'show' },
   args: { id: idArg, workspace: workspaceArg, json: jsonArg },
   run: async ({ args }) => {
-    await runShow(requireId(args.id, 'show <id>'), { workspace: args.workspace?.trim(), json: args.json === true })
+    const { id, workspace } = readRef(requireId(args.id, 'show <id>'), args.workspace?.trim())
+    await runShow(id, { workspace, json: args.json === true })
   },
 })
 
@@ -210,7 +212,7 @@ export const editCommand = defineCommand({
   meta: { name: 'edit' },
   args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
   run: async ({ args, rawArgs }) => {
-    await runEdit(requireId(args.id, 'edit <id> --set key=value'), patchFlagsFrom(rawArgs, args.patch), {
+    await runEdit(plainId(requireId(args.id, 'edit <id> --set key=value'), 'edit', ' --set key=value'), patchFlagsFrom(rawArgs, args.patch), {
       workspace: args.workspace?.trim(),
       json: args.json === true,
       dryRun: args['dry-run'] === true,
@@ -222,6 +224,6 @@ export const rmCommand = defineCommand({
   meta: { name: 'rm' },
   args: { id: idArg, workspace: workspaceArg, yes: { type: 'boolean', alias: 'y', description: 'remove without asking' }, json: jsonArg },
   run: async ({ args }) => {
-    await runRm(requireId(args.id, 'rm <id>'), { workspace: args.workspace?.trim(), yes: args.yes === true, json: args.json === true })
+    await runRm(plainId(requireId(args.id, 'rm <id>'), 'rm'), { workspace: args.workspace?.trim(), yes: args.yes === true, json: args.json === true })
   },
 })

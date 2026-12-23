@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 const HEAVY = ['arktype', '@zip.js/zip.js', 'hono', '@namesmt/utils']
 
 /** Commands an agent or a person runs often. Each may still load a schema later, on a path that needs one. */
-const LIGHT = ['cli/ls', 'cli/status', 'cli/panel-state', 'cli/logs', 'cli/usage', 'cli/server', 'cli/restart', 'cli/down', 'cli/up', 'cli/job', 'cli/server-config', 'cli/workspace', 'cli/secret', 'cli/account', 'cli/token', 'cli/skills', 'cli/backup', 'config/workspace-ids']
+const LIGHT = ['cli/ls', 'cli/status', 'cli/panel-state', 'cli/server-ref', 'cli/logs', 'cli/usage', 'cli/server', 'cli/restart', 'cli/down', 'cli/up', 'cli/job', 'cli/server-config', 'cli/workspace', 'cli/secret', 'cli/account', 'cli/token', 'cli/skills', 'cli/backup', 'config/workspace-ids']
 
 it('imports no schema, zip or server library for the everyday commands', async () => {
   const script = `

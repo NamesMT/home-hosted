@@ -1,6 +1,7 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, printJson, promptHidden } from '#src/cli/io'
+import { declaredElsewhere, plainId } from '#src/cli/server-ref'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -42,7 +43,7 @@ interface SecretContext {
  * Everything a command needs, through the panel or from disk. A 404 from a panel that predates the
  * route is reported as "restart it", not "no such server".
  */
-async function readContext(id: string, workspaceFlag: string | undefined, online: boolean, runtime: import('#src/helpers/daemon').Runtime): Promise<SecretContext> {
+async function readContext(command: string, id: string, workspaceFlag: string | undefined, online: boolean, runtime: import('#src/helpers/daemon').Runtime): Promise<SecretContext> {
   const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
   const { workspacesPath } = await import('#src/helpers/paths')
   const fs = await import('node:fs')
@@ -60,7 +61,7 @@ async function readContext(id: string, workspaceFlag: string | undefined, online
     if (job !== undefined)
       return { workspace, store: null as never, secrets: null as never, secretEnv: job.secretEnv ?? [], domain: 'job' }
 
-    fail(`unknown server or job "${id}" in workspace "${workspace}"`)
+    return unknownTarget(command, id, workspace)
   }
 
   const [{ WorkspaceStore }, { SecretsStore }, { workspaceSecretsPath, workspaceServersPath, workspaceSettingsPath, workspaceJobsPath }] = await Promise.all([
@@ -104,7 +105,13 @@ async function readContext(id: string, workspaceFlag: string | undefined, online
   if (job !== null)
     return { workspace, store, secrets, secretEnv: job.secretEnv ?? [], domain: 'job' }
 
-  fail(`unknown server or job "${id}" in workspace "${workspace}"`)
+  return unknownTarget(command, id, workspace)
+}
+
+async function unknownTarget(command: string, id: string, workspace: string): Promise<never> {
+  const about = { id, command: `secret ${command}` }
+  const elsewhere = await declaredElsewhere({ ...about, kind: 'server' }) || await declaredElsewhere({ ...about, kind: 'job' })
+  fail(`unknown server or job "${id}" in workspace "${workspace}"${elsewhere}`)
 }
 
 async function controlList(
@@ -218,11 +225,12 @@ export const secretCommand = defineCommand({
       fail(`use \`${invocation()} secret set|unset|ls <id> [NAME]\``)
     if (id.length === 0)
       fail(`which server or job? \`${invocation()} secret ${command} <id>${command === 'ls' ? '' : ' NAME'}\``)
+    plainId(id, `secret ${command}`, name.length === 0 ? '' : ` ${name}`)
 
     const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
     const recorded = readRuntime()
     const runtime = recorded !== null && await runtimeIsAlive(recorded) ? recorded : null
-    const context = await readContext(id, workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime)
+    const context = await readContext(command, id, workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime)
 
     if (command === 'ls') {
       const where = context.workspace === 'default' ? '' : `?workspace=${encodeURIComponent(context.workspace)}`

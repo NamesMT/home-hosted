@@ -2,6 +2,7 @@
  * The running panel's `/api`, from the CLI, through `/_hh/api` (run.json token, loopback). A command
  * that changes what an API route changes calls that route, so its rules are the route's own.
  */
+import type { Subject } from '#src/cli/server-ref'
 import type { ControlAnswer, ControlMethod } from '#src/helpers/daemon'
 import { fail, invocation } from '#src/cli/io'
 
@@ -61,10 +62,19 @@ export function answered(answer: PanelAnswer): Record<string, unknown> {
   return answer.body
 }
 
+/** As `answered`, for one server or job: an unknown id names the workspace that does declare it. */
+export async function answeredAbout(answer: PanelAnswer, subject: Subject): Promise<Record<string, unknown>> {
+  if (answer.body.code === 'UNKNOWN_SERVER' || answer.body.code === 'UNKNOWN_JOB') {
+    const { unknownRefusal } = await import('#src/cli/server-ref')
+    fail(await unknownRefusal(String(answer.body.message), subject))
+  }
+  return answered(answer)
+}
+
 /** The live panel, required: refuse with how to start it. */
-export async function requirePanelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, why: string }): Promise<Record<string, unknown>> {
+export async function requirePanelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, why: string, about?: Subject }): Promise<Record<string, unknown>> {
   const answer = await panelApi(method, path, options)
   if (answer === null)
     fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
-  return answered(answer)
+  return options.about === undefined ? answered(answer) : await answeredAbout(answer, options.about)
 }

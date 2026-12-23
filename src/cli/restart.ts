@@ -3,6 +3,7 @@ import { defineCommand } from 'citty'
 import { runDown } from '#src/cli/down'
 import { fail, invocation, paint } from '#src/cli/io'
 import { runServerAction } from '#src/cli/server'
+import { plainId } from '#src/cli/server-ref'
 import { checkedUpFlags, exposureRefusal, runUp, upArgs } from '#src/cli/up'
 
 /** `restart` restarts the panel (`down`, then `up`) — or, given a server id, just that entry. */
@@ -35,6 +36,7 @@ export function restartCommand(entry: string) {
         fail(`the server id is empty, so nothing was restarted — name one, or run \`${invocation()} restart\` for the whole panel`)
 
       if (id.length > 0) {
+        plainId(id, 'restart')
         // One entry, so the panel stays up.
         if (args.withPersistent === true)
           fail('restart <id> restarts one server — drop --with-persistent, or use it on a bare `restart`')

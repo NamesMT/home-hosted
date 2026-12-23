@@ -7,6 +7,7 @@ import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config
 import { matchesLog, parseSearch } from '#src/cli/log-filter'
 import { parseLines } from '#src/cli/logs'
 import { liveControl } from '#src/cli/panel-api'
+import { plainId, readRef, unknownRefusal } from '#src/cli/server-ref'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**
@@ -30,7 +31,7 @@ const FOLLOW_POLL_MS = 1000
 interface Answer { status: number, body: Record<string, unknown> }
 
 /** One `/_hh` request; refuses when no panel answers, and fails with the panel's own sentence on a refusal. */
-async function control(path: string, options: { method?: 'GET' | 'POST', payload?: unknown, workspace?: string, query?: Record<string, string>, timeoutMs?: number, why: string, raw?: boolean }): Promise<Answer> {
+async function control(path: string, options: { method?: 'GET' | 'POST', payload?: unknown, workspace?: string, query?: Record<string, string>, timeoutMs?: number, why: string, raw?: boolean, about?: { id: string, command: string } }): Promise<Answer> {
   const live = await liveControl(options.method ?? 'GET', path, {
     query: { ...options.query, workspace: options.workspace },
     timeoutMs: options.timeoutMs,
@@ -40,6 +41,8 @@ async function control(path: string, options: { method?: 'GET' | 'POST', payload
     fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
   const { answer } = live
   const body = (answer.body ?? {}) as Record<string, unknown>
+  if (body.code === 'UNKNOWN_JOB' && options.about !== undefined)
+    body.message = await unknownRefusal(String(body.message), { ...options.about, kind: 'job' })
   if (answer.status >= 300 && options.raw !== true)
     fail(typeof body.message === 'string' ? body.message : `the panel answered ${answer.status}`)
   return { status: answer.status, body }
@@ -147,7 +150,7 @@ export const jobRunCommand = defineCommand({
     json: jsonArg,
   },
   async run({ args }) {
-    const id = readId(args.id, 'run')
+    const id = plainId(readId(args.id, 'run'), 'job run')
     const json = args.json === true
     const detach = args.detach === true
     const workspace = readWorkspace(args.workspace)
@@ -159,6 +162,7 @@ export const jobRunCommand = defineCommand({
       timeoutMs: detach ? 15_000 : 25 * 60 * 60_000,
       why: 'a job is run by the panel',
       raw: json,
+      about: { id, command: 'job run' },
     })
     if (status >= 300) {
       // `--json` still prints one document for a refusal, and exits 1.
@@ -192,8 +196,8 @@ export const jobStopCommand = defineCommand({
   meta: { name: 'stop' },
   args: { id: idArg, workspace: workspaceArg, json: jsonArg },
   async run({ args }) {
-    const id = readId(args.id, 'stop')
-    const { body } = await control(jobPath(id, '/stop'), { method: 'POST', workspace: readWorkspace(args.workspace), timeoutMs: 30_000, why: 'a job is run by the panel' })
+    const id = plainId(readId(args.id, 'stop'), 'job stop')
+    const { body } = await control(jobPath(id, '/stop'), { method: 'POST', workspace: readWorkspace(args.workspace), timeoutMs: 30_000, why: 'a job is run by the panel', about: { id, command: 'job stop' } })
     const stopped = body.stopped === true
     if (args.json === true)
       printJson({ job: id, stopped })
@@ -208,8 +212,8 @@ function toggleCommand(enabled: boolean) {
     meta: { name },
     args: { id: idArg, workspace: workspaceArg, json: jsonArg },
     async run({ args }) {
-      const id = readId(args.id, name)
-      const { body } = await control(jobPath(id, '/enabled'), { method: 'POST', payload: { enabled }, workspace: readWorkspace(args.workspace), why: 'jobs live in the panel' })
+      const id = plainId(readId(args.id, name), `job ${name}`)
+      const { body } = await control(jobPath(id, '/enabled'), { method: 'POST', payload: { enabled }, workspace: readWorkspace(args.workspace), why: 'jobs live in the panel', about: { id, command: `job ${name}` } })
       const job = body.job as JobEntryView
       if (args.json === true) {
         printJson({ job })
@@ -225,8 +229,8 @@ export const jobRunsCommand = defineCommand({
   meta: { name: 'runs' },
   args: { id: idArg, workspace: workspaceArg, json: jsonArg },
   async run({ args }) {
-    const id = readId(args.id, 'runs')
-    const { body } = await control(jobPath(id, '/runs'), { workspace: readWorkspace(args.workspace), why: 'a job\'s runs are kept by the panel' })
+    const { id, workspace } = readRef(readId(args.id, 'runs'), readWorkspace(args.workspace))
+    const { body } = await control(jobPath(id, '/runs'), { workspace, why: 'a job\'s runs are kept by the panel', about: { id, command: 'job runs' } })
     const runs = (body.runs ?? []) as JobRun[]
     if (args.json === true) {
       printJson({ job: id, runs })
