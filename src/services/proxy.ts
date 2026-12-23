@@ -49,6 +49,8 @@ import { isPublicHost, routeHostKey } from '#src/shared/proxy-form'
 const SYNC_RETRY_BASE_MS = 2_000
 const SYNC_RETRY_MAX_MS = 5 * 60_000
 const SYNC_MAX_FAILURES = 8
+/** In the sync signature while the engine serves, or may serve, a panel nothing guards. */
+const SERVES_UNGUARDED_PANEL = 'serves-unguarded-panel'
 
 export interface ProxyServiceOptions {
   settings: GlobalSettingsStore
@@ -101,6 +103,8 @@ export class ProxyService {
 
   /** The engine may run something else than `configPath` holds, so matching that file proves nothing. */
   private engineDiffers = false
+  /** Names a configuration posted since `configPath` was written may serve the panel at. */
+  private readonly postedPanelHosts = new Set<string>()
 
   private readonly certificates: CertificateDesk
   private readonly accounts: DnsAccounts
@@ -240,7 +244,7 @@ export class ProxyService {
     }
     // Resolve first: the exposure verdict judges hostnames by where they resolve.
     await primeUpstreamResolutions(this.config)
-    const blocked = this.options.exposureBlocked()
+    const { blocked } = this.withheld()
     if (blocked !== null) {
       // A hand-edited config can ask for what a settings write would have refused.
       this.lastError = blocked
@@ -279,11 +283,14 @@ export class ProxyService {
 
   /** `status()` reads a disabled proxy as off whatever runs, so this asks the nanny state. True when it stopped one. */
   async stopIfDisabled(): Promise<boolean> {
-    if (this.config.enabled || !this.process.isRunning())
-      return false
-    logger.info('proxy:    the reverse proxy is switched off — stopping its running engine')
-    await this.stop()
-    return true
+    return this.exclusive(async () => {
+      // Asked in the queue: a start or stop ahead of this one may have settled it.
+      if (this.config.enabled || !this.process.isRunning())
+        return false
+      logger.info('proxy:    the reverse proxy is switched off — stopping its running engine')
+      await this.stopNow()
+      return true
+    })
   }
 
   status(): ProxyStatus {
@@ -304,6 +311,8 @@ export class ProxyService {
   private nextSyncAttemptAt = 0
   private syncFailures = 0
   private lastSyncError: string | null = null
+  /** The signature whose applies failed too often to keep trying. */
+  private abandoned: string | null = null
   /** The sync pass in flight; a second caller joins it rather than counting its failure twice. */
   private syncing: Promise<void> | null = null
   /** The tail of the engine work queue (see `exclusive`). */
@@ -357,23 +366,19 @@ export class ProxyService {
       )
     }
     const servedText = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
-    this.engineDiffers = true
-    await this.postConfiguration(staged)
-    forgetStoredCertificates(this.options.engineDir, route.host)
     try {
+      await this.load(staged)
+      forgetStoredCertificates(this.options.engineDir, route.host)
       await this.applyNow({ force: true })
     }
     catch (error) {
-      // The engine is still on the staged config, which leaves this name dark: put back what it
+      // The engine may still be on the staged config, which leaves this name dark: put back what it
       // served before. Its stored pair is already gone, so the engine still asks the CA again.
-      if (servedText !== null) {
+      if (servedText !== null && this.engineDiffers) {
         await this.restoreServed(servedText).catch((restoreError: unknown) => {
           logger.error(`proxy:    could not restore the configuration after a failed certificate retry: ${errorMessage(restoreError)}`)
         })
       }
-      // Not what the file holds: the next sync has to apply again.
-      if (this.engineDiffers)
-        this.certificateSignature = null
       throw error
     }
   }
@@ -383,11 +388,11 @@ export class ProxyService {
     const served: unknown = JSON.parse(text)
     await this.primeDocument(served)
     if (this.documentBlocked(served) !== null) {
-      await this.postConfiguration(this.render(this.withheld().routes))
+      await this.load(this.render(this.withheld().routes))
       return
     }
-    await this.postConfiguration(served)
-    this.engineDiffers = false
+    await this.load(served)
+    this.engineMatchesFile()
   }
 
   /**
@@ -432,14 +437,14 @@ export class ProxyService {
     // Ask first, so a port a stranger holds names the pid to stop.
     await this.assertPortsFree(this.config.httpPort, this.config.httpsPort)
     // The verdict may have moved during the awaits above, and this configuration was built on the old one.
-    if (this.options.exposureBlocked() !== blocked)
+    if (this.withheld().blocked !== blocked)
       return this.applyNow(options)
 
-    await this.postConfiguration(rendered, options.force === true)
-    this.engineDiffers = false
+    await this.load(rendered, options.force === true)
 
     // Only now is this the configuration: the boot file never holds a revision the engine refused.
     this.rememberConfig(text)
+    this.engineMatchesFile()
     this.recordApplied(rendered)
     this.certificateSignature = signature
     // The reload made the engine forget unrouted names, so their stored pairs are safe to drop.
@@ -458,17 +463,27 @@ export class ProxyService {
    * upstream names first.
    */
   private withheld(): { blocked: string | null, routes: Set<string> } {
-    const blocked = this.options.exposureBlocked()
-    return { blocked, routes: blocked === null ? new Set() : panelServingRouteIds(this.config.routes, [this.options.control().port, this.options.settings.control.port]) }
+    // By where each route really dials, too: a server entry can sit on the panel's own port.
+    const dialing = this.config.enabled ? this.resolveRoutes().filter(({ upstream }) => upstream !== null && this.dialsThisPanel(upstream)) : []
+    const blocked = this.options.exposureBlocked(dialing.map(({ route }) => route.host))
+    if (blocked === null)
+      return { blocked, routes: new Set() }
+    return { blocked, routes: new Set([...panelServingRouteIds(this.config.routes, this.panelPorts()), ...dialing.map(({ route }) => route.id)]) }
+  }
+
+  private panelPorts(): number[] {
+    return [this.options.control().port, this.options.settings.control.port]
+  }
+
+  private dialsThisPanel(dial: string): boolean {
+    const endpoint = this.options.control()
+    return dial === `${dialHost(endpoint.bindHost)}:${endpoint.port}` || dialsPanel(dial, this.panelPorts())
   }
 
   /** The names at which a configuration hands out the panel itself. Prime its upstreams first. */
   private documentPanelHosts(document: unknown): string[] {
-    const endpoint = this.options.control()
-    const own = `${dialHost(endpoint.bindHost)}:${endpoint.port}`
-    const ports = [endpoint.port, this.options.settings.control.port]
     return documentUpstreams(document)
-      .filter(({ dial }) => dial === own || dialsPanel(dial, ports))
+      .filter(({ dial }) => this.dialsThisPanel(dial))
       .flatMap(({ hosts }) => hosts.length > 0 ? hosts : ['any name'])
   }
 
@@ -483,11 +498,15 @@ export class ProxyService {
   }
 
   /**
-   * The names the running engine serves the panel at. After a revert or a refused apply these can be
-   * names the route table no longer has.
+   * The names the running engine serves the panel at, or may: a post that timed out can still have
+   * landed. After a revert or a refused apply the route table no longer has them.
    */
   servedPanelHosts(): string[] {
-    return this.process.isRunning() ? this.documentPanelHosts(this.servedDocument()) : []
+    return this.process.isRunning() ? this.possiblePanelHosts() : []
+  }
+
+  private possiblePanelHosts(): string[] {
+    return [...new Set([...this.documentPanelHosts(this.servedDocument()), ...this.postedPanelHosts])]
   }
 
   private servedDocument(): unknown {
@@ -499,10 +518,37 @@ export class ProxyService {
     }
   }
 
-  private assertExposable(documentHosts: readonly string[] = []): void {
-    const blocked = this.options.exposureBlocked(documentHosts)
+  private assertExposable(blocked: string | null): void {
     if (blocked !== null)
       throw new DetailedError(blocked, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
+  }
+
+  /**
+   * The one way a configuration reaches a running engine. Judged here, with nothing awaited before the
+   * post, and counted as possibly running until the engine definitely refuses it.
+   */
+  private async load(document: unknown, force = false): Promise<void> {
+    this.assertExposable(this.documentBlocked(document))
+    const differed = this.engineDiffers
+    const added = this.documentPanelHosts(document).filter(host => !this.postedPanelHosts.has(host))
+    this.engineDiffers = true
+    for (const host of added) this.postedPanelHosts.add(host)
+    try {
+      await this.postConfiguration(document, force)
+    }
+    catch (error) {
+      if (error instanceof DetailedError && error.code === 'PROXY_CONFIG_REJECTED') {
+        this.engineDiffers = differed
+        for (const host of added) this.postedPanelHosts.delete(host)
+      }
+      throw error
+    }
+  }
+
+  private engineMatchesFile(): void {
+    this.engineDiffers = false
+    this.postedPanelHosts.clear()
+    this.abandoned = null
   }
 
   /** Posts one rendered configuration and records a refusal in `lastError`, which `status()` shows. */
@@ -542,9 +588,9 @@ export class ProxyService {
     // take the panel's routes off a running engine without waiting for a route change.
     return this.resolveRoutes()
       .map(({ route, status, upstream, upstreamTls, skipVerify }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}`)
-      .concat(this.options.exposureBlocked() === null ? [] : ['exposure-blocked'])
+      .concat(this.withheld().blocked === null ? [] : ['exposure-blocked'])
       // The file is read only while the panel is unguarded, so the one-second tick stays cheap.
-      .concat(this.options.exposureBlocked(['any name']) === null || this.documentBlocked(this.servedDocument()) === null ? [] : ['serves-unguarded-panel'])
+      .concat(this.options.exposureBlocked(['any name']) === null || this.possiblePanelHosts().length === 0 ? [] : [SERVES_UNGUARDED_PANEL])
       .join('|')
   }
 
@@ -559,7 +605,13 @@ export class ProxyService {
   }
 
   private async syncNow(): Promise<void> {
-    if (!this.config.enabled || !this.installed())
+    if (!this.config.enabled) {
+      // A stop that failed when the proxy was switched off left the engine serving.
+      if (this.process.isRunning() && Date.now() >= this.nextSyncAttemptAt)
+        await this.stopIfDisabled().then(() => this.syncSucceeded(), (error: unknown) => this.syncFailed(error))
+      return
+    }
+    if (!this.installed())
       return
     // Refresh on the background tick. Status rendering itself never opens a connection.
     const state = this.facts.read().state
@@ -573,32 +625,43 @@ export class ProxyService {
     await primeUpstreamResolutions(this.config)
     // `null`: no apply has succeeded in this process, which is a reason to apply, not a baseline to adopt.
     const signature = this.syncSignature()
-    if (signature === this.certificateSignature)
+    if (signature === this.certificateSignature && !this.engineDiffers)
       return
+    if (signature === this.abandoned)
+      return
+    this.abandoned = null
     // Back off: the tick is one second, and a stuck failure would otherwise post every tick.
     if (Date.now() < this.nextSyncAttemptAt)
       return
     try {
       await this.apply()
       this.certificateSignature = signature
-      this.syncFailures = 0
-      this.nextSyncAttemptAt = 0
+      this.syncSucceeded()
     }
     catch (error) {
-      const message = errorMessage(error)
-      this.syncFailures += 1
-      this.nextSyncAttemptAt = Date.now() + Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_BASE_MS * 2 ** (this.syncFailures - 1))
-      // Logged when the message changes, so a stuck route neither floods the log nor goes quiet.
-      if (message !== this.lastSyncError) {
-        this.lastSyncError = message
-        logger.warn(`proxy:    could not re-apply after a certificate or upstream change: ${message}`)
-      }
-      if (this.lastError !== message)
-        this.recordError(message)
-      // Past the cap, stop retrying until the signature changes.
-      if (this.syncFailures >= SYNC_MAX_FAILURES)
-        this.certificateSignature = signature
+      this.syncFailed(error)
+      // Past the cap, stop retrying until the signature changes; an unguarded panel is never given up on.
+      if (this.syncFailures >= SYNC_MAX_FAILURES && !signature.includes(SERVES_UNGUARDED_PANEL))
+        this.abandoned = signature
     }
+  }
+
+  private syncSucceeded(): void {
+    this.syncFailures = 0
+    this.nextSyncAttemptAt = 0
+  }
+
+  private syncFailed(error: unknown): void {
+    const message = errorMessage(error)
+    this.syncFailures += 1
+    this.nextSyncAttemptAt = Date.now() + Math.min(SYNC_RETRY_MAX_MS, SYNC_RETRY_BASE_MS * 2 ** (this.syncFailures - 1))
+    // Logged when the message changes, so a stuck route neither floods the log nor goes quiet.
+    if (message !== this.lastSyncError) {
+      this.lastSyncError = message
+      logger.warn(`proxy:    could not bring the engine in line with the settings: ${message}`)
+    }
+    if (this.lastError !== message)
+      this.recordError(message)
   }
 
   /** Puts back the last applied configuration and keeps the rejected one as previous, so a revert is revertible. */
@@ -624,13 +687,13 @@ export class ProxyService {
     // longer has, or bind a port a stranger took since. The exposure rule last, right before the post.
     await this.primeDocument(restored)
     await this.assertPortsFree(...boundPorts(restored))
-    this.assertExposable(this.documentPanelHosts(restored))
+    this.assertExposable(this.withheld().blocked)
 
-    await this.postConfiguration(restored)
-    this.engineDiffers = false
+    await this.load(restored)
 
     // 0600: the configuration carries the DNS-01 challenge password.
     writeFileAtomic(this.options.configPath, `${JSON.stringify(restored, null, 2)}\n`, { mode: 0o600 })
+    this.engineMatchesFile()
     // The record follows the engine: stale ports would refuse our own engine and admit a stranger.
     this.recordApplied(restored)
     if (current === null)
@@ -770,7 +833,7 @@ export class ProxyService {
       throw new DetailedError('the reverse proxy is switched off', { statusCode: 400, code: 'PROXY_DISABLED' })
     // Before the verdict, for the same reason `apply` does it: the predicate must have the answer.
     await primeUpstreamResolutions(config)
-    this.assertExposable()
+    this.assertExposable(this.withheld().blocked)
     if (!this.installed()) {
       throw new DetailedError('the proxy engine is not installed yet', { statusCode: 400, code: 'ENGINE_MISSING' })
     }
@@ -790,7 +853,7 @@ export class ProxyService {
 
     const admin = await (this.options.chooseAdmin?.() ?? chooseAdmin(this.options.stateDir))
     // Asked again after the awaits above: this renders every route, the panel's own included.
-    this.assertExposable()
+    this.assertExposable(this.withheld().blocked)
     this.admin = admin
     const signature = this.syncSignature()
     const rendered = this.render()
@@ -847,7 +910,7 @@ export class ProxyService {
 
     this.process.forget()
     this.admin = null
-    this.engineDiffers = false
+    this.engineMatchesFile()
     this.certificates.invalidate()
     this.certificateSignature = null
     // The failure described the run that just ended.

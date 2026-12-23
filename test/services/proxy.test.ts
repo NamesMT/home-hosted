@@ -7,6 +7,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GlobalSettingsStore } from '#src/config/settings'
@@ -1332,7 +1333,7 @@ describe('proxyService', () => {
     const { service, options } = await harness()
     writeStubEngine(service.enginePath, [])
     const engine = await stubEngine(options)
-    const stop = vi.spyOn(service, 'stop')
+    const stop = vi.spyOn(service as unknown as { stopNow: () => Promise<void> }, 'stopNow')
 
     try {
       await service.initialize()
@@ -2131,11 +2132,12 @@ describe('applying while the exposure rule refuses the panel routes', () => {
   })
 
   /** The rule as `index.ts` wires it, over a panel whose authentication can be switched. */
-  async function guarded() {
+  async function guarded(overrides: Partial<ProxyServiceOptions> = {}) {
     const auth = { enabled: true }
     let store: GlobalSettingsStore | null = null
     const made = await harness({
       exposureBlocked: hosts => checkProxyExposure(store!.proxy, auth.enabled, true, false, [3999], hosts),
+      ...overrides,
     })
     store = made.settings
     const { service, settings } = made
@@ -2149,6 +2151,7 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     const panel = { id: 'panel', host: 'panel.example.com', target: 'panel' as const }
     const retry = { id: 'retry', host: 'retry.example.com', target: 'external' as const, url: 'http://10.0.0.5:3000' }
     const other = { id: 'other', host: 'other.example.com', target: 'external' as const, url: 'http://10.0.0.5:3001' }
+    vi.spyOn((service as unknown as { process: { isRunning: () => boolean } }).process, 'isRunning').mockReturnValue(true)
     const save = (...routes: Array<typeof panel | typeof retry>): void => {
       settings.updateProxy({ enabled: true, routes })
     }
@@ -2260,6 +2263,118 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     await service.apply()
     expect(posted, 'and only once').toHaveLength(1)
     expect(fs.existsSync(options.previousConfigPath), 'the same revision again is nothing to revert to').toBe(false)
+  })
+
+  /** A post the engine took longer than the timeout to answer, and loaded all the same. */
+  const timedOut = () => new DetailedError('the engine did not accept the configuration: timed out', { statusCode: 502, code: 'ENGINE_UNREACHABLE' })
+
+  it('counts a configuration whose post timed out as served, and takes it back', async () => {
+    const { service, auth, posted, post, panel, other, save } = await guarded()
+    save(other)
+    await service.apply()
+    save(panel, other)
+    post.mockRejectedValueOnce(timedOut())
+    await expect(service.apply()).rejects.toThrow('timed out')
+    save(other)
+    expect(service.servedPanelHosts(), 'authentication may not be switched off yet').toEqual(['panel.example.com'])
+
+    auth.enabled = false
+    posted.length = 0
+    await service.sync()
+    expect(posted, 'though the file already matches the table').toHaveLength(1)
+    expect(posted[0]).not.toContain('panel.example.com')
+    expect(service.servedPanelHosts()).toEqual([])
+  })
+
+  it('forgets a configuration the engine refused', async () => {
+    const { service, post, panel, other, save } = await guarded()
+    save(other)
+    await service.apply()
+    save(panel, other)
+    post.mockRejectedValueOnce(new DetailedError('bad module', { statusCode: 400, code: 'PROXY_CONFIG_REJECTED' }))
+    await expect(service.apply()).rejects.toThrow('bad module')
+    expect(service.servedPanelHosts()).toEqual([])
+  })
+
+  it('withholds a server entry that sits on the port of the panel, and only that route', async () => {
+    const { service, auth, posted, other, settings } = await guarded({ resolveServer: () => ({ url: '127.0.0.1:3999', message: null }) })
+    auth.enabled = false
+    settings.updateProxy({ enabled: true, routes: [{ id: 'entry', host: 'entry.example.com', target: 'server', workspace: 'default', server: 'web' }, other] })
+    await service.apply()
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain('other.example.com')
+    expect(posted[0]).not.toContain('entry.example.com')
+    expect((service as unknown as { lastError: string | null }).lastError).toContain('entry.example.com')
+  })
+
+  it('does not post the panel route when it is removed, and authentication with it, during the port check', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    vi.spyOn(ProxyService.prototype as unknown as { assertPortsFree: () => Promise<void> }, 'assertPortsFree')
+      .mockImplementation(async () => {
+        save(other)
+        auth.enabled = false
+      })
+    await service.apply().catch(() => undefined)
+    await service.apply()
+    expect(posted.length).toBeGreaterThan(0)
+    for (const rendered of posted)
+      expect(rendered).not.toContain('panel.example.com')
+  })
+
+  /** Runs one sync pass with its backoff over. */
+  async function pass(service: ProxyService): Promise<void> {
+    ;(service as unknown as { nextSyncAttemptAt: number }).nextSyncAttemptAt = 0
+    await service.sync()
+  }
+
+  it('never gives up on taking an unguarded panel off, but does on anything else', async () => {
+    const { service, auth, posted, panel, retry, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    const ports = vi.spyOn(ProxyService.prototype as unknown as { assertPortsFree: () => Promise<void> }, 'assertPortsFree')
+      .mockClear()
+      .mockRejectedValue(new Error('port 443 is in use'))
+    auth.enabled = false
+    for (let i = 0; i < 12; i++) await pass(service)
+    expect(ports).toHaveBeenCalledTimes(12)
+    ports.mockResolvedValue(undefined)
+    await pass(service)
+    expect(posted.at(-1)).not.toContain('panel.example.com')
+
+    ports.mockClear().mockRejectedValue(new Error('port 443 is in use'))
+    save(retry, other)
+    ;(service as unknown as { syncFailures: number }).syncFailures = 0
+    for (let i = 0; i < 12; i++) await pass(service)
+    expect(ports).toHaveBeenCalledTimes(8)
+  })
+
+  it('keeps trying to stop an engine that outlived the proxy being switched off', async () => {
+    const { service, settings, auth, panel, save } = await guarded()
+    save(panel)
+    await service.apply()
+    settings.updateProxy({ enabled: false })
+    expect(checkProxyExposure(settings.proxy, false, true, false, [3999], service.servedPanelHosts())).toContain('panel.example.com')
+
+    auth.enabled = false
+    const stop = vi.spyOn(service as unknown as { stopNow: () => Promise<void> }, 'stopNow').mockRejectedValue(new Error('cannot verify the nanny'))
+    await service.sync()
+    await service.sync()
+    expect(stop, 'with a backoff').toHaveBeenCalledTimes(1)
+    await pass(service)
+    expect(stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('serves a name again after a retry whose first post timed out', async () => {
+    const { service, posted, post, retry, other, save } = await guarded()
+    save(retry, other)
+    await service.apply()
+    await service.sync()
+    posted.length = 0
+    post.mockRejectedValueOnce(timedOut())
+    await expect(service.retryCertificate('retry')).rejects.toThrow('timed out')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain('retry.example.com')
   })
 
   /** Asserted on the rendered configuration, because that is what the engine loads. */

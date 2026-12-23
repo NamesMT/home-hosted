@@ -59,14 +59,15 @@ export function checkProxyExposure(
   usingDefaultPassword = false,
   /** The ports the panel listens on (live, and configured): an `external` route dialing one on this machine is a panel route. */
   panelPorts: readonly number[] = [],
-  /** Names an engine configuration serves the panel at, which the route table may no longer list. */
+  /**
+   * Names an engine configuration serves the panel at. They count even with the proxy switched off or
+   * the route gone: a stop or an apply that failed leaves the engine serving them.
+   */
   documentHosts: readonly string[] = [],
 ): string | null {
-  if (!proxy.enabled)
-    return null
   // Every enabled route to the panel whatever its `tls` (plain HTTP is exposure too), including an
   // `external` route whose upstream is the panel's own listener.
-  const panelRoutes = proxy.routes.filter(route => route.enabled
+  const panelRoutes = proxy.routes.filter(route => proxy.enabled && route.enabled
     && (route.target === 'panel' || (route.target === 'external' && dialsPanel(route.url, panelPorts))))
   const names = new Set([...panelRoutes.map(route => route.host), ...documentHosts])
   if (names.size === 0)
