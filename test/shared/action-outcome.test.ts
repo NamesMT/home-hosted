@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { runThenRefetch } from '#src/shared/action-outcome'
 
 describe('runThenRefetch', () => {
@@ -20,5 +20,13 @@ describe('runThenRefetch', () => {
     })
     expect(run.outcome).toEqual({ ok: false, error: 'port is held' })
     expect(refreshed).toBe(false)
+  })
+
+  it('asks nothing of a panel that is about to restart', async () => {
+    const refetch = vi.fn(async () => {})
+    expect(await runThenRefetch(async () => ({ rebinding: true }), refetch)).toEqual({ outcome: { ok: true, value: { rebinding: true } } })
+    expect(refetch).not.toHaveBeenCalled()
+    await runThenRefetch(async () => ({ rebinding: false }), refetch)
+    expect(refetch).toHaveBeenCalledTimes(1)
   })
 })

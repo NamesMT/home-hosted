@@ -23,6 +23,9 @@ export async function runThenRefetch<T>(action: () => Promise<T>, refetch: () =>
   catch (error) {
     return { outcome: { ok: false, error: errorMessage(error) }, actionError: error }
   }
+  // The panel is about to be away; whoever follows the move reads the state once it is back.
+  if ((value as { rebinding?: unknown } | null | undefined)?.rebinding === true)
+    return { outcome: { ok: true, value } }
   try {
     await refetch()
   }

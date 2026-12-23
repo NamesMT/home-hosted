@@ -16,6 +16,7 @@ import type {
   StopConfig,
 } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
+import type { ListenerMove } from '@ui-shared/followMove'
 import type { WritableComputedRef } from 'vue'
 import { offsiteForm, offsitePatch } from '@shared/backup-offsite-form'
 import { sameScope } from '@shared/backup-scope'
@@ -23,9 +24,10 @@ import { healthSchema, restartSchema, stopSchema } from '@shared/contracts'
 import { arrayToLines, linesToArray, listToArray } from '@shared/fields'
 import { countLeaves, diffFields, isBlockEdited, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '@shared/patch-diff'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
+import { followMove, moveTarget } from '@ui-shared/followMove'
 import { computed } from 'vue'
+import { useToasts } from '@/composables/useToasts'
 import { t } from '@/i18n'
-import { waitForEndpoint } from '@/lib/endpoint'
 
 /**
  * Editable form shapes for the settings the panel writes, split the way the API is: the panel-wide
@@ -672,25 +674,29 @@ export function numberModel(
   })
 }
 
-export interface RebindingOutcome {
-  rebinding: boolean
-  targetUrl: string | null
-  control: { url: string }
+export interface FollowedMove {
+  /** The browser is on its way to the new address: leave the page as it is. */
+  leaving: boolean
+  failure: string | null
 }
 
-/**
- * The panel can move its own listener; this page is then talking to a stale
- * origin. Waits for the new one and follows it. Returns a message on failure.
- */
-export async function followRebinding(result: RebindingOutcome): Promise<string | null> {
-  if (!result.rebinding)
-    return null
-  const target = result.targetUrl ?? result.control.url
-  if (target.length === 0 || target === window.location.origin)
-    return null
-  if (await waitForEndpoint(target)) {
-    window.location.replace(target)
-    return null
-  }
-  return t('settings.rebind.failed', { target })
+/** Follows a panel that restarts or moves its own listener, saying so while it is away. */
+export async function followRebinding(result: ListenerMove): Promise<FollowedMove> {
+  const target = moveTarget(result)
+  if (target === null)
+    return { leaving: false, failure: null }
+  const toasts = useToasts()
+  const waiting = toasts.push({
+    tone: 'info',
+    title: t('settings.rebind.reconnecting'),
+    description: target === window.location.origin ? undefined : t('settings.rebind.moving', { target }),
+  }, 0)
+  const outcome = await followMove(target)
+  if (outcome === 'leaving')
+    return { leaving: true, failure: null }
+  toasts.dismiss(waiting)
+  if (outcome === 'failed')
+    return { leaving: false, failure: t('settings.rebind.failed', { target }) }
+  toasts.success(t('settings.rebind.reconnected'))
+  return { leaving: false, failure: null }
 }

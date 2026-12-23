@@ -10,16 +10,17 @@ import { describeRoute } from 'hono-openapi'
 import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { mergeGroup } from '#src/config/patch'
-import { displayHost } from '#src/helpers/bind'
 import { afterResponse } from '#src/helpers/deferred'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
+import { urlAfterMove } from '#src/helpers/moved-url'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { guardIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
+import { isPortFree } from '#src/providers/port'
 import { offsiteProblem } from '#src/services/backups/offsite'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { buildControlView, narrowBackupsFor } from '#src/services/state'
@@ -136,6 +137,11 @@ export function createSettingsRoute(deps: AppDeps) {
       if (patch.control?.auth?.enabled === false)
         requireSession(c, deps, 'switching authentication off', `${invocation()} account disable-auth`)
 
+      // Said now, while the page is still connected: the move itself happens after the answer.
+      const port = patch.control?.port
+      if (port !== undefined && port !== deps.controlServer.endpoint.port && !(await isPortFree(port)))
+        throw new DetailedError(`port ${port} is already in use — pick another for the control panel`, { statusCode: 409, code: 'PORT_IN_USE' })
+
       // Refuse an unknown scope id while a person is present: at pass time an unknown `only` narrows
       // the archive and an unknown `except` widens it, unwatched.
       const scope = patch.backups?.schedule?.scope
@@ -186,7 +192,7 @@ export function createSettingsRoute(deps: AppDeps) {
       if (endpointChanged || proxyChanged || tlsChanged) {
         // Moving the listener kills the connection serving this response, so it happens afterwards; a
         // failure reverts the config and shows as `restartRequired`.
-        targetUrl = `${deps.tls.protocol(next.tls.enabled)}://${displayHost(next.host)}:${next.port}`
+        targetUrl = urlAfterMove(c.req.header('origin'), deps.controlServer.endpoint, { host: next.host, port: next.port, protocol: deps.tls.protocol(next.tls.enabled) })
 
         afterResponse(async () => {
           const result = endpointChanged

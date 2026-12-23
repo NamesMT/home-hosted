@@ -67,7 +67,7 @@ export const ERROR_CODES = {
   UNKNOWN_SERVER: { status: 404, meaning: 'no server has that id in the workspace' },
   SERVER_DISABLED: { status: 409, meaning: 'the entry is switched off (`enabled: false`)' },
   SERVER_BUSY: { status: 409, meaning: 'a stop, or the same action, is already in flight' },
-  PORT_IN_USE: { status: 409, meaning: 'the entry\'s port is held and could not be freed' },
+  PORT_IN_USE: { status: 409, meaning: 'the port asked for is held: an entry\'s that could not be freed, or a new one for the panel' },
   FREE_PORT_FAILED: { status: 409, meaning: 'the entry\'s port could not be freed: nothing holds it, or the holder is supervised by this panel' },
   DEPENDENCY_FAILED: { status: 409, meaning: 'an entry in `dependsOn` could not be started' },
   ACTION_FAILED: { status: 409, meaning: 'a lifecycle refusal none of the more specific codes describes' },

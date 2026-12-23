@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { waitForEndpoint } from '#src/shared/endpoint'
+import { endpointAnswers, waitForEndpoint } from '#src/shared/endpoint'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -27,6 +27,18 @@ describe('waitForEndpoint', () => {
     expect(url).toBe('http://127.0.0.1:3999/api/auth/session')
     // `no-store`: a cached 200 from before the move would make this return immediately and wrongly.
     expect(init?.cache).toBe('no-store')
+  })
+
+  it('takes a hidden answer from another origin, and only there', async () => {
+    const fetchMock = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>(async () => ({ ok: false, type: 'opaque' }) as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('location', { origin: 'http://127.0.0.1:3999' })
+    expect(await endpointAnswers('http://127.0.0.1:4000')).toBe(true)
+    expect(fetchMock.mock.calls[0]?.[1]?.mode).toBe('no-cors')
+
+    fetchMock.mockResolvedValue(new Response('', { status: 503 }))
+    expect(await endpointAnswers('http://127.0.0.1:3999')).toBe(false)
+    expect(fetchMock.mock.calls[1]?.[1]?.mode).toBeUndefined()
   })
 
   it('gives up after the timeout when the endpoint never answers', async () => {

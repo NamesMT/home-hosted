@@ -57,10 +57,11 @@ async function uploadCertificate(): Promise<void> {
     certInput.value = ''
     keyInput.value = ''
     message.value = t('settings.tls.stored')
-    await control.refresh()
-    const failure = await followRebinding(result)
+    const { leaving, failure } = await followRebinding(result)
     if (failure !== null)
       error.value = failure
+    if (!leaving)
+      await control.refresh()
   }
   catch (caught) {
     error.value = errorMessage(caught)
@@ -77,10 +78,11 @@ async function removeCertificate(): Promise<void> {
   try {
     const result = await api.clearTls()
     message.value = t('settings.tls.removed')
-    await control.refresh()
-    const failure = await followRebinding(result)
+    const { leaving, failure } = await followRebinding(result)
     if (failure !== null)
       error.value = failure
+    if (!leaving)
+      await control.refresh()
   }
   catch (caught) {
     error.value = errorMessage(caught)

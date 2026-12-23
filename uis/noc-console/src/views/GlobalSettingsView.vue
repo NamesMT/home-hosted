@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { AuthStatus, BackupScope, BackupsView, ControlView } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
+import type { ListenerMove } from '@ui-shared/followMove'
+import type { Ref } from 'vue'
 import type { BackupFile, BackupPathEntry, SettingsSaved, SettingsView } from '@/lib/api'
 import { offsiteForm } from '@shared/backup-offsite-form'
 import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
+import { followMove, moveTarget } from '@ui-shared/followMove'
 import { useBackupSelection } from '@ui-shared/useBackupSelection'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
@@ -28,7 +31,6 @@ import { useSession } from '@/composables/useSession'
 import { changesOpen, flash } from '@/composables/useUi'
 import * as api from '@/lib/api'
 import { describeCopy, describeScope } from '@/lib/backupSelection'
-import { waitForEndpoint } from '@/lib/endpoint'
 import { formatBytes, formatChangeValue, formatDateTime } from '@/lib/format'
 import { secondsOf } from '@/lib/forms'
 import { authConfig, buildGlobalPatch, repairGlobalForm } from '@/lib/settingsPatch'
@@ -275,6 +277,26 @@ const currentSnapshot = computed<Patch>(() => {
 
 const changes = computed(() => (pendingPatch.value === null ? [] : describeChanges(pendingPatch.value as Patch, currentSnapshot.value)))
 
+/** Follows a panel that restarts or moves its listener; `false` once the browser is leaving this page. */
+async function followPanel(move: ListenerMove, message: Ref<string | null>, error: Ref<string | null>): Promise<boolean> {
+  const target = moveTarget(move)
+  if (target === null)
+    return true
+  message.value = target === window.location.origin ? 'saved — the control panel is restarting, reconnecting…' : `saved — moving to ${target}…`
+  flash(message.value)
+  const outcome = await followMove(target)
+  if (outcome === 'reconnected') {
+    message.value = 'saved — reconnected'
+    flash(message.value)
+  }
+  else if (outcome === 'failed') {
+    message.value = null
+    error.value = `the control panel did not answer on ${target} — check the console`
+    flash(error.value, 'error')
+  }
+  return outcome !== 'leaving'
+}
+
 async function saveSettings(): Promise<void> {
   saving.value = true
   settingsError.value = null
@@ -322,21 +344,8 @@ async function saveSettings(): Promise<void> {
       return
     }
 
-    // The panel is moving: this page is talking to a stale origin now.
-    const target = saved.targetUrl
-    settingsMessage.value = `saved — moving the control panel to ${saved.control.url}`
-    if (target === null || target === window.location.origin) {
-      settingsMessage.value = 'saved — the control panel restarted on the same address'
-      return
-    }
-
-    if (await waitForEndpoint(target)) {
-      window.location.replace(target)
-    }
-    else {
-      settingsError.value = `the control panel did not answer on ${target} — check the console`
-      flash(settingsError.value, 'error')
-    }
+    if (await followPanel(saved, settingsMessage, settingsError))
+      await control.refresh()
   }
   finally {
     saving.value = false
@@ -502,11 +511,8 @@ async function uploadCertificate(): Promise<void> {
     certInput.value = ''
     keyInput.value = ''
     tlsMessage.value = 'certificate stored'
-    await control.refresh()
-    if (result.rebinding && result.targetUrl && result.targetUrl !== window.location.origin) {
-      if (await waitForEndpoint(result.targetUrl))
-        window.location.replace(result.targetUrl)
-    }
+    if (await followPanel(result, tlsMessage, tlsError))
+      await control.refresh()
   }
   catch (caught) {
     tlsError.value = errorMessage(caught)
@@ -517,9 +523,10 @@ async function removeCertificate(): Promise<void> {
   tlsError.value = null
   tlsMessage.value = null
   try {
-    await api.clearTls()
+    const result = await api.clearTls()
     tlsMessage.value = 'certificate removed'
-    await control.refresh()
+    if (await followPanel(result, tlsMessage, tlsError))
+      await control.refresh()
   }
   catch (caught) {
     tlsError.value = errorMessage(caught)

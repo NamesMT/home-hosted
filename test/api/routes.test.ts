@@ -1,8 +1,10 @@
+import type { AddressInfo } from 'node:net'
 import type { RestorePlan } from '#src/shared/contracts'
 import type { Fixture } from './fixture'
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js'
@@ -983,6 +985,22 @@ describe('tls route', () => {
 })
 
 describe('settings route: listener and UI upload', () => {
+  it('refuses a port something else holds, before anything is saved', async () => {
+    const created = await fixture()
+    const holder = http.createServer()
+    await new Promise<void>(resolve => holder.listen(0, '127.0.0.1', resolve))
+    const { port } = holder.address() as AddressInfo
+    try {
+      const response = await request(created.app, '/api/settings', 'PATCH', { control: { port } })
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({ code: 'PORT_IN_USE' })
+      expect(created.settings.control.port).not.toBe(port)
+    }
+    finally {
+      holder.close()
+    }
+  })
+
   it('reports where the panel is about to be and moves it after the response', async () => {
     const created = await fixture()
     const moves: Array<{ host: string, port: number }> = []

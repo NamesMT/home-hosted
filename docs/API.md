@@ -142,7 +142,7 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `UNKNOWN_SERVER` | 404 | no server has that id in the workspace |
 | `SERVER_DISABLED` | 409 | the entry is switched off (`enabled: false`) |
 | `SERVER_BUSY` | 409 | a stop, or the same action, is already in flight |
-| `PORT_IN_USE` | 409 | the entry's port is held and could not be freed |
+| `PORT_IN_USE` | 409 | the port asked for is held: an entry's that could not be freed, or a new one for the panel |
 | `FREE_PORT_FAILED` | 409 | the port could not be freed: nothing holds it, or the holder is supervised by this panel |
 | `DEPENDENCY_FAILED` | 409 | an entry in `dependsOn` could not be started |
 | `ACTION_FAILED` | 409 | a lifecycle refusal none of the more specific codes describes |

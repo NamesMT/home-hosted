@@ -189,19 +189,24 @@ async function save(): Promise<void> {
     const result = outcome.value
     saveMessage.value = t('views.globalSettings.saved')
     toasts.success(t('views.globalSettings.savedToast'))
-    await loadConfig()
     // What was saved is what live state holds now, so every block may follow it again.
     files.forget()
     syncFromLive()
 
-    const failure = await followRebinding(result)
+    // Before anything else is asked of a panel that is about to be away.
+    const { leaving, failure } = await followRebinding(result)
+    if (leaving) {
+      saveMessage.value = t('views.globalSettings.savedRebinding')
+      return
+    }
     if (failure !== null) {
       saveMessage.value = null
       saveError.value = failure
     }
-    else if (result.rebinding) {
-      saveMessage.value = t('views.globalSettings.savedRebinding')
-    }
+    if (result.rebinding)
+      await control.refresh()
+    await loadConfig()
+    syncFromLive()
   }
   finally {
     saving.value = false

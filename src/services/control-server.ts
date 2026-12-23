@@ -1,7 +1,9 @@
+import type { ServerResponse } from 'node:http'
 import type { Server } from 'srvx'
 import type { Bind } from '#src/shared/contracts'
 import { serve } from 'srvx'
 import { bindHost, dialHost, displayHost } from '#src/helpers/bind'
+import { whileAnswering } from '#src/helpers/deferred'
 import { isPortFree } from '#src/providers/port'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -139,7 +141,7 @@ export class ControlServer {
   private async listen(host: Bind, port: number): Promise<void> {
     const tls = this.options.tls()
     const server = serve({
-      fetch: this.options.fetch,
+      fetch: request => whileAnswering(request.runtime?.node?.res as ServerResponse | undefined, () => this.options.fetch(request)),
       port,
       hostname: bindHost(host),
       trustProxy: this.options.trustProxy(),
