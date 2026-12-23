@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute, resolver } from 'hono-openapi'
+import { createBackup, restoreBackup, storedArchive } from '#src/api/backup-ops'
 import { requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { appFactory } from '#src/helpers/factory'
@@ -17,7 +18,6 @@ import { ensureStateDir } from '#src/helpers/paths'
 import { parseOrThrow } from '#src/helpers/validate'
 import { validate } from '#src/helpers/validator'
 import { createBodyCeiling } from '#src/middleware/body-limit'
-import { selectionWritesCredentials } from '#src/shared/backup-scope'
 import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, okResponseSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
@@ -51,11 +51,7 @@ export function createBackupsRoute(deps: AppDeps) {
       validate('json', backupCreateSchema),
       async (c) => {
         const body: BackupCreate = c.req.valid('json')
-        // `include` and `exclude` together: the exclusion applies after the selection, as in the CLI.
-        const result = await deps.backups.create({ password: body.password, include: body.include, exclude: body.exclude })
-        if (!result.ok)
-          throw new DetailedError(result.error ?? 'the backup failed', { statusCode: 400, code: 'BACKUP_FAILED' })
-        return c.json({ file: result.file, files: deps.backups.list(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }, 201)
+        return c.json(await createBackup(deps.backups, body), 201)
       },
     )
 
@@ -68,9 +64,7 @@ export function createBackupsRoute(deps: AppDeps) {
       }),
       validate('param', nameParam),
       async (c) => {
-        const file = deps.backups.resolve(c.req.valid('param').name)
-        if (file === null)
-          throw new DetailedError('unknown backup', { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
+        const file = storedArchive(deps.backups, c.req.valid('param').name)
 
         // Streamed: an archive has no size ceiling. `createReadStream`, not `readableWebStream`, which
         // leaves the handle open when consumed to the end.
@@ -131,7 +125,7 @@ export function createBackupsRoute(deps: AppDeps) {
       const confirm = c.req.valid('query').confirm === true
       const contentType = c.req.header('content-type') ?? ''
 
-      let archive: string | null = null
+      let archive: string
       let uploadedTo: string | null = null
       let request: RestoreRequest
 
@@ -185,21 +179,15 @@ export function createBackupsRoute(deps: AppDeps) {
           request = parseOrThrow<RestoreRequest>(restoreRequestSchema, raw, 'body')
           if (request.name === undefined)
             throw new DetailedError('expected a backup name or a file upload', { statusCode: 400, code: 'MISSING_ARCHIVE' })
-          archive = deps.backups.resolve(request.name)
-          if (archive === null)
-            throw new DetailedError('unknown backup', { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
+          archive = storedArchive(deps.backups, request.name)
         }
 
-        // Restoring `global:secrets` replaces this panel's password and token hashes, so it needs a
-        // session, like clearing the password.
-        if (confirm && selectionWritesCredentials({ include: request.include, exclude: request.exclude }))
-          requireSession(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`)
-
-        const plan = await deps.backups.restore(archive, {
+        const plan = await restoreBackup(deps.backups, {
+          ...request,
+          archive,
           confirm,
-          password: request.password,
-          include: request.include,
-          exclude: request.exclude,
+          // Restoring `global:secrets` replaces every account, so it needs a session, like editing one.
+          authorizeCredentials: () => requireSession(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`),
         })
         // A wrong or missing password is a prompt, not a failure.
         if (plan.needsPassword)

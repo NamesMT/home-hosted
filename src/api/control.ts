@@ -4,6 +4,7 @@ import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { createBackup, restoreBackup, storedArchive } from '#src/api/backup-ops'
 import { listJobs, readJobLog, recentJobRuns, startJobRun, stopJob, updateJob, writeJobSecrets } from '#src/api/jobs'
 import { deployAndWait, writeServerSecrets } from '#src/api/server-ops'
 import { actionAnswer, statusForAction, unknownServerError } from '#src/helpers/action-result'
@@ -431,10 +432,7 @@ export function createControlRoute(deps: AppDeps) {
             .map(entry => ({ ...entry, items: entry.items.filter(item => selects(item.id)) }))
           return c.json({ apply: false, entries, includePaths } satisfies BackupPlanResponse)
         }
-        const result = await deps.backups.create({ password, include, exclude })
-        if (!result.ok)
-          throw new DetailedError(result.error ?? 'the backup failed', { statusCode: 400, code: 'BACKUP_FAILED' })
-        return c.json({ file: result.file, files: deps.backups.list(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }) })
+        return c.json(await createBackup(deps.backups, { password, include, exclude }))
       },
     )
 
@@ -450,25 +448,32 @@ export function createControlRoute(deps: AppDeps) {
       async (c) => {
         const query = c.req.valid('query')
         const { name, from } = query
-        const options = { confirm: query.confirm === true, password: backupPassword(c), include: idList(query.include), exclude: idList(query.exclude) }
         // `name` (in the backups directory) or `from` (any file) — exactly one. `from` only changes where
         // bytes are read from: writes still go only to declared paths, checked by `admitArchive`.
         if (from !== undefined && from.length > 0 && name !== undefined && name.length > 0)
           throw new DetailedError('pass name or from, not both', { statusCode: 400, code: 'NAME_AND_FROM' })
-        if (from === undefined || from.length === 0) {
+        let archive: string
+        if (from !== undefined && from.length > 0) {
+          // Absolute only: this process's working directory is not the caller's.
+          if (!path.isAbsolute(from))
+            throw new DetailedError('from must be an absolute path — the panel would resolve a relative one against its own directory', { statusCode: 400, code: 'FROM_NOT_ABSOLUTE' })
+          archive = from
+        }
+        else {
           if (name === undefined || name.length === 0)
             throw new DetailedError('name is required', { statusCode: 400, code: 'MISSING_NAME' })
-          // `resolve` is the allowlist: it refuses anything that is not a plain archive name.
-          const archive = deps.backups.resolve(name)
-          if (archive === null)
-            throw new DetailedError(`no backup named "${name}"`, { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
-          return c.json(await deps.backups.restore(archive, options))
+          archive = storedArchive(deps.backups, name, `no backup named "${name}"`)
         }
-
-        // Absolute only: this process's working directory is not the caller's.
-        if (!path.isAbsolute(from))
-          throw new DetailedError('from must be an absolute path — the panel would resolve a relative one against its own directory', { statusCode: 400, code: 'FROM_NOT_ABSOLUTE' })
-        return c.json(await deps.backups.restore(from, options))
+        // A refusal stays in the plan with `200`, unlike `/api`: the CLI words it from there.
+        return c.json(await restoreBackup(deps.backups, {
+          archive,
+          confirm: query.confirm === true,
+          password: backupPassword(c),
+          include: idList(query.include),
+          exclude: idList(query.exclude),
+          // The run token proves this machine's owner, who can replace the accounts with no panel at all.
+          authorizeCredentials: () => {},
+        }))
       },
     )
 }
