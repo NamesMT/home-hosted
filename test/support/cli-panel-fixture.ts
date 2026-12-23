@@ -109,6 +109,21 @@ export async function cliPanelFixture() {
     return { url: `http://127.0.0.1:${address.port}`, seen }
   }
 
+  /** A panel answering each path (query ignored) with one status and body, and 404 elsewhere. */
+  async function routes(answers: Record<string, { status?: number, body: unknown }>): Promise<{ url: string, asked: string[] }> {
+    const asked: string[] = []
+    const server = http.createServer((req, res) => {
+      asked.push(`${req.method} ${req.url}`)
+      const answer = answers[(req.url ?? '').split('?')[0]!]
+      res.statusCode = answer === undefined ? 404 : answer.status ?? 200
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify(answer === undefined ? { code: 'NOT_FOUND', message: `no route ${req.url}` } : answer.body))
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    return { url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, asked }
+  }
+
   /** A run.json the CLI accepts, pointing at `url` and claiming `version`. */
   function writeRuntime(url: string, version = '0.9.9', overrides: { pid?: number, startedAt?: number } = {}): void {
     const address = new URL(url)
@@ -141,5 +156,5 @@ export async function cliPanelFixture() {
     return { pid: child.pid, startedAt: Date.now() - 3600_000 }
   }
 
-  return { home, controlPort, runCli, servers, panel, writeRuntime, recycledPid }
+  return { home, controlPort, runCli, servers, panel, routes, writeRuntime, recycledPid }
 }

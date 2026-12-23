@@ -1,10 +1,11 @@
-import type { ServerStatus } from '#src/shared/contracts'
+import type { PanelProblem, StateServer } from '#src/cli/panel-state'
+import type { Runtime } from '#src/helpers/runtime-record'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, firstRunPasswordState, green, invocation, paint, printJson, unrecordedFirstRunHint } from '#src/cli/io'
-import { needsAttention } from '#src/shared/server-attention'
+import { isUnhealthy, panelProblems, readPanelState, reasonOf, serverNeedsAttention } from '#src/cli/panel-state'
 
 export const statusArgs = {
   json: { type: 'boolean', description: 'print machine-readable JSON' },
@@ -80,6 +81,7 @@ export async function runStatus(json: boolean): Promise<void> {
   const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' } : undefined
 
   // Read once, so both outputs agree.
+  const health = running && probe.reachable ? await readServerHealth(runtime) : {}
   const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
   // Server logs live in the default workspace, by the panel's rule, not the literal `default` id.
   const workspaceId = probe.defaultWorkspaceId ?? (await import('#src/config/workspace-ids')).readDefaultWorkspaceId(workspacesPath)
@@ -93,6 +95,8 @@ export async function runStatus(json: boolean): Promise<void> {
   if (json) {
     const { token: _token, ...safe } = runtime
     printJson({
+      // First: a reader that cuts the document short still gets what is wrong.
+      ...health,
       running,
       liveness,
       answering: probe.reachable,
@@ -122,12 +126,12 @@ export async function runStatus(json: boolean): Promise<void> {
       ? paint('33', 'running — a server needs attention')
       : probe.reachable ? green('running') : paint('33', 'running, but not answering')
 
-  const table = running && probe.reachable ? await serverEntries(runtime) : []
   const rows: Array<[string, string]> = [
     ['status', state],
     ...(running ? [['servers', serversRow(probe.servers)] as [string, string]] : []),
     // Under `servers`, one line each, with no label of their own.
-    ...serverLines(table).map(line => ['', line] as [string, string]),
+    ...serverLines(health.entries ?? []).map(line => ['', line] as [string, string]),
+    ...problemLines(health.problems ?? []).map((line, index) => [index === 0 ? 'problems' : '', line] as [string, string]),
     ['pid', running ? `${runtime.pid} · up ${uptime}` : String(runtime.pid)],
     ['url', `${runtime.url} ${dim(`(${runtime.protocol})`)}`],
     ...(authRequired === false ? [['access', '/api on direct loopback: no credential needed'] as [string, string]] : []),
@@ -156,30 +160,81 @@ export async function runStatus(json: boolean): Promise<void> {
 }
 
 export interface StatusServer {
-  id: string
   workspaceId: string
+  id: string
   status: string
+  /** Absent when the panel is too old to say. */
+  health?: string
+  attention?: true
+  /** One line: what stopped it, or what its health check found. */
+  lastError?: string
+  unhealthySince?: number
 }
 
-async function serverEntries(runtime: Parameters<typeof import('#src/helpers/daemon')['requestControl']>[0]): Promise<StatusServer[]> {
+interface ServerHealth {
+  entries?: StatusServer[]
+  problems?: PanelProblem[]
+}
+
+/** Every server and every other problem. A key this panel cannot answer is left out: an empty list would say "none". */
+async function readServerHealth(runtime: Runtime): Promise<ServerHealth> {
+  const workspaces = await readPanelState(runtime)
+  if (workspaces !== null) {
+    return {
+      entries: workspaces.flatMap(workspace => workspace.servers.map(server => statusServer(workspace.id, server))),
+      problems: panelProblems(workspaces),
+    }
+  }
   const { requestControl } = await import('#src/helpers/daemon')
   const answer = await requestControl(runtime, '/_hh/usage', 5000, 'GET')
-  if (answer?.status !== 200)
-    return []
-  return ((answer.body as { servers?: StatusServer[] } | null)?.servers ?? [])
+  const servers = answer?.status === 200 ? (answer.body as { servers?: Array<StateServer & { workspaceId: string }> } | null)?.servers : undefined
+  return Array.isArray(servers) ? { entries: servers.map(server => statusServer(server.workspaceId, server)) } : {}
+}
+
+export function statusServer(workspaceId: string, server: StateServer): StatusServer {
+  const reason = reasonOf(server)
+  return {
+    workspaceId,
+    id: server.id,
+    status: server.status ?? 'unknown',
+    ...(server.health === undefined ? {} : { health: server.health }),
+    ...(serverNeedsAttention(server) ? { attention: true } : {}),
+    ...(reason === null ? {} : { lastError: reason }),
+    ...(isUnhealthy(server) && typeof server.unhealthySince === 'number' ? { unhealthySince: server.unhealthySince } : {}),
+  }
+}
+
+/** `id` in the default workspace, `workspace/id` in any other. */
+function entryLabel(workspaceId: string, id: string): string {
+  return workspaceId === 'default' ? id : `${workspaceId}/${id}`
 }
 
 /** One line per server, the ones needing attention first; `workspace/id` outside the default workspace. */
 export function serverLines(servers: readonly StatusServer[]): string[] {
-  const label = (entry: StatusServer): string => entry.workspaceId === 'default' ? entry.id : `${entry.workspaceId}/${entry.id}`
-  const broken = (entry: StatusServer): boolean => needsAttention({ status: entry.status as ServerStatus })
-  const ordered = [...servers].sort((a, b) => Number(broken(b)) - Number(broken(a)))
-  const width = Math.max(0, ...ordered.map(entry => label(entry).length))
+  const ordered = [...servers].sort((a, b) => Number(b.attention === true) - Number(a.attention === true))
+  const width = Math.max(0, ...ordered.map(entry => entryLabel(entry.workspaceId, entry.id).length))
   return ordered.map((entry) => {
-    const name = label(entry).padEnd(width)
-    if (broken(entry))
-      return `${paint('31', `${name}  ${entry.status}`)}  ${dim('← needs attention')}`
-    return `${name}  ${entry.status === 'running' ? green(entry.status) : dim(entry.status)}`
+    const name = entryLabel(entry.workspaceId, entry.id).padEnd(width)
+    // A process that runs but fails its check is not simply `running`.
+    const status = isUnhealthy(entry) ? 'unhealthy' : entry.status
+    if (entry.attention === true)
+      return `${paint('31', `${name}  ${status}`)}  ${dim(`← needs attention${entry.lastError === undefined ? '' : `: ${entry.lastError}`}`)}`
+    return `${name}  ${status === 'running' ? green(status) : dim(status)}`
+  })
+}
+
+const PROBLEM_WORDS: Record<PanelProblem['kind'], string> = {
+  'config': 'config',
+  'jobs-file': 'jobs file',
+  'orphan': 'orphan',
+  'job-broken': 'job',
+  'job-failed': 'job',
+}
+
+export function problemLines(problems: readonly PanelProblem[]): string[] {
+  return problems.map((problem) => {
+    const where = problem.id === undefined ? `of workspace ${problem.workspaceId}` : entryLabel(problem.workspaceId, problem.id)
+    return `${paint('31', `${PROBLEM_WORDS[problem.kind]} ${where}`)}  ${dim(`← ${problem.message}`)}`
   })
 }
 

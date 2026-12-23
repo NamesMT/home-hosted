@@ -15,7 +15,9 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'restart': new Set(),
   'up': new Set(['buildDaemonArgv', 'toUpFlags', 'alreadyRunningConflict']),
   'server': new Set(),
-  'status': new Set(['serverLines']),
+  'status': new Set(['serverLines', 'problemLines', 'statusServer']),
+  // `readPanelState` asks the runtime it is handed; the rest read only their arguments.
+  'panel-state': new Set(['readPanelState', 'panelProblems', 'reasonOf', 'oneLine', 'serverNeedsAttention', 'isUnhealthy', 'StateServer', 'StateWorkspace']),
   'logs': new Set(),
   'backup': new Set(),
   'migrate': new Set(),

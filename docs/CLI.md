@@ -236,9 +236,10 @@ Everything but `ls` needs a running panel. Every other command picks a workspace
 home-hosted <version>
   status     running
   servers    2 of 3 up
-             worker  crashed  ← needs attention
+             worker  crashed  ← needs attention: exited with code 1
              web     running
              api     running
+  problems   job nightly  ← the last run failed with exit code 2  (only when there are any)
   pid        4242 · up 2h 14m
   url        http://127.0.0.1:3999 (http)
   …          project, state (--home), panel log and per-server log paths, ui
@@ -260,6 +261,22 @@ When the panel answers, `status` also shows how to list services. In JSON, `inve
 the path to read on your authorised origin (`GET /api/state` lists visible workspaces and their
 servers). `inventory.spec` points to the OpenAPI contract. `inventory.cliAccess` is `owner`:
 local `ls` and `show` do not use an API token’s limits.
+
+A server whose process runs but whose health check fails reads `unhealthy`, with what the check found.
+The panel being up is what `status` answers, so it exits 0 even when a server needs attention.
+
+With the panel answering, `status --json` starts with:
+
+- `entries`: every server of every workspace, `{ workspaceId, id, status, health }`, plus
+  `attention: true`, `lastError` (one line, at most 200 characters: the last error, or what the failing
+  health check found) and `unhealthySince` where they apply. `status` keeps the process state, so an
+  unhealthy server reads `running` with `health: "unhealthy"`.
+- `problems`: `{ kind, workspaceId, id?, message }` for what is wrong besides the servers: `config` or
+  `jobs-file` (a file the panel cannot apply), `orphan` (a process no entry declares any more), `job-broken` and
+  `job-failed` (a job's last run failed, timed out or could not start).
+
+A key the running panel cannot answer is left out, never sent as an empty list: a panel from before this release sends `entries` without
+`health`, and no `problems`.
 
 `status --json` always carries `running` and `liveness`:
 

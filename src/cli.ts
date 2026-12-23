@@ -61,7 +61,7 @@ const SUMMARIES: Record<string, string> = {
   'up': 'start it in the background (detached)',
   'down': 'stop it, and everything it supervises',
   'restart': 'down then up — or one server, given an id',
-  'status': 'is it running, where, and how to reach it',
+  'status': 'is it running, where, and which servers or jobs need attention, with the reason',
   'logs': 'show the panel\'s console, or one server\'s own log with an id',
   'usage': 'live CPU and memory per server, loudest first',
   'backup': 'list, create or restore a backup archive',
@@ -115,7 +115,7 @@ const UP_SECTION: OptionSection = {
 const STATUS_SECTION: OptionSection = {
   heading: 'Options for status',
   lines: [
-    ['--json', 'print machine-readable JSON'],
+    ['--json', 'print machine-readable JSON: `entries` (every server) and `problems` come first'],
   ],
 }
 
