@@ -43,7 +43,7 @@ interface SecretContext {
  * route is reported as "restart it", not "no such server".
  */
 async function readContext(id: string, workspaceFlag: string | undefined, online: boolean, runtime: import('#src/helpers/daemon').Runtime): Promise<SecretContext> {
-  const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
   const { workspacesPath } = await import('#src/helpers/paths')
   const fs = await import('node:fs')
   const workspace = workspaceFlag === undefined || workspaceFlag.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspaceFlag

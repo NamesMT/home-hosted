@@ -24,7 +24,8 @@ export async function addServerEntryOffline(entry: Record<string, unknown>, work
     return
   }
 
-  const { readDefaultWorkspaceId, WorkspaceRegistry } = await import('#src/config/workspaces')
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
+  const { WorkspaceRegistry } = await import('#src/config/workspaces')
   const { WorkspaceStore } = await import('#src/config/store')
   const { workspaceServersPath, workspaceSettingsPath, workspacesPath } = await import('#src/helpers/paths')
   const fs = await import('node:fs')

@@ -92,13 +92,13 @@ export async function runLs(input: { workspace?: string, json?: boolean }): Prom
     }
     else {
       // A panel from before the list included its resolved workspace.
-      const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+      const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
       const { workspacesPath } = await import('#src/helpers/paths')
       workspaceId = readDefaultWorkspaceId(workspacesPath)
     }
   }
   else {
-    const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+    const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
     const { workspacesPath } = await import('#src/helpers/paths')
     const { serversReader } = await import('#src/cli/down')
     workspaceId = workspace ?? readDefaultWorkspaceId(workspacesPath)

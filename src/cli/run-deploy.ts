@@ -47,7 +47,7 @@ export const deployCommand = defineCommand({
 
     const [{ WorkspaceStore }, { readDefaultWorkspaceId }, { workspaceServersPath, workspaceSettingsPath, workspacesPath }] = await Promise.all([
       import('#src/config/store'),
-      import('#src/config/workspaces'),
+      import('#src/config/workspace-ids'),
       import('#src/helpers/paths'),
     ])
     const workspaceId = workspace === undefined || workspace.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspace

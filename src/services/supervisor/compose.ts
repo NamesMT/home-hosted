@@ -1,5 +1,6 @@
 import type { Entry, SupervisorContext } from '#src/services/supervisor/entry'
-import { isComposeCommand, stopComposeContainers } from '#src/providers/docker'
+import { isComposeCommand } from '#src/providers/compose-argv'
+import { stopComposeContainers } from '#src/providers/docker'
 import { detectCompose, resolveSpawn } from '#src/services/supervisor/spawn'
 
 /**

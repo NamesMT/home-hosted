@@ -3,6 +3,7 @@ import path from 'node:path'
 import { type } from 'arktype'
 import { parseTolerant } from '#src/config/parse'
 import { metaSchema } from '#src/config/schema'
+import { defaultWorkspaceId } from '#src/config/workspace-ids'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { DEFAULT_WORKSPACE_ID, workspacesPath } from '#src/helpers/paths'
@@ -29,43 +30,6 @@ export function parseWorkspacesFile(raw: unknown): { workspaces: Workspace[] | n
 
 /** The kind of registry failure, for a caller that branches on it (404 / 409 / 400). */
 export type WorkspaceErrorCode = 'UNKNOWN_WORKSPACE' | 'WORKSPACE_EXISTS'
-
-/**
- * The workspace a command acts in when none was named: `default` if declared, else the first one.
- * The one rule for the panel and the CLI alike.
- */
-export function defaultWorkspaceId(workspaces: ReadonlyArray<Readonly<{ id: string }>>): string {
-  return workspaces.find(entry => entry.id === DEFAULT_WORKSPACE_ID)?.id ?? workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID
-}
-
-/** `defaultWorkspaceId` from a registry file with no panel; missing, unparseable or empty means `default`. */
-export function readDefaultWorkspaceId(file: string): string {
-  try {
-    const { workspaces } = parseWorkspacesFile(JSON.parse(readStateFile(file)) as unknown)
-    if (workspaces === null || workspaces.length === 0)
-      return DEFAULT_WORKSPACE_ID
-    return defaultWorkspaceId(workspaces)
-  }
-  catch {
-    return DEFAULT_WORKSPACE_ID
-  }
-}
-
-/**
- * The ids a registry declares, or `null` when it cannot answer (unreadable or empty, which the panel
- * treats as `default`), so a caller can tell "no such workspace" from "cannot tell".
- */
-export function readWorkspaceIds(file: string): string[] | null {
-  try {
-    const { workspaces } = parseWorkspacesFile(JSON.parse(readStateFile(file)) as unknown)
-    if (workspaces === null || workspaces.length === 0)
-      return null
-    return workspaces.map(workspace => workspace.id)
-  }
-  catch {
-    return null
-  }
-}
 
 export class WorkspaceError extends Error {
   override name = 'WorkspaceError'

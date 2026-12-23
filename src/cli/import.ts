@@ -132,7 +132,7 @@ export const importCommand = defineCommand({
     if (misplaced !== undefined)
       fail(`--${misplaced} is for \`import ${kind === 'pm2' ? 'compose' : 'pm2'}\` — \`import ${kind}\` has no use for it`)
 
-    const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+    const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
     const { workspacesPath } = await import('#src/helpers/paths')
     const workspace = typeof args.workspace === 'string' && args.workspace.length > 0
       ? args.workspace

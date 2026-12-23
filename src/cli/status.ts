@@ -82,7 +82,7 @@ export async function runStatus(json: boolean): Promise<void> {
   // Read once, so both outputs agree.
   const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
   // Server logs live in the default workspace, by the panel's rule, not the literal `default` id.
-  const workspaceId = probe.defaultWorkspaceId ?? (await import('#src/config/workspaces')).readDefaultWorkspaceId(workspacesPath)
+  const workspaceId = probe.defaultWorkspaceId ?? (await import('#src/config/workspace-ids')).readDefaultWorkspaceId(workspacesPath)
   const serverLogsDir = path.join(workspaceDir(workspaceId), '.logs')
   const ui = { custom: customUiInstalled(dataRoot) }
   const uiMeta = uiIdentity(dataRoot)

@@ -16,12 +16,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { type } from 'arktype'
 import { AGENT_SKILL_NAME, renderAgentSkill, skillMetadata } from '#src/helpers/agent-skill'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { isStandalone } from '#src/helpers/runtime'
-import { lazy } from '#src/shared/lazy'
+import { isRecord } from '#src/shared/shape'
 
 export const SKILL_FILE = 'SKILL.md'
 
@@ -54,16 +53,16 @@ export function dirTarget(root: string): SkillTarget {
   return { id: 'dir', label: 'a directory you chose', root: path.resolve(root), byDefault: false }
 }
 
-const trackedSchema = lazy(() => type({ dirs: 'string[]' }).onUndeclaredKey('ignore'))
-
 /**
  * The `--dir` roots this panel home keeps current (`.hh/agent-skills.json`). A missing or unreadable
  * file is no directories: the list is a convenience, never a reason to fail.
  */
 export function readTrackedDirs(file: string): string[] {
   try {
-    const parsed = trackedSchema(JSON.parse(readStateFile(file)))
-    return parsed instanceof type.errors ? [] : [...new Set(parsed.dirs.map(dir => path.resolve(dir)))]
+    // By hand: the schema engine would triple what `skills` costs.
+    const parsed: unknown = JSON.parse(readStateFile(file))
+    const dirs: unknown = isRecord(parsed) ? parsed.dirs : null
+    return Array.isArray(dirs) && dirs.every(dir => typeof dir === 'string') ? [...new Set(dirs.map(dir => path.resolve(dir)))] : []
   }
   catch {
     return []

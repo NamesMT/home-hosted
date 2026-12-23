@@ -229,7 +229,7 @@ export function crashTail(raw: string, count = CRASH_TAIL_LINES): string[] {
 async function lastErrorLines(id: string, workspace?: string): Promise<string[]> {
   const fs = await import('node:fs')
   const path = await import('node:path')
-  const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
   const { workspaceLogsDir, workspacesPath } = await import('#src/helpers/paths')
   const ws = workspace === undefined || workspace.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspace
   const file = path.join(workspaceLogsDir(ws), `${id}.log`)

@@ -1,20 +1,17 @@
 import path from 'node:path'
-import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { hhDir } from '#src/helpers/paths'
-import { lazy } from '#src/shared/lazy'
+import { isRecord } from '#src/shared/shape'
 
 /**
  * How the panel last stopped, so `status` can tell "you stopped it" from "it died and the next start
  * tidied up". Only a deliberate stop writes it; a killed panel is still signalled by a stale record.
  */
-const lastStopSchema = lazy(() => type({
-  at: 'number',
-  reason: '"down"',
-}))
-
-export type LastStop = typeof lastStopSchema.infer
+export interface LastStop {
+  at: number
+  reason: 'down'
+}
 
 const lastStopPath = path.join(hhDir, '.last-stop.json')
 
@@ -29,8 +26,9 @@ export function recordCleanStop(at = Date.now()): void {
 
 export function readLastStop(): LastStop | null {
   try {
-    const parsed = lastStopSchema(JSON.parse(readStateFile(lastStopPath)) as unknown)
-    return parsed instanceof type.errors ? null : parsed
+    // By hand: `down` and `restart` import this, and the schema engine costs more than their own work.
+    const parsed: unknown = JSON.parse(readStateFile(lastStopPath))
+    return isRecord(parsed) && typeof parsed.at === 'number' && parsed.reason === 'down' ? { at: parsed.at, reason: 'down' } : null
   }
   catch {
     return null

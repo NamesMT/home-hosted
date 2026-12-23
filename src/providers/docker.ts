@@ -4,6 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { type } from 'arktype'
+import { composeArgv } from '#src/providers/compose-argv'
 import { lazy } from '#src/shared/lazy'
 
 const execFileAsync = promisify(execFile)
@@ -32,9 +33,6 @@ const COMPOSE_VALUE_FLAGS = new Set(['-p', '--project-name', '-f', '--file', '--
 
 /** A compose global option before the subcommand that takes no value. */
 const COMPOSE_VALUELESS_FLAGS = new Set(['--compatibility', '--dry-run', '--no-ansi', '--verbose', '-h', '--help'])
-
-/** `docker`'s own options before `compose`, whose value is the next word. */
-const DOCKER_VALUE_FLAGS = new Set(['-c', '--context', '-H', '--host', '-l', '--log-level', '--config'])
 
 const PS_FORMAT = '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.config_files"}}'
 
@@ -165,28 +163,6 @@ function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
-function composeArgv(command: string, args: string[]): string[] | null {
-  const name = path.basename(command).toLowerCase().replace(/\.exe$/, '')
-  if (name === 'docker-compose')
-    return args
-  if (name !== 'docker')
-    return null
-
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!
-    if (arg === 'compose')
-      return args.slice(index + 1)
-    if (arg.startsWith('-')) {
-      // `docker --context box compose up`: the flag's value is not the subcommand.
-      if (DOCKER_VALUE_FLAGS.has(arg) && !arg.includes('='))
-        index += 1
-      continue
-    }
-    return null
-  }
-  return null
-}
-
 /**
  * The compose options before the subcommand, and where the subcommand starts. Compose requires its
  * global options before the subcommand, so only this leading run can carry the project or the file.
@@ -263,11 +239,6 @@ export function findComposeFile(from: string): string[] {
       return []
     dir = parent
   }
-}
-
-/** Whether this argv runs a compose stack, without resolving anything. */
-export function isComposeCommand(command: string, args: string[]): boolean {
-  return composeArgv(command, args) !== null
 }
 
 /**

@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { createOfflineBackup } from '#src/cli/backup-offline'
 import { bold, dim, fail, green, invocation, paint, printJson, prompt, promptHidden } from '#src/cli/io'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
@@ -51,6 +50,12 @@ interface PlanRow {
   id: string
   label?: string
   note?: string | null
+}
+
+/** Loaded only with no panel to ask: it brings the whole backup engine, zip library included. */
+async function offlineBackup(): Promise<import('#src/cli/backup-offline').OfflineBackup> {
+  const { createOfflineBackup } = await import('#src/cli/backup-offline')
+  return createOfflineBackup()
 }
 
 /** Pre-0.14 single-credential slots: listed by the service while empty, noise to anyone on accounts. */
@@ -223,7 +228,7 @@ async function refuseWithoutScope(action: 'create' | 'restore', suffix: string):
 
 async function availableRowsFromDisk(action: 'create' | 'restore', suffix: string): Promise<PlanItem[]> {
   try {
-    const { service } = createOfflineBackup()
+    const { service } = await offlineBackup()
     await service.warm()
     if (action === 'create')
       return service.selection().entries as unknown as PlanItem[]
@@ -295,7 +300,7 @@ export async function runBackupList(json: boolean): Promise<void> {
       return
     }
   }
-  const { service } = createOfflineBackup()
+  const { service } = await offlineBackup()
   await service.warm()
   printList(service.selection(), json)
 }
@@ -352,7 +357,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
         return (answer.body as { entries?: PlanItem[] } | null)?.entries ?? []
       }
     }
-    const { service } = createOfflineBackup()
+    const { service } = await offlineBackup()
     await service.warm()
     return service.selection().entries as unknown as PlanItem[]
   })()
@@ -373,7 +378,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
       return
     }
     // From the state files either way: the panel's backup view has no per-entry running flag.
-    warnRunning(await createOfflineBackup().runningNow())
+    warnRunning(await (await offlineBackup()).runningNow())
     if (!await consent('Take this backup?'))
       return
   }
@@ -397,7 +402,7 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
         return answer.body as CreatedBody | null
       }
     }
-    const { service } = createOfflineBackup()
+    const { service } = await offlineBackup()
     await service.warm()
     const result = await service.create({ password: options.password, include, exclude })
     if (!result.ok)
@@ -451,7 +456,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   if (source.kind === 'from' && (!fs.existsSync(source.path) || !fs.statSync(source.path).isFile()))
     fail(`no file at ${source.path} — \`--from\` takes the path to an archive on this machine`)
 
-  const service = online ? null : createOfflineBackup().service
+  const service = online ? null : (await offlineBackup()).service
   if (service !== null)
     await service.warm()
 

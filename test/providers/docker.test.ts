@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
+import { isComposeCommand } from '#src/providers/compose-argv'
 import {
   attributeContainers,
   composeTarget,
 
   DockerMetrics,
   findComposeFile,
-  isComposeCommand,
   isOwnStack,
   parseComposeHead,
   parseDockerPs,

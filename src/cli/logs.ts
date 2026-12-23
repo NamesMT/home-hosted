@@ -68,7 +68,7 @@ async function resolveTarget(input: { id?: string, workspace?: string }): Promis
 }
 
 async function defaultWorkspace(registryFile: string): Promise<string> {
-  const { readDefaultWorkspaceId } = await import('#src/config/workspaces')
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
   return readDefaultWorkspaceId(registryFile)
 }
 
@@ -89,7 +89,7 @@ async function refuseUnknownServer(target: LogTarget, json: boolean): Promise<bo
 
   // An unknown workspace is refused too, unless a log is on disk.
   if (!logExists(target.file)) {
-    const { readWorkspaceIds } = await import('#src/config/workspaces')
+    const { readWorkspaceIds } = await import('#src/config/workspace-ids')
     const known = readWorkspaceIds(workspacesPath)
     if (known !== null && !known.includes(workspaceId)) {
       const suggestion = nearestWord(workspaceId, known)

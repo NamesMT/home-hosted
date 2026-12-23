@@ -7,7 +7,7 @@ import { defineCommand } from 'citty'
 import { dim, green, invocation, paint, refusal } from '#src/cli/io'
 import { recordCleanStop } from '#src/helpers/last-stop'
 import { versionMismatchNote } from '#src/helpers/version'
-import { isComposeCommand } from '#src/providers/docker'
+import { isComposeCommand } from '#src/providers/compose-argv'
 import { waitForProcessExit } from '#src/providers/port'
 
 /**

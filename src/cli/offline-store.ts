@@ -8,7 +8,8 @@ import { fail, invocation } from '#src/cli/io'
 
 export async function openOfflineStore(workspace?: string, options: { write?: boolean } = {}): Promise<{ id: string, store: WorkspaceStore }> {
   const fs = await import('node:fs')
-  const { readDefaultWorkspaceId, WorkspaceRegistry } = await import('#src/config/workspaces')
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
+  const { WorkspaceRegistry } = await import('#src/config/workspaces')
   const { WorkspaceStore: Store } = await import('#src/config/store')
   const { workspaceServersPath, workspaceSettingsPath, workspacesPath } = await import('#src/helpers/paths')
 
