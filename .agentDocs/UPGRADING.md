@@ -12,6 +12,10 @@ update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand a
 should not hear about them.** Both are new, go to every workspace, and are on for existing destinations,
 "Own settings" ones included.
 
+**Change any secret that a server's arguments take from a variable, such as `--token ${TOKEN}`.** Older panels
+wrote the filled-in arguments to `history.json` and showed them in the server's activity. The upgrade blanks
+those entries, but a copy may be in a backup.
+
 ## 0.24.9
 
 **Before downgrading below 0.24.9, stop the proxy and run `home-hosted down --with-persistent`.**
