@@ -41,32 +41,42 @@ const chosen = computed(() => runs.value.find(run => run.runId === selected.valu
 
 useModalLayer(() => props.open, () => emit('close'))
 
+/** Bumped per request, so a slow answer for an earlier job cannot replace a newer one. */
+let runsRequest = 0
+
 async function loadRuns(): Promise<void> {
   if (jobId.value.length === 0)
     return
+  const token = ++runsRequest
   error.value = null
   try {
-    runs.value = (await api.listJobRuns(jobId.value, props.workspaceId)).runs
+    const answer = await api.listJobRuns(jobId.value, props.workspaceId)
+    if (token !== runsRequest)
+      return
+    runs.value = answer.runs
     // Keep the run a person picked; otherwise show the newest.
     if (selected.value === null || !runs.value.some(run => run.runId === selected.value))
       selected.value = runs.value[0]?.runId ?? null
     await loadRun()
   }
   catch (caught) {
+    if (token !== runsRequest)
+      return
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
 }
 
 async function loadRun(): Promise<void> {
+  const id = jobId.value
   const runId = selected.value
-  if (runId === null || jobId.value.length === 0) {
+  if (runId === null || id.length === 0) {
     lines.value = []
     return
   }
   loading.value = true
   try {
-    const detail = await api.fetchJobRun(jobId.value, runId, props.workspaceId)
-    if (selected.value !== runId)
+    const detail = await api.fetchJobRun(id, runId, props.workspaceId)
+    if (jobId.value !== id || selected.value !== runId)
       return
     lines.value = detail.lines
     truncated.value = detail.truncated === true
