@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { acquireRestoreLock, processBirthSync } from '#src/helpers/restore-lock'
+import { acquireRestoreLock, acquireStateLock, processBirthSync } from '#src/helpers/restore-lock'
 
 const dirs: string[] = []
 
@@ -81,6 +81,32 @@ describe('the restore lock', () => {
       expect(taken.replaced?.pid).toBe(4_194_303)
       taken.release()
     }
+  })
+
+  it('reclaims an update lock whose write was cut short, but only once its owner had time to finish', () => {
+    const dir = makeDir()
+    const file = path.join(dir, 'secrets.lock')
+    fs.writeFileSync(file, '{"pid":')
+    expect('heldBy' in acquireStateLock(dir, 'secrets.lock', 'test')).toBe(true)
+    const old = new Date(Date.now() - 60_000)
+    fs.utimesSync(file, old, old)
+    const taken = acquireStateLock(dir, 'secrets.lock', 'test')
+    expect('heldBy' in taken).toBe(false)
+  })
+
+  it('leaves a dead lock to the one already clearing it, unless that one died too', () => {
+    const dir = makeDir()
+    const file = path.join(dir, 'secrets.lock')
+    const claim = `${file}.takeover`
+    const dead = JSON.stringify({ pid: 4_194_303, startedAt: Date.now(), action: 'killed' })
+    fs.writeFileSync(file, dead)
+    fs.writeFileSync(claim, '')
+    expect('heldBy' in acquireStateLock(dir, 'secrets.lock', 'test')).toBe(true)
+    expect(fs.readFileSync(file, 'utf8')).toBe(dead)
+    const old = new Date(Date.now() - 60_000)
+    fs.utimesSync(claim, old, old)
+    expect('heldBy' in acquireStateLock(dir, 'secrets.lock', 'test')).toBe(false)
+    expect(fs.existsSync(claim)).toBe(false)
   })
 
   /** Only Linux reports a birth time; elsewhere this asserts the platform's cautious answer. */

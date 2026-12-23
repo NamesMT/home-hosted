@@ -11,7 +11,7 @@ import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { projectDir } from '#src/helpers/paths'
-import { acquireRestoreLock } from '#src/helpers/restore-lock'
+import { acquireRestoreLock, acquireStateLock } from '#src/helpers/restore-lock'
 import { appVersion } from '#src/helpers/version'
 import * as archive from '#src/providers/archive'
 import { createZip as createZipFile, extractZip, isZipArchive, listZip } from '#src/providers/archive'
@@ -797,6 +797,25 @@ describe('backup service', () => {
     expect(plan.items.every(item => !item.selected)).toBe(true)
   })
 
+  it('leaves the secrets alone while another process is writing them', async () => {
+    const fixture = await makeFixture()
+    const created = await fixture.service.create({})
+    const archive = path.join(fixture.service.directory, created.file!.name)
+    const document = `${JSON.stringify({ apiToken: { algo: 'scrypt', hash: 'MEANWHILE' } })}\n`
+    fs.writeFileSync(fixture.globalSecretsPath, document)
+    const writer = acquireStateLock(path.dirname(fixture.globalSecretsPath), 'secrets.lock', 'test')
+    if ('heldBy' in writer)
+      throw new Error('the fixture already holds the lock')
+    try {
+      const plan = await fixture.service.restore(archive, { confirm: true, include: ['global:secrets'] })
+      expect(plan.error ?? JSON.stringify(plan)).toContain('another process is writing')
+      expect(fs.readFileSync(fixture.globalSecretsPath, 'utf8')).toBe(document)
+    }
+    finally {
+      writer.release()
+    }
+  }, 20_000)
+
   it('keeps a live secret the archive never carried', async () => {
     const fixture = await makeFixture({
       globalSecrets: `${JSON.stringify({ password: { algo: 'scrypt', hash: 'ARCHHASH' }, apiToken: { algo: 'sha256', hash: 'LIVETOKEN' } }, null, 2)}\n`,
@@ -1321,6 +1340,8 @@ describe('excluding a selection', () => {
     const document = `${JSON.stringify({ password: { algo: 'scrypt', hash: 'HASH', initial: 'pxv2-tvb5-3r8j' } }, null, 2)}\n`
     fs.mkdirSync(path.join(tree, 'state'), { recursive: true })
     fs.writeFileSync(path.join(tree, 'state', '.control-secrets.json.4242.deadbeef.tmp'), document)
+    fs.writeFileSync(path.join(tree, 'state', '.shared-credential'), 'agents:hh_plaintext\n')
+    fs.writeFileSync(path.join(tree, 'state', '.shared-credential.4242.deadbeef.tmp'), 'agents:hh_plaintext\n')
     fs.writeFileSync(path.join(tree, 'state', 'notes.txt'), 'kept\n')
 
     const fixture = await makeFixture({ includePaths: [tree] })
@@ -1333,6 +1354,7 @@ describe('excluding a selection', () => {
       names.filter(name => name.includes('.control-secrets.json')),
       'a crashed atomic write must not be the way the password out',
     ).toEqual([])
+    expect(names.filter(name => name.includes('.shared-credential')), 'nor the agents\' plaintext credential').toEqual([])
   })
 
   it('refuses when the exclusion leaves nothing to capture', async () => {

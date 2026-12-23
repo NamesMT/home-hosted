@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { writeFileAtomic } from '#src/helpers/atomic'
 import { ensureStateDir } from '#src/helpers/paths'
 
 /**
@@ -29,7 +28,7 @@ export interface RestoreLock {
   replaced?: LockRecord
 }
 
-function readRecord(file: string, recoverInterruptedWrite = false): LockRecord | null {
+function readRecord(file: string): LockRecord | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LockRecord>
     if (typeof parsed.pid !== 'number' || typeof parsed.startedAt !== 'number')
@@ -42,15 +41,52 @@ function readRecord(file: string, recoverInterruptedWrite = false): LockRecord |
       birthAt: typeof parsed.birthAt === 'number' ? parsed.birthAt : null,
     }
   }
-  catch (error) {
-    // An interrupted exclusive write can leave empty or truncated JSON. Give a
-    // new owner time to finish and never reclaim a file on an I/O error.
-    if (recoverInterruptedWrite && error instanceof SyntaxError) {
-      const stat = fs.statSync(file, { throwIfNoEntry: false })
-      if (stat?.isFile() && Date.now() - stat.mtimeMs > 30_000)
-        fs.rmSync(file, { force: true })
-    }
+  catch {
     return null
+  }
+}
+
+function olderThan(file: string, ms: number): boolean {
+  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  return stat?.isFile() === true && Date.now() - stat.mtimeMs > ms
+}
+
+/** An exclusive write cut short leaves empty or truncated JSON: a new owner gets 30 seconds to finish. */
+function isInterruptedWrite(file: string): boolean {
+  if (!olderThan(file, 30_000))
+    return false
+  try {
+    JSON.parse(fs.readFileSync(file, 'utf8'))
+    return false
+  }
+  catch (error) {
+    // Never reclaim a file on an I/O error.
+    return error instanceof SyntaxError
+  }
+}
+
+/**
+ * Deletes an abandoned lock file so that one caller can create its own. Several may find the same dead
+ * holder: each looks again while it alone may delete, so nobody deletes the lock another just took.
+ */
+function clearAbandoned(file: string, abandoned: () => boolean): void {
+  const claim = `${file}.takeover`
+  if (olderThan(claim, 30_000))
+    fs.rmSync(claim, { force: true })
+  try {
+    fs.writeFileSync(claim, '', { flag: 'wx', mode: 0o600 })
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+      return
+    throw error
+  }
+  try {
+    if (abandoned())
+      fs.rmSync(file, { force: true })
+  }
+  finally {
+    fs.rmSync(claim, { force: true })
   }
 }
 
@@ -108,8 +144,23 @@ export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLo
   return acquireStateLock(hhDir, 'restore.lock', action)
 }
 
-/** Independent locks for restores and the short compare-and-update of run.json. */
-export function acquireStateLock(hhDir: string, name: 'restore.lock' | 'run.lock', action: string): RestoreLock | { heldBy: LockRecord } {
+export type StateLockName = 'restore.lock' | 'run.lock' | 'shared-account.lock' | 'secrets.lock'
+
+/** The same lock for a write that takes milliseconds: waits for its turn, `null` when it never came. */
+export function waitForStateLock(hhDir: string, name: StateLockName, action: string, waitMs: number): RestoreLock | null {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    const lock = acquireStateLock(hhDir, name, action)
+    if (!('heldBy' in lock))
+      return lock
+    if (Date.now() >= deadline)
+      return null
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+  }
+}
+
+/** Independent locks for restores and for the short updates of run.json, a secrets file and the shared account. */
+export function acquireStateLock(hhDir: string, name: StateLockName, action: string): RestoreLock | { heldBy: LockRecord } {
   const file = path.join(hhDir, name)
   ensureStateDir(hhDir)
 
@@ -121,13 +172,18 @@ export function acquireStateLock(hhDir: string, name: 'restore.lock' | 'run.lock
     fs.rmSync(file, { force: true })
   }
 
-  const existing = readRecord(file, name === 'run.lock')
+  const existing = readRecord(file)
+  if (existing !== null && isLiveHolder(existing))
+    return { heldBy: existing }
+  // The holder died, or has held it absurdly long.
   if (existing !== null) {
-    if (isLiveHolder(existing))
-      return { heldBy: existing }
-    // The holder died, or has held it absurdly long: take it over, and say so.
-    writeFileAtomic(file, `${JSON.stringify(mine)}\n`, { mode: 0o600 })
-    return { release, replaced: existing }
+    clearAbandoned(file, () => {
+      const current = readRecord(file)
+      return current !== null && !isLiveHolder(current)
+    })
+  }
+  else if (name !== 'restore.lock' && isInterruptedWrite(file)) {
+    clearAbandoned(file, () => isInterruptedWrite(file))
   }
 
   try {
@@ -153,5 +209,6 @@ export function acquireStateLock(hhDir: string, name: 'restore.lock' | 'run.lock
       released = true
       release()
     },
+    ...(existing === null ? {} : { replaced: existing }),
   }
 }

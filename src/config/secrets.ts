@@ -3,10 +3,12 @@ import type { AccountView } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import process from 'node:process'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { logger } from '#src/helpers/logger'
+import { waitForStateLock } from '#src/helpers/restore-lock'
 import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
@@ -447,6 +449,7 @@ export class AccountError extends Error {
 export class SecretsStore {
   private cache: SecretsFile | null = null
   private cacheKey = ''
+  private writing = false
   private error: string | null = null
   private ddnsKeyCache: { salt: string, key: Buffer } | null = null
   private readonly warnedAccounts = new Set<string>()
@@ -588,69 +591,79 @@ export class SecretsStore {
 
   /** Returns the token once. The id is slugged from the name, and a duplicate name is refused. */
   createApiToken(input: { name: string, scopes: ApiTokenScope[], workspaces?: string[] }, now = Date.now()): { token: string, record: NamedApiTokenRecord } {
-    const name = input.name.trim()
-    if (name.length === 0)
-      throw new Error('a token needs a name')
-    if (input.scopes.length === 0)
-      throw new Error('a token needs at least one scope')
-    const existing = this.apiTokens
-    if (existing.some(entry => entry.name === name))
-      throw new Error(`a token named "${name}" already exists`)
+    return this.exclusive(() => {
+      const name = input.name.trim()
+      if (name.length === 0)
+        throw new Error('a token needs a name')
+      if (input.scopes.length === 0)
+        throw new Error('a token needs at least one scope')
+      const existing = this.apiTokens
+      if (existing.some(entry => entry.name === name))
+        throw new Error(`a token named "${name}" already exists`)
 
-    const token = generateApiToken()
-    const base = apiTokenRecord(token, now)
-    const baseId = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'token'
-    let id = baseId
-    let index = 2
-    while (existing.some(entry => entry.id === id))
-      id = `${baseId}-${index++}`
+      const token = generateApiToken()
+      const base = apiTokenRecord(token, now)
+      const baseId = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'token'
+      let id = baseId
+      let index = 2
+      while (existing.some(entry => entry.id === id))
+        id = `${baseId}-${index++}`
 
-    const record: NamedApiTokenRecord = {
-      ...base,
-      id,
-      name,
-      scopes: [...new Set(input.scopes)],
-      ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
-    }
-    this.save({ ...this.load(), apiToken: null, apiTokens: [...existing, record] })
-    return { token, record }
+      const record: NamedApiTokenRecord = {
+        ...base,
+        id,
+        name,
+        scopes: [...new Set(input.scopes)],
+        ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
+      }
+      this.save({ ...this.load(), apiToken: null, apiTokens: [...existing, record] })
+      return { token, record }
+    })
   }
 
   /** `false` when no such id. */
   revokeApiToken(id: string): boolean {
-    const existing = this.apiTokens
-    const next = existing.filter(entry => entry.id !== id)
-    if (next.length === existing.length)
-      return false
-    this.save({ ...this.load(), apiToken: null, apiTokens: next })
-    return true
+    return this.exclusive(() => {
+      const existing = this.apiTokens
+      const next = existing.filter(entry => entry.id !== id)
+      if (next.length === existing.length)
+        return false
+      this.save({ ...this.load(), apiToken: null, apiTokens: next })
+      return true
+    })
   }
 
   markApiTokenUsed(id: string, now = Date.now()): void {
-    const existing = this.apiTokens
-    const index = existing.findIndex(entry => entry.id === id)
-    if (index === -1)
-      return
-    const next = [...existing]
-    next[index] = { ...next[index]!, lastUsedAt: now }
-    this.save({ ...this.load(), apiToken: null, apiTokens: next })
+    return this.exclusive(() => {
+      const existing = this.apiTokens
+      const index = existing.findIndex(entry => entry.id === id)
+      if (index === -1)
+        return
+      const next = [...existing]
+      next[index] = { ...next[index]!, lastUsedAt: now }
+      this.save({ ...this.load(), apiToken: null, apiTokens: next })
+    })
   }
 
   /** Writes the legacy single-token field. Test-only: the migration still has to read that shape. */
   setApiToken(token: string): ApiTokenRecord {
-    const record = apiTokenRecord(token)
-    const existing = this.apiTokens
-    const index = existing.findIndex(entry => entry.id === 'default')
-    const named: NamedApiTokenRecord = index === -1
-      ? { ...record, id: 'default', name: 'default', scopes: ['admin'] }
-      : { ...record, id: 'default', name: existing[index]!.name, scopes: existing[index]!.scopes, ...(existing[index]!.workspaces === undefined ? {} : { workspaces: existing[index]!.workspaces }) }
-    const next = index === -1 ? [...existing, named] : existing.map((entry, at) => (at === index ? named : entry))
-    this.save({ ...this.load(), apiToken: null, apiTokens: next })
-    return record
+    return this.exclusive(() => {
+      const record = apiTokenRecord(token)
+      const existing = this.apiTokens
+      const index = existing.findIndex(entry => entry.id === 'default')
+      const named: NamedApiTokenRecord = index === -1
+        ? { ...record, id: 'default', name: 'default', scopes: ['admin'] }
+        : { ...record, id: 'default', name: existing[index]!.name, scopes: existing[index]!.scopes, ...(existing[index]!.workspaces === undefined ? {} : { workspaces: existing[index]!.workspaces }) }
+      const next = index === -1 ? [...existing, named] : existing.map((entry, at) => (at === index ? named : entry))
+      this.save({ ...this.load(), apiToken: null, apiTokens: next })
+      return record
+    })
   }
 
   clearApiToken(): void {
-    this.save({ ...this.load(), apiToken: null, apiTokens: this.apiTokens.filter(entry => entry.id !== 'default') })
+    return this.exclusive(() => {
+      this.save({ ...this.load(), apiToken: null, apiTokens: this.apiTokens.filter(entry => entry.id !== 'default') })
+    })
   }
 
   /** Every account, with the legacy credential models migrated in on read. */
@@ -678,56 +691,61 @@ export class SecretsStore {
     input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], servers?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean },
     now = Date.now(),
   ): { account: AccountView, secret: string } {
-    const id = input.id.trim()
-    const problem = accountIdProblem(id)
-    if (problem !== null)
-      throw new AccountError(problem, 'INVALID_ACCOUNT')
-    if (input.scopes.length === 0)
-      throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
-    const existing = this.accounts
-    if (existing.some(entry => entry.id === id))
-      throw new AccountError(`an account with the id "${id}" already exists`, 'ACCOUNT_EXISTS')
+    return this.exclusive(() => {
+      const id = input.id.trim()
+      const problem = accountIdProblem(id)
+      if (problem !== null)
+        throw new AccountError(problem, 'INVALID_ACCOUNT')
+      if (input.scopes.length === 0)
+        throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
+      const existing = this.accounts
+      if (existing.some(entry => entry.id === id))
+        throw new AccountError(`an account with the id "${id}" already exists`, 'ACCOUNT_EXISTS')
 
-    const secret = input.secret ?? generateAccountSecret()
-    const record: AccountRecord = {
-      id,
-      label: input.label?.trim() || id,
-      scopes: [...new Set(input.scopes)],
-      enabled: input.enabled !== false,
-      createdAt: now,
-      updatedAt: now,
-      ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
-      // Only an explicit `[]` is recorded: a record with no `servers` allows every one.
-      ...(input.servers === undefined ? {} : { servers: [...new Set(input.servers)] }),
-      ...credentialFields(secret, input.secret === undefined),
-      // The boot-generated first-run account; its secret is kept only while it is still in use.
-      ...(input.isDefault === true ? { isDefault: true } : {}),
-      ...(input.isDefault === true && input.keepInitial === true ? { initial: secret } : {}),
-    }
-    this.writeAccounts([...existing, record])
-    return { account: this.listAccounts().find(entry => entry.id === id)!, secret }
+      const secret = input.secret ?? generateAccountSecret()
+      const record: AccountRecord = {
+        id,
+        label: input.label?.trim() || id,
+        scopes: [...new Set(input.scopes)],
+        enabled: input.enabled !== false,
+        createdAt: now,
+        updatedAt: now,
+        ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
+        // Only an explicit `[]` is recorded: a record with no `servers` allows every one.
+        ...(input.servers === undefined ? {} : { servers: [...new Set(input.servers)] }),
+        ...credentialFields(secret, input.secret === undefined),
+        // The boot-generated first-run account; its secret is kept only while it is still in use.
+        ...(input.isDefault === true ? { isDefault: true } : {}),
+        ...(input.isDefault === true && input.keepInitial === true ? { initial: secret } : {}),
+      }
+      this.writeAccounts([...existing, record])
+      return { account: this.listAccounts().find(entry => entry.id === id)!, secret }
+    })
   }
 
-  setAccountSecret(id: string, secret: string, now = Date.now()): AccountRecord | null {
-    const existing = this.accounts
-    const index = existing.findIndex(entry => entry.id === id)
-    if (index === -1)
-      return null
-    const record: AccountRecord = {
-      ...existing[index]!,
-      ...credentialFields(secret, false),
-      updatedAt: now,
-    }
-    delete record.isDefault
-    delete record.initial
-    // Recomputed from the new secret: the spread above would keep a stale `short: true`.
-    const fresh = credentialFields(secret, false)
-    if (fresh.short !== true)
-      delete record.short
-    const next = [...existing]
-    next[index] = record
-    this.writeAccounts(next)
-    return record
+  /** `generated` keeps a 256-bit secret on the fast hash; one a person typed is stretched. */
+  setAccountSecret(id: string, secret: string, options: { generated?: boolean, now?: number } = {}): AccountRecord | null {
+    return this.exclusive(() => {
+      const fresh = credentialFields(secret, options.generated === true)
+      const existing = this.accounts
+      const index = existing.findIndex(entry => entry.id === id)
+      if (index === -1)
+        return null
+      const record: AccountRecord = {
+        ...existing[index]!,
+        ...fresh,
+        updatedAt: options.now ?? Date.now(),
+      }
+      delete record.isDefault
+      delete record.initial
+      // Recomputed from the new secret: the spread above would keep a stale `short: true`.
+      if (fresh.short !== true)
+        delete record.short
+      const next = [...existing]
+      next[index] = record
+      this.writeAccounts(next)
+      return record
+    })
   }
 
   /** A failed answer always spends one scrypt, so timing does not reveal which ids exist. */
@@ -760,59 +778,63 @@ export class SecretsStore {
 
   /** `false` when no such id. */
   revokeAccount(id: string): boolean {
-    const existing = this.accounts
-    const next = existing.filter(entry => entry.id !== id)
-    if (next.length === existing.length)
-      return false
-    this.writeAccounts(next)
-    return true
+    return this.exclusive(() => {
+      const existing = this.accounts
+      const next = existing.filter(entry => entry.id !== id)
+      if (next.length === existing.length)
+        return false
+      this.writeAccounts(next)
+      return true
+    })
   }
 
   /** Returns `null` for an unknown id. */
   updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }, now = Date.now()): AccountRecord | null {
-    const existing = this.accounts
-    const index = existing.findIndex(entry => entry.id === id)
-    if (index === -1)
-      return null
-    const current = existing[index]!
-    const next: AccountRecord = { ...current, updatedAt: now }
-    if (patch.label !== undefined)
-      next.label = patch.label.trim() || current.id
-    if (patch.scopes !== undefined) {
-      if (patch.scopes.length === 0)
-        throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
-      next.scopes = [...new Set(patch.scopes)]
-    }
-    if (patch.workspaces !== undefined) {
-      if (patch.workspaces === null || patch.workspaces.length === 0)
-        delete next.workspaces
-      else
-        next.workspaces = [...new Set(patch.workspaces)]
-    }
-    if (patch.enabled !== undefined)
-      next.enabled = patch.enabled
-    // `null` deletes the key (every server again); `[]` is kept and means none. Unlike `workspaces`,
-    // the two must not collapse into each other.
-    if (patch.servers !== undefined) {
-      if (patch.servers === null)
-        delete next.servers
-      else
-        next.servers = [...new Set(patch.servers)]
-    }
-    const list = [...existing]
-    list[index] = next
-    this.writeAccounts(list)
-    return next
+    return this.exclusive(() => {
+      const existing = this.accounts
+      const index = existing.findIndex(entry => entry.id === id)
+      if (index === -1)
+        return null
+      const current = existing[index]!
+      const next: AccountRecord = { ...current, updatedAt: now }
+      if (patch.label !== undefined)
+        next.label = patch.label.trim() || current.id
+      if (patch.scopes !== undefined) {
+        if (patch.scopes.length === 0)
+          throw new AccountError('an account needs at least one scope', 'INVALID_ACCOUNT')
+        next.scopes = [...new Set(patch.scopes)]
+      }
+      if (patch.workspaces !== undefined) {
+        if (patch.workspaces === null || patch.workspaces.length === 0)
+          delete next.workspaces
+        else
+          next.workspaces = [...new Set(patch.workspaces)]
+      }
+      if (patch.enabled !== undefined)
+        next.enabled = patch.enabled
+      // `null` deletes the key (every server again); `[]` is kept and means none. Unlike `workspaces`,
+      // the two must not collapse into each other.
+      if (patch.servers !== undefined) {
+        if (patch.servers === null)
+          delete next.servers
+        else
+          next.servers = [...new Set(patch.servers)]
+      }
+      const list = [...existing]
+      list[index] = next
+      this.writeAccounts(list)
+      return next
+    })
   }
 
+  /** To the minute, and skipped while another writer holds the file: a request never waits on it. */
   markAccountUsed(id: string, now = Date.now()): void {
-    const existing = this.accounts
-    const index = existing.findIndex(entry => entry.id === id)
-    if (index === -1)
+    const known = this.account(id)
+    if (known === null || (known.lastUsedAt !== undefined && Math.abs(now - known.lastUsedAt) < 60_000))
       return
-    const next = [...existing]
-    next[index] = { ...next[index]!, lastUsedAt: now }
-    this.writeAccounts(next, { touchUpdatedAt: false })
+    this.exclusive(() => {
+      this.writeAccounts(this.accounts.map(entry => entry.id === id ? { ...entry, lastUsedAt: now } : entry), { touchUpdatedAt: false })
+    }, 0)
   }
 
   get initialAccount(): AccountRecord | null {
@@ -844,22 +866,26 @@ export class SecretsStore {
   }
 
   setTelegramToken(id: string, token: string | null): void {
-    const trimmed = token?.trim() ?? ''
-    const current = { ...this.load().telegram }
-    if (trimmed.length > 0)
-      current[id] = trimmed
-    else
-      delete current[id]
-    this.save({ ...this.load(), telegram: current })
+    return this.exclusive(() => {
+      const trimmed = token?.trim() ?? ''
+      const current = { ...this.load().telegram }
+      if (trimmed.length > 0)
+        current[id] = trimmed
+      else
+        delete current[id]
+      this.save({ ...this.load(), telegram: current })
+    })
   }
 
   /** Drops every token whose destination is gone, so a deleted target leaves nothing behind. */
   forgetTelegramTokens(keep: readonly string[]): void {
-    const allowed = new Set(keep)
-    const current = this.load().telegram
-    const next = Object.fromEntries(Object.entries(current).filter(([id]) => allowed.has(id)))
-    if (Object.keys(next).length !== Object.keys(current).length)
-      this.save({ ...this.load(), telegram: next })
+    return this.exclusive(() => {
+      const allowed = new Set(keep)
+      const current = this.load().telegram
+      const next = Object.fromEntries(Object.entries(current).filter(([id]) => allowed.has(id)))
+      if (Object.keys(next).length !== Object.keys(current).length)
+        this.save({ ...this.load(), telegram: next })
+    })
   }
 
   get ddnsAccountIds(): string[] {
@@ -922,84 +948,98 @@ export class SecretsStore {
   }
 
   private setEnvOf(map: 'serverEnv' | 'jobEnv', what: string, id: string, values: Record<string, string>): void {
-    // The panel-wide secrets file must never gain a workspace's values.
-    if (this.scope === 'global')
-      throw new Error(`${what}'s secret environment belongs to its workspace — a global secrets file cannot hold one`)
-    const clean: Record<string, string> = {}
-    for (const [name, value] of Object.entries(values)) {
-      if (!/^[A-Z_]\w*$/i.test(name))
-        throw new Error(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
-      clean[name] = value
-    }
-    const current = this.load()
-    this.save({ ...current, [map]: { ...current[map], [id]: clean } })
+    return this.exclusive(() => {
+      // The panel-wide secrets file must never gain a workspace's values.
+      if (this.scope === 'global')
+        throw new Error(`${what}'s secret environment belongs to its workspace — a global secrets file cannot hold one`)
+      const clean: Record<string, string> = {}
+      for (const [name, value] of Object.entries(values)) {
+        if (!/^[A-Z_]\w*$/i.test(name))
+          throw new Error(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
+        clean[name] = value
+      }
+      const current = this.load()
+      this.save({ ...current, [map]: { ...current[map], [id]: clean } })
+    })
   }
 
   private unsetEnvOf(map: 'serverEnv' | 'jobEnv', id: string, names: readonly string[]): void {
-    const current = this.load()
-    const existing = { ...current[map][id] ?? {} }
-    for (const name of names)
-      delete existing[name]
-    const next = { ...current[map] }
-    if (Object.keys(existing).length === 0)
-      delete next[id]
-    else
-      next[id] = existing
-    this.save({ ...current, [map]: next })
+    return this.exclusive(() => {
+      const current = this.load()
+      const existing = { ...current[map][id] ?? {} }
+      for (const name of names)
+        delete existing[name]
+      const next = { ...current[map] }
+      if (Object.keys(existing).length === 0)
+        delete next[id]
+      else
+        next[id] = existing
+      this.save({ ...current, [map]: next })
+    })
   }
 
   private forgetEnvOf(map: 'serverEnv' | 'jobEnv', id: string): void {
-    const current = this.load()
-    if (current[map][id] === undefined)
-      return
-    const next = { ...current[map] }
-    delete next[id]
-    this.save({ ...current, [map]: next })
+    return this.exclusive(() => {
+      const current = this.load()
+      if (current[map][id] === undefined)
+        return
+      const next = { ...current[map] }
+      delete next[id]
+      this.save({ ...current, [map]: next })
+    })
   }
 
   private renameEnvOf(map: 'serverEnv' | 'jobEnv', from: string, to: string): void {
-    const current = this.load()
-    const values = current[map][from]
-    if (values === undefined)
-      return
-    const next = { ...current[map] }
-    delete next[from]
-    next[to] = values
-    this.save({ ...current, [map]: next })
+    return this.exclusive(() => {
+      const current = this.load()
+      const values = current[map][from]
+      if (values === undefined)
+        return
+      const next = { ...current[map] }
+      delete next[from]
+      next[to] = values
+      this.save({ ...current, [map]: next })
+    })
   }
 
   /** An empty field is dropped, so clearing every field forgets the account. */
   setDdnsCredentials(accountId: string, provider: string, credentials: Record<string, string>): void {
-    const current = this.load()
-    const values = readDdnsValues(credentials)
-    const ddns = { ...current.ddns }
-    if (Object.keys(values).length === 0)
-      delete ddns[accountId]
-    else
-      ddns[accountId] = { plain: true, provider, values }
-    this.save({ ...current, ddns })
+    return this.exclusive(() => {
+      const current = this.load()
+      const values = readDdnsValues(credentials)
+      const ddns = { ...current.ddns }
+      if (Object.keys(values).length === 0)
+        delete ddns[accountId]
+      else
+        ddns[accountId] = { plain: true, provider, values }
+      this.save({ ...current, ddns })
+    })
   }
 
   clearDdnsCredentials(accountId: string): void {
-    const current = this.load()
-    if (current.ddns[accountId] === undefined)
-      return
-    const ddns = { ...current.ddns }
-    delete ddns[accountId]
-    this.save({ ...current, ddns })
+    return this.exclusive(() => {
+      const current = this.load()
+      if (current.ddns[accountId] === undefined)
+        return
+      const ddns = { ...current.ddns }
+      delete ddns[accountId]
+      this.save({ ...current, ddns })
+    })
   }
 
   /** Keeps only the accounts a config still declares; returns how many were dropped. */
   pruneDdnsCredentials(keep: Iterable<string>): number {
-    const wanted = new Set(keep)
-    const current = this.load()
-    const removed = Object.keys(current.ddns).filter(id => !wanted.has(id))
-    if (removed.length === 0)
-      return 0
-    const ddns = { ...current.ddns }
-    for (const id of removed) delete ddns[id]
-    this.save({ ...current, ddns })
-    return removed.length
+    return this.exclusive(() => {
+      const wanted = new Set(keep)
+      const current = this.load()
+      const removed = Object.keys(current.ddns).filter(id => !wanted.has(id))
+      if (removed.length === 0)
+        return 0
+      const ddns = { ...current.ddns }
+      for (const id of removed) delete ddns[id]
+      this.save({ ...current, ddns })
+      return removed.length
+    })
   }
 
   private openStored(accountId: string, stored: StoredDdnsRecord): DdnsCredentialRecord | null {
@@ -1078,6 +1118,27 @@ export class SecretsStore {
     if (this.scope === 'workspace')
       return { ...contents, accounts: [], password: null, apiToken: null, apiTokens: [] }
     return contents
+  }
+
+  /**
+   * Runs one read-modify-write on what is on disk now. The panel and the CLI write the same file, and
+   * a write built on an older read would bring back a credential the other had just replaced.
+   */
+  private exclusive<T>(work: () => T, waitMs = 2000): T {
+    if (this.writing)
+      return work()
+    const lock = waitForStateLock(path.dirname(this.file), 'secrets.lock', 'write secrets', waitMs)
+    if (lock === null)
+      throw new Error(`another process is writing ${this.file} — try again in a moment`)
+    this.writing = true
+    this.cache = null
+    try {
+      return work()
+    }
+    finally {
+      this.writing = false
+      lock.release()
+    }
   }
 
   private save(contents: SecretsFile): void {

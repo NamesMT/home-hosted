@@ -18,7 +18,7 @@ import { readStateFile } from '#src/helpers/config-text'
 import { copyTree } from '#src/helpers/copy-tree'
 import { logger } from '#src/helpers/logger'
 import { ensureStateDir, projectDir } from '#src/helpers/paths'
-import { acquireRestoreLock, restoreLockHolder } from '#src/helpers/restore-lock'
+import { acquireRestoreLock, restoreLockHolder, waitForStateLock } from '#src/helpers/restore-lock'
 import { appVersion } from '#src/helpers/version'
 import { createZip, extractZip, isInvalidPassword, listZip } from '#src/providers/archive'
 import { hookFailure, runBackupHook } from '#src/providers/backup-hook'
@@ -44,7 +44,7 @@ const REGISTRY = 'workspaces.json'
  * Every file name the panel writes a secret into. A secrets document reaches an archive only through
  * `copySecrets`, so the raw data copy refuses these names wherever a declared tree holds them.
  */
-const SECRET_FILE_NAMES = ['.control-secrets.json', '.secrets.json'] as const
+const SECRET_FILE_NAMES = ['.control-secrets.json', '.secrets.json', '.shared-credential', '.shared-credential.next'] as const
 
 /** The live name, or the temp name `writeFileAtomic` leaves behind if it crashed before the rename. */
 const SECRET_DOCUMENT_NAMES = new RegExp(
@@ -1735,9 +1735,18 @@ function labelOf(plan: RestorePlan, id: string): string {
  * and clearing a selected field the archive does not carry.
  */
 function mergeIntoFile(target: string, archived: string, fields: string[]): void {
-  const current = parseSecrets(readText(target) ?? '')
-  const merged = mergeSecrets(current, parseSecrets(archived), fields)
-  writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
+  // The lock every secrets write takes: an account changed meanwhile must not be written back.
+  const lock = waitForStateLock(path.dirname(target), 'secrets.lock', 'restore secrets', 5000)
+  if (lock === null)
+    throw new Error(`another process is writing ${target} — try again in a moment`)
+  try {
+    const current = parseSecrets(readText(target) ?? '')
+    const merged = mergeSecrets(current, parseSecrets(archived), fields)
+    writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
+  }
+  finally {
+    lock.release()
+  }
 }
 
 /** What an archive says about where it came from; both fields absent on older archives. */
