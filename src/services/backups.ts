@@ -482,6 +482,7 @@ export class BackupService {
   /** Why the most recent scheduled pass failed, cleared by the next that works. */
   private scheduleError: { message: string, at: number } | null = null
   private readonly offsite: OffsiteCopies
+  private copyResumed = false
 
   constructor(
     private readonly options: {
@@ -946,8 +947,11 @@ export class BackupService {
     }
     if (parsedGlobal !== null && liftedGlobal !== null) {
       // The lifted config is written: the archived file's stamp is one this release refuses.
+      const encryptionNote = this.options.getConfig().schedule.encrypt === true && parsedGlobal.backups.schedule.encrypt !== true
+        ? { note: 'turns the encryption of automatic backups off', noteKey: 'settings.backup.noteEncryptionOff' }
+        : { note: null }
       const globalText = `${JSON.stringify(liftedGlobal, null, 2)}\n`
-      addItem({ id: GLOBAL_RESTORE_ITEMS.settings.id, label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', restorable: true, note: null }, () => {
+      addItem({ id: GLOBAL_RESTORE_ITEMS.settings.id, label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', restorable: true, ...encryptionNote }, () => {
         writeFileAtomic(sources.globalSettingsPath, globalText)
       }, [...GLOBAL_RESTORE_ITEMS.settings.aliases])
     }
@@ -1712,6 +1716,7 @@ export class BackupService {
       return
     }
     this.reportCopies(config)
+    this.resumeCopy(config)
 
     // The newest archive is the durable clock; the last attempt bounds a pass that wrote none.
     const last = this.lastAutomatic()
@@ -1755,6 +1760,22 @@ export class BackupService {
       .finally(() => {
         this.running = false
       })
+  }
+
+  /** Sends the newest automatic archive again when the panel stopped before its copy ended. Once per start. */
+  private resumeCopy(config: BackupsConfig): void {
+    if (this.copyResumed || config.offsite?.enabled !== true)
+      return
+    this.copyResumed = true
+    const newest = this.scan().find(isAutomatic)
+    if (newest === undefined || !this.offsite.interrupted(newest.name))
+      return
+    // Whether it is encrypted is read from the archive, and decides if it may leave.
+    void this.refresh().then(() => {
+      const file = this.resolve(newest.name)
+      if (file !== null)
+        this.offsite.submit({ name: newest.name, file, encrypted: this.flags.get(newest.name)?.encrypted === true, automatic: true })
+    }).catch((error: unknown) => logger.warn(`the interrupted off-site copy was not sent again: ${errorMessage(error)}`))
   }
 
   /** Read from the stored state on every tick, so a failure no message got out for is told after a restart too. */

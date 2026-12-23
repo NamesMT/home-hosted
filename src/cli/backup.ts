@@ -430,10 +430,21 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     const result = await service.create({ password: options.password, include, exclude })
     if (!result.ok)
       fail(result.error ?? 'the backup failed')
+    await (await import('#src/cli/audit')).auditCli('backup create', { id: result.file?.name })
     // No panel is up to finish an off-site copy, so this process does.
     if (service.view().offsite?.enabled === true)
       process.stderr.write(`${dim('the archive is written; copying it off the machine…')}\n`)
+    // The copy runs in its own process group, so Ctrl-C has to be passed on, or it goes on alone.
+    const stop = (signal: NodeJS.Signals): void => {
+      process.exitCode = signal === 'SIGINT' ? 130 : 143
+      service.dispose()
+    }
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+    for (const signal of signals)
+      process.once(signal, stop)
     await service.copiesIdle()
+    for (const signal of signals)
+      process.removeListener(signal, stop)
     const copy = service.list().find(file => file.name === result.file?.name)?.copy
     return { file: result.file === undefined ? undefined : { ...result.file, ...(copy === undefined ? {} : { copy }) }, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
   })()
@@ -567,6 +578,8 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
       if (service !== null) {
         const archive = source.kind === 'from' ? source.path : service.resolve(source.name)!
         const result = await service.restore(archive, { confirm: true, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
+        if (planRefusal(result) === null)
+          await (await import('#src/cli/audit')).auditCli('backup restore', { id: path.basename(archive) })
         return { ...result, items: (result.items ?? []).filter(item => item.selected !== false) }
       }
       const runtime = await livePanel()

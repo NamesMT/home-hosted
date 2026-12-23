@@ -16,8 +16,8 @@ should not hear about them.** Both are new, go to every workspace, and are on fo
 wrote the filled-in arguments to `history.json` and showed them in the server's activity. The upgrade blanks
 those entries, but a copy may be in a backup.
 
-**Before downgrading below 0.24.10, switch automatic backups off if they are encrypted.** An older release
-ignores that setting and would write plain archives.
+**Before downgrading below 0.24.10, switch the encryption of automatic backups off and forget the backup
+password.** An older release writes plain archives, with the password for the encrypted ones inside.
 
 ## 0.24.9
 

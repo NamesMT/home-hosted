@@ -110,6 +110,28 @@ describe('the restore lock', () => {
   })
 
   /** Only Linux reports a birth time; elsewhere this asserts the platform's cautious answer. */
+  it('stays held while the program its dead holder started still runs', async () => {
+    const dir = makeDir()
+    const lock = acquireStateLock(dir, 'backup-copy.lock', 'copy')
+    if ('heldBy' in lock)
+      throw new Error('the lock must be free')
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    try {
+      lock.startedChild(child.pid!)
+      const file = path.join(dir, 'backup-copy.lock')
+      // The holder was killed: only its program is left.
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pid: 2 ** 30 }))
+      expect(acquireStateLock(dir, 'backup-copy.lock', 'copy')).toHaveProperty('heldBy')
+      const gone = new Promise(resolve => child.once('exit', resolve))
+      child.kill('SIGKILL')
+      await gone
+      expect(acquireStateLock(dir, 'backup-copy.lock', 'copy')).toHaveProperty('release')
+    }
+    finally {
+      child.kill('SIGKILL')
+    }
+  })
+
   it('does not trust a recycled pid whose birth time differs', () => {
     const dir = makeDir()
     const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', detached: true })

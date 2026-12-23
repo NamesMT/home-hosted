@@ -117,7 +117,8 @@ registry stay open); and panel-wide reads are narrowed:
 | --- | --- |
 | `GET /api/events` | its own workspaces' frames, and `hello`/`state` snapshots carrying only their subtrees (naming another workspace is `403 TOKEN_SCOPE`) |
 | `GET /api/metrics` | only its own workspaces' series |
-| `GET /api/state`, `GET /api/workspaces` | only the workspaces it names |
+| `GET /api/state`, `GET /api/workspaces` | only the workspaces it names; of backups, whether they work but not the off-site command or any error text |
+| `GET /api/settings` | the panel-wide settings, with backups cut down the same way |
 | `GET /api/proxy` | its own routes and DNS accounts |
 | `PATCH /api/proxy` | a route list is replaced whole, so a row naming another workspace is `403 TOKEN_SCOPE` and the rows it may not touch are carried over |
 
@@ -141,7 +142,8 @@ the API, the CLI and MCP, whether it worked or was refused. Global settings → 
   label, so it is a hint and never grants anything. The UIs show it in quotes.
 - `via` is the channel: `ui`, `api`, `cli`, `mcp`, or `open` when authentication is off.
 - Changed fields are listed by name, never by value. Failed sign-ins and calls without a valid
-  credential are left out, so a stranger cannot fill the log.
+  credential are left out, so a stranger cannot fill the log. At most 20 refusals a minute are kept for
+  one caller.
 - It is a record, not a tamper-proof one: anything running as your user can edit the file, or change the
   config files directly without a line here.
 
@@ -206,7 +208,9 @@ which a limited account may not read. The same rule covers the automatic-backup 
 
 The program is started with an argument list, never through a shell, and without the panel's `HHOSTED_*`
 variables. Its arguments sit in `settings.json` and are visible to anyone with `read`, so keep
-credentials in the tool's own config. A failure's last output lines are shown on the Backups page.
+credentials in the tool's own config. A failed command's last lines (of the check, only what it wrote to
+stderr) are shown on the Backups page and over the API. A workspace-limited account sees neither those nor
+the command, only whether the copies work.
 
 ## Secrets on disk
 

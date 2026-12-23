@@ -19,6 +19,9 @@ describe('restore --from', () => {
     expect(result.status, result.output).toBe(0)
     expect(result.output).toMatch(/restored \d+ items?/)
     expect(result.output).toContain(path.basename(elsewhere))
+    // No panel was up to record either, so the CLI did.
+    const audit = fs.readFileSync(path.join(home, '.hh', '.logs', 'audit.ndjson'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as { action: string, id: string })
+    expect(audit.map(entry => [entry.action, entry.id])).toEqual([['cli backup create', name], ['cli backup restore', name]])
   }, 90_000)
 
   it('refuses a file that is not a zip, with the same sentence the upload route gives', () => {

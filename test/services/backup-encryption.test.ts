@@ -4,6 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { SecretsStore } from '#src/config/secrets'
 import { extractZip, listZip } from '#src/providers/archive'
 import { BackupService } from '#src/services/backups'
@@ -70,6 +71,14 @@ describe('an encrypted schedule', () => {
     service.tick()
     await vi.waitFor(() => expect(service.view().scheduleError?.message).toMatch(/no backup password is stored/), { timeout: 15_000 })
     expect(service.list()).toEqual([])
+  })
+
+  it('is named in the plan of a restore that would switch it off', async () => {
+    const { root, service } = setup()
+    fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA } }))
+    const made = await service.create()
+    const plan = await service.restore(service.resolve(made.file!.name)!, { confirm: false })
+    expect(plan.items.find(item => item.labelKey === 'settings.backup.entryGlobalSettings')).toMatchObject({ noteKey: 'settings.backup.noteEncryptionOff' })
   })
 
   it('leaves a schedule that never asked for it plain', async () => {

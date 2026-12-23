@@ -1,3 +1,4 @@
+import type { RestoreLock } from '#src/helpers/restore-lock'
 import type { BackupCopiesView, BackupCopy, BackupOffsiteConfig } from '#src/shared/contracts'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -69,6 +70,12 @@ export class OffsiteCopies {
     this.worker ??= this.drain()
   }
 
+  /** Whether the panel stopped before this archive's copy ended, which nobody was told. */
+  interrupted(name: string): boolean {
+    const copy = this.of(name)
+    return copy?.status === 'failed' && copy.reason === INTERRUPTED
+  }
+
   /** Whether an archive is being sent or is about to be, so retention leaves it alone. */
   holds(name: string): boolean {
     return this.running?.name === name || [...this.waiting.values()].some(archive => archive.name === name)
@@ -80,8 +87,10 @@ export class OffsiteCopies {
       await this.worker
   }
 
-  /** Kills a running copy. Its record already says it was interrupted. */
+  /** Kills a running copy, whose record already says it was interrupted, and says the same of those waiting. */
   dispose(): void {
+    for (const archive of this.waiting.values())
+      this.record(archive, { status: 'failed', reason: INTERRUPTED })
     this.waiting.clear()
     this.abort.abort()
   }
@@ -158,7 +167,7 @@ export class OffsiteCopies {
       const startedAt = Date.now()
       // Written first, so a panel killed mid-copy does not leave an archive that looks never tried.
       this.record(current, { status: 'failed', reason: INTERRUPTED })
-      const failure = offsiteProblem(config) ?? await this.send(current, config).catch((error: unknown) => errorMessage(error))
+      const failure = offsiteProblem(config) ?? await this.send(current, config, lock.startedChild).catch((error: unknown) => errorMessage(error))
       if (this.abort.signal.aborted)
         return
       this.running = null
@@ -171,26 +180,27 @@ export class OffsiteCopies {
   }
 
   /** Runs the command, then the check when there is one; null when both worked, else the reason. */
-  private async send(archive: OffsiteArchive, config: BackupOffsiteConfig): Promise<string | null> {
+  private async send(archive: OffsiteArchive, config: BackupOffsiteConfig, onStart: (pid: number) => void): Promise<string | null> {
     const vars = { archive: archive.file, name: archive.name }
-    const sent = await runArgvCommand({ command: config.command, args: resolveTemplates(config.args, vars), timeoutMs: config.timeoutMs, signal: this.abort.signal })
+    const sent = await runArgvCommand({ command: config.command.trim(), args: resolveTemplates(config.args, vars), timeoutMs: config.timeoutMs, signal: this.abort.signal, onStart })
     if (!sent.ok)
-      return failed('copy', sent)
+      return failed('copy', sent, printable(sent.stderr) || printable(sent.stdout))
 
     const verify = config.verify
     if (verify.command.trim().length === 0)
       return null
     const find = verify.expectSha256 ? await sha256(archive.file) : undefined
-    const checked = await runArgvCommand({ command: verify.command, args: resolveTemplates(verify.args, vars), timeoutMs: verify.timeoutMs, signal: this.abort.signal, find })
+    const checked = await runArgvCommand({ command: verify.command.trim(), args: resolveTemplates(verify.args, vars), timeoutMs: verify.timeoutMs, signal: this.abort.signal, find, onStart })
     if (!checked.ok)
-      return failed('verify', checked)
+      // Never its stdout: a check may print the archive itself.
+      return failed('verify', checked, printable(checked.stderr))
     return find === undefined || checked.found
       ? null
       : `the verify command did not print this archive's SHA-256 (${find}), so the copy may be missing or damaged`
   }
 
   /** One copy at a time on this state directory: the offline CLI and a panel started meanwhile take turns. */
-  private async lock(): Promise<{ release: () => void } | null> {
+  private async lock(): Promise<RestoreLock | null> {
     while (!this.abort.signal.aborted) {
       const lock = acquireStateLock(this.options.dataRoot, 'backup-copy.lock', 'copy a backup off the machine')
       if (!('heldBy' in lock))
@@ -262,7 +272,12 @@ async function sha256(file: string): Promise<string> {
   return hash.digest('hex')
 }
 
-function failed(what: 'copy' | 'verify', result: { error?: string, output: string }): string {
-  const said = outputSummary(result.output)
+function failed(what: 'copy' | 'verify', result: { error?: string }, said: string): string {
   return `the ${what} command failed (${result.error ?? 'no exit code'})${said.length === 0 ? '' : `: ${said}`}`
+}
+
+/** A summary of output that is text; a program that writes data to its output gets none. */
+function printable(output: string): string {
+  const said = outputSummary(output)
+  return /[\p{Cc}\uFFFD]/u.test(said) ? '' : said
 }

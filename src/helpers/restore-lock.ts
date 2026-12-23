@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { writeFileAtomic } from '#src/helpers/atomic'
 import { ensureStateDir } from '#src/helpers/paths'
 
 /**
@@ -23,10 +24,14 @@ export interface LockRecord {
   action: string
   /** The holder's own birth time, where the platform reports one. */
   birthAt?: number | null
+  /** A program the holder started for this work: it holds the lock too, for a holder killed before it. */
+  child?: { pid: number, birthAt: number | null }
 }
 
 export interface RestoreLock {
   release: () => void
+  /** Names the program doing the work, which may outlive this process. */
+  startedChild: (pid: number) => void
   replaced?: LockRecord
 }
 
@@ -41,6 +46,7 @@ function readRecord(file: string): LockRecord | null {
       startedAt: parsed.startedAt,
       action: typeof parsed.action === 'string' ? parsed.action : 'restore',
       birthAt: typeof parsed.birthAt === 'number' ? parsed.birthAt : null,
+      ...(typeof parsed.child?.pid === 'number' ? { child: { pid: parsed.child.pid, birthAt: typeof parsed.child.birthAt === 'number' ? parsed.child.birthAt : null } } : {}),
     }
   }
   catch {
@@ -96,7 +102,7 @@ function clearAbandoned(file: string, abandoned: () => boolean): void {
  * Is the recorded holder still the process that took it? Where no start time is available an alive
  * pid is taken as alive, erring towards not stealing a live lock.
  */
-function holderIsAlive(record: LockRecord): boolean {
+function isSameProcess(record: Pick<LockRecord, 'pid' | 'birthAt' | 'startedAt'>): boolean {
   try {
     process.kill(record.pid, 0)
   }
@@ -138,7 +144,8 @@ export function restoreLockHolder(hhDir: string): LockRecord | null {
 }
 
 function isLiveHolder(record: LockRecord, staleAfterMs = STALE_AFTER_MS): boolean {
-  return holderIsAlive(record) && Date.now() - record.startedAt <= staleAfterMs
+  const working = isSameProcess(record) || (record.child !== undefined && isSameProcess({ ...record.child, startedAt: record.startedAt }))
+  return working && Date.now() - record.startedAt <= staleAfterMs
 }
 
 /** Take the restore lock, or return its current holder (the caller reports, never queues). */
@@ -206,6 +213,10 @@ export function acquireStateLock(hhDir: string, name: StateLockName, action: str
 
   let released = false
   return {
+    startedChild: (pid) => {
+      if (!released && readRecord(file)?.startedAt === mine.startedAt)
+        writeFileAtomic(file, `${JSON.stringify({ ...mine, child: { pid, birthAt: processBirthSync(pid) } })}\n`, { mode: 0o600 })
+    },
     release: () => {
       if (released)
         return

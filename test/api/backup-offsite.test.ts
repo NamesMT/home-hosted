@@ -45,6 +45,27 @@ describe('the off-site copy setting', () => {
     expect(created.settings.backups.offsite).toMatchObject(GOOD)
   })
 
+  it('shows a workspace-limited account whether copies work, not the command or what it printed', async () => {
+    const created = await app('correct-horse-battery')
+    const as = (id: string, workspaces?: string[]): Record<string, string> => {
+      const { secret } = created.globalSecrets.createAccount({ id, scopes: ['read'], ...(workspaces === undefined ? {} : { workspaces }) })
+      return { authorization: `Bearer ${id}:${secret}` }
+    }
+    created.settings.updateBackups({ offsite: { enabled: true, command: process.execPath, args: ['-e', 'console.error("PRINTED"); process.exit(1)', '{archive}', 'ARGUMENT'], allowUnencrypted: true } })
+    await created.backups.create({ automatic: true })
+    await created.backups.copiesIdle()
+    const limited = as('lab', ['lab'])
+    const whole = as('reader')
+    for (const url of ['/api/settings', '/api/state']) {
+      const cut = await (await created.app.request(url, { headers: limited })).text()
+      expect(cut, url).not.toMatch(/PRINTED|ARGUMENT/)
+      const { backups } = JSON.parse(cut) as { backups: Record<string, unknown> }
+      expect(backups, url).not.toHaveProperty('offsite')
+      expect(backups.copies, url).toMatchObject({ last: { status: 'failed' }, failing: { since: expect.any(Number) } })
+      expect(await (await created.app.request(url, { headers: whole })).text(), url).toMatch(/PRINTED/)
+    }
+  })
+
   it('is open only to an account that may already run commands on the whole panel', async () => {
     const created = await app('correct-horse-battery')
     const as = (id: string, scopes: ApiTokenScope[], workspaces?: string[]): Record<string, string> => {

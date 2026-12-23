@@ -16,6 +16,8 @@ export interface ArgvCommand {
   timeoutMs: number
   /** Looked for in the whole of stdout, ignoring case, however much is printed. */
   find?: string
+  /** Told once the program runs. */
+  onStart?: (pid: number) => void
   /** Aborting kills the program and everything it started. */
   signal?: AbortSignal
 }
@@ -24,8 +26,9 @@ export interface ArgvResult {
   ok: boolean
   /** Why it is not ok, without any output: safe for a log that outlives the run. */
   error?: string
-  /** The end of stderr, or of stdout when stderr is empty; bounded. The two race, so they are never mixed. */
-  output: string
+  /** The end of each stream, bounded. The two race, so they are never mixed. */
+  stdout: string
+  stderr: string
   found: boolean
 }
 
@@ -44,7 +47,7 @@ function childEnv(): NodeJS.ProcessEnv {
 }
 
 export async function runArgvCommand(spec: ArgvCommand): Promise<ArgvResult> {
-  const refused = (error: string): ArgvResult => ({ ok: false, error, output: '', found: false })
+  const refused = (error: string): ArgvResult => ({ ok: false, error, stdout: '', stderr: '', found: false })
   if (spec.signal?.aborted === true)
     return refused('it was stopped')
 
@@ -68,6 +71,8 @@ export async function runArgvCommand(spec: ArgvCommand): Promise<ArgvResult> {
     return refused(`could not start: ${(error as Error).message}`)
   }
 
+  if (child.pid !== undefined)
+    spec.onStart?.(child.pid)
   let stdout = ''
   let stderr = ''
   let carry = ''
@@ -125,7 +130,7 @@ export async function runArgvCommand(spec: ArgvCommand): Promise<ArgvResult> {
     child.once('close', (code, signal) => settle(verdict(code, signal)))
   })
 
-  return { ok: error === null, ...(error === null ? {} : { error }), output: stderr.trim().length > 0 ? stderr : stdout, found }
+  return { ok: error === null, ...(error === null ? {} : { error }), stdout, stderr, found }
 }
 
 /** Whatever still holds the pipes after the program exited; its group outlives it. */

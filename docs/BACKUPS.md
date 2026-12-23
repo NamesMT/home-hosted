@@ -137,7 +137,7 @@ The last result, its time and the reason are on the Backups page, in `GET /api/s
 | --- | --- |
 | `copied` | the program exited 0; no check is set |
 | `verified` | the check passed too |
-| `failed` | the program or the check failed, timed out, or the panel stopped during the copy |
+| `failed` | the program or the check failed, timed out, or the panel stopped before the copy ended (the newest scheduled archive is sent again when it starts) |
 | `refused` | the archive is not encrypted, and unencrypted copies are not allowed |
 | `skipped` | a newer archive was ready before its turn |
 | `running` | in progress |
@@ -226,7 +226,8 @@ Fetch the archive as above, then `backup restore --from <file>`, or upload it on
 encrypted one asks for the password you kept elsewhere. Try it once before you need it.
 
 The restored settings include the off-site command, so the new machine copies to the **same place**
-once the tool is set up there. Set the backup password again too: no archive carries it.
+once the tool is set up there. Set the backup password again too: no archive carries it. Restoring settings
+from before you switched encryption on switches it off; the restore plan says so.
 
 ### On Windows
 

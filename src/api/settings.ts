@@ -19,11 +19,11 @@ import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { offsiteProblem } from '#src/services/backups/offsite'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
-import { buildControlView } from '#src/services/state'
+import { buildControlView, narrowBackupsFor } from '#src/services/state'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import {
   backupOffsiteSchema,
@@ -93,7 +93,7 @@ export function createSettingsRoute(deps: AppDeps) {
       c => c.json({
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
-        backups: deps.backups.view(),
+        backups: narrowBackupsFor(deps.backups.view(), workspaceLimit(c)),
         ui: deps.ui.status(),
       }),
     )
@@ -215,7 +215,7 @@ export function createSettingsRoute(deps: AppDeps) {
       // `control` is the listener live now; `targetUrl` is where it is about to be.
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
-        backups: deps.backups.view(),
+        backups: narrowBackupsFor(deps.backups.view(), workspaceLimit(c)),
         ui: deps.ui.status(),
         rebinding: endpointChanged || proxyChanged || tlsChanged,
         targetUrl,

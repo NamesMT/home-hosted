@@ -31,6 +31,11 @@ switch (mode) {
     setInterval(() => {}, 1000)
     break
   }
+  case 'dump':
+    // As `restic dump` does: the archive itself on stdout, then trouble.
+    process.stdout.write(fs.readFileSync(archive))
+    process.exitCode = 3
+    break
   case 'env':
     log(JSON.stringify({ env: process.env, argv: process.argv.slice(2) }))
     break

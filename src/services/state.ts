@@ -2,7 +2,7 @@ import type { GlobalSettingsStore } from '#src/config/settings'
 import type { AuthService } from '#src/services/auth'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { TlsStore } from '#src/services/tls'
-import type { AppState, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
+import type { AppState, BackupCopy, BackupsView, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
 import { lanAddress } from '#src/helpers/bind'
 import { limitAllows } from '#src/helpers/workspace'
 import { checkExposure } from '#src/services/exposure'
@@ -105,7 +105,32 @@ export function narrowStateFor(state: AppState, limit: string[] | null): AppStat
   return {
     ...state,
     workspaces,
+    backups: narrowBackupsFor(state.backups, limit),
     ...(state.proxy === undefined ? {} : { proxy: narrowProxyFor(state.proxy, limit) }),
+  }
+}
+
+/**
+ * Archives span every workspace, so a limited account learns whether backups work, not how: the off-site
+ * command, what it printed and what a dump hook printed belong to the whole panel.
+ */
+export function narrowBackupsFor(backups: BackupsView, limit: string[] | null): BackupsView {
+  if (limit === null)
+    return backups
+  const { offsite: _offsite, copies, scheduleError, ...rest } = backups
+  const { reason: _reason, ...last } = copies?.last ?? {}
+  return {
+    ...rest,
+    ...(copies === undefined
+      ? {}
+      : {
+          copies: {
+            ...copies,
+            ...(copies.last === undefined ? {} : { last: last as BackupCopy }),
+            ...(copies.failing === undefined ? {} : { failing: { ...copies.failing, reason: 'the copy failed' } }),
+          },
+        }),
+    ...(scheduleError === undefined || scheduleError === null ? {} : { scheduleError: { ...scheduleError, message: 'the scheduled backup failed' } }),
   }
 }
 

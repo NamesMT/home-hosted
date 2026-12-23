@@ -195,6 +195,28 @@ describe('the check of a copy', () => {
   })
 })
 
+describe('the reason of a failure', () => {
+  it('never quotes what a check printed, nor data a copy printed', async () => {
+    const { service, config, mode } = setup()
+    config.offsite!.verify = { command: process.execPath, args: mode('dump'), timeoutMs: 60_000, expectSha256: false }
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last?.reason).toBe('the verify command failed (exit 3)')
+    config.offsite!.args = mode('dump')
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last?.reason).toBe('the copy command failed (exit 3)')
+  })
+
+  it('is not a space around the program name', async () => {
+    const { service, config } = setup()
+    config.offsite!.command = ` ${process.execPath} `
+    await take(service)
+    await service.copiesIdle()
+    expect(service.view().copies?.last).toMatchObject({ status: 'copied' })
+  })
+})
+
 describe('copies take turns', () => {
   it('never overlap, and a newer automatic archive replaces one still waiting', async () => {
     const { service, config, mode, log } = setup({}, { schedule: { intervalMs: 0, keep: 1 } })
@@ -252,6 +274,26 @@ describe('how the copies stand', () => {
     await reopened.copiesIdle()
     expect(reopened.view().copies?.failing).toBeUndefined()
   })
+
+  it('sends the newest scheduled archive again after a stop, and says what became of the others', async () => {
+    const { service, config, mode, log, open } = setup({}, { schedule: { intervalMs: 60_000, keep: 5 } })
+    config.offsite!.args = mode('hang')
+    const sending = await take(service)
+    await vi.waitFor(() => expect(log()).toHaveLength(1), { timeout: 10_000 })
+    const waiting = await take(service)
+    service.dispose()
+    await service.copiesIdle()
+
+    config.offsite!.args = mode('copy')
+    const reopened = open()
+    const copyOf = (name: string) => reopened.list().find(file => file.name === name)?.copy
+    for (const name of [sending, waiting])
+      expect(copyOf(name)).toMatchObject({ status: 'failed', reason: expect.stringContaining('the panel stopped') })
+    reopened.tick()
+    await vi.waitFor(() => expect(copyOf(waiting)).toMatchObject({ status: 'copied' }), { timeout: 10_000 })
+    await reopened.copiesIdle()
+    expect(copyOf(sending), 'only the newest').toMatchObject({ status: 'failed' })
+  }, 20_000)
 
   it('is told to the reporter on a tick, after a restart too, without what the command printed', async () => {
     const { service, config, mode, open, report, forget } = setup({}, { schedule: { intervalMs: 60_000 } })
