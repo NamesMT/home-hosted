@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SecretsStore } from '#src/config/secrets'
 
@@ -53,7 +54,8 @@ describe('two processes writing one secrets file', () => {
   it('loses no write when many processes find the lock a dead one left', async () => {
     const { dir, panel } = pair()
     panel.createAccount({ id: 'first', scopes: ['read'] })
-    const module = path.resolve('src/config/secrets.ts')
+    // A URL: `import()` takes a `D:` path for a scheme.
+    const module = pathToFileURL(path.resolve('src/config/secrets.ts')).href
     const go = path.join(dir, 'go')
     const script = `
       const fs = await import('node:fs')
@@ -65,7 +67,8 @@ describe('two processes writing one secrets file', () => {
     const ids = ['a', 'b', 'c', 'd', 'e', 'f']
     const children = ids.map(id => spawn(process.execPath, ['--import=tsx', '--input-type=module', '-e', script, id], { stdio: ['ignore', 'pipe', 'inherit'] }))
     const exits = children.map(async child => await new Promise(resolve => child.on('close', resolve)))
-    await Promise.all(children.map(async child => await new Promise(resolve => child.stdout.once('data', resolve))))
+    // A child that dies before it is ready fails the exit check below instead of hanging here.
+    await Promise.all(children.map(async (child, i) => await Promise.race([new Promise(resolve => child.stdout.once('data', resolve)), exits[i]])))
     fs.writeFileSync(path.join(dir, 'secrets.lock'), JSON.stringify({ pid: 4_194_303, startedAt: Date.now(), action: 'killed' }))
     fs.writeFileSync(go, '')
     expect(await Promise.all(exits)).toEqual(ids.map(() => 0))
