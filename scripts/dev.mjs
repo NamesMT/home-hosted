@@ -26,21 +26,11 @@ const root = path.dirname(fileURLToPath(new URL('.', import.meta.url)))
 const DEFAULT_PANEL_PORT = 6600
 const DEFAULT_UI_PORT = 6601
 
-/**
- * pnpm, preferring the one beside this node: `PATH` may hold neither (`env -i`, an editor task, a
- * systemd unit). Windows needs the `.cmd` shim, run with `shell: true`.
- */
-const windows = process.platform === 'win32'
-function resolvePnpm() {
-  const name = windows ? 'pnpm.cmd' : 'pnpm'
-  const besideNode = path.join(path.dirname(process.execPath), name)
-  if (fs.existsSync(besideNode))
-    return besideNode
-  return name
-}
-const pnpm = resolvePnpm()
+/** Tools run as `node <JS entry>`: `PATH` may hold no pnpm, and Windows cannot start a `.cmd` shim without a shell. */
+const TSX = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+const VITE = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js')
 
-/** `PATH` for every child with this node's directory on it: pnpm's scripts call a bare `node`. */
+/** `PATH` for every child with this node's directory on it: a server entry may call a bare `node`. */
 const childPath = (() => {
   const nodeDir = path.dirname(process.execPath)
   const current = process.env.PATH ?? ''
@@ -157,10 +147,9 @@ function seedDevPassword() {
     // Absent or unreadable; the panel reports an unreadable file itself.
   }
 
-  const result = spawnSync(pnpm, ['exec', 'tsx', 'src/cli.ts', '--home', stateDir, 'account', 'create', DEV_ACCOUNT, '--scope', 'read,lifecycle,config,proxy,admin'], {
+  const result = spawnSync(process.execPath, [TSX, 'src/cli.ts', '--home', stateDir, 'account', 'create', DEV_ACCOUNT, '--scope', 'read,lifecycle,config,proxy,admin'], {
     cwd: root,
     stdio: 'ignore',
-    shell: windows,
     // `HHOSTED_SECRET` is the non-interactive way to give `account create` a known secret.
     env: { ...process.env, PATH: childPath, HHOSTED_HOME: stateDir, HHOSTED_SECRET: DEV_PASSWORD },
   })
@@ -182,7 +171,6 @@ function buildLocales() {
   const result = spawnSync(process.execPath, ['scripts/build-locales.mjs'], {
     cwd: root,
     stdio: 'ignore',
-    shell: windows,
   })
   // Not fatal: a stale catalog is better than refusing to start.
   if (result.status !== 0) {
@@ -244,10 +232,9 @@ function buildStockUi() {
     return
 
   process.stdout.write(`building the stock UI the panel serves${built === 0 ? '' : ' (dist is older than the source)'}…\n`)
-  const result = spawnSync(pnpm, ['run', 'build:ui'], {
+  const result = spawnSync(process.execPath, ['scripts/build-uis.mjs', 'stock'], {
     cwd: root,
     stdio: 'ignore',
-    shell: windows,
     // Not spawned through `run()`, so it carries the PATH itself.
     env: { ...process.env, PATH: childPath },
   })
@@ -271,8 +258,7 @@ const seeded = seedDevPassword()
 /** The panel gets `--port` unless the caller already named one in the passthrough. */
 const named = options.passthrough.some(arg => arg === '--port' || arg === '-p' || arg.startsWith('--port='))
 const panelArgs = [
-  'exec',
-  'tsx',
+  TSX,
   'watch',
   'src/cli.ts',
   'up',
@@ -285,21 +271,17 @@ const panelArgs = [
 
 const children = []
 
-function run(label, command, args, env) {
-  const child = spawn(command, args, {
+function run(label, args, env) {
+  const child = spawn(process.execPath, args, {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, PATH: childPath, ...env },
-    // Windows-only, for the `.cmd` shim; a POSIX shell would mangle a path containing a space.
-    shell: windows,
   })
   child.stdout.on('data', chunk => process.stdout.write(`[${label}] ${chunk}`))
   child.stderr.on('data', chunk => process.stderr.write(`[${label}] ${chunk}`))
   // A command that cannot be spawned fires `error`, not `exit`; unhandled, it is a raw stack trace.
   child.on('error', (error) => {
-    process.stderr.write(`[${label}] could not start \`${command}\`: ${error.message}\n`)
-    if (error.code === 'ENOENT' && command === pnpm)
-      process.stderr.write(`[${label}] pnpm was not found. Run \`pnpm install\` in ${root} first, or put pnpm on PATH.\n`)
+    process.stderr.write(`[${label}] could not start: ${error.message}\n`)
     stopAll(1)
   })
   child.on('exit', (code) => {
@@ -356,5 +338,5 @@ if (fs.existsSync(installedUi)) {
   )
 }
 
-run('control', pnpm, panelArgs, devEnv)
-run(`${options.ui} ui`, pnpm, ['exec', 'vite', '--config', path.relative(root, path.join(uiDir, 'vite.config.ts'))], devEnv)
+run('control', panelArgs, devEnv)
+run(`${options.ui} ui`, [VITE, '--config', path.relative(root, path.join(uiDir, 'vite.config.ts'))], devEnv)

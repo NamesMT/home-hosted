@@ -14,13 +14,6 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(fileURLToPath(new URL('.', import.meta.url)))
 
-/** The tool in this repository's `node_modules/.bin`, which the shell's `PATH` may not have. */
-function localBin(tool) {
-  const name = process.platform === 'win32' ? `${tool}.cmd` : tool
-  const candidate = path.join(root, 'node_modules', '.bin', name)
-  return fs.existsSync(candidate) ? candidate : null
-}
-
 function run(label, command, args) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' })
   if (result.error !== undefined || result.status !== 0) {
@@ -34,11 +27,12 @@ function run(label, command, args) {
 
 // 1. Git hooks — only in a checkout, and only when the tool is actually installed.
 if (fs.existsSync(path.join(root, '.git'))) {
-  const hooks = localBin('simple-git-hooks')
-  if (hooks === null)
+  // `node <entry>`: Windows cannot start a `.cmd` shim without a shell.
+  const hooks = path.join(root, 'node_modules', 'simple-git-hooks', 'cli.js')
+  if (!fs.existsSync(hooks))
     process.stderr.write('[prepare] simple-git-hooks is not installed — no git hooks set up\n')
   else
-    run('git hooks', hooks, [])
+    run('git hooks', process.execPath, [hooks])
 }
 
 // 2. The generated i18n catalogs — only when the sheets they come from are here.

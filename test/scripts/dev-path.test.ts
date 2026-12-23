@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,18 +17,13 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/**
- * Removes only node's own directory: a standalone pnpm elsewhere on `PATH` must stay, or the test checks
- * the install layout rather than the code. Null when no pnpm sits beside node.
- */
-function pathWithoutPnpm(): string | null {
-  const nodeDir = path.dirname(node)
-  if (!fs.existsSync(path.join(nodeDir, process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')))
-    return null
-  const rest = (process.env.PATH ?? '')
+/** `PATH` without the directories that hold node or pnpm: an editor task or a unit may have neither. */
+function barePath(): string {
+  const names = ['node', 'node.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe']
+  return (process.env.PATH ?? '')
     .split(path.delimiter)
-    .filter(dir => dir.length > 0 && dir !== nodeDir)
-  return rest.join(path.delimiter) || '/usr/bin:/bin'
+    .filter(dir => dir.length > 0 && !names.some(name => fs.existsSync(path.join(dir, name))))
+    .join(path.delimiter) || '/nonexistent'
 }
 
 /**
@@ -36,20 +32,34 @@ function pathWithoutPnpm(): string | null {
  */
 interface DevRun { stdout: string, stderr: string, status: number | null }
 
+/** The panel and vite outlive a kill on the supervisor alone, and a leftover vite refuses the next one. */
+function endGroup(child: ChildProcess): void {
+  try {
+    if (process.platform === 'win32' || child.pid === undefined)
+      child.kill('SIGKILL')
+    else
+      process.kill(-child.pid, 'SIGKILL')
+  }
+  catch {
+    // Already gone.
+  }
+}
+
 function runDev(args: string[], searchPath: string, deadlineMs = 120_000): Promise<DevRun> {
   return new Promise((resolve) => {
     const child = spawn(node, [path.join(repo, 'scripts/dev.mjs'), ...args], {
       cwd: repo,
       // Skip the pre-builds: they write `i18n/generated/*.json`, which other workers read concurrently.
       env: { PATH: searchPath, HOME: os.homedir(), HHOSTED_DEV_SKIP_BUILD: '1' },
+      // Its own process group, so the panel and vite can be ended with it.
+      detached: process.platform !== 'win32',
     })
     const out = { stdout: '', stderr: '' }
     // Declared before `settle` reads it: the deadline can fire while the handler is being defined.
     let timer: NodeJS.Timeout | undefined
     const settle = (status: number | null) => {
       clearTimeout(timer)
-      child.kill('SIGKILL')
-      // The grandchildren outlive a kill on the direct child; the caller clears them by port.
+      endGroup(child)
       resolve({ ...out, status })
     }
     timer = setTimeout(settle, deadlineMs, null)
@@ -68,32 +78,8 @@ function runDev(args: string[], searchPath: string, deadlineMs = 120_000): Promi
   })
 }
 
-/** The supervisor's grandchildren survive its kill; matched by port and scratch home since their pids are unknown. */
-function killLeftovers(port: string, home: string): void {
-  if (process.platform === 'win32')
-    return
-  // `pgrep -f` takes a regex, so one pattern per term; a pattern starting with `--` needs `--` before it.
-  for (const pattern of [`--port ${port}`, `--home ${home}`]) {
-    const found = spawnSync('pgrep', ['-f', '--', pattern], { encoding: 'utf8' })
-    for (const pid of (found.stdout ?? '').split('\n').map(line => line.trim()).filter(Boolean)) {
-      try {
-        process.kill(Number(pid), 'SIGKILL')
-      }
-      catch {
-        // Already gone.
-      }
-    }
-  }
-}
-
-describe('scripts/dev.mjs finds pnpm without it being on PATH', () => {
-  /** Skipped where no pnpm sits beside node: there is nothing for the resolution to find. */
-  const strippedPath = pathWithoutPnpm()
-
-  it.skipIf(strippedPath === null)('starts both processes instead of crashing on a spawn it cannot resolve', async () => {
-    // `it.skipIf` narrows nothing for the compiler, so say it once here rather than casting below.
-    if (strippedPath === null)
-      throw new Error('unreachable: the case is skipped without a pnpm beside node')
+describe('scripts/dev.mjs needs neither node nor pnpm on PATH', () => {
+  it('starts both processes instead of crashing on a spawn it cannot resolve', async () => {
     const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-devpath-'))
     scratch.push(scratchHome)
 
@@ -107,13 +93,10 @@ describe('scripts/dev.mjs finds pnpm without it being on PATH', () => {
       uiPort,
       '--home',
       scratchHome,
-    ], strippedPath)
-
-    killLeftovers(panelPort, scratchHome)
-    killLeftovers(uiPort, scratchHome)
+    ], barePath())
 
     expect(stderr, 'a spawn failure must be reported, not thrown').not.toContain('Unhandled \'error\' event')
-    expect(stderr, 'no raw ENOENT stack').not.toContain('spawn pnpm ENOENT')
+    expect(stderr, 'no raw ENOENT stack').not.toContain('ENOENT')
     expect(stderr, 'no child left without a node on PATH').not.toContain('env: \'node\': No such file or directory')
 
     expect(stdout).toContain(panelPort)
@@ -125,14 +108,12 @@ describe('scripts/dev.mjs finds pnpm without it being on PATH', () => {
 
   /** The absence of the build banner proves nothing was spawned: it prints before any child starts. */
   it('prints its usage for --help and starts nothing', () => {
-    // Help must work on a `PATH` with no pnpm too — it is the answer to "why did this not run".
-    const bare = pathWithoutPnpm() ?? (process.env.PATH ?? '/usr/bin:/bin')
     for (const flag of ['--help', '-h']) {
       const result = spawnSync(node, [path.join(repo, 'scripts', 'dev.mjs'), flag], {
         cwd: repo,
         encoding: 'utf8',
         timeout: 30_000,
-        env: { PATH: bare, HOME: os.tmpdir() },
+        env: { PATH: barePath(), HOME: os.tmpdir() },
       })
 
       expect(result.status, `${flag} must exit cleanly — stderr: ${result.stderr}`).toBe(0)

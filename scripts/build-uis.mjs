@@ -5,6 +5,8 @@
  * With `--zip` each build also becomes `uis/dist/home-hosted-ui-<name>.zip`, the
  * artifact the release attaches (upload it from Settings → Interface, or drop it into
  * `$HHOSTED_HOME/.hh/.ui`). The stock UI is additionally shipped inside the package.
+ *
+ * Each tool runs as `node <its JS entry>`: Windows cannot start a `.cmd` shim without a shell.
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -15,7 +17,6 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const uisDir = path.join(root, 'uis')
 const artifactsDir = path.join(uisDir, 'dist')
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
 
 const args = process.argv.slice(2)
 const withZip = args.includes('--zip')
@@ -57,12 +58,12 @@ async function zipDirectory(sourceDir, target) {
 }
 
 // The catalogs are generated and git-ignored; build them first so a stale one never ships.
-execFileSync(pnpm, ['run', 'build:locales'], { cwd: root, stdio: 'inherit' })
+execFileSync(process.execPath, [path.join(root, 'scripts', 'build-locales.mjs')], { cwd: root, stdio: 'inherit' })
 
 for (const name of targets) {
   const uiDir = path.join(uisDir, name)
   process.stdout.write(`[uis] build ${name}\n`)
-  execFileSync(pnpm, ['exec', 'vite', 'build', '--config', path.join(uiDir, 'vite.config.ts')], {
+  execFileSync(process.execPath, [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--config', path.join(uiDir, 'vite.config.ts')], {
     cwd: root,
     stdio: 'inherit',
   })

@@ -24,7 +24,7 @@ export default defineConfig({
     // needed and the output stays readable for stack traces.
     minify: false,
     sourcemap: true,
-    target: 'node22',
+    target: 'node24',
     rollupOptions: {
       external: [...builtinModules, ...builtinModules.map(name => `node:${name}`)],
       output: {
