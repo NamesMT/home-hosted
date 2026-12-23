@@ -87,6 +87,8 @@ export async function runStatus(json: boolean): Promise<void> {
   const ui = { custom: customUiInstalled(dataRoot) }
   const uiMeta = uiIdentity(dataRoot)
   const uiLabel = ui.custom ? uiMeta.name ?? 'installed' : 'stock'
+  // The panel's cached answer: `status` never asks the registry itself.
+  const update = (await import('#src/helpers/update-notice')).cachedUpdate(runtime.version)
 
   if (json) {
     const { token: _token, ...safe } = runtime
@@ -104,6 +106,7 @@ export async function runStatus(json: boolean): Promise<void> {
       ...safe,
       logsDir: serverLogsDir,
       ui: { custom: ui.custom, name: uiLabel, version: uiMeta.version },
+      ...(update === null ? {} : { update }),
     })
     if (!running)
       process.exitCode = 1
@@ -141,6 +144,8 @@ export async function runStatus(json: boolean): Promise<void> {
     rows.push(['login', `${initial.account} / ${paint('33', initial.password)} ${dim('(the first-run secret — set your own in Global settings → Accounts)')}`])
   else if (initial?.kind === 'unrecorded')
     rows.push(['secret', paint('33', unrecordedFirstRunHint())])
+
+  rows.push(...(await import('#src/cli/update-notice')).updateRows(update))
 
   process.stdout.write(`${bold(`home-hosted ${runtime.version}`)}\n`)
   const width = Math.max(...rows.map(([label]) => label.length))

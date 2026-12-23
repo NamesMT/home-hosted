@@ -252,6 +252,10 @@ remote access or remove session requirements on account operations. `status --js
 health check and falls back to the session endpoint on older panels. The same check supplies the
 live default workspace for the log directory. Older panels fall back to the local registry.
 
+With the [update check](#hearing-about-a-new-release) on, `status` adds an `update` row when a newer
+release is out, and `status --json` carries `update`. It reads the panel's last answer and never makes a
+request itself.
+
 When the panel answers, `status` also shows how to list services. In JSON, `inventory.api` is
 the path to read on your authorised origin (`GET /api/state` lists visible workspaces and their
 servers). `inventory.spec` points to the OpenAPI contract. `inventory.cliAccess` is `owner`:
@@ -515,6 +519,17 @@ config, and keys it does not know are kept and reported, never reset. A config i
 wrong value, a duplicate id, a newer schema — stops `up` with the exact problem instead of starting
 with defaults. A hand-written `servers.config.json` with no `meta` loads as it is. Per-release notes:
 the [release notes](https://github.com/NamesMT/home-hosted/releases).
+
+### Hearing about a new release
+
+Off by default, because it is an outbound request. Switch on **Global settings → Interface → Tell me when
+a new release is out** (or `"control": { "updateCheck": true }` in `.hh/settings.json`), and about once a
+day the panel reads the public `home-hosted` metadata from `registry.npmjs.org`. The registry sees this
+machine's IP address, as with any request; the panel sends no identity and no version.
+
+A newer stable release then shows as a quiet notice in the UI and in `status`, with a link to its release
+notes and anything you must do when upgrading. **Nothing is downloaded or installed.** Update the package the way you installed it, then
+run `home-hosted restart`. A failed check only shows under that setting.
 
 **Coming from 0.6.x:** install the latest 0.7.x and run it once — it moves the state into `.hh/` —
 then upgrade.

@@ -294,6 +294,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | | |
 | --- | --- |
 | 📝 **Hand edits welcome** | Edit `servers.config.json` or `settings.json` in an editor or `git checkout` — picked up in seconds; a file it cannot read is reported and what is running is left alone |
+| 🔔 **Told about new releases** | Opt-in: a daily look at the npm registry, a quiet notice with what you must do when upgrading; it [never installs anything](docs/CLI.md#hearing-about-a-new-release) |
 | ♻️ **Auto-restart** | Exponential backoff on crash, with a retry budget that survives a panel restart |
 | 🩺 **Health that acts** | TCP or HTTP probes; a card warns after `unhealthyThreshold` failures (default 3). A forced restart is opt-in (`forceRestartAfterMs`). Ports are checked before starting |
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
@@ -332,7 +333,7 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 
 | | |
 | --- | --- |
-| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `agent-skills.json` (the `skills --dir` directories `up` keeps current) |
+| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer) |
 | per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.state/` |
 
 </details>
