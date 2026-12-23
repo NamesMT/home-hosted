@@ -36,6 +36,7 @@ import {
   proxyTlsDir,
   resolveUserPath,
   tlsDir,
+  updateCheckPath,
   workspaceServersPath,
   workspaceSettingsPath,
 } from '#src/helpers/paths'
@@ -57,6 +58,7 @@ import { ProxyService } from '#src/services/proxy'
 import { TlsStore } from '#src/services/tls'
 import { UiService } from '#src/services/ui'
 import { autoUpdateOfficialUi } from '#src/services/ui-update'
+import { UpdateCheckService } from '#src/services/update-check'
 import { parseBind } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -319,6 +321,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     ui,
     hostMonitor,
     hub,
+    updates: new UpdateCheckService({ enabled: () => settings.control.updateCheck, file: updateCheckPath, running: appVersion() }),
     control: () => controlServer.endpoint,
     proxy: () => proxy,
     autostart: options.autostart,

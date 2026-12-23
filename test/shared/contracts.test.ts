@@ -18,6 +18,7 @@ import {
   backupScheduleSchema,
   backupsViewSchema,
   bootstrapOrNullSchema,
+  controlSchema,
   ddnsConfigSchema,
   ddnsDomainSchema,
   ddnsStatusSchema,
@@ -959,5 +960,13 @@ describe('the API scope catalogue', () => {
     for (const value of [200, 204, 404, 599])
       expect(accepts({ mode: 'http', http: { expectStatus: value } }), `expectStatus ${value}`).toBe(true)
     expect(accepts({ mode: 'http', http: { expectStatusBelow: 600 } }), 'any status below 600').toBe(true)
+  })
+})
+
+describe('the update check', () => {
+  it('is off unless chosen, and a patch that omits it says nothing', () => {
+    expect(controlSchema.assert({}).updateCheck).toBe(false)
+    expect(settingsPatchSchema.assert({ control: {} }).control).toEqual({})
+    expect(settingsPatchSchema({ control: { updateCheck: 'yes' } })).toBeInstanceOf(type.errors)
   })
 })

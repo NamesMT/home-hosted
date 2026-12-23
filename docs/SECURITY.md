@@ -239,6 +239,14 @@ works around the one it uses (copy-to-clipboard), and says so when even the fall
 A busy port is named with its holder, and **Free port** looks the holder up again at that moment —
 never from a pid quoted in a message — and refuses anything this panel supervises.
 
+## The update check
+
+Off by default. When `control.updateCheck` is on, the panel sends one plain `GET` to
+`https://registry.npmjs.org/home-hosted/latest` about once a day: no identity, no version and no custom user
+agent, though the registry sees the machine's IP address. The answer is untrusted: size and time are
+bounded, redirects are refused, only a stable version above the running one counts, and the upgrade notes
+are shown as plain text with a length limit. Nothing from it is run or installed.
+
 ## Reporting a vulnerability
 
 Open a private security advisory on

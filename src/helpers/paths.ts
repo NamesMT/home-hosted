@@ -75,6 +75,8 @@ export const workspacesPath = path.join(hhDir, 'workspaces.json')
 export const agentSkillsPath = path.join(hhDir, 'agent-skills.json')
 /** Uploaded TLS PEM pair (the key is written 0600). */
 export const tlsDir = path.join(hhDir, '.tls')
+/** The update check's last answer; read by `status`, written by the panel. */
+export const updateCheckPath = path.join(hhDir, 'update-check.json')
 export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')
 
 /** Who changed what: `src/services/audit-log.ts`. */

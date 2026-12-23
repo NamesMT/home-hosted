@@ -9,6 +9,7 @@ import type { HostMonitor } from '#src/services/host-monitor'
 import type { ProxyService } from '#src/services/proxy'
 import type { TlsStore } from '#src/services/tls'
 import type { UiService } from '#src/services/ui'
+import type { UpdateCheckService } from '#src/services/update-check'
 import type { AppState, DdnsAccount, ProxyDnsAccountView, ServerConfig, ServerView, Workspace, WorkspaceView } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -79,6 +80,7 @@ export interface PanelServiceOptions {
   ui: UiService
   hostMonitor: HostMonitor
   hub: EventHub
+  updates: UpdateCheckService
   /** Read lazily: the listener is created after this service. */
   control: () => ControlEndpoint
   proxy: () => ProxyService | null
@@ -237,6 +239,7 @@ export class PanelService {
 
   getState(): AppState {
     const proxy = this.options.proxy()
+    const update = this.options.updates.view
     return {
       control: buildControlView(this.options.settings, this.options.auth, this.options.control(), this.options.tls),
       host: this.options.hostMonitor.view,
@@ -248,6 +251,7 @@ export class PanelService {
       dataRoot,
       settingsPath: this.options.settings.path,
       version: appVersion(),
+      ...(update === undefined ? {} : { update }),
       settingsError: this.options.settings.configError === null
         ? null
         : { message: this.options.settings.configError, path: this.options.settings.path },
@@ -437,6 +441,7 @@ export class PanelService {
     clearInterval(this.timer)
     this.settingsWatch.dispose()
     this.options.backups.dispose()
+    this.options.updates.dispose()
     await Promise.all(this.workspaces().flatMap(runtime => [runtime.supervisor.dispose(options), runtime.jobs.shutdown()]))
     for (const runtime of this.workspaces()) this.disposeRuntime(runtime)
   }
@@ -690,8 +695,9 @@ export class PanelService {
       return
     const now = Date.now()
     await this.options.hostMonitor.tick(now)
-    // Backups and DDNS are deliberately not awaited: a slow one must not hold up the frame.
+    // Backups, the update check and DDNS are deliberately not awaited: a slow one must not hold up the frame.
     this.options.backups.tick(now)
+    void this.options.updates.tick(now)
     for (const runtime of this.workspaces()) {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)

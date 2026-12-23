@@ -45,6 +45,7 @@ export function buildControlView(
     url: control.url,
     protocol: control.protocol,
     openBrowser: config.openBrowser,
+    updateCheck: config.updateCheck,
     allowedHosts: config.allowedHosts,
     restartRequired: control.port !== config.port || control.host !== config.host,
     auth: {

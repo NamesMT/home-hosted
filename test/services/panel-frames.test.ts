@@ -2,9 +2,12 @@ import type { WorkspaceView } from '#src/shared/contracts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { type } from 'arktype'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
+import { appStateSchema } from '#src/shared/contracts'
 import { cleanPanelHarness, makeHarness, resetPanelModules, runningServer, waitFor } from '../support/panel-harness'
+import { stubRegistry } from '../support/stub-registry'
 
 const repo = path.resolve(import.meta.dirname, '..', '..')
 
@@ -226,6 +229,31 @@ describe('panelService', () => {
     }
     finally {
       await dispose()
+    }
+  })
+
+  it('carries the update check only while it is on, and asks nothing before', async () => {
+    const registry = await stubRegistry()
+    const { panel, settings, frames, dispose } = await makeHarness({ registryUrl: registry.url })
+    try {
+      // Longer than one tick, so an off check that asked anyway is caught.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      expect(registry.requests).toEqual([])
+      expect(panel.getState()).not.toHaveProperty('update')
+      expect(panel.getState().control.updateCheck).toBe(false)
+
+      settings.updateControl({ updateCheck: true })
+      const state = await waitFor(() => frames.find(frame => frame.update?.available === true))
+      expect(appStateSchema(state) instanceof type.errors).toBe(false)
+      expect(state.update?.latest).toBe('0.25.0')
+      expect(registry.requests).toHaveLength(1)
+
+      settings.updateControl({ updateCheck: false })
+      expect(panel.getState()).not.toHaveProperty('update')
+    }
+    finally {
+      await dispose()
+      await registry.close()
     }
   })
 

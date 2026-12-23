@@ -61,7 +61,7 @@ and Node refuses a directory import).
 
 Everything lives in `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`, mode `0700`). Panel-wide:
 `settings.json`, `workspaces.json`, `.control-secrets.json` (0600), `.tls/`, `.backups/`, `.ui/`,
-`.logs/`, `.proxy/`, `run.json` (0600). Per workspace, `.hh/<id>/`: `settings.json`,
+`.logs/`, `.proxy/`, `run.json` (0600), `update-check.json`. Per workspace, `.hh/<id>/`: `settings.json`,
 `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/`, `.state/` (nanny state,
 `<id>.run.json`, `ddns.cache.json`). The package ships no servers: never commit a config, seed entry or
 path naming one.

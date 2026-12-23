@@ -138,6 +138,8 @@ export async function makeHarness(options: {
   servers?: Record<string, unknown>[]
   withProxy?: boolean
   autostart?: boolean
+  /** The stub registry an enabled update check asks. */
+  registryUrl?: string
 } = {}): Promise<Harness> {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-panel-'))
   dirs.push(dir)
@@ -193,6 +195,15 @@ export async function makeHarness(options: {
 
   const hostMonitor = new HostMonitor(() => settings.host, (target: string) => target, [])
 
+  const { UpdateCheckService } = await import('#src/services/update-check')
+  const updates = new UpdateCheckService({
+    enabled: () => settings.control.updateCheck,
+    file: path.join(hhDir, 'update-check.json'),
+    running: '0.24.0',
+    // Never the real registry, even if a case switches the check on without a stub.
+    url: options.registryUrl ?? 'http://127.0.0.1:1/',
+  })
+
   const control = {
     host: 'local' as const,
     port: 3999,
@@ -232,6 +243,7 @@ export async function makeHarness(options: {
     ui,
     hostMonitor,
     hub,
+    updates,
     control: () => control,
     proxy: () => proxyService,
     autostart: options.autostart ?? false,

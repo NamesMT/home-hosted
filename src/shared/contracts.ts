@@ -622,6 +622,8 @@ export const controlSchema = lazy(() => type({
   /** Where the control panel itself listens; keep it `local` unless you mean it. */
   host: bindSchema.default(() => 'local' as const),
   openBrowser: 'boolean = false',
+  /** Ask the npm registry about once a day whether a newer release is out. Off by default: it is an outbound request. */
+  updateCheck: 'boolean = false',
   /** Public hostnames besides IPs, local names and proxy routes; `*.example.com` matches subdomains. */
   allowedHosts: allowedHostsSchema.default(() => []),
   auth: authSchema.default(() => ({})),
@@ -771,6 +773,7 @@ const controlPatchSchema = lazy(() => type({
   port: '1 <= number.integer <= 65535?',
   host: bindSchema.optional(),
   openBrowser: 'boolean?',
+  updateCheck: 'boolean?',
   allowedHosts: allowedHostsSchema.optional(),
   auth: authPatchSchema.optional(),
   tls: tlsPatchSchema.optional(),
@@ -1219,6 +1222,8 @@ const controlViewSchema = lazy(() => type({
   'lanAddress?': 'string | null',
   'url': 'string',
   'openBrowser': 'boolean',
+  /** Whether the update check is on; absent on a panel that predates it. */
+  'updateCheck?': 'boolean',
   'allowedHosts?': 'string[]',
   /** The live listener differs from the configured host/port. */
   'restartRequired': 'boolean',
@@ -1285,6 +1290,21 @@ export const workspaceViewSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type WorkspaceView = typeof workspaceViewSchema.infer
 
+/** What the opt-in update check last learned. `latest` is what the registry named, newer or not. */
+const updateViewSchema = lazy(() => type({
+  available: 'boolean',
+  latest: 'string | null',
+  /** The release notes, when `available`. */
+  releaseUrl: 'string | null',
+  checkedAt: 'number | null',
+  /** Why the last check failed; an earlier answer is kept beside it. */
+  error: 'string | null',
+  /** Actions an upgrade from the running release needs, oldest release first. Plain text, never markup. */
+  notes: type({ version: 'string', text: 'string' }).array(),
+  notesOmitted: 'number',
+}))
+export type UpdateView = typeof updateViewSchema.infer
+
 /** The whole panel in one frame: global state plus every workspace. */
 export const appStateSchema = lazy(() => type({
   'control': controlViewSchema,
@@ -1299,6 +1319,8 @@ export const appStateSchema = lazy(() => type({
   /** The panel-wide `settings.json`, as the OS spells it. */
   'settingsPath?': 'string',
   'version?': 'string',
+  /** Present only while `control.updateCheck` is on. */
+  'update?': updateViewSchema,
   /** Why the panel-wide `settings.json` could not be applied (the running settings are kept); `null` when fine. */
   'settingsError?': type({ message: 'string', path: 'string' }).or('null'),
 }).onDeepUndeclaredKey('ignore'))

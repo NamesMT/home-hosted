@@ -26,6 +26,17 @@ function patch(created: Fixture, body: Record<string, unknown>, url = '/api/sett
   }))
 }
 
+describe('the update check setting', () => {
+  it('is off on a home that never chose, and is saved and read back', async () => {
+    const created = await app()
+    const read = async (): Promise<unknown> => ((await (await created.app.request('/api/settings')).json()) as { control: { updateCheck?: boolean } }).control.updateCheck
+    expect(await read()).toBe(false)
+    expect((await patch(created, { control: { updateCheck: true } })).status).toBe(200)
+    expect(await read()).toBe(true)
+    expect(JSON.parse(fs.readFileSync(created.settings.path, 'utf8')).control.updateCheck).toBe(true)
+  })
+})
+
 describe('a save that races a hand edit', () => {
   it('answers 409 CONFIG_CHANGED_ON_DISK and leaves the edit on disk', async () => {
     const created = await app()

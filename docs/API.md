@@ -355,6 +355,10 @@ waiting — treat every snapshot as complete and logs as best-effort.
 (the running settings are kept), `null` when it is fine, and absent on an older panel. A workspace's
 own config problem is `configError` on that workspace.
 
+`state.update` is present only while `control.updateCheck` is on: `{ available, latest, releaseUrl,
+checkedAt, error, notes, notesOmitted }`. `notes` lists `{ version, text }` actions the upgrade needs; the
+text comes from the npm registry, so **render it as plain text, never as HTML or Markdown**.
+
 ### Resuming a stream
 
 Every frame carries an `id:`, the panel-wide sequence number. The opening frame also sends
