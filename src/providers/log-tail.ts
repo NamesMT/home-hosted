@@ -1,6 +1,7 @@
 import type { LogLine } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
+import { identityOf } from '#src/helpers/file-identity'
 import { Utf8Chunks } from '#src/helpers/utf8-chunks'
 
 /**
@@ -26,11 +27,6 @@ const BACKFILL_MAX_BYTES = 8 * 1024 * 1024
 const MAX_CARRY_CHARS = 1024 * 1024
 
 const LOG_STREAMS = new Set(['stdout', 'stderr', 'system'])
-
-/** `ino` is 0 on some Windows filesystems; the birth time identifies the file there. */
-function identityOf(stats: fs.Stats): number {
-  return stats.ino === 0 ? stats.birthtimeMs : stats.ino
-}
 
 export class LogTailer {
   private offset = 0

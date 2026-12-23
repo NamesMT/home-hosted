@@ -179,3 +179,36 @@ describe('followLog hands its opening lines the byte it follows from', () => {
     expect(readLog(file, 5, 4)).toEqual(['one'])
   })
 })
+
+describe('followLog misses nothing written just before a rotation', () => {
+  async function following(first: string, rotate: (file: string) => void): Promise<string> {
+    const file = written(first)
+    const chunks: string[] = []
+    const done = followLog(file, 1, chunk => chunks.push(chunk), 20)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    // Synchronous, so no poll falls between the last lines and the rotation.
+    rotate(file)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    process.emit('SIGINT')
+    await done
+    return chunks.join('')
+  }
+
+  it('by rename, even when the new file is already longer than the old one', async () => {
+    expect(await following('one\n', (file) => {
+      fs.appendFileSync(file, 'two\n')
+      fs.renameSync(file, `${file}.1`)
+      fs.writeFileSync(file, 'three, in a longer file\n')
+    })).toBe('one\ntwo\nthree, in a longer file\n')
+  })
+
+  it('by truncation in place, when the copy holds only the end of the file', async () => {
+    const line = `${'x'.repeat(1023)}\n`
+    const first = `${line.repeat(5 * 1024)}one\n`
+    expect(await following(first, (file) => {
+      fs.appendFileSync(file, 'two €\n')
+      rotateInPlace(file)
+      fs.appendFileSync(file, 'three\n')
+    })).toBe('one\ntwo €\nthree\n')
+  })
+})

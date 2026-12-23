@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { identityOf } from '#src/helpers/file-identity'
 import { Utf8Chunks } from '#src/helpers/utf8-chunks'
 
 /** The panel's console log — the file `up` redirects the daemon's stdout/stderr into. */
@@ -260,8 +261,7 @@ function countNewlines(bytes: Buffer): number {
 /**
  * Prints the last `lines` of the log, then whatever is appended, until the signal arrives.
  *
- * Polled rather than watched: an editor's save replaces the inode, `fs.watch` is undependable on
- * some filesystems, and a rotation simply shows up as the file getting smaller. `read` replaces the
+ * Polled rather than watched: `fs.watch` is undependable on some filesystems. `read` replaces the
  * opening lines; it is given the byte the following starts from, so no line is missed or repeated.
  */
 export async function followLog(
@@ -271,13 +271,11 @@ export async function followLog(
   pollMs = 250,
   read: (end: number) => string[] = end => readLog(file, lines, end),
 ): Promise<void> {
-  let offset = sizeOf(file)
-  const initial = read(offset)
+  const follower = new LogFollower(file, write)
+  const initial = read(follower.skipToEnd())
   if (initial.length > 0)
     write(`${initial.join('\n')}\n`)
 
-  // A read can end inside a character, which the next one completes.
-  const decoder = new Utf8Chunks()
   let stopped = false
   const stop = (): void => {
     stopped = true
@@ -290,45 +288,114 @@ export async function followLog(
       await new Promise(resolve => setTimeout(resolve, pollMs))
       if (stopped)
         break
-
-      const size = sizeOf(file)
-      // Truncated or rotated away: start again from the top of what is there now.
-      if (size < offset) {
-        offset = 0
-        decoder.reset()
-      }
-      if (size === offset)
-        continue
-
       try {
-        const handle = fs.openSync(file, 'r')
-        try {
-          const length = size - offset
-          const buffer = Buffer.alloc(length)
-          fs.readSync(handle, buffer, 0, length, offset)
-          // Written exactly as read, fragments and blank lines included, as `tail -f` does.
-          write(decoder.write(buffer))
-        }
-        finally {
-          fs.closeSync(handle)
-        }
-        offset = size
+        follower.poll()
       }
       catch {
+        // A file replaced mid-read is picked up by the next poll.
       }
     }
   }
   finally {
+    follower.close()
     process.removeListener('SIGINT', stop)
     process.removeListener('SIGTERM', stop)
   }
 }
 
-function sizeOf(file: string): number {
-  try {
-    return fs.statSync(file).size
+/** Enough of what was last read to find that place again in a rotation's copy. */
+const SEEN_BYTES = 1024
+
+/** Reads what a log gains, across both rotations: a rename (server logs) and a truncation in place (the console). */
+class LogFollower {
+  /** Held open, so a renamed file is still read to its end. */
+  private handle: number | null = null
+  private offset = 0
+  private seen: Buffer = Buffer.alloc(0)
+  /** A read can end inside a character, which the next one completes. */
+  private readonly decoder = new Utf8Chunks()
+
+  constructor(private readonly file: string, private readonly write: (chunk: string) => void) {}
+
+  /** Follow from here on; returns the byte that is. */
+  skipToEnd(): number {
+    if (!this.open())
+      return 0
+    this.offset = fs.fstatSync(this.handle!).size
+    const from = Math.max(0, this.offset - SEEN_BYTES)
+    this.seen = readRange(this.handle!, from, this.offset - from)
+    return this.offset
   }
-  catch {
-    return 0
+
+  poll(): void {
+    if (this.handle === null && !this.open())
+      return
+    const replaced = this.replaced()
+    // After the check: a file found renamed gets no more writes, so this reads all of it.
+    this.drain()
+    if (replaced && this.open())
+      this.drain()
+  }
+
+  close(): void {
+    if (this.handle !== null)
+      fs.closeSync(this.handle)
+    this.handle = null
+  }
+
+  private open(): boolean {
+    let next: number
+    try {
+      next = fs.openSync(this.file, 'r')
+    }
+    catch {
+      return false
+    }
+    this.close()
+    this.handle = next
+    this.offset = 0
+    return true
+  }
+
+  private replaced(): boolean {
+    const now = fs.statSync(this.file, { throwIfNoEntry: false })
+    return now === undefined || identityOf(now) !== identityOf(fs.fstatSync(this.handle!))
+  }
+
+  private drain(): void {
+    const { size } = fs.fstatSync(this.handle!)
+    if (size < this.offset) {
+      this.offset = 0
+      const rest = this.unseenInCopy()
+      if (rest === null)
+        this.decoder.reset()
+      else
+        this.emit(rest)
+    }
+    if (size === this.offset)
+      return
+    const bytes = readRange(this.handle!, this.offset, size - this.offset)
+    this.offset += bytes.length
+    this.emit(bytes)
+  }
+
+  /** What `rotateInPlace` copied to `.1` past the bytes already read, or `null` when they are not in it. */
+  private unseenInCopy(): Buffer | null {
+    try {
+      const copy = fs.readFileSync(`${this.file}.1`)
+      const at = copy.lastIndexOf(this.seen)
+      return at === -1 ? null : copy.subarray(at + this.seen.length)
+    }
+    catch {
+      return null
+    }
+  }
+
+  /** Written exactly as read, fragments and blank lines included, as `tail -f` does. */
+  private emit(bytes: Buffer): void {
+    if (bytes.length === 0)
+      return
+    this.seen = Buffer.concat([this.seen, bytes]).subarray(-SEEN_BYTES)
+    this.write(this.decoder.write(bytes))
   }
 }
