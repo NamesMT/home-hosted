@@ -7,6 +7,7 @@ import HelpOverlay from '@/components/HelpOverlay.vue'
 import HostRail from '@/components/HostRail.vue'
 import LogDrawer from '@/components/LogDrawer.vue'
 import SettingsProblem from '@/components/SettingsProblem.vue'
+import UpdateNotice from '@/components/UpdateNotice.vue'
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher.vue'
 import { connect, disconnect, useControlPlane } from '@/composables/useControlPlane'
 import { currentKeyHints, isTyping, runKeyHandlers } from '@/composables/useKeymap'
@@ -279,6 +280,7 @@ onScopeDispose(() => {
     <main class="main">
       <!-- Panel-wide, so above every page. -->
       <SettingsProblem :problem="control.settingsError.value" />
+      <UpdateNotice :update="control.update.value" />
       <RouterView />
       <LogDrawer v-if="drawerOpen && selectedId && activeId" :server-id="selectedId" :workspace-id="activeId" />
     </main>

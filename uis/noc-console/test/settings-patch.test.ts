@@ -74,6 +74,7 @@ function formFrom(view: ControlView, backups = backupsView()) {
       port: view.port,
       host: view.host,
       openBrowser: view.openBrowser,
+      updateCheck: view.updateCheck ?? false,
       allowedHosts: (view.allowedHosts ?? []).join(', '),
       tlsEnabled: view.tls.enabled,
     },
@@ -100,6 +101,23 @@ describe('toWireTrustProxy', () => {
     expect(toWireTrustProxy('loopback')).toBe('loopback')
     expect(toWireTrustProxy(true)).toBe(true)
     expect(toWireTrustProxy(false)).toBe(false)
+  })
+})
+
+describe('the update check in the global patch', () => {
+  const patchFor = (view: ControlView, updateCheck: boolean) => {
+    const form = formFrom(view)
+    form.control.updateCheck = updateCheck
+    return buildGlobalPatch({ form, view, configured: null, snapshots: {} })
+  }
+
+  it('writes only that setting when it is switched', () => {
+    expect(patchFor(controlView({ updateCheck: false }), true)).toEqual({ control: { updateCheck: true } })
+    expect(patchFor(controlView({ updateCheck: true }), false)).toEqual({ control: { updateCheck: false } })
+  })
+
+  it('sends nothing to a panel that predates it', () => {
+    expect(patchFor(controlView(), false)).toEqual({})
   })
 })
 

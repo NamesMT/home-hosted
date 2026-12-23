@@ -22,6 +22,7 @@ export interface ControlForm {
   port: number
   host: string
   openBrowser: boolean
+  updateCheck: boolean
   allowedHosts: string
   tlsEnabled: boolean
 }
@@ -114,6 +115,7 @@ function controlWire(control: ControlForm, auth: AuthForm): Patch {
     port: control.port,
     host: control.host,
     openBrowser: control.openBrowser,
+    updateCheck: control.updateCheck,
     allowedHosts: linesToArray(control.allowedHosts),
     tls: { enabled: control.tlsEnabled },
     // The select holds the three-way choice as a string; the wire form is `boolean | 'loopback'`.
@@ -157,6 +159,7 @@ export function buildGlobalPatch(input: {
       port: view.port,
       host: view.host,
       openBrowser: view.openBrowser,
+      updateCheck: view.updateCheck ?? false,
       allowedHosts: view.allowedHosts ?? [],
       tls: { enabled: view.tls.enabled },
       // The wire shape, matching `next` below. `authConfig` returns the *form* shape, for hydrating.
@@ -171,6 +174,7 @@ export function buildGlobalPatch(input: {
             port: view.port,
             host: view.host,
             openBrowser: view.openBrowser,
+            updateCheck: view.updateCheck ?? false,
             allowedHosts: (view.allowedHosts ?? []).join('\n'),
             tlsEnabled: view.tls.enabled,
           },

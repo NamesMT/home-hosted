@@ -179,6 +179,7 @@ export function useControlPlane() {
   const version = computed(() => appState.value?.version ?? null)
   /** The panel-wide settings.json could not be applied. Absent on an older panel. */
   const settingsError = computed(() => appState.value?.settingsError ?? null)
+  const update = computed(() => appState.value?.update ?? null)
 
   function workspaceById(id: string) {
     return appState.value?.workspaces.find(workspace => workspace.id === id)
@@ -269,6 +270,7 @@ export function useControlPlane() {
     settingsPath,
     version,
     settingsError,
+    update,
     connection: readonly(connection),
     now: readonly(now),
     workspaceById,

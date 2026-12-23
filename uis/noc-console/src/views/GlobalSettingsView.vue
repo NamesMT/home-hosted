@@ -39,6 +39,14 @@ const sessionApi = useSession()
 const state = computed(() => control.appState.value)
 const controlView = computed<ControlView | null>(() => control.control.value)
 const workspaces = computed(() => control.workspaces.value)
+/** What the last update check learned; `null` while it is off. */
+const updateState = computed(() => {
+  const update = control.update.value
+  if (update === null)
+    return null
+  const checked = update.checkedAt === null ? 'no update check has succeeded yet' : `last update check ${formatDateTime(update.checkedAt)}: latest is ${update.latest ?? '—'}`
+  return update.error === null ? checked : `${checked} · the last attempt failed: ${update.error}`
+})
 /** Every declared server with its workspace: the account form's server grant names ids across them. */
 const declaredServers = computed(() => workspaces.value.flatMap(workspace => workspace.servers.map(server => ({ workspaceId: workspace.id, id: server.id }))))
 
@@ -54,6 +62,7 @@ const form = reactive({
     port: 3999,
     host: 'local' as string,
     openBrowser: false,
+    updateCheck: false,
     allowedHosts: '',
     tlsEnabled: false,
   },
@@ -111,6 +120,7 @@ function fillControl(): boolean {
     port: view.port,
     host: view.host,
     openBrowser: view.openBrowser,
+    updateCheck: view.updateCheck ?? false,
     allowedHosts: (view.allowedHosts ?? []).join('\n'),
     tlsEnabled: view.tls.enabled,
   })
@@ -286,6 +296,7 @@ const currentSnapshot = computed<Patch>(() => {
           port: view.port,
           host: view.host,
           openBrowser: view.openBrowser,
+          updateCheck: view.updateCheck ?? false,
           allowedHosts: view.allowedHosts ?? [],
           tls: { enabled: view.tls.enabled },
           auth: authConfig(view.auth),
@@ -688,6 +699,13 @@ async function revertUi(): Promise<void> {
               <ToggleSwitch v-model="form.control.openBrowser">
                 open a browser on <code>up</code>
               </ToggleSwitch>
+              <!-- A panel that predates the check refuses the setting, so it is not offered. -->
+              <ToggleSwitch
+                v-if="controlView?.updateCheck !== undefined"
+                v-model="form.control.updateCheck"
+                label="tell me when a new release is out"
+                hint="About once a day the panel requests the public home-hosted package metadata from registry.npmjs.org, which sees this machine's IP address like any request; no identity or version is sent, and nothing is installed."
+              />
               <label class="field">
                 <span class="field__label">allowed public hostnames <small>one per line — only for a name an external proxy forwards here</small></span>
                 <textarea v-model="form.control.allowedHosts" rows="2" spellcheck="false" placeholder="panel.example.com" />
@@ -697,6 +715,9 @@ async function revertUi(): Promise<void> {
                 <input :value="liveAddress" disabled>
               </label>
             </div>
+            <p v-if="updateState" class="note">
+              {{ updateState }}
+            </p>
             <p v-if="controlView?.restartRequired" class="note note--warn">
               The listener is running on a different address than the config. Saving
               (or restarting) moves it.

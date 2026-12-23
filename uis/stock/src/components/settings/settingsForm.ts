@@ -39,6 +39,8 @@ export interface ListenerForm {
   port: number
   host: string
   openBrowser: boolean
+  /** Edited from the Interface section, beside the running version. */
+  updateCheck: boolean
   /** Public hostnames the panel answers to, one per line. */
   allowedHosts: string
   /** Part of the `control` patch, but edited from the TLS section. */
@@ -181,7 +183,7 @@ export function cloneHealth(health: HealthConfig): HealthConfig {
 /** Schema defaults, used only until the first frame fills each block in. */
 export function createGlobalForm(): GlobalSettingsForm {
   return {
-    control: { label: 'home-hosted', port: 3999, host: 'local', openBrowser: false, allowedHosts: '', tlsEnabled: false },
+    control: { label: 'home-hosted', port: 3999, host: 'local', openBrowser: false, updateCheck: false, allowedHosts: '', tlsEnabled: false },
     auth: { enabled: false, sessionTtlMs: 604_800_000, cookieSecure: 'auto', trustProxy: 'off', maxLoginAttempts: 5, lockoutMs: 60_000 },
     host: {
       enabled: true,
@@ -271,7 +273,7 @@ export function authBaseline(status: AuthStatus): AuthForm {
  * back within a second. A part's baseline carries exactly what that part's guard covers.
  */
 export function listenerBaseline(view: ControlView): Omit<ListenerForm, 'tlsEnabled'> {
-  return { label: view.label, port: view.port, host: view.host, openBrowser: view.openBrowser, allowedHosts: (view.allowedHosts ?? []).join('\n') }
+  return { label: view.label, port: view.port, host: view.host, openBrowser: view.openBrowser, updateCheck: view.updateCheck ?? false, allowedHosts: (view.allowedHosts ?? []).join('\n') }
 }
 
 /** One entry per line, as every list field edits it; commas still separate. */
@@ -371,6 +373,7 @@ function controlWire(form: Pick<GlobalSettingsForm, 'control' | 'auth'>): Patch 
     port: form.control.port,
     host: form.control.host,
     openBrowser: form.control.openBrowser,
+    updateCheck: form.control.updateCheck,
     allowedHosts: linesToArray(form.control.allowedHosts),
     // `formToAuth` converts the same way, so both sides of the diff are the *wire* form. Comparing a
     // converted `next` against a string-valued `current` made every save carry a spurious `trustProxy`.
@@ -412,6 +415,7 @@ export function controlBaseline(view: ControlView): Patch {
     port: view.port,
     host: view.host,
     openBrowser: view.openBrowser,
+    updateCheck: view.updateCheck ?? false,
     allowedHosts: view.allowedHosts ?? [],
     // `authBaseline` returns the *form* shape (strings), and a patch is the *wire* shape, so the
     // comparison is made on the wire shape on both sides.
@@ -563,7 +567,7 @@ export function controlPartSnapshot(form: GlobalSettingsForm, part: ControlPart)
     return { ...form.auth }
   if (part === 'tls')
     return form.control.tlsEnabled
-  return { label: form.control.label, port: form.control.port, host: form.control.host, openBrowser: form.control.openBrowser, allowedHosts: form.control.allowedHosts }
+  return { label: form.control.label, port: form.control.port, host: form.control.host, openBrowser: form.control.openBrowser, updateCheck: form.control.updateCheck, allowedHosts: form.control.allowedHosts }
 }
 
 /**
@@ -674,6 +678,7 @@ export function listenerChanged(view: ControlView, form: GlobalSettingsForm): bo
     || view.port !== form.control.port
     || view.host !== form.control.host
     || view.openBrowser !== form.control.openBrowser
+    || (view.updateCheck ?? false) !== form.control.updateCheck
     || (view.allowedHosts ?? []).join('\n') !== linesToArray(form.control.allowedHosts).join('\n')
 }
 

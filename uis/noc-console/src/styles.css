@@ -1589,6 +1589,24 @@ input[type='file'] {
   color: var(--text);
 }
 
+.banner__more {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.banner__more summary {
+  cursor: pointer;
+  color: #f0d59a;
+}
+
+.banner__more ul {
+  max-height: 10rem;
+  margin: 0.3rem 0 0;
+  padding-left: 1.2rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 /* ---- forms / fieldsets --------------------------------------------------- */
 
 .form {

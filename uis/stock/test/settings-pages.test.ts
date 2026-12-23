@@ -186,6 +186,7 @@ vi.mock('@/composables/useControlPlane', () => ({
     projectDir: computed(() => '/tmp/proj'),
     dataRoot: computed(() => '/tmp/.hh'),
     settingsPath: computed(() => '/tmp/.hh/settings.json'),
+    update: computed(() => null),
     version: computed(() => '0.0.0-test'),
     now: computed(() => 1),
     lastError: computed(() => null),
@@ -313,6 +314,23 @@ describe('the shared settings shell', () => {
 
     expect(calls.map(call => call.kind)).toEqual(['saveGlobalSettings'])
     expect(calls[0]!.args[0]).toEqual({ control: { label: 'My panel' } })
+  })
+
+  it('offers the update check, saves only it, and keeps the edit through a live frame', async () => {
+    liveControl.value = { ...CONTROL, updateCheck: false }
+    const wrapper = await mountPage('global')
+    const text = wrapper.findAll('label').find(node => node.text().startsWith('Tell me when a new release is out'))
+    expect(text?.text(), 'the sentence naming what is sent where').toContain('registry.npmjs.org')
+    await text!.trigger('click')
+    liveControl.value = { ...CONTROL, updateCheck: false }
+    await flushPromises()
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(calls).toEqual([{ kind: 'saveGlobalSettings', args: [{ control: { updateCheck: true } }] }])
+  })
+
+  it('hides the update check on a panel that predates it', async () => {
+    expect((await mountPage('global')).text()).not.toContain('Tell me when a new release is out')
   })
 
   it('sends the workspace patch to saveWorkspaceSettings, with the workspace id', async () => {

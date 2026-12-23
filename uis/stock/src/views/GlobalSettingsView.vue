@@ -249,6 +249,7 @@ function resetListener(): void {
     form.control.port = baseline.port
     form.control.host = baseline.host
     form.control.openBrowser = baseline.openBrowser
+    form.control.updateCheck = baseline.updateCheck
     form.control.allowedHosts = baseline.allowedHosts
   }
   rememberControlPart(form, snapshots, 'listener')
@@ -349,6 +350,9 @@ function resetTls(): void {
     <SettingsSection id="interface" :title="t('views.globalSettings.sectionInterface')" :description="t('views.globalSettings.interfaceDescription')">
       <InterfaceSection
         v-model:label="form.control.label"
+        v-model:update-check="form.control.updateCheck"
+        :update-supported="controlView?.updateCheck !== undefined"
+        :update="control.update.value"
         :ui="uiStatus"
         :panel-version="panelVersion"
         :label-dirty="listenerDirty"

@@ -7,6 +7,7 @@ import SideNav from '@/components/shell/SideNav.vue'
 import SystemNotices from '@/components/shell/SystemNotices.vue'
 import ToastStack from '@/components/shell/ToastStack.vue'
 import TopBar from '@/components/shell/TopBar.vue'
+import UpdateNotice from '@/components/shell/UpdateNotice.vue'
 import { connect, disconnect, useControlPlane } from '@/composables/useControlPlane'
 import { streamDecision, useSession } from '@/composables/useSession'
 import { useWorkspaces } from '@/composables/useWorkspaces'
@@ -144,6 +145,7 @@ onScopeDispose(() => disconnect())
           :config-path="workspace.selected.value?.configPath"
           :settings-error="control.settingsError.value"
         />
+        <UpdateNotice :update="control.update.value" />
 
         <!-- `relative` contains absolutely-positioned descendants (an `sr-only` label, for
              one): a static scroller lets them resolve against the page, which puts a

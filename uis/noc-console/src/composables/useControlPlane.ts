@@ -129,6 +129,7 @@ export function useControlPlane() {
   const settingsPath = computed(() => panelSettingsPath(appState.value ?? null))
   /** The panel-wide settings.json could not be applied. Absent on an older panel. */
   const settingsError = computed(() => appState.value?.settingsError ?? null)
+  const update = computed(() => appState.value?.update ?? null)
 
   async function readState(): Promise<void> {
     store.applyState(await api.fetchState())
@@ -195,6 +196,7 @@ export function useControlPlane() {
     projectDir,
     settingsPath,
     settingsError,
+    update,
     connection: readonly(connection),
     now: readonly(now),
     serverById,
