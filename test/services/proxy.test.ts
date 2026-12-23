@@ -2078,6 +2078,58 @@ describe('applying while the exposure rule refuses the panel routes', () => {
       expect(rendered).not.toContain('panel.example.com')
   })
 
+  it('does not put them back when that retry fails', async () => {
+    let blocked: string | null = null
+    const { service, settings, options } = await harness({ exposureBlocked: () => blocked })
+    settings.updateProxy({
+      enabled: true,
+      routes: [
+        { id: 'panel', host: 'panel.example.com', target: 'panel' },
+        { id: 'retry', host: 'retry.example.com', target: 'external', url: 'http://10.0.0.5:3000' },
+        { id: 'other', host: 'other.example.com', target: 'external', url: 'http://10.0.0.5:3001' },
+      ],
+    })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
+    stubPortPreflight()
+    const posted: string[] = []
+    vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async (rendered) => { posted.push(JSON.stringify(rendered)) })
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+    await service.apply()
+    expect(fs.readFileSync(options.configPath, 'utf8'), 'the file on disk has the panel').toContain('panel.example.com')
+
+    blocked = 'no password is set'
+    posted.length = 0
+    vi.spyOn(service as unknown as { applyNow: () => Promise<void> }, 'applyNow').mockRejectedValue(new Error('the engine rejected it'))
+    await expect(service.retryCertificate('retry')).rejects.toThrow('the engine rejected it')
+    expect(posted).toHaveLength(2)
+    expect(posted[1], 'the name retried is served again').toContain('retry.example.com')
+    for (const rendered of posted)
+      expect(rendered).not.toContain('panel.example.com')
+  })
+
+  it('refuses a start that became unsafe while it was being prepared', async () => {
+    let blocked: string | null = null
+    const { service, settings } = await harness({
+      exposureBlocked: () => blocked,
+      chooseAdmin: async () => {
+        blocked = 'no password is set'
+        return { kind: 'unix', path: '/nonexistent/admin.sock' }
+      },
+    })
+    settings.updateProxy({ enabled: true, routes: [{ id: 'panel', host: 'panel.example.com', target: 'panel' }] })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    stubPortPreflight()
+    const parts = service as unknown as { binary: { assertIntegrity: () => Promise<void> }, process: { live: () => Promise<boolean>, launch: () => void } }
+    vi.spyOn(parts.binary, 'assertIntegrity').mockResolvedValue()
+    vi.spyOn(parts.process, 'live').mockResolvedValue(false)
+    const launch = vi.spyOn(parts.process, 'launch').mockImplementation(() => {})
+
+    await expect(service.start()).rejects.toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED' })
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   /** Asserted on the rendered configuration, because that is what the engine loads. */
   it('withholds a route whose upstream is a name resolving to the panel', async () => {
     setUpstreamResolver(async host => (host === '127.0.0.1.nip.io' ? ['127.0.0.1'] : null))

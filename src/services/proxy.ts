@@ -359,8 +359,10 @@ export class ProxyService {
     catch (error) {
       // The engine is still on the staged config, which leaves this name dark: put back what it
       // served before. Its stored pair is already gone, so the engine still asks the CA again.
+      // That file may hold the panel's routes from before the exposure rule blocked them.
+      const { blocked, routes } = this.withheld()
       if (servedText !== null) {
-        await this.postConfiguration(JSON.parse(servedText)).catch((restoreError: unknown) => {
+        await this.postConfiguration(blocked === null ? JSON.parse(servedText) : this.render(routes)).catch((restoreError: unknown) => {
           logger.error(`proxy:    could not restore the configuration after a failed certificate retry: ${errorMessage(restoreError)}`)
         })
       }
@@ -428,11 +430,18 @@ export class ProxyService {
 
   /**
    * While the exposure rule blocks, the routes serving the panel wait; every other route keeps serving.
-   * Every configuration rendered for the engine leaves these out; prime the upstream names first.
+   * A configuration for a running engine leaves these out; a start is refused instead. Prime the
+   * upstream names first.
    */
   private withheld(): { blocked: string | null, routes: Set<string> } {
     const blocked = this.options.exposureBlocked()
     return { blocked, routes: blocked === null ? new Set() : panelServingRouteIds(this.config.routes, [this.options.control().port, this.options.settings.control.port]) }
+  }
+
+  private assertExposable(): void {
+    const blocked = this.options.exposureBlocked()
+    if (blocked !== null)
+      throw new DetailedError(blocked, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
   }
 
   /** Posts one rendered configuration and records a refusal in `lastError`, which `status()` shows. */
@@ -541,9 +550,7 @@ export class ProxyService {
 
     // The gates `apply()` passes: a stored revision may serve a panel route the exposure rule now
     // refuses, or bind a port a stranger took since.
-    const blocked = this.options.exposureBlocked()
-    if (blocked !== null)
-      throw new DetailedError(blocked, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
+    this.assertExposable()
     const admin = this.admin ?? readAdmin(this.options.adminPath)
     if (admin === null)
       throw new DetailedError('the proxy engine is not running', { statusCode: 400, code: 'ENGINE_NOT_RUNNING' })
@@ -696,9 +703,7 @@ export class ProxyService {
       throw new DetailedError('the reverse proxy is switched off', { statusCode: 400, code: 'PROXY_DISABLED' })
     // Before the verdict, for the same reason `apply` does it: the predicate must have the answer.
     await primeUpstreamResolutions(config)
-    const blocked = this.options.exposureBlocked()
-    if (blocked !== null)
-      throw new DetailedError(blocked, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
+    this.assertExposable()
     if (!this.installed()) {
       throw new DetailedError('the proxy engine is not installed yet', { statusCode: 400, code: 'ENGINE_MISSING' })
     }
@@ -717,6 +722,8 @@ export class ProxyService {
     await this.assertPortsFree(config.httpPort, config.httpsPort)
 
     const admin = await (this.options.chooseAdmin?.() ?? chooseAdmin(this.options.stateDir))
+    // Asked again after the awaits above: this renders every route, the panel's own included.
+    this.assertExposable()
     this.admin = admin
     const signature = this.syncSignature()
     const rendered = this.render()
