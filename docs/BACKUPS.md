@@ -66,8 +66,8 @@ runs. When the schedule starts failing, and when it works again, your
 ### Encrypted automatic backups
 
 Store a **backup password** beside the schedule in Global settings → Backups, or with
-`home-hosted backup password` (`--unset` forgets it), then switch on **Encrypt automatic backups**. Over the API: `PUT /api/settings/backup-password` with `{ "password": "…" }`, then
-`PATCH /api/settings` with `{ "backups": { "schedule": { "encrypt": true } } }`.
+`home-hosted backup password` (`--unset` forgets it), then switch on **Encrypt automatic backups**. Over
+the API: `PUT /api/settings/backup-password` with `{ "password": "…" }`, then `PATCH /api/settings` with `{ "backups": { "schedule": { "encrypt": true } } }`.
 
 > **Keep the password somewhere other than this machine**, such as a password manager. The panel never
 > shows it again, and losing the machine loses its copy too: without yours, the archives stay shut.
@@ -244,7 +244,8 @@ from before you switched encryption on switches it off; the restore plan says so
 
 ## Restoring
 
-Start a **blank** home-hosted anywhere, upload the archive, restore. Workspaces the target has never
+Start a **blank** home-hosted anywhere, upload the archive (up to 256 MB; for a larger one use
+`backup restore --from <file>` on the machine), restore. Workspaces the target has never
 seen are created, data lands where *this* machine's config says, and `autostart` entries come up.
 
 - **Paths match by declaration**: `{projectDir}`, `{dataRoot}` and `{home}` follow the restoring panel;
@@ -274,7 +275,7 @@ seen are created, data lands where *this* machine's config says, and `autostart`
 | Notification and DDNS config | ✅ | DDNS credentials need the same `HHOSTED_DDNS_SECRET` |
 | Accounts and API tokens | per secret | leave unticked, or rotate |
 | Reverse-proxy routes | ✅ | certificates are reissued; re-upload a `manual` pair |
-| Reverse-proxy engine | ❌ | reinstall it from Global settings → Reverse proxy |
+| Reverse-proxy engine | ❌ | reinstall it from the Reverse Proxy page |
 | Logs, crash history, nanny state | ❌ | they describe the old box |
 | An entry's `envFile` | ❌ | copy it, declare its directory in `backupPaths`, or move it to `secretEnv` |
 | The panel's own environment (`HHOSTED_*`, `${ENV}` values) | ❌ | set them on the new host |

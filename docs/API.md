@@ -28,7 +28,7 @@ home-hosted account create monitor --scope read   # prints the secret once; only
 curl -H "Authorization: Bearer monitor:hh_…" http://127.0.0.1:3999/api/state
 ```
 
-Accounts are also managed under **Global settings → Accounts** (`/api/auth/accounts`). Every account
+Accounts are also managed under **Global settings → Authentication** (`/api/auth/accounts`). Every account
 route needs a signed-in **session** whose account holds `admin`; a bearer credential may not create,
 edit or revoke one. A `401` with `code: "AUTH_REQUIRED"` means "show your login screen". A session's
 lifetime is an idle timeout; a secret does not expire until it is rotated.
@@ -245,6 +245,7 @@ and `/healthz` operation with its body and responses.
 | `GET /api/jobs/:id/log` | a job's own log; takes a server log's `tail`/`search`/`stream` and `after`/`before` cursors | ✅ |
 | `PUT /api/jobs/:id/secrets` | a job's secret environment values, write-only, names declared in `secretEnv` only | ✅ |
 | `GET`/`POST`/`DELETE /api/host/temperature` | the WSL2 temperature bridge: status, install, remove (`supported: false` off WSL — hide the control) | |
+| `GET /api/audit?limit=` | who changed what, newest first (1–1000 entries, default 200). Needs `admin` and no workspace limit ([SECURITY.md](./SECURITY.md#who-changed-what)) | |
 | `GET /api/metrics` | Prometheus text ([below](#metrics)) | |
 | `GET /healthz` | **no credential**: `200`/`503` and uptime; per-server counts with a credential or the local `run.json` token; to a caller on this machine, `home` — a fingerprint of the state directory | |
 
@@ -367,7 +368,8 @@ text comes from the npm registry, so **render it as plain text, never as HTML or
 Every frame carries an `id:`, the panel-wide sequence number. The opening frame also sends
 `retry: 3000` (the reconnect delay, in ms). A reconnecting client says where it got to with the
 `Last-Event-ID` header (an `EventSource` does this by itself) or `?since=<seq>` (a `fetch` reader);
-`?since=` wins if both are present, and a non-numeric `Last-Event-ID` starts a fresh stream. (This `since` is an event sequence; the log history route's cursors are `?after=`/`?before=`.)
+`?since=` wins if both are present, and a non-numeric `Last-Event-ID` starts a fresh stream. (This
+`since` is an event sequence; the log history route's cursors are `?after=`/`?before=`.)
 
 A resumed stream sends **one current snapshot first** (`hello`, or `server` on a per-server stream),
 whose `id:` is your resume point, **then** the buffered `log` frames published after it, oldest first:
@@ -463,10 +465,10 @@ tools over stdio ([CLI.md](./CLI.md#mcp)).
 }
 ```
 
-- **The credential decides.** Discovery instructions and `tools/list` depend on its scopes; cache
-  both privately. The list offers only permitted tools. Each call runs the matching `/api` route as that caller, so workspace and server limits,
-  validation and history apply exactly as over plain HTTP. `logs` reads output only; `read` includes logs; `lifecycle` starts, stops,
-  frees a port, deploys and runs jobs; `config` declares, changes and removes servers.
+- **The credential decides.** `tools/list` offers only the tools its
+  [scopes](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something) permit, and the discovery
+  instructions follow them too, so cache both privately. Each call runs the matching `/api` route as that
+  caller: workspace and server limits, validation and history apply exactly as over plain HTTP.
 - **One JSON-RPC message per POST, answered with `application/json`.** A notification is `202` with no
   body. No stream and no session: `GET` and `DELETE` are `405 METHOD_NOT_ALLOWED`.
 - **Both protocol eras.** `2026-07-28`: send `_meta["io.modelcontextprotocol/protocolVersion"]`;

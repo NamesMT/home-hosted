@@ -12,8 +12,9 @@ coverage alongside the macOS and Windows suites (`cross-platform.yml`) at the sa
 Once all three platforms pass, the release job builds the CLI and every UI zip, then runs the
 stock browser walk (`pnpm run smoke`). Changelogen writes the changelog and bumps `package.json`.
 The workflow tags `v<version>`, validates the notes, pushes the commit and tag together, creates
-the GitHub release with the UI zips attached and publishes to npm through trusted publishing (OIDC, no token). A package's first-ever
-publish has to be done by hand: npm offers trusted publishing only for an existing package.
+the GitHub release with the UI zips attached and publishes to npm through trusted publishing (OIDC,
+no token). A package's first-ever publish is by hand: npm offers trusted publishing only for an
+existing package.
 `npm publish` exiting 0 is the answer; the registry can take ten minutes to show it, so do not poll.
 
 `-f regenerate-media=true` re-renders `docs/media` (Playwright Chromium) and commits it to `main`
@@ -23,11 +24,11 @@ publish has to be done by hand: npm offers trusted publishing only for an existi
 
 | workflow | runs on | proves |
 | --- | --- | --- |
-| `quickcheck.yml` | every push and PR | lint, types, doc links, `pnpm audit --prod` (Linux) |
+| `quickcheck.yml` | every push and PR | lint, types, doc links, `pnpm audit --prod`, the build (Linux) |
 | `test.yml` | every push and PR; manual dispatch | the tests a push's changes reach; dispatched, the whole suite with coverage |
 | `smoke.yml` | every push and PR; by hand | both UIs at two viewports in Chromium, API writes and auth checks in parallel |
 | `cross-platform.yml` | the release, or by hand | the suite on macOS and Windows |
-| `release.yml` | dispatched with a version | all of the above, then tag, publish, release assets |
+| `release.yml` | dispatched with a version | lint, types and the whole suite on Linux, macOS and Windows, the stock browser walk; then tag, release assets, publish |
 
 **Read the platform skip count, not just the tick.** A test that returns early instead of skipping
 reports a pass on a platform that never ran it: use `it.runIf`/`it.skipIf` with the condition computed

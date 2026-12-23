@@ -8,11 +8,11 @@ secret with your own.
 
 1. **Set your own secret before exposing the panel.** The first `up` creates an account `default`
    with a generated secret and prints it; `home-hosted status` shows it again on the machine until you
-   change it (Global settings → Accounts, or `home-hosted account secret default`). Then bind to `lan`
+   change it (Global settings → Authentication, or `home-hosted account secret default`). Then bind to `lan`
    — in the UI, the config, or `up --host lan`. Use a long, unique secret for network access.
 2. **Treat an `admin` account as the user it runs as.** It can create and start server entries, which
    run any command as the panel's user. Give a script the least it needs (`--scope read`, or
-   `read,lifecycle` for a deploy hook), and revoke it under Global settings → Accounts or with
+   `read,lifecycle` for a deploy hook), and revoke it under Global settings → Authentication or with
    `home-hosted account revoke <id>`. `config` can run commands too — see
    [the scope table](#an-account-is-scoped-and-the-scopes-mean-something).
 3. **Forgot the secret?** Run `home-hosted account reset` on the machine: it writes a fresh generated
@@ -51,7 +51,7 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   chosen secret for the human login.
 - **Sessions** live in memory only, with an *idle* timeout that each request slides. Rotating an
   account's secret signs out that account's other sessions; revoking or disabling it ends them all.
-- **Global settings → Accounts → Edit** changes an account's label, scopes and workspace limit
+- **Global settings → Authentication → Accounts → Edit** changes an account's label, scopes and workspace limit
   (`PATCH /api/auth/accounts/{id}`); a refusal (such as the last admin dropping `admin`) shows beside
   the form.
 - **"Last used"** is the latest sign-in or bearer request with that account, whichever came last.
@@ -59,8 +59,9 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   a signed-in session whose account holds `admin` (`403 SESSION_REQUIRED` / `TOKEN_SCOPE`); so do
   switching authentication off, installing a custom UI, and restoring an archive that carries
   `global:secrets`. This checks the route, not what a command running as the panel owner can do.
-- **Two refusals keep the panel reachable**: you cannot revoke the account you are signed in as
-  (`CANNOT_REVOKE_SELF`), nor the last one that can sign in (`LAST_ACCOUNT`).
+- **Three refusals keep the panel reachable**: you cannot revoke or disable the account you are signed
+  in as (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`), or the last enabled
+  `admin` (`LAST_ADMIN`).
 - **Repeated login failures lock out per client address**, escalating to 15 minutes. The whole panel
   also accepts at most 100 failed sign-ins per 10 minutes, whatever address they claim; past that every
   sign-in — a correct one too — is `429` until the window closes. `home-hosted account reset` on the
@@ -79,7 +80,7 @@ Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowin
 | `lifecycle` | `read` plus start, stop, restart, deploy, free a port, clear logs and run or stop jobs |
 | `config` | server, job, workspace and settings writes, and backups (only without a workspace limit). **This is command execution:** it writes what an entry or job runs, and the panel runs it |
 | `proxy` | the reverse proxy: the engine, its routes and its certificates |
-| `admin` | everything, including accounts, switching authentication off, a UI install and restoring secrets |
+| `admin` | everything, including accounts, the audit log, the panel's TLS pair, switching authentication off, a UI install and restoring secrets |
 
 Scopes apply to both sessions and bearer credentials. The local CLI uses its own channel, not an
 account. A route with no declared requirement is refused.
@@ -91,15 +92,17 @@ With `lifecycle`, `--servers gateway` limits direct start, stop, restart and dep
 in each allowed workspace. It blocks bulk starts and stops. Pair it with `--workspace` if the same id
 exists elsewhere. This is **not** a process sandbox: the supervisor can start declared dependencies;
 standalone free-port, clearing logs, stopping orphans and running or stopping jobs are not narrowed.
-Do not add `config` to a restricted operator: configuration changes can stop or replace an entry. Free-port can terminate unrelated
-processes or stop a Docker container. A combined MCP start checks the grant **before** freeing a port.
+Do not add `config` to a restricted operator: configuration changes can stop or replace an entry.
+Free-port can terminate unrelated processes or stop a Docker container. A combined MCP start checks the
+grant **before** freeing a port.
 
 > [!WARNING]
 > **Scopes are not a boundary against someone holding the credential.** `admin` can do anything the
 > panel's user can on this machine, and so can `config` inside its workspaces: `POST /api/jobs` with a
 > `schedule` runs a command on its next occurrence, an entry with `autostart` runs at the next boot,
 > and, without a workspace limit, `PATCH /api/settings` sets `host.tempCommand`, which the host monitor
-> runs every sample. Give a monitor `read`, never `config`, and treat a leaked credential as that user until you revoke it.
+> runs every sample. Give a monitor `read`, never `config`, and treat a leaked credential as that user
+> until you revoke it.
 
 **What `read` can see and do.** `GET /api/host/temperature` runs `host.tempCommand` to answer, so the
 result is cached for a few seconds and concurrent callers share one probe. A monitor can also read the
@@ -134,8 +137,8 @@ account `403 TOKEN_SCOPE`.
 ### Who changed what
 
 `.hh/.logs/audit.ndjson` (0600, rotated at 5 MiB) has one line for each change asked for over the panel,
-the API, the CLI and MCP, whether it worked or was refused. Global settings → Authentication shows the newest, and
-`GET /api/audit` returns them to an `admin` account with no workspace limit.
+the API, the CLI and MCP, whether it worked or was refused. Global settings → Authentication shows the
+newest, and `GET /api/audit` returns them to an `admin` account with no workspace limit.
 
 - `account` is the account that signed in or sent the token. **It is the only proven part.**
 - `client` is what the caller calls itself: the `x-home-hosted-client` header, an MCP client's own
@@ -171,8 +174,8 @@ Backups leave the file out: after restoring accounts, run `account shared` and r
 For a restricted agent, keep the owner shell and panel files inaccessible. Create a separate account
 yourself (for example, `home-hosted account create observer --scope read --workspace staging`),
 store the bearer privately in the client and connect to the trusted HTTPS API or `/api/mcp`.
-Do not have the agent provision itself, or let it read the shared credential. If it did, review the accounts and revoke unintended access;
-treat any secret printed in the session as exposed.
+Do not have the agent provision itself, or let it read the shared credential. If it did, review the
+accounts and revoke unintended access; treat any secret printed in the session as exposed.
 
 ### The MCP server holds no power of its own
 
@@ -251,11 +254,6 @@ secrets file. A config is copied into backups, printed by `home-hosted status`, 
 
 `http://192.168.x.x` is not a secure context, so browsers withhold some APIs there. The stock UI
 works around the one it uses (copy-to-clipboard), and says so when even the fallback is refused.
-
-## Port conflicts
-
-A busy port is named with its holder, and **Free port** looks the holder up again at that moment —
-never from a pid quoted in a message — and refuses anything this panel supervises.
 
 ## The update check
 

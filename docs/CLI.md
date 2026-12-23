@@ -5,10 +5,9 @@ flag; `home-hosted <command> --help` (or `home-hosted help <command>`) prints on
 misspelled command or flag suggests the one you meant. This page is what each command does; the rules
 a script can rely on are at the end, under [For scripts](#for-scripts).
 
-The detached panel, persistent server nannies, reverse proxy nanny and installed service use the
-runtime that started the CLI. The standard npm command uses Node. To try Bun from a built checkout,
-run `bun dist/cli.js up`. Bun support is experimental. Each managed server still runs the command
-in its configuration. Restarting the panel leaves existing persistent nannies on their original runtime.
+The npm command runs on Node. Bun is experimental (`bun dist/cli.js up` from a built checkout): the
+panel, its nannies and an installed service use the runtime that started the CLI, and a nanny already
+running keeps its own.
 
 ## The panel and one server
 
@@ -26,10 +25,10 @@ in its configuration. Restarting the panel leaves existing persistent nannies on
   `running, no health check` when nothing checks it.
 - **`start <id>`** starts one server, bringing up what it `dependsOn` first, and waits for it to be
   ready, up to its `health.startTimeoutMs`. One that never answers is supervised anyway: `start` exits
-  0 with a note that it is unhealthy. `--free-port` frees its port before starting. An entry already running says `already running`
-  and exits 0; an unknown id suggests the nearest one (`ls` lists them).
-- **`stop <id>`** stops only that server (`already stopped` if it was). With the panel down it still stops a **persistent** entry
-  through its own supervisor.
+  0 with a note that it is unhealthy. `--free-port` frees its port before starting. An entry already
+  running says `already running` and exits 0; an unknown id suggests the nearest one (`ls` lists them).
+- **`stop <id>`** stops only that server (`already stopped` if it was). With the panel down it still
+  stops a **persistent** entry through its own supervisor.
 - **`free-port <id>`** asks whatever holds that server's port to stop, from a fresh lookup. A process
   the panel supervises is refused.
 - **`--json`** on `start`, `stop`, `restart <id>` and `free-port` prints one document:
@@ -59,22 +58,18 @@ as `Authorization: Bearer <id>:<secret>`. Only a hash is stored, so the secret i
 (`HHOSTED_SECRET` sets your own on `create`). `--label` names it for people; `--json` prints the id and
 secret as one document.
 
-`--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin` (default:
-all on creation; explicit empty values are refused), and `-w/--workspace` limits the account to some workspaces (and `--servers`, below, to
-named servers) — what each scope allows:
+`--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin`
+(default: all on creation; explicit empty values are refused). `-w/--workspace` limits the account to
+some workspaces, and `--servers` limits direct starts, stops, restarts and deploys to the ids named.
+`account edit --servers ""` lifts that limit; `--servers -` allows no server at all. What each scope and
+limit covers, and does not:
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
-
-`--servers` limits direct start, stop, restart and deploy requests to the ids named in each allowed
-workspace. It also blocks bulk starts and stops. `account edit --servers ""` lifts the limit;
-`--servers -` allows no server at all — a lone `-`, which a server id can never be (ids start with a
-letter or digit), so no real server can collide with it. This limit does not cover jobs, standalone
-free-port or configuration writes.
 
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
 (`HHOSTED_SECRET` sets your own, held to the same length rule as `account secret`). With no id it picks
-an `admin` account, never a read-only one, and an account it resets is enabled again. Each subcommand
-takes only its own flags; `--json` on `create`, `ls`, `edit`, `revoke`, `reset` and `shared` prints one document.
+an `admin` account, never a read-only one, and an account it resets is enabled again. `--json` on
+`create`, `ls`, `edit`, `revoke`, `reset` and `shared` prints one document.
 
 **`account shared`** is one account, `agents`, for every agent and tool you run on this machine, so
 none of them makes its own:
@@ -95,8 +90,8 @@ home-hosted account shared --header http://127.0.0.1:3999 | curl -q --noproxy '*
   the only way to sign in: it may be your own.
 - `-w` must name a workspace when given; leave it out for every workspace.
 - The state is `ready`, `none`, `unheld` (the account was made another way, so its secret is not
-  here, or others can read the file), `stale` (its secret changed elsewhere) or `disabled`. `--json` prints it with `changed`,
-  `file`, the scopes and, while the panel answers, `url`.
+  here, or others can read the file), `stale` (its secret changed elsewhere) or `disabled`. `--json`
+  prints it with `changed`, `file`, the scopes and, while the panel answers, `url`.
 - `account revoke agents` ends it for every agent. Where it is kept, and who can use it:
   [SECURITY.md](./SECURITY.md#agent-access).
 
@@ -110,8 +105,9 @@ home-hosted token revoke deploy-hook
 ```
 
 `--name` and `--scope` are required; a name with a space needs quotes (an unquoted second word is
-refused). **The id is a slug of the name**, and `revoke` takes the id — `ls` shows both. Either credential is managed only from a signed-in session or this CLI, never with a bearer
-credential, so a leaked one cannot mint another; revoke one that may have leaked.
+refused). **The id is a slug of the name**, and `revoke` takes the id — `ls` shows both. Either
+credential is managed only from a signed-in session or this CLI, never with a bearer credential, so a
+leaked one cannot mint another; revoke one that may have leaked.
 
 ## Declaring servers
 
@@ -139,7 +135,8 @@ line names the other workspaces and how many servers each has. In `--json` a row
 where it applies; there `status` stays the process state. The live fields are `null` with the panel
 down. `otherWorkspaces` lists `{ id, servers, running, needingAttention }`, and is left out when it
 cannot be read. `ls --all --json` answers `workspace: null`. With the panel down, a workspace that
-cannot be read is named on stderr (and in `unreadableWorkspaces`), the rest is printed, and the exit code is 1.
+cannot be read is named on stderr (and in `unreadableWorkspaces`), the rest is printed, and the exit
+code is 1.
 
 `ls --port <n>` keeps the servers that declare that port, in every workspace, and adds `port: { number,
 listening, pids, owners }`. It only looks; `free-port <id>` is what frees one. `owners` names the pids
@@ -173,9 +170,9 @@ the same schema as `PATCH /api/servers/:id`:
 - `--patch` takes a JSON object of fields, the same body the API takes.
 - `add` takes `--set` and `--patch` too, over its own flags. The id cannot change.
 
-A running process keeps its old settings until `restart`; `edit` says whether this change needs one. With the panel down, `show` and `edit` use
-the config file. `rm` also works with the panel down, except for a `persistent` entry, which may still
-be running without it. `rm` keeps the log files.
+A running process keeps its old settings until `restart`; `edit` says whether this change needs one.
+With the panel down, `show` and `edit` use the config file. `rm` also works with the panel down, except
+for a `persistent` entry, which may still be running without it. `rm` keeps the log files.
 
 ## Secret environment
 
@@ -299,11 +296,11 @@ With the panel answering, `status --json` starts with:
   health check found) and `unhealthySince` where they apply. `status` keeps the process state, so an
   unhealthy server reads `running` with `health: "unhealthy"`.
 - `problems`: `{ kind, workspaceId, id?, message }` for what is wrong besides the servers: `config` or
-  `jobs-file` (a file the panel cannot apply), `orphan` (a process no entry declares any more), `job-broken` and
-  `job-failed` (a job's last run failed, timed out or could not start).
+  `jobs-file` (a file the panel cannot apply), `orphan` (a process no entry declares any more),
+  `job-broken` and `job-failed` (a job's last run failed, timed out or could not start).
 
-A key the running panel cannot answer is left out, never sent as an empty list: a panel from before this release sends `entries` without
-`health`, and no `problems`.
+A key the running panel cannot answer is left out, never sent as an empty list: an older panel sends
+`entries` without `health`, and no `problems`.
 
 `status --json` always carries `running` and `liveness`:
 
@@ -324,9 +321,10 @@ A key the running panel cannot answer is left out, never sent as an empty list: 
   fallback signal, it checks the process start time again. If it cannot verify the original
   process, it refuses the signal. A replacement panel keeps its own runtime record.
 - With the panel stopped or dead, persistent entries still running are listed (`persistentRunning`).
-  `survivors` lists every server that outlived it, `{ workspaceId, id, pid, persistent, verified }`: a panel ended by `kill -9`
-  leaves its ordinary servers running too. `verified: false` means the pid could not be confirmed as
-  that server (always so on Windows for one that is not persistent). `status` only reports them.
+  `survivors` lists every server that outlived it, `{ workspaceId, id, pid, persistent, verified }`: a
+  panel ended by `kill -9` leaves its ordinary servers running too. `verified: false` means the pid could
+  not be confirmed as that server (always so on Windows for one that is not persistent). `status` only
+  reports them.
 
 ## Coming from pm2 or compose
 
@@ -395,10 +393,9 @@ history window — a flapping server climbs even while its CPU looks idle.
   [BACKUPS.md](./BACKUPS.md). `list` also says how each archive's off-site copy went; with the panel
   stopped, `create` and `copy` wait for that copy.
 - **`ui-switch`** installs a UI from a release asset (`--repo`, `--tag`, `--asset`, `--list`) or a zip
-  (`--file <path|url>`). **`ui-update`** follows the
-  installed UI's releases (`--check` only reports); **`ui-revert`** goes back to the stock UI. Both
-  read `--token`, `GITHUB_TOKEN` or `GH_TOKEN` for GitHub. Building one:
-  [UI_CREATION.md](./UI_CREATION.md).
+  (`--file <path|url>`). **`ui-update`** follows the installed UI's releases (`--check` only reports).
+  Both read `--token`, `GITHUB_TOKEN` or `GH_TOKEN` for GitHub. **`ui-revert`** goes back to the stock UI.
+  Building one: [UI_CREATION.md](./UI_CREATION.md).
 - **`setup-temp`** sets up CPU temperature where the OS exposes none (`--wsl` on WSL2, `--clear` to
   stop): [SERVERS.md](./SERVERS.md#cpu-temperature-where-the-os-exposes-none).
 - **`init`** scaffolds a project that keeps its state in the repo (`--dir`, `--name`, `--pm`,
@@ -412,10 +409,9 @@ enrolled tools and also covers the local owner CLI and the HTTPS API.
 ### `skills`
 
 `skills` writes the Agent Skills folder (`agentskills.io`) that tells a coding agent what
-`home-hosted` is and how to drive it locally or over HTTPS. Each action plans first, so running it twice changes nothing.
-The skill tells agents to use the requested channel for reads and changes. Permission to check
-local status does not grant owner access. For REST it starts with the visible inventory, including
-on anonymous loopback. This guidance does not restrict a shell.
+`home-hosted` is and how to drive it locally or over HTTPS. Running it twice changes nothing.
+**The skill is guidance: it does not restrict a shell** ([agent access](./SECURITY.md#agent-access)), and
+neither does `mcp --scope`. A trusted local operator needs no API account.
 
 ```bash
 home-hosted skills                          # ~/.agents/skills and ~/.claude/skills
@@ -443,11 +439,6 @@ home-hosted skills uninstall                # every root that has it, --dir ones
   points at another home, so a second panel such as a dev checkout cannot take it over. `up` prints
   one `note` while a default root has no skill.
 
-The catalog description helps an agent recognise “restart the gateway” or “what’s using this port?”
-The body gives the exact local command prefix in one shell block and writes every local command with
-it, so no example names a bare `hh` the agent’s `PATH` may not have. A trusted local operator needs no API account. For restricted access, provision the connection yourself: neither
-the skill nor `mcp --scope` restricts a separate owner shell ([agent access](./SECURITY.md#agent-access)).
-
 ### `mcp`
 
 `mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio, for an AI tool
@@ -458,9 +449,7 @@ home-hosted mcp --print-config --scope read,logs  # {"mcpServers": {"home-hosted
 home-hosted mcp --print-config --scope read,lifecycle
 ```
 
-`--client` chooses which **file** to write, not a different MCP server: the server side (`mcp`, the
-stdio JSON-RPC bridge, its tools) is standard MCP and talks to every client the same way. Clients differ
-only in where they keep the entry and in what format:
+The server is the same for every client; `--client` only chooses the format of the entry:
 
 | `--client` | what it prints | goes into |
 | --- | --- | --- |
@@ -468,18 +457,17 @@ only in where they keep the entry and in what format:
 | `claude` | the same block, plus the one `claude mcp add-json` command that adds it | `.mcp.json` in a project, or Claude Code's own config |
 | `codex` | a `[mcp_servers.home-hosted]` TOML table | `~/.codex/config.toml` (or a project's `.codex/config.toml`) |
 
-Codex is the only one that needs its own output: it reads TOML, not JSON. The launch names this Node
-and this package by absolute path, because a client spawns the bridge with its own `PATH` and, on
-Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the tools do what you
+The entry names this Node and this package by absolute path, because a client spawns the bridge with its
+own `PATH` and, on Windows, no shell. Start with `--scope read,logs` and add `lifecycle` once the tools do what you
 expect.
 
 - **Discovery** recommends tools in the current scope. Start with `list_workspaces` and pass the
   chosen workspace explicitly. Call `list_servers` once per workspace; rows include the resolved
   `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
-  `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `free_port`, `deploy_server`,
-  `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`, `update_job`, `remove_job`,
-  `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
+  `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`,
+  `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`,
+  `update_job`, `remove_job`, `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
@@ -489,9 +477,9 @@ expect.
   drop a request at 60). The answer says `ready`, `running` (no health check, so nothing confirms it
   serves), `starting`, or what went wrong with the last error. Still starting is not an error.
 - **Verify the result.** Without `waitSeconds`, start and restart acknowledge the request, not readiness.
-  After them, or after a deploy, check `get_server` for status and health. A deploy can succeed even if its restart
-  is refused. `stop_server` names dependents still running. After `run_job`, match the returned `runId`
-  to `last.runId` in `list_jobs` before reporting `last.outcome`.
+  After them, or after a deploy, check `get_server` for status and health. A deploy can succeed even if
+  its restart is refused. `stop_server` names dependents still running. After `run_job`, match the
+  returned `runId` to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.
 - **Output is marked as untrusted.** What a server or job printed (`server_logs`, `job_log`, and the crash
@@ -565,22 +553,22 @@ home-hosted migrate             # asks once before any schema step, keeps a .bak
 `-y/--yes` (or `HHOSTED_MIGRATE=allow`) applies without asking. A newer release always reads an older
 config, and keys it does not know are kept and reported, never reset. A config it cannot read — a
 wrong value, a duplicate id, a newer schema — stops `up` with the exact problem instead of starting
-with defaults. A hand-written `servers.config.json` with no `meta` loads as it is. Per-release notes:
-the [release notes](https://github.com/NamesMT/home-hosted/releases).
+with defaults. A hand-written `servers.config.json` with no `meta` loads as it is. What each release
+needs: the [release notes](https://github.com/NamesMT/home-hosted/releases).
+
+**Coming from 0.6.x:** install the latest 0.7.x and run it once — it moves the state into `.hh/` —
+then upgrade.
 
 ### Hearing about a new release
 
 Off by default, because it is an outbound request. Switch on **Global settings → Interface → Tell me when
 a new release is out** (or `"control": { "updateCheck": true }` in `.hh/settings.json`), and about once a
-day the panel reads the public `home-hosted` metadata from `registry.npmjs.org`. The registry sees this
-machine's IP address, as with any request; the panel sends no identity and no version.
+day the panel reads the public `home-hosted` metadata from `registry.npmjs.org`
+([what it sends](./SECURITY.md#the-update-check)).
 
 A newer stable release then shows as a quiet notice in the UI and in `status`, with a link to its release
-notes and anything you must do when upgrading. **Nothing is downloaded or installed.** Update the package the way you installed it, then
-run `home-hosted restart`. A failed check only shows under that setting.
-
-**Coming from 0.6.x:** install the latest 0.7.x and run it once — it moves the state into `.hh/` —
-then upgrade.
+notes and anything you must do when upgrading. **Nothing is downloaded or installed.** Update the package
+the way you installed it, then run `home-hosted restart`. A failed check only shows under that setting.
 
 ## For scripts
 
@@ -592,7 +580,6 @@ then upgrade.
 - `HHOSTED_CLIENT=<name>` labels a script's changes in history and the [audit log](SECURITY.md#who-changed-what).
 - Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
   state files.
-
 - `--json` prints **one JSON document on stdout, or nothing**; a refusal goes to stderr, except that
   `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document. Branch on the exit
   code first, then the document. The one exception is a stream: `logs --follow --json`

@@ -34,7 +34,7 @@ must survive absolutely, UIs within reason; breaking either is a last resort and
 ## The metrics scrape
 
 `/api/metrics` series names have no compatible rename: a rename is a **minor** with the migration in
-the release notes and `README.md`. Every series is a `gauge`; a reset the series cannot express goes in
+the release notes and [API.md](../docs/API.md#metrics). Every series is a `gauge`; a reset the series cannot express goes in
 its HELP.
 
 ## Migrations

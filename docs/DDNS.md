@@ -58,7 +58,7 @@ credentials change, the settings are saved, or you run a check.
 
 | Provider | Record types | Credentials | Notes |
 | --- | --- | --- | --- |
-| **Cloudflare** | A, AAAA | API token (`Zone → DNS → Edit`); or legacy email + global key | Zones and record ids are discovered, then cached. Updates use `PATCH`, so comments survive. |
+| **Cloudflare** | A, AAAA | API token (`Zone → DNS → Edit` and `Zone → Zone → Read`); or legacy email + global key | Zones and record ids are discovered, then cached. Updates use `PATCH`, so comments survive. |
 | **Namecheap** | A | Dynamic DNS password | Router-style Dynamic DNS, not the XML API. The password is under Advanced DNS → Dynamic DNS — not the account password. |
 | **Spaceship** | A, AAAA | API key + secret | Uses the DNS API's record-set upsert. |
 | **Porkbun** | A, AAAA | API key + secret key | Read-then-upsert by name and type. |
@@ -78,7 +78,7 @@ Not supported: **Route 53** and **DreamHost** (no public DNS API).
 ## Notifications
 
 One message per pass that changed a record, and one per failed pass, under the
-*Dynamic DNS changes and failures* switch (`onDdns`) — see [NOTIFICATIONS.md](./NOTIFICATIONS.md).
+*Dynamic DNS changed or failed* switch (`onDdns`) — see [NOTIFICATIONS.md](./NOTIFICATIONS.md).
 
 ## Adding a provider
 

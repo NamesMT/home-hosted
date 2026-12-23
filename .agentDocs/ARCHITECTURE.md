@@ -1,7 +1,7 @@
 # Architecture — per-file rationale
 
-Why each module exists and what it owns, so a change lands in the right file. Runtime rules and the
-state layout are in [AGENTS.md](../AGENTS.md).
+Why each module exists and what it owns, so a change lands in the right file. The rules are in
+[AGENTS.md](../AGENTS.md#rules).
 
 ## Layout
 
@@ -15,7 +15,7 @@ state layout are in [AGENTS.md](../AGENTS.md).
   unused because it prints its own error shape instead of `fail()`'s. `src/cli/io.ts` owns prompts and
   colours.
 - `src/index.ts` — `runControlPlane()`: wiring, startup guards (exposure, free port, live run.json),
-  `run.json`, signals. **Wiring belongs here and nowhere else.**
+  `run.json`, signals.
 - `src/app.ts` — the Hono root, chained routes only. `/_hh` is mounted before the `/api/*` auth guard
   (a local `down` uses run.json's token, not a session). `AppType` is what `hc<AppType>` clients and
   the OpenAPI document derive from.
@@ -26,6 +26,8 @@ state layout are in [AGENTS.md](../AGENTS.md).
   the plain-object predicate; `proxy-form.ts`/`ddns-form.ts` the forms both UIs edit; `fields.ts` the
   server form's textarea round-trips; `error-message.ts` the one rendering of a caught value;
   `cpu-scale.ts` and `host-readings.ts` the reading rules ([READINGS.md](READINGS.md)).
+  **`contracts.ts` keeps the entry groups and the response shapes built on them**: moving those into
+  `contracts/` collapses the inferred types to `{ [x: string]: any }`, which still compiles.
 - `src/config/` — `settings.ts` (`GlobalSettingsStore`: `.hh/settings.json`), `store.ts`
   (`WorkspaceStore`: a workspace's `settings.json` + `servers.config.json`, reporting
   `configError`/`configWarnings` instead of throwing), `jobs.ts` (`jobs.config.json`), `workspaces.ts`
@@ -38,8 +40,7 @@ state layout are in [AGENTS.md](../AGENTS.md).
   spec/state files), `log-tail`, `ddns/`, `proxy/` (the engines; the route model stays the panel's),
   health-check, host, telegram, archive.
 - `src/services/` — stateful orchestration. `panel` holds one `WorkspaceRuntime` per workspace and
-  builds the single aggregate state frame; every per-workspace service hangs off it. **It names no
-  server.**
+  builds the single aggregate state frame; every per-workspace service hangs off it.
 - `src/middleware/auth.ts` — the `/api/*` guard and `requestIdentity()`, the one place credentials are
   read (`hh_session` cookie or `Authorization: Bearer`), verified from the secrets file on every request.
 - `src/middleware/loopback.ts` — the client-address helpers; whether srvx's address means anything is
@@ -55,6 +56,24 @@ state layout are in [AGENTS.md](../AGENTS.md).
   `check-release-version`, `release-notes`, `check-doc-links`, `stamp-uis`).
 - `docs/` — topic docs, `mockups/*.html`, and `media/*` from `pnpm run media` (a build artifact).
 
+## Where a feature starts
+
+| Feature | Start at | Also |
+| --- | --- | --- |
+| process lifecycle | `src/services/supervisor.ts` (the state machine), one concern per module in `src/services/supervisor/` | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` and `src/providers/nanny.ts` |
+| jobs | `src/services/jobs.ts` (the run), `src/services/scheduler.ts` (the tick), `src/config/jobs.ts` | `src/shared/cron.ts`, `src/api/jobs.ts`, `src/cli/job.ts`, the Jobs page in both UIs |
+| deploy | `src/services/deploy.ts` | `deploy` on `serverSchema`, `src/cli/run-deploy.ts`, both UIs' server forms |
+| secret environment | `src/config/secrets.ts`, `secretEnv` on `serverSchema` and `jobSchema` | `src/cli/secret.ts`, the secret block in both UIs |
+| accounts and scopes | `src/config/accounts.ts` (records, hashing), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the limits) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`, `token.ts`; `src/config/shared-account.ts` (the one credential local agents share) |
+| backups and restore | `src/services/backups.ts`, `src/services/backups/offsite.ts` | `src/providers/archive.ts`, `src/helpers/copy-tree.ts`, `src/cli/backup.ts` |
+| reverse proxy | `src/services/proxy.ts` (engine, routes, sync), `src/services/proxy-config.ts` (Caddy JSON) | `src/shared/proxy-form.ts` (both UIs' form) |
+| a DDNS provider | one file in `src/providers/ddns/` and a line in its `index.ts` | the form and validation follow from its metadata; `docs/DDNS.md` |
+| notifications | `src/services/notifications.ts` | `src/providers/telegram.ts`, `webhook.ts` |
+| a panel-wide alert, once per change of state | `src/services/standing-alerts.ts` (the durable record) | `backup-alerts.ts`, `certificate-alerts.ts`; `ScheduleReporter` in `backups.ts` is the backup hook |
+| the agent skill | `src/helpers/agent-skill.ts` (the text), `agent-skill-install.ts` (roots, refresh) | `src/cli/skills.ts` |
+| import from pm2 or compose | `src/cli/import-plan.ts` (read), `import-write.ts` (write) | `src/providers/docker.ts` (compose parse) |
+| a whole UI | `uis/<name>/` with a `vite.config.ts` from `uis/vite.shared.ts` and `public/ui.json` | `node scripts/build-uis.mjs <name> --zip`; the contract is `docs/UI_CREATION.md` |
+
 ## What both UIs share
 
 - A module moves into `src/shared/` when its dependencies resolve there; it stays out when it would
@@ -62,7 +81,8 @@ state layout are in [AGENTS.md](../AGENTS.md).
 - Reactive values are detached with `clonePlain` (`clone.ts`), so form logic is shared and only the
   render stays per-UI. A UI-only helper whose signature differs per product (`formatBytes`,
   `formatDateTime`) may stay per-UI; that carve-out does not apply inside `src/`.
-- The duplicate-declaration guard is described in [AGENTS.md](../AGENTS.md#rules) (Ownership).
+- An exported type name in `src/shared` is declared once across `src/` and the UIs
+  (`test/shared/ui-parity.test.ts`); a function name may repeat across layers.
 - **Moving code means moving its tests**: `src/shared` has a 95% coverage floor.
 
 ## UI versioning

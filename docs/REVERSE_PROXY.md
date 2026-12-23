@@ -128,8 +128,9 @@ home's `.hh` does not remove it.
 
 ## Uploaded certificates
 
-*Manual certificate* takes as many PEM pairs as you have names: add one per hostname, label it, and
-the engine serves each to the name it covers. A pair cannot be removed while a route still serves it.
+**Uploaded certificates** takes as many PEM pairs as you have names: add one per hostname, label it, and
+set the route's TLS to *Uploaded certificate* (`tls: "manual"`). The engine serves each pair to the name
+it covers. A pair cannot be removed while a route still serves it.
 
 The panel shows each pair's subject, issuer, expiry and the hostnames it covers (SANs, wildcards
 included), and marks a pair no route uses. A pair that is expired, not yet valid, or whose key does
@@ -189,17 +190,14 @@ overrides the nameservers the engine checks the record against — what split-ho
 
 ## API
 
-| Route | What it does |
-| --- | --- |
-| `GET /api/proxy` | Policy, engine, live state and every route with its resolved upstream. |
-| `PATCH /api/proxy` | Change the settings or replace the route list, then apply. A `200` means saved; `applyError` in the answer says the engine did not apply it. |
-| `POST /api/proxy/engine` | Install or update the engine (`{ "version": "" }` = the current release). |
-| `PUT` \| `DELETE /api/proxy/certificates/:id` | Store or remove one uploaded pair (`{ label, certificate, privateKey }`). |
-| `POST /api/proxy/start` \| `stop` \| `apply` \| `revert` | Engine lifecycle and configuration. |
-| `POST /api/proxy/routes/:id/retry-certificate` | Ask the CA again for one route, without restarting the engine. |
-| `POST /_acme/present` \| `cleanup` | The engine's DNS-01 channel: loopback only, behind credentials the panel generated. |
+The routes are in [API.md](./API.md#endpoints); writes need the `proxy` scope.
 
-These need the `proxy` scope for writes; see [API.md](./API.md) for the conventions.
+- `PATCH /api/proxy` changes the settings or replaces the route list, then applies. A `200` means saved;
+  `applyError` in the answer says the engine did not apply it.
+- `POST /api/proxy/engine` takes `{ "version": "" }` for the current release.
+- `PUT /api/proxy/certificates/:id` takes `{ label, certificate, privateKey }`.
+- `POST /_acme/present` and `/_acme/cleanup` are the engine's own DNS-01 channel: loopback only, behind
+  credentials the panel generated.
 
 ## Files
 

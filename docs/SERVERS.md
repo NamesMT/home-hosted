@@ -42,7 +42,7 @@ cluster mode) is reported by name, and a compose stack becomes one entry.
 | `autostart` | `false` (default). `true` starts it when the panel comes `up` |
 | `env`, `envFile`, `dataEnvs` | environment. `envFile` is a `KEY=value` file (relative to `cwd`) that keeps secrets out of the config; a BOM or UTF-16 from a Windows editor is fine. `dataEnvs` is `NAME: path` — exported to the process **and** backed up, so a data directory is declared once. Precedence, lowest first: `env` < `envFile` < `dataEnvs` < `secretEnv` |
 | `secretEnv` | the **names** of secret variables; the values live in the workspace's `.secrets.json` (0600) — see [Secret environment](#secret-environment) |
-| `port`, `bind` | `port` enables the readiness wait, health checks and the conflict preflight. With no port the entry reads `running` once its process exists, and a command that cannot start shows `crashed` with the reason. `bind` is `local` (`127.0.0.1`, default), `lan` (`0.0.0.0`) or one IPv4 address of this machine, exposed to the program as `{host}`. Custom suggests the first non-internal IPv4 on the host. Check the interface if you use a VPN |
+| `port`, `bind` | `port` enables the readiness wait, health checks and the conflict preflight. With no port the entry reads `running` once its process exists, and a command that cannot start shows `crashed` with the reason. `bind` is `local` (`127.0.0.1`, default), `lan` (`0.0.0.0`) or one IPv4 address of this machine, exposed to the program as `{host}`. In the form, **Custom** suggests the machine's first non-internal IPv4; check it if you use a VPN |
 | `onPortConflict` | `block` (default), `warn`, `follow`, `reclaim` or `kill` — see [A busy port](#a-busy-port) |
 | `persistent` | `false` (default). Run it under its own nanny so it survives the panel — see [Persistent entries](#persistent-entries) |
 | `health.enabled`, `health.mode` | on by default; `port` (TCP connect, default) or `http`. `intervalMs` 5000, `timeoutMs` 1500, `startTimeoutMs` 20000 (the readiness wait after spawn) |
@@ -198,9 +198,8 @@ Fixes, best first: use an **absolute path** in `command` (`/usr/bin/node`); set 
 
 ## A busy port
 
-A preflight runs before every start, so two servers cannot silently fight over one port.
-When a process exits, `portState` returns to `unknown` until the next occupancy probe.
-An old listener is not evidence that another process holds the port.
+A preflight runs before every start, so two servers cannot silently fight over one port. Over the API,
+`portState` reads `unknown` from the moment a process exits until the next probe.
 
 | `onPortConflict` | when something already listens |
 | --- | --- |
@@ -218,7 +217,8 @@ port 7021 is held by pid 2505354, which this panel supervises on media-box/photo
 stop that server instead
 ```
 
-The same rule applies to **Free port**, `free-port` and `stop.killPortHolders`.
+The same rule applies to the card's **Kill what holds port N** button (**Free port** in the NOC
+console), `free-port` and `stop.killPortHolders`.
 
 ### Docker and compose
 
@@ -241,7 +241,7 @@ every container's log, and a stop takes the stack down.
   that — only when `command` is docker (`compose` or `docker-compose`). With docker unreachable the
   wrapper's reading is used; no reading shows as absent, never `0`.
 - **A published port** belongs to a root-owned `docker-proxy`, so the panel asks docker and names the
-  container. **Free port** and `kill` stop that container through docker.
+  container. `free-port` and `kill` stop that container through docker.
 
 From a shell: `home-hosted free-port <id>`, or `start <id> --free-port`; over HTTP,
 `POST /api/servers/:id/free-port?workspace=<id>`.
@@ -293,7 +293,7 @@ time, checked before the next spawn:
 3. If it is still held, go to **conflict** with the pids it tried — no retry loop.
 
 It is the one policy that stops a **stranger**, so the log names each pid. It never touches the panel
-or a process the panel supervises. To inspect a leftover first, use **Free port** on the card.
+or a process the panel supervises. To look at a leftover first, run `home-hosted ls --port <n>`.
 
 ## Persistent entries
 
@@ -304,25 +304,6 @@ The panel runs the entry under a **nanny** (the same CLI in a hidden mode) that 
 writes its log. The panel reattaches to the nanny on the next boot through
 `.hh/<workspace>/.state/<id>.json`.
 
-New nannies write state on startup and exit only. Each listens on a random port on `127.0.0.1`.
-When the panel needs to verify a nanny, it checks the process and asks the nanny to sign a fresh
-challenge tied to the state file and both process IDs. The listener accepts no commands.
-
-If verification fails or the application outlives its nanny, the entry shows a conflict. Check the
-reported process before retrying. The panel keeps its record and avoids launching a duplicate.
-Other entries can still start.
-
-Older nannies keep their heartbeat until you restart their entries. Before downgrading to an
-older panel, stop the reverse proxy and run `home-hosted down --with-persistent` with the current
-CLI so the old panel won't mistake an idle process for a stopped one.
-
-When nobody is watching, the panel checks quiet log files every one to two seconds.
-Active logs and live viewers use the 250 ms interval. The panel drains the tail on exit.
-
-Server details show CPU, RSS and process counts for the application tree and its nanny separately.
-The total still includes both, including for `resources.maxRssBytes`. Compose limits use container
-readings as before.
-
 - **`down`, `restart` and `stop-all` leave it running** and say so. An explicit **Stop**, or removing or
   disabling the entry, ends it. The panel's **Stop all** asks (**Ignore** / **With persistent**);
   the API takes `POST /api/servers/stop-all?withPersistent=true`.
@@ -331,12 +312,31 @@ readings as before.
   starts them again afterwards, `autostart: false` included.
 - **It is reattached, not restarted** — even with `--no-autostart`.
 - **Logs keep flowing** while the panel is down. A log file is always written for it, even with
-  `logs.persist: false` (the Logs page still hides it).
+  `logs.persist: false` (the Logs page still hides it). A quiet log nobody is watching is read every one
+  to two seconds, so its next line can show up that late.
 - **A crash while the panel is away is reported, not restarted**: it shows **crashed** on the next boot
   with the exit code explained (`code 137 (SIGKILL — which the kernel sends when memory runs out)`).
 - **`onPortConflict` applies only when the state file is gone.** A program that restarts itself wants
   `reclaim`, not `follow`: the nanny exits with its child, so `follow` would adopt a successor with no
   log capture.
+- **A nanny the panel cannot verify, or an application that outlived its nanny, shows a conflict**
+  rather than starting a duplicate. Check the reported process before retrying; other entries still
+  start.
+- **CPU, RSS and process counts** are shown for the application and its nanny separately. The total, and
+  `resources.maxRssBytes`, include both (a compose stack is measured by its containers).
+
+<details>
+<summary>How a nanny is verified, and downgrading the panel</summary>
+
+A nanny writes its state file on startup and exit only, and listens on a random `127.0.0.1` port that
+accepts no commands. To verify one, the panel checks the process and asks it to sign a fresh challenge
+tied to the state file and both process ids.
+
+**Before downgrading to an older panel**, stop the reverse proxy and run
+`home-hosted down --with-persistent` with the current CLI: an older panel expects a heartbeat and would
+mistake a quiet nanny for a stopped one.
+
+</details>
 
 ### What still ends one
 
@@ -406,7 +406,7 @@ every save is refused the same way. A UTF-8 BOM or UTF-16LE (common from Windows
 The Host vitals tile reads **n/a** when the machine offers no sensor — typical on WSL2 (no
 `thermal_zone*`, empty `/sys/class/hwmon`), macOS and plain Windows.
 
-If your hardware has a sensor, give the panel a command that prints it: **Global settings → Host →
+If your hardware has a sensor, give the panel a command that prints it: **Global settings → Host vitals →
 Temperature command** (`host.tempCommand` in `settings.json`). It runs on every sample and takes the
 first plausible °C number from stdout; empty uses the built-in probe, which you should keep wherever it
 works. `tempCommandTimeoutMs` (default 5000) kills a helper that hangs.

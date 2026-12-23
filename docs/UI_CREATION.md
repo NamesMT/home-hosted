@@ -33,8 +33,8 @@ credential is refused `403 SESSION_REQUIRED`, because a UI is script on the pane
 success the panel adds `uploadedAt` and `files` (the count unpacked) to the installed `ui.json`.
 
 From the CLI, `home-hosted ui-switch` installs one from a GitHub release asset, a local zip
-(`--file ./ui.zip`) or a URL. A release asset is checked
-against the sha256 digest GitHub publishes for it.
+(`--file ./ui.zip`) or a URL. A release asset is checked against the sha256 digest GitHub publishes for
+it.
 
 **If it breaks:** `home-hosted ui-revert` (or *Revert to stock* in Global settings) brings the stock
 UI back. The installed copy is deleted, not archived — keep your own copy of the build. While a
@@ -103,7 +103,7 @@ version instead. Don't write `tag` or `unix` — this repo's build stamps those.
 8. **Give each page its own path.** Matching the stock paths keeps two UIs of one panel alike:
    `/w/<workspace>` (· `/servers` · `/logs` · `/settings`), `/w/<workspace>/servers/<id>`,
    `/global/overview`, `/global/settings`, `/proxy`.
-9. **Zip limits:** ≤ 20 000 entries and ≤ 512 MB uncompressed; no absolute paths, `..`, symlinks or
+9. **Zip limits:** ≤ 128 MB to upload, ≤ 20 000 entries and ≤ 512 MB uncompressed; no absolute paths, `..`, symlinks or
    drive letters.
 
 ## What a UI has to get right
@@ -176,11 +176,6 @@ For development, proxy `/api` from your dev server to a panel (`pnpm dev` in thi
 
 - [ ] `index.html` at the root of the zip (or of `.ui/` when you copy by hand), assets
       **root-absolute** (`/assets/…`, never `./assets/…`, which breaks on a deep link)
-- [ ] only relative `/api/...` calls
-- [ ] `401 AUTH_REQUIRED` → login screen
-- [ ] live data from SSE
-- [ ] deep links render, each page has its own path
-- [ ] assets self-hosted
-- [ ] works over plain http on a LAN
 - [ ] `ui.json` with a name and version (plus `repo`/`asset` to follow your releases)
-- [ ] usable at 320–390 px
+- [ ] every [rule of the road](#rules-of-the-road) holds: open a deep link, sign out, and try it on a phone
+      over plain http

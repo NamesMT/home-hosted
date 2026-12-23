@@ -70,14 +70,13 @@ temperature — are set in **Global settings → Host vitals**.
 
 ### Panel-wide alerts
 
-Host vitals, scheduled backups and certificates belong to the panel, not to one workspace, so **every workspace's**
-destinations get them. Switch the toggle off where you do not want them.
+Host vitals, scheduled backups and certificates belong to the panel, not to one workspace, so **every
+workspace's** destinations get them. Switch the toggle off where you do not want them.
 
 - **Scheduled backup**: one message when it starts failing, with the reason, and one when it works
-  again. Further failures in between are silent. Output of
-  a `dump` hook is left out, since it may hold a credential; the Backups settings show it. A backup you
-  take by hand sends nothing, and switching the schedule off closes the alert silently.
-  A failing [copy off the machine](./BACKUPS.md#a-copy-off-the-machine) of a scheduled archive is told the
+  again. Further failures in between are silent. Output of a `dump` hook is left out, since it may hold
+  a credential; the Backups settings show it. A backup you take by hand sends nothing, and switching the
+  schedule off closes the alert silently. A failing [copy off the machine](./BACKUPS.md#a-copy-off-the-machine) of a scheduled archive is told the
   same way. The message names the archive, not the reason, which can quote what the command printed.
 - **Certificate**: one message when **14 days** are left, or a sixth of its lifetime when that is less
   (a 6-day certificate: 1 day), and one when its names have a good certificate again. It watches what
@@ -108,8 +107,7 @@ covers every service other than Telegram:
 The JSON body carries the event under several names (`text`, `content`, `title`, `message`, `reason`,
 `server`, `label`, `at`), so a receiver reads whichever it knows. `workspaceId` names the workspace the
 server or job belongs to (absent on a test send). With more than one workspace, the message names the
-server as `workspace/server`. `format: text` sends the message
-alone, which is what ntfy expects.
+server as `workspace/server`. `format: text` sends the message alone, which is what ntfy expects.
 
 Headers are `Name: value` per line, split on the **first** colon. `${ENV}` expands in the URL and the
 values, so a token can stay out of `settings.json`:
@@ -150,8 +148,7 @@ unreachable URL is visible rather than silently swallowing alerts.
 process cannot flood one destination and one destination's window never silences another. Its box
 edits **seconds**; `0` turns the throttle off.
 
-- The window lives in the panel's memory, so restarting the panel starts a new one: the first
-alert after a start is always sent.
+- The window lives in the panel's memory, so the first alert after a panel restart is always sent.
 - A failed send does not start the window, so the next alert still goes out.
 - A state change inside the window is not lost: if a server goes unhealthy, recovers and goes unhealthy
   again, the state it ends in is sent when the window closes. A flap that ends where it began stays

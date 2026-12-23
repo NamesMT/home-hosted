@@ -45,26 +45,17 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 
 - **A hand-written mirror of a schema drifts the moment the schema grows** — read the parity from source rather than re-implementing the schema. (`isFrameShape`, `src/shared/live-frames.ts`; `test/shared/live-frames.test.ts`)
 - **A guard over a hand-written file list covers only the files somebody remembered, and a scan that reads one file by path stops covering what moves out of it** — discover the set (read the directory) and assert a count floor. (`contractsSource`, `test/support/uis.ts`)
-- **A size limit that only reads `content-length` has a door: `Transfer-Encoding: chunked`** — bound the body before it is parsed. (`src/middleware/body-limit.ts`)
-- **`hono/body-limit` cannot wrap an srvx request**, and the unit suite cannot see it — use `src/middleware/body-limit.ts`.
+- **A size limit that only reads `content-length` has a door: `Transfer-Encoding: chunked`** — bound the body before it is parsed. `hono/body-limit` cannot wrap an srvx request, which the unit suite cannot see. (`src/middleware/body-limit.ts`)
 - **A wall-clock budget cannot detect a per-frame file read** — assert on the call, not on elapsed time. (`test/services/frame-budget.test.ts`)
 - **Three CPU numbers are not interchangeable** — `loadAvg` is a task count, `cpuUsedPercent` a share; a threshold against the wrong one fires on an idle box.
-- **A reading's absence, band, scale and aggregate each have one home** — see [`READINGS.md`](READINGS.md).
 - **A guard asking "did we spawn it?" skips every adopted process** — liveness is a question about the pid, not the spawn.
 - **A refusal naming a pid does not name the row** — attribute the holder from the walk that decided it. (`src/providers/proc.ts`)
 - **A compose stack is not a process tree** — the wrapper's reading watches nothing; sample the containers. (`src/providers/docker.ts`)
 - **The docker cache answers only for the targets it asked about** — refresh inside the window for a stack the cache was not filled for. (`src/providers/docker.ts`; `test/providers/docker.test.ts`)
 - **A cooldown is per destination and reason, not per state** — a state change swallowed by a running cooldown never sends. (`src/services/notifications.ts`; `test/services/notifications.test.ts`)
-- **`defaults` in the notifications block is ignored by any destination that carries its own toggles** — read the destination's own block.
 - **A `load` hook runs only once the entry is *answering*** — a server that never binds its port never loads its dump.
-- **`GET /api/servers/:id` carries the hooks at `server.config.dump`, not `server.dump`** — the view nests them under `config`.
-- **Restoring a backup rewrites `servers.config.json` from the archive** — a hook edited after the backup is lost.
-- **A DDNS failure is retried forever unless the provider sets `permanent`** — most do not.
-- **A spawn that never started reports differently from one that threw** — unify it before deciding an outcome.
 - **An SSE stream looks dead under a 3-second probe, and that is not a bug** — a keep-alive interval longer than the probe reads as a stall. (`src/helpers/event-stream.ts`)
-- **A request path and its SSE fan-out are cheap** — do not "optimise" them on suspicion. (`src/helpers/event-stream.ts`)
-- **`/_hh/backups` is `POST`-only** — a `GET` there answers a *plan* with `200`, which reads as an applied backup.
-- **`migrate` prints "moving N job(s)" before it has asked, and writes nothing until you consent** — the plan is not the write. (`src/services/backups.ts`)
+- **`migrate` prints "moving N job(s)" before it has asked, and writes nothing until you consent** — the plan is not the write. (`src/cli/migrate.ts`)
 - **`refused` in `/api/meta` is about credential *kind*, not scopes** — the scope refusal lives in the route. (`src/api/state.ts`)
 - **`features` in `/api/meta` means "switched on", not "runnable"**, and `proxy` is not a settings-patch key.
 
@@ -83,12 +74,11 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 
 - **An unroutable route is left out of the render, never thrown for** — only a save refuses a route it adds or changes (`routeProblems`). (`src/services/proxy.ts`; `test/services/proxy.test.ts`)
 - **A manual certificate is loaded by path, so the rendered configuration cannot carry its content** — the certificate carries its content's fingerprint as a `tags` entry, which is what makes the render change. (`src/services/proxy.ts`; `test/services/proxy.test.ts`)
-- **A host, a path and an upstream each have exactly one parser** — a second spelling of "same host" or "same prefix" is how a route shadowed another. (`src/shared/proxy-form.ts`; `test/services/proxy-config.test.ts`)
+- **A host, a path and an upstream each have exactly one parser** — a second spelling of "same host" or "same prefix" is how a route shadowed another. Use `routeHostKey`, `canonicalRoutePath` and `upstreamTarget`. (`src/shared/proxy-form.ts`; `test/services/proxy-config.test.ts`)
 - **A Caddy name no automation policy names gets the public CA** — local-only names are named in the internal policy, and `local` is decided from the stored leaf. (`src/services/proxy-config.ts`; `test/services/proxy-config.test.ts`)
 
 ## UI
 
-- **A control that explains a field goes after that field, through the layout** — `FormSection.slots` names an anchor field; a section-level slot renders only after the whole block. Assert position, and in **every** UI. (`uis/noc-console/test/server-form-fields.test.ts`)
 - **With auth off, `authRequired` and `authenticated` never change** — watch `streamDecision(session)`, not the flags.
 - **A form copying live state guards per block and copies detached** — a shallow copy aliases nested groups.
 - **A guarded fill may write only the fields its own guard covers** — a snapshot that does not cover everything the block writes silently un-guards it. (`uis/stock/test/settings-tls-revert.test.ts`; `uis/stock/test/settings-pages.test.ts`)
@@ -107,9 +97,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **A countdown and an elapsed time are different formatters, and the types cannot tell them apart** — `relativeFrom` for a future instant, `formatDuration` for a span. (`src/shared/ui-format.ts`; `uis/stock/test/jobs-edit.test.ts`)
 - **A formatter's unit ladder is half the format** — `relativeFrom` stopped at minutes, so a job due in two hours read "in 0m". (`src/shared/ui-format.ts`; `test/shared/ui-format.test.ts`)
 - **A contrast token is validated on the surface it is used on, and there is more than one** — a status tone is painted on its own tint, which is a different surface from the page. (`uis/stock/test/contrast.test.ts`, `uis/noc-console/test/contrast.test.ts`)
-- **`(s)` is an unfinished plural, not a neutral one** — `1 server(s)` in a header. (`uis/noc-console/test/plural-counts.test.ts`)
 - **A page rendered only through a CDN is blank offline** — render from `spec.json` first. (`src/openapi-reference.ts`; `test/api/panel.test.ts`)
-- **A download link names a file the panel lists, never one it assumes**. (`uis/stock/test/server-detail-download.test.ts`)
 - **An outcome rendered at the end of a scrolling body is not an outcome** — put it beside the control. (`uis/noc-console/test/settings-save-feedback.test.ts`)
 - **`minmax(<fixed px>, 1fr)` cannot shrink below its floor** — a grid track stays 280 px in a 320 px container. (`uis/noc-console/test/mobile-layout.test.ts`)
 - **A template that reaches into the API namespace from markup does not mount with a mocked client** — pass the client in, never import it in the template.
@@ -119,10 +107,8 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **Pinning two columns can leave no window between them** — narrow-table rules must keep a middle track. (`uis/noc-console/test/mobile-layout.test.ts`)
 - **`overflow-x: auto` with nothing else is an invisible scroll, so it reads as a clipped table** — every horizontal scroller carries `.scroll-hint-x`. (`uis/stock/src/styles.css`; `uis/stock/test/mobile-layout.test.ts`)
 - **`flex-1` beside a default-flex sibling takes the row, and `truncate` does not save the label** — give the label a floor. (`uis/stock/test/mobile-layout.test.ts`)
-- **A badge and a sub-line must not say the same thing** — a count in both places reads as two facts.
 - **A shortcut hint describes the page, not the console** — a status bar hint that names a console shortcut is wrong on every other page. (`uis/noc-console/test/status-hint-keys.test.ts`)
 - **A bare `<select>` in a header row has no accessible name** — label it. (`uis/noc-console/test/select-accessible-name.test.ts`)
-- **`Intl.DateTimeFormat(undefined, …)` follows the browser, not the panel's language** — pass the locale. (`uis/stock/test/format-locale.test.ts`)
 
 ## Data
 
@@ -139,7 +125,6 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **Server args are logged before `${VAR}` expansion**, so a secret never reaches logs, SSE or Telegram.
 - **A certificate is valid only inside its window** — `validityError()` checks both ends.
 - **A removed server takes every per-id artifact with it** — a fourth per-id store joins that branch, and `secretEnv` already is one. (`src/services/supervisor.ts`; `test/services/supervisor.test.ts`)
-- **A route path is normalised once** — `pathKey` and the Caddy matcher read the same form.
 - **`EPERM` from `process.kill(pid, 0)` means alive** — one definition (`src/providers/port.ts`).
 - **A state file is not proof a process is ours** — check `nannyIsAlive` before signalling a pid read from a file.
 - **Removing a workspace deletes its state dir**, which can hold the only record of a survivor — `remove()` refuses while a stop reports one.
@@ -152,7 +137,6 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **`jsonBody(x)` / `resolver()` builds `x`** — at module level it undoes lazy loading; use a getter (`ERROR_RESPONSES`). (`src/openapi.ts`)
 - **A long-lived connection re-checks its credential without sliding the session** (`{ slide: false }`), or an open tab keeps a revoked session alive.
 - **With `trustProxy: true`, srvx's `req.ip` is client-chosen** — never key a security limit on the address alone.
-- **A module-level schema is `lazy(() => type(…))`, and nothing at module level calls one** — building one at import materialises every `lazy()` it reaches (import cost). (`src/shared/lazy.ts`; `test/shared/lazy.test.ts`)
 - **ArkType errors are not `Error`s** — assert `expect(x).not.toBeInstanceOf(type.errors)`. (`test/shared/contracts.test.ts`)
 - **An optional property (`'x?'`) rejects an explicit `undefined`** — omit the key.
 - **`onUndeclaredKey('ignore')` does not reach a nested group** — declare it on the nested group too.
@@ -168,17 +152,18 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **A panel-wide route whose *answer* is per-workspace data is the cheap way around a limit**. (`src/api/state.ts`, `src/api/workspaces/$.routes.ts`, `src/api/events.ts`)
 - **A lookup before the limit is an existence oracle over the workspace you may not read**. (`src/api/events.ts`; `test/api/stream-resume.test.ts`)
 - **Narrowing what a route *reads* is half a limit when a write replaces the same list**. (`src/api/proxy.ts`, `src/services/state.ts`)
-- **A `read` route that spawns a process is a spawn amplifier** — `GET /api/host/temperature` runs a helper per request. (`src/api/wsl-temperature.ts`; `test/api/routes.test.ts`)
 - **A legacy `.control-secrets.json` fixture must use base64 for `salt` and `hash`**, and the salt is per-file.
 
 ## Testing and building
 
 - **"A mount cannot check this" is a claim to verify** — check the component's props before writing a source scan. (`uis/noc-console/test/restart-required-chip.test.ts`)
 - **Time the route, not the fixture** — a slow scope test was one route downloading an engine; send a body the schema refuses so the guard runs and the work does not. (`test/middleware/token-scopes.test.ts`)
-- **`supervisor-health`, `supervisor` and `supervisor-persistent` are slow on purpose** — they spawn real children and time real probes; do not stub them. (`test/services/`)
+- **`supervisor-health`, `supervisor` and `supervisor-persistent` tests are slow on purpose** — they spawn real children and time real probes; do not stub them. (`test/services/`)
 - **A bulk probe can log itself out** — sorted routes reach `POST /api/auth/logout` early and every later write answers `401`; when a loop and a single request disagree, believe the single request. (`scripts/audit-auth.mjs`)
 - **`Set-Cookie` is not a `cookie` value** — send back only the part before the first `;`; Node's `fetch` keeps no jar.
 - **A probe measures the last build, not `src/`** — `dist/cli.js` and `uis/stock/dist` are whatever bundled last; `pnpm run build` before believing a probe.
 - **The panel's floor is ~240 MB resident, and that is normal** — investigate only if boot passes 250 MB; a growing baseline is the leak signal.
+- **A guard over a doc or config fact reads the value from the code, never restates it** — a guard that hardcodes the answer agrees with itself. (`test/scripts/cli-commands-exist.test.ts`)
+- **`pnpm-workspace.yaml`'s `allowBuilds` is load-bearing** — dropping an entry makes `pnpm install` exit 1.
 - **A literal `\n` in a pattern fails on a CRLF checkout; `^`/`$` with `m` do not** — anchor rather than normalise.
 

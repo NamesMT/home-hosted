@@ -1,9 +1,8 @@
 # Jobs
 
-A **job** is a reusable command that runs on demand or on a schedule. **Its exit code is the outcome**: `0` succeeded, anything else failed. Unlike a
-[server](./SERVERS.md) there is nothing to keep up: no port, health probe or restart.
-
-Leave the schedule blank and choose **Run now** whenever you need the command. Manual jobs skip boot catch-up.
+A **job** is a reusable command that runs on demand or on a schedule. **Its exit code is the outcome**:
+`0` succeeded, anything else failed. Unlike a [server](./SERVERS.md) there is nothing to keep up: no port,
+health probe or restart.
 
 Create one from the **Jobs** page (cron presets, a live preview of the next three runs), with
 `home-hosted job add <id> [--schedule "<cron>"] -- <command>` ([CLI.md](./CLI.md#jobs)), or write it
@@ -102,14 +101,10 @@ A value for an undeclared name is refused, and a run receives values only for na
 ```bash
 home-hosted job ls                              # schedule, next run, last outcome
 home-hosted job run nightly-backup              # waits; exits 0 only when the run succeeded
-home-hosted job run nightly-backup --detach     # starts it and returns
-home-hosted job stop nightly-backup
-home-hosted job disable nightly-backup          # and `enable`
-home-hosted job runs nightly-backup             # the last runs, newest first
-home-hosted job log nightly-backup --run <runId> --follow
+home-hosted job log nightly-backup              # what its runs wrote
 ```
 
-Every `job` command talks to the running panel. More in [CLI.md](./CLI.md#jobs).
+Every `job` command talks to the running panel. All of them: [CLI.md](./CLI.md#jobs).
 
 <details>
 <summary>Where a run's output and history go</summary>

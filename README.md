@@ -22,7 +22,7 @@ It is also the one place that knows your servers, so a script — or a coding ag
 [![License](https://img.shields.io/npm/l/home-hosted.svg)](https://github.com/NamesMT/home-hosted/blob/main/LICENSE)
 [![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
 
-[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-ai-agents-scripts-and-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
+[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-ai-agents-scripts-and-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔌 API](./docs/API.md) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
 
 </div>
 
@@ -52,10 +52,6 @@ Running services on a home server or dev box usually forces a bad trade-off:
 🙂✨ home-hosted sits in the sweet spot: cross-platform, one `npx` command, no Docker, and no separate
 Caddy, DDNS or PM2 to babysit. A declared server comes back supervised, HTTPS-routed and backed up,
 and your agents get MCP, skills and OpenAPI to inspect and manage it.
-
-<sub>*Scripts and scheduled jobs too: run them on demand or on a cron, and a failure — a crash, a
-failing probe, a job that did not finish — reaches your webhook or Telegram instead of waiting for
-you to notice.*</sub>
 
 ```text
                    ┌──────────────────────────────────────┐
@@ -102,7 +98,8 @@ npx home-hosted down       # stop the panel *and* everything it started
 ```
 
 Open **<http://127.0.0.1:3999>** and sign in with what `up` printed — `sign in as default / <secret>`:
-account id `default`, that secret. Set your own under **Global settings → Accounts**. Then supervise something — **➕ Add server** in the panel, or:
+account id `default`, that secret. Set your own under **Global settings → Authentication**. Then
+supervise something — **➕ Add server** in the panel, or:
 
 ```bash
 npx home-hosted add web --port 4000 --secret-env DATABASE_URL -- node server.js   # declare it (panel up or not)
@@ -170,10 +167,9 @@ running when it stops. On Linux, a user service waits for a login after a reboot
 
 ## 🤖 AI Agents, scripts and tools
 
-Great for you, better still for AI agents: the panel already holds what an agent would otherwise
-guess, dig for and keep track of — which servers exist, their config, ports and status, and which
-process is a stray. It keeps servers alive across chat sessions and harness restarts, so a fresh
-session picks up where the last one left off.
+The panel already holds what an agent would otherwise guess: which servers exist, their config, ports
+and status, and which process is a stray. Servers outlive the chat session that started them, so a
+fresh session picks up where the last one left off.
 
 <details>
 <summary><b>🤖 Teach the agents on this machine</b></summary>
@@ -195,8 +191,7 @@ instead and keep the panel home and owner shell out of reach ([security guide](.
 <details>
 <summary><b>🔌 Connect Claude Code, Codex or any MCP client</b></summary>
 
-Your panel is already running, so this is the whole setup — one command prints the block your client
-reads:
+One command prints the block your client reads:
 
 ```bash
 home-hosted mcp --print-config --client claude --scope read,logs  # .mcp.json, plus the one-line `claude mcp add-json`
@@ -208,8 +203,7 @@ These entries are read-only. Omitting `--scope` grants every tool, including com
 Add `lifecycle` for operations, or use HTTP with an account narrowed to named servers
 ([SECURITY.md](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something)).
 
-Tools for servers, logs, lifecycle and jobs, each a call on the panel's own API. An agent on another
-machine connects to `POST /api/mcp` with an account's bearer credential instead of a subprocess
+An agent on another machine connects to `POST /api/mcp` with an account's bearer credential instead of a subprocess
 ([API.md](./docs/API.md#mcp)). More: [CLI.md](./docs/CLI.md#mcp).
 
 </details>
@@ -300,17 +294,15 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
 | 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with an optional memory ceiling |
 | 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with alert thresholds |
-| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds and DNS changes |
-| 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more |
-| 🔀 **Reverse proxy** | One Caddy engine with automatic HTTPS: `git.example.com` → a Gitea entry, `panel.example.com` → the panel |
+| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups and expiring certificates ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
+| 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
+| 🔀 **Reverse proxy** | One Caddy engine, installed and supervised by the panel, with automatic HTTPS or your own certificates: `git.example.com` → a Gitea entry, `panel.example.com` → the panel ([REVERSE_PROXY.md](./docs/REVERSE_PROXY.md)) |
 | 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. Each can be [copied off the machine](./docs/BACKUPS.md#a-copy-off-the-machine) and checked |
 | 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running** ([SERVERS.md](./docs/SERVERS.md#deploying)) |
 | 🗓 **Jobs** | Run reusable commands on demand or on a 5-field cron schedule. Get notified when a run fails ([JOBS.md](./docs/JOBS.md)) |
 | 🔐 **Per-server secrets** | Names in the entry, values in the workspace secrets file (0600) — never in the config, and a backup carries them |
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |
 | 🖥 **Cross-platform** | Linux, macOS and Windows — no shell utilities assumed |
-| 🤖 **Discoverable by agents** | `hh skills` teaches the coding agents on this machine what the panel knows, so they act through it instead of guessing |
-| 🔌 **MCP server** | `hh mcp` (stdio) or `POST /api/mcp` (HTTP) hands an AI tool the panel's servers, logs and lifecycle as tools, limited by the credential's scopes |
 
 </details>
 
@@ -334,7 +326,7 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 | | |
 | --- | --- |
 | panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `.alerts/` (which panel alerts are standing), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer) |
-| per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.state/` |
+| per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.logs/jobs/<id>.log`, `.state/` |
 
 </details>
 
@@ -394,9 +386,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted skills` | install, refresh, export or remove the agent skill (`skills status`, `skills uninstall`, `--target`, `--dir`, `skills export`) |
 | `home-hosted mcp` | serve the panel to an AI tool as an MCP server over stdio (`--print-config`, `--scope`) |
 
-Every command takes `--help` (`home-hosted add --help`) for its own flags, and `home-hosted --help`
-lists them all. `--json` prints one document. Scripting rules and exit codes:
-[CLI.md](./docs/CLI.md#for-scripts).
+`--json` prints one document. Scripting rules and exit codes: [CLI.md](./docs/CLI.md#for-scripts).
 
 **Upgrading:** a newer release reads an older config; `home-hosted migrate --dry-run` shows what it
 would change, and a config it cannot read stops `up` with the exact problem —
@@ -410,30 +400,9 @@ would change, and a config it cannot read stops `up` with the exact problem —
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
 you set your own.
 
-For LAN access, change the first-run secret in **Global settings → Accounts**. A custom secret of
-fewer than 8 characters is accepted, but every sign-in is flagged as weak until you replace it. Use a
-long, unique one.
-
-See [Security](./docs/SECURITY.md) for account scopes, recovery and secret storage.
-
----
-
-## 🔔 Notifications
-
-A message when something happens while you are not looking: a server that gave up restarting, a
-failing health check, a recovery, a host threshold, a DNS change — to Telegram chats and webhooks.
-**[NOTIFICATIONS.md](./docs/NOTIFICATIONS.md).**
-
-## 🌐 Dynamic DNS
-
-**Workspace settings → Dynamic DNS** keeps hostnames pointed at this machine's public IP; a provider
-is called only when the address changed. **[DDNS.md](./docs/DDNS.md).**
-
-## 🔀 Reverse proxy
-
-One Caddy engine in front of everything, installed and supervised by the panel, with automatic HTTPS
-(or your own certificates): route a hostname to any server, to an external address, or to the panel.
-**[REVERSE_PROXY.md](./docs/REVERSE_PROXY.md).**
+Use a long, unique secret: one of fewer than 8 characters is accepted, but every sign-in is flagged as
+weak until you replace it. Account scopes, recovery and secret storage:
+**[SECURITY.md](./docs/SECURITY.md)**.
 
 ---
 
@@ -459,15 +428,8 @@ The panel serves whatever static site is in `$HHOSTED_HOME/.hh/.ui`. **Global se
 takes a zip, `home-hosted ui-switch --asset noc-console` installs the NOC console from a release, and
 `home-hosted ui-revert` brings back the stock UI if yours breaks.
 
-<details>
-<summary><b>🤖 Have an agent build the UI you actually want</b></summary>
-
-> Help me build a UI for `home-hosted`: a nostalgic game theme — servers as a party menu, health as HP
-> bars, logs in a text box. Follow `docs/UI_CREATION.md` and `docs/API.md`.
-
-[UI_CREATION.md](./docs/UI_CREATION.md) is the contract: install, `ui.json`, the rules and a checklist.
-
-</details>
+An agent can build the one you actually want: point it at
+**[UI_CREATION.md](./docs/UI_CREATION.md)**, which has a prompt to start from, the rules and a checklist.
 
 ---
 
@@ -516,11 +478,6 @@ reached by IP). IPs and local names never need it.
 ## 🗂 Working on it
 
 Building, testing and the dev server: [CONTRIBUTING.md](https://github.com/NamesMT/home-hosted/blob/main/CONTRIBUTING.md).
-
-**The docs:** [servers](./docs/SERVERS.md) · [jobs](./docs/JOBS.md) · [CLI](./docs/CLI.md) ·
-[API](./docs/API.md) · [backups](./docs/BACKUPS.md) · [reverse proxy](./docs/REVERSE_PROXY.md) ·
-[DDNS](./docs/DDNS.md) · [notifications](./docs/NOTIFICATIONS.md) · [security](./docs/SECURITY.md) ·
-[building a UI](./docs/UI_CREATION.md).
 
 **Built on home-hosted:** [dsh-home-hosted](https://github.com/NamesMT/dsh-home-hosted) — server
 management with boot autostart inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
