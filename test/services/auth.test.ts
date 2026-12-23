@@ -248,6 +248,19 @@ describe('auth service', () => {
     expect(auth.validate(other.token), 'the account\'s other sessions end').toBeNull()
   })
 
+  it('keeps that session for an account other than `default`', async () => {
+    const { auth, secrets } = await makeAuth()
+    seedAccount(auth, secrets, 'a-good-password')
+    seedAccount(auth, secrets, 'another-password', { id: 'teammate', scopes: ['read'] })
+
+    const mine = auth.login('teammate', 'another-password', null)
+    if (!mine.ok)
+      throw new Error('login failed')
+    auth.setAccountSecret('teammate', 'a-different-password', { keepToken: mine.token })
+
+    expect(auth.validate(mine.token)).not.toBeNull()
+  })
+
   it('ends the sessions of the account it revokes, and no others', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')

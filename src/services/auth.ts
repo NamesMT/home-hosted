@@ -471,7 +471,7 @@ export class AuthService {
     }
     const session = keep === null ? undefined : this.sessions.get(keep)
     if (session !== undefined)
-      session.passwordRevision = this.secrets.passwordUpdatedAt
+      session.passwordRevision = this.secrets.account(id)?.updatedAt ?? null
     this.notifyCredentialsChanged()
   }
 
