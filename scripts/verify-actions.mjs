@@ -48,7 +48,7 @@ async function api(path, init = {}) {
     ...init,
     headers: {
       'content-type': 'application/json',
-      ...(TOKEN === null ? {} : { authorization: `Bearer ${TOKEN}` }),
+      'authorization': `Bearer ${TOKEN}`,
       ...(init.headers ?? {}),
     },
   })
@@ -339,7 +339,7 @@ async function main() {
 
     const login = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ id: 'verify', secret: TOKEN?.split(':').slice(1).join(':') ?? '' }),
+      body: JSON.stringify({ id: ACCOUNT, secret: SECRET }),
     })
     record('sign in', login.status === 200, `status ${login.status}`)
     const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? ''

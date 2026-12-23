@@ -22,7 +22,6 @@
  * `elementFromPoint` ignores backgrounds); placeholders fit their inputs; every control has a name.
  */
 import { spawn } from 'node:child_process'
-// @ts-check
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -138,15 +137,14 @@ async function startPanel() {
 
   // `HHOSTED_SECRET` chooses the secret; without it `account create` generates a random one.
   await run(['account', 'create', 'smoke', '--scope', 'read,lifecycle,config,proxy,admin'], { HHOSTED_SECRET: secret })
-    .catch(async (error) => {
+    .catch((error) => {
       throw new Error(`could not seed the smoke account: ${error.message.split('\n')[0]}`)
     })
 
-  const up = await run(['up', '--port', String(PORT)])
+  await run(['up', '--port', String(PORT)])
     .catch((error) => {
       throw new Error(`the panel did not start: ${error.message}`)
     })
-  void up
 
   return { home, user: 'smoke', secret, stop: () => run(['down']).catch(() => {}) }
 }
@@ -267,7 +265,7 @@ async function inspectPage(page) {
 async function paintedOverControls(page) {
   const boxes = await page.evaluate(() => {
     const found = []
-    for (const [index, control] of [...document.querySelectorAll('button, a[href], input, select, textarea')].entries()) {
+    for (const control of document.querySelectorAll('button, a[href], input, select, textarea')) {
       const box = control.getBoundingClientRect()
       if (box.width === 0 || box.height === 0)
         continue
@@ -283,15 +281,12 @@ async function paintedOverControls(page) {
       if (onTop !== control && !control.contains(onTop))
         continue
       found.push({
-        index,
         // A pixel or two in from the edge, so a neighbouring control's border is not in the crop.
         x: Math.round(box.left) + 1,
         y: Math.round(box.top) + 1,
         width: Math.max(1, Math.round(box.width) - 2),
         height: Math.max(1, Math.round(box.height) - 2),
         label: `${control.tagName.toLowerCase()}${(control.textContent ?? '').trim().length === 0 ? (control.getAttribute('aria-label') === null ? '(no accessible name)' : `"${control.getAttribute('aria-label')}"`) : `"${(control.textContent ?? '').trim().slice(0, 24)}"`} [${Math.round(box.left)},${Math.round(box.top)}]`,
-        // Marked rather than removed: removing one can reflow the ones after it.
-        style: cs.cssText,
       })
     }
     return found
@@ -421,7 +416,6 @@ async function exerciseFormSave(page, base) {
     await page.request.delete(`${base}/api/workspaces/${workspace}`)
     return
   }
-  const original = (await before.json()).defaults?.logBufferLines
 
   await page.goto(`${base}/w/${workspace}/settings`, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(1500)
@@ -458,7 +452,6 @@ async function exerciseFormSave(page, base) {
   }
   finally {
     // Remove the workspace, so a run against a real instance is left as it was found.
-    void original
     await page.request.delete(`${base}/api/workspaces/${workspace}`)
   }
 }

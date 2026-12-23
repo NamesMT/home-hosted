@@ -73,8 +73,7 @@ for (const route of writes) {
   }
   const exempt = ANONYMOUS_EXEMPT.get(route)
   if (exempt !== undefined) {
-    // The exemption is only honest if the route really does answer: a 401 there would mean sign-in is
-    // unreachable, which is a worse defect than an open route.
+    // An exempt route must really answer: a 401 here would mean nobody can sign in.
     if (status === 401 || status === 403)
       fail(`${route} refused an anonymous caller, but ${exempt}`)
     continue
@@ -133,7 +132,7 @@ else {
     else
       reached += 1
   }
-  for (const [method, expected] of [['PATCH', [200]], ['DELETE', [200]]]) {
+  for (const method of ['PATCH', 'DELETE']) {
     const path = `/api/auth/accounts/${SUBJECT}`
     let status
     try {
@@ -143,7 +142,7 @@ else {
       unreachable.push(`${method} ${path} could not be called — ${error.message}`)
       continue
     }
-    if (!expected.includes(status))
+    if (status !== 200)
       unreachable.push(`${method} ${path} -> ${status}`)
     else
       reached += 1

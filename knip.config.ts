@@ -2,7 +2,7 @@ import type { KnipConfig } from 'knip'
 
 /**
  * Dead-code and unused-dependency detection for `pnpm knip`. Run after refactors;
- * every suppression needs a reviewed reason; unverified entries are marked.
+ * every suppression needs a reviewed reason.
  */
 const config: KnipConfig = {
   // The CLI dispatches through lazy `import()`s in `src/cli.ts`, and citty command modules export
@@ -18,8 +18,6 @@ const config: KnipConfig = {
     'uis/vite.shared.ts',
     // Selected by `vitest --sinceLastRun`; never imported.
     'test/support/changed-since-commit.ts',
-    // Run by `pnpm run brand`.
-    'scripts/build-social-preview.mjs',
   ],
 
   project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue}'],
@@ -29,7 +27,7 @@ const config: KnipConfig = {
 
   /**
    * UI lib barrels re-export @shared/* for local views; composable refs and types are read by
-   * Vue views and tests. Unverified suppressions are marked beside the entry.
+   * Vue views and tests.
    */
   ignoreIssues: {
     // UI lib barrels and contract types used by local views.
@@ -46,9 +44,6 @@ const config: KnipConfig = {
     'src/config/store.ts': ['types'],
     // `requestIp` is re-exported here and imported from `#src/middleware/loopback` by `api/auth`.
     'src/middleware/auth.ts': ['exports'],
-    // citty `*Args`, read by `defineCommand`, and the prompt helper they share.
-    'src/cli/secret.ts': ['exports'],
-    'src/cli/io.ts': ['exports'],
     // Test helpers reached only through a template string or a dynamic path.
     'test/helpers/stock-copy.ts': ['exports'],
     'test/support/capabilities.ts': ['exports'],

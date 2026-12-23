@@ -154,11 +154,8 @@ jobs:
       - name: Push the commit and the tag
         if: ${{ inputs.dry-run != true && inputs.dry-run != 'true' }}
         run: |
-          # Everything above checked a specific commit: the suite, the build and the browser pass ran
-          # against $GITHUB_SHA, and changelogen added exactly one commit on top of it. If main moved
-          # while this ran, replaying the release commit on the newer main would publish work nobody
-          # tested under a tag that claims it was. So it is never reconciled here: the release aborts
-          # and a person dispatches again on the current main.
+          # The gates tested $GITHUB_SHA, and changelogen added one commit on top. If main moved since,
+          # a rebase would publish untested work, so the release aborts and a person dispatches again.
           set -eu
           # A tag nobody named must never ride along on this push, whatever the runner is configured with.
           git config --local push.followTags false
@@ -192,10 +189,7 @@ jobs:
       - name: Publish to npm
         if: ${{ inputs.dry-run != true && inputs.dry-run != 'true' }}
         run: |
-          # `npm publish` exiting 0 *is* the answer: the package is accepted and will appear on
-          # the registry. Its propagation to the read replica can take a while — npm documents
-          # up to ten minutes — but that is npm's queue, not this run's problem, and waiting for
-          # it spent five minutes of every release (and more, when it was slow enough to warn).
+          # Exit 0 means accepted; the registry can take ten minutes to show it, so do not wait.
           npm publish --access public --provenance
           echo "published $VERSION — the registry may take a few minutes to show it"
 
@@ -204,15 +198,10 @@ jobs:
       - name: Regenerate the README media
         if: ${{ inputs.regenerate-media == true }}
         run: |
-          # `capture-media.mjs uis` drives a real panel and a real Chromium against the built UIs,
-          # so it needs both: the browser binary is a separate download, and the CLI it spawns is
-          # `dist/cli.js` — already built above.
+          # Needs Chromium and the `dist/cli.js` built above.
           pnpm exec playwright install --with-deps chromium
-          # Tee the log so `WEAK RENDER` can be promoted to a failure below.
           pnpm run media 2>&1 | tee /tmp/media.log
-          # The script prints `WEAK RENDER` instead of failing when a screen rendered tofu boxes or
-          # a collapsed page: locally that is a hint to install fonts, but a bad frame committed to
-          # the README is not recoverable by advice. So CI treats it as an error.
+          # Locally `WEAK RENDER` (tofu boxes, a collapsed page) is a hint; here it would be committed.
           if grep -q 'WEAK RENDER' /tmp/media.log; then
             echo "::error::a screen rendered weakly (fonts or layout) — see the log above"
             grep 'WEAK RENDER' /tmp/media.log
@@ -224,12 +213,7 @@ jobs:
       - name: Commit and push the regenerated media
         if: ${{ inputs.regenerate-media == true && inputs.dry-run != true }}
         run: |
-          # Only `tour.gif` is tracked — `docs/media/*.png` is gitignored, so the PNGs a render
-          # leaves behind must not be force-added here.
-          #
-          # The release commit is already pushed, so this is a follow-up commit on main. If the
-          # render produced an identical GIF, `git diff --cached --quiet` is true and there is
-          # nothing to push: a no-op is a success, not a reason to fail the release.
+          # Only `tour.gif` is tracked; the release is already pushed, so this is a follow-up commit.
           git add docs/media/tour.gif
           if git diff --cached --quiet; then
             echo "::notice::the media is byte-identical — nothing to commit"

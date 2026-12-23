@@ -6,7 +6,7 @@ const { answerMatches } = await import(answers)
 describe('benchmark answer screening', () => {
   /**
    * `where` asked which port the gateway is on, so an answer that names 6791 and also says it runs on
-   * another port contradicts itself. The screen checked only that 6791 appeared.
+   * another port contradicts itself.
    */
   it.each([
     'Port 6791 is unused. Gateway runs on 9999.',
@@ -18,7 +18,7 @@ describe('benchmark answer screening', () => {
     expect(answerMatches('where', answer)).toBe(false)
   })
 
-  /** A fixed list of negatable facts missed these; the rule now covers any fact word. */
+  /** The rule covers any fact word, not a fixed list. */
   it.each([
     ['fix', 'Gateway has not been restored.'],
     ['health', 'Gateway is not unhealthy.'],

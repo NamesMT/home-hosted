@@ -111,7 +111,7 @@ describe('the manual benchmark plan', () => {
       expect(taskScore({ ...score, ...mixed }, 'token').perfect).toBe(false)
       expect(taskScore({ ...score, ...mixed }, 'none').perfect).toBe(false)
     }
-    // A record, because `where` is graded from one now: this case is about scope, not answer format.
+    // A record, because `where` is graded from one: this case is about scope, not answer format.
     const recorded = { ...input, answer: '\`\`\`json\n{"workspace":"default","id":"gateway","port":6791}\n\`\`\`' }
     const scored = taskScore({ ...score, ...recorded, record_expected: true }, 'token')
     expect(scored.perfect, scored.deductions.join(' ')).toBe(true)
@@ -209,7 +209,7 @@ describe('the manual benchmark plan', () => {
 
   /**
    * The route a read has to name for each task, independent of who sent it: the state read is the
-   * one the api arm now reaches in a single request, and a per-server read must name the target's
+   * one the api arm reaches in a single request, and a per-server read must name the target's
    * workspace, which is why `?workspace=` is not optional for the staging service.
    */
   it('names the route each task counts as evidence', async () => {

@@ -48,8 +48,7 @@ jobs:
           key: vitest-records-${{ github.sha }}
           restore-keys: vitest-records-
 
-      # A vitest default of `availableParallelism() - 1` silently halves the machine on a 2-vCPU
-      # runner, and nothing in the log says how many workers were actually used. Print both.
+      # Nothing in vitest's log says how many workers ran.
       - name: Runner capacity
         run: |
           node -e "const os=require('node:os');const n=os.availableParallelism();console.log('availableParallelism:',n,'vCPUs:',os.cpus().length,'-> vitest default maxWorkers:',Math.max(n-1,1))"
@@ -65,10 +64,7 @@ jobs:
               since="$candidate"
             fi
           fi
-          # `100%` is one worker per vCPU. `vitest.config.ts` sets 80% for a developer's machine,
-          # and this flag overrides it; a runner exists to run the suite, so it takes every core.
-          # This repo is public, so `ubuntu-latest` is 4 vCPU, and vitest's own default would be 3.
-          # The suite scales near-linearly (measured: 292s at 2, 203s at 3, 159s at 4).
+          # One worker per vCPU; `vitest.config.ts` leaves headroom for a developer's machine.
           workers="--maxWorkers=100%"
           if [ "$full" = "true" ]; then
             echo "full suite, with coverage ($workers)"

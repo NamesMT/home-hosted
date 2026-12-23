@@ -80,10 +80,7 @@ const { version: current } = JSON.parse(fs.readFileSync(path.join(root, 'package
 
 checkMcpMetadata()
 
-/**
- * After the bump, the version the workflow was dispatched with is now in `package.json`. It must equal
- * the requested one, so a metadata sync cannot quietly make a stale `package.json` look released.
- */
+/** `package.json` must hold the dispatched version, so a metadata sync cannot make a stale one look released. */
 function expectReleasedVersion(dispatched) {
   const { version: released } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   if (released !== dispatched) {
@@ -93,7 +90,7 @@ function expectReleasedVersion(dispatched) {
   console.log(`[release] ${released} is consistent across package.json and server.json`)
 }
 
-// `--verify-mcp <version>`: the bump landed, and it is the version the workflow was dispatched with.
+// `--verify-mcp <version>`: run after the bump.
 if (requested === '--verify-mcp') {
   expectReleasedVersion(process.argv[3] ?? '')
   process.exit(0)

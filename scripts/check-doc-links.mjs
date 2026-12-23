@@ -9,11 +9,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 
+/** What the package ships: `package.json#files`. */
+const PACKAGE_FILES = JSON.parse(fs.readFileSync('package.json', 'utf8')).files ?? []
+
 /** The docs the package ships: every `files` entry naming a `.md`, plus the markdown in a named directory. */
 function shippedDocs() {
-  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
   const docs = []
-  for (const entry of pkg.files ?? []) {
+  for (const entry of PACKAGE_FILES) {
     if (!entry.endsWith('.md') && !entry.startsWith('docs/'))
       continue
     if (fs.existsSync(entry) && fs.statSync(entry).isFile()) {
@@ -87,14 +89,13 @@ for (const file of [...SHIPPED, ...IN_REPO]) {
     }
     // A link out of a shipped doc must land on something the package ships.
     if (SHIPPED.includes(file) && !IN_REPO.includes(resolved) && !resolved.startsWith('.agentDocs/')) {
-      const entries = JSON.parse(fs.readFileSync('package.json', 'utf8')).files ?? []
       // A `files` entry either names the file itself or a directory that ships its contents.
-      const shipped = entries.some(entry => entry === resolved
+      const shipped = PACKAGE_FILES.some(entry => entry === resolved
         || (fs.existsSync(entry) && fs.statSync(entry).isDirectory() && resolved.startsWith(`${entry}/`)))
       // Allowed though unshipped: `docs/media/` (GitHub-rendered images, too large for the tarball) and
       // a directory (prose pointing at where something lives in the repo).
       const githubOnly = resolved.startsWith('docs/media/')
-      const isDirectory = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()
+      const isDirectory = fs.statSync(resolved).isDirectory()
       if (!shipped && !githubOnly && !isDirectory)
         problems.push(`${file} -> ${relative} (not in the package)`)
     }

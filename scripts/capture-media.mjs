@@ -218,8 +218,6 @@ async function withPanel(name, uiDist, run) {
   }
 }
 
-const shots = []
-
 async function shoot(page, url, name, { settle = 0, expect }) {
   await page.setViewportSize(FULL)
   await page.goto(url, { waitUntil: 'load' })
@@ -250,8 +248,7 @@ async function shoot(page, url, name, { settle = 0, expect }) {
     ? `[media] ${name} overflows ${fit.width}x${fit.height} (${fit.scrollWidth}x${fit.scrollHeight}) spill=${fit.spill.join(',')} \n`
     : `[media] ${name} fits ${fit.width}x${fit.height}\n`)
 
-  // No vision model here, so assert the render is real: fonts resolved (tofu boxes mean the
-  // font never loaded), text painted, and nothing collapsed to a zero-height page.
+  // Is the render real: fonts loaded (no tofu boxes), text painted, no collapsed page?
   const paint = await page.evaluate(() => ({
     fonts: document.fonts.status,
     families: new Set([...document.querySelectorAll('body *')].slice(0, 400).map(element => getComputedStyle(element).fontFamily)).size,
@@ -263,7 +260,6 @@ async function shoot(page, url, name, { settle = 0, expect }) {
 
   const { size } = await fs.promises.stat(path.join(mediaDir, `${name}.png`))
   process.stdout.write(`[media] ${name}.png (${Math.round(size / 1024)} KB)\n`)
-  shots.push({ name, file: path.join(mediaDir, `${name}-tour.png`) })
 }
 
 async function captureMockups(page) {
@@ -336,7 +332,7 @@ async function launchChromium() {
 
 fs.mkdirSync(mediaDir, { recursive: true })
 
-if (wants('gif') && only.length === 1 && only[0] === 'gif') {
+if (only.length === 1 && only[0] === 'gif') {
   await buildGif()
 }
 else {

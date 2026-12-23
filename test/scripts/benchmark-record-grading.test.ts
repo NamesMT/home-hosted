@@ -37,7 +37,7 @@ describe('a task graded from its record', () => {
     expect(taskScore(entry({ answer: recordAnswer(good) }), 'mcp').perfect).toBe(true)
   })
 
-  /** The prose screen accepts this; the record is what decides now, and it states the wrong port. */
+  /** The prose screen accepts this; the record decides, and it states the wrong port. */
   it('fails a record that states the wrong port, however the prose reads', () => {
     const answer = recordAnswer({ ...good, port: 9999 })
     const score = taskScore(entry({ answer }), 'mcp')

@@ -106,7 +106,7 @@ describe('no user-facing message names a command this release does not have', ()
   })
 
   it('catches the message it was written for', () => {
-    // The string that shipped, so the regex is proven against real prose.
+    // Proves the regex against real prose.
     const shipped = 'authentication is off — set a password (`home-hosted set-password`) to reach it'
     const known = knownCommands()
     const named = [...shipped.matchAll(HINT)].map(match => match[1])
@@ -153,7 +153,7 @@ describe('the docs name the dev ports the script really binds', () => {
 
   it('catches the line it was written for', () => {
     const { panel, ui } = devPorts()
-    // The line that shipped, with the wrong ports.
+    // A line naming the wrong ports.
     const shipped = 'pnpm dev            # panel :6000 + stock UI dev server :6001, state in .dev-state/'
     const named = [...shipped.matchAll(/:(\d{4})\b/g)].map(match => match[1]!)
     expect(named).toEqual(['6000', '6001'])

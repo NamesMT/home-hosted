@@ -4,7 +4,7 @@
  *
  * With `--zip` each build also becomes `uis/dist/home-hosted-ui-<name>.zip`, the
  * artifact the release attaches (upload it from Settings → Interface, or drop it into
- * `$HHOSTED_HOME/.ui`). The stock UI is additionally shipped inside the package.
+ * `$HHOSTED_HOME/.hh/.ui`). The stock UI is additionally shipped inside the package.
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -25,10 +25,11 @@ const available = fs.readdirSync(uisDir, { withFileTypes: true })
   .filter(entry => entry.isDirectory() && fs.existsSync(path.join(uisDir, entry.name, 'vite.config.ts')))
   .map(entry => entry.name)
 
-if (wanted.length === 0 && available.length === 0)
+const targets = wanted.length > 0 ? wanted : available
+if (targets.length === 0)
   throw new Error(`no UIs found under ${uisDir}`)
 
-for (const name of (wanted.length > 0 ? wanted : available)) {
+for (const name of targets) {
   if (!available.includes(name))
     throw new Error(`unknown UI "${name}" (available: ${available.join(', ')})`)
 }
@@ -58,7 +59,7 @@ async function zipDirectory(sourceDir, target) {
 // The catalogs are generated and git-ignored; build them first so a stale one never ships.
 execFileSync(pnpm, ['run', 'build:locales'], { cwd: root, stdio: 'inherit' })
 
-for (const name of (wanted.length > 0 ? wanted : available)) {
+for (const name of targets) {
   const uiDir = path.join(uisDir, name)
   process.stdout.write(`[uis] build ${name}\n`)
   execFileSync(pnpm, ['exec', 'vite', 'build', '--config', path.join(uiDir, 'vite.config.ts')], {
