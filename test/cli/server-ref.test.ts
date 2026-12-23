@@ -39,6 +39,15 @@ describe('<workspace>/<id>', () => {
     }
   })
 
+  it('is refused with --json as one document, and so are a blank id and a path', async () => {
+    for (const command of [['start', 'media/db'], ['stop', ''], ['restart', ''], ['restart', 'media/db'], ['free-port', '..']]) {
+      const result = await runCli([...command, '--json'])
+      expect(result.status, command.join(' ')).toBe(1)
+      expect(JSON.parse(result.stdout), command.join(' ')).toMatchObject({ ok: false, id: command[1], error: expect.any(String) })
+    }
+    expect((await runCli(['rm', '..', '--yes'])).stderr).toContain('invalid id')
+  })
+
   // A plugin in front of the CLI may guard an entry by its exact id, so `stop media/db` must not work.
   it.each([
     [[['start'], ['stop'], ['restart'], ['free-port'], ['deploy'], ['rm', '--yes'], ['add', '--', 'node']]],

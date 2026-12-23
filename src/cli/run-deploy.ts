@@ -69,11 +69,13 @@ export const deployCommand = defineCommand({
     const vars = serverTemplateVars(entry)
     const withFile = entry.envFile.trim().length > 0
     const withSecrets = (entry.secretEnv ?? []).length > 0
+    // With `--json`, stdout is the one document.
+    const out = args.json === true ? process.stderr : process.stdout
     if (withFile || withSecrets) {
-      process.stdout.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'declared secretEnv values' : ''} — start the panel and re-run to get them`)}${'\n'}`)
+      out.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'declared secretEnv values' : ''} — start the panel and re-run to get them`)}${'\n'}`)
     }
     const outcome = await runDeploy(entry, { cancelled: () => false }, {
-      log: (stream, text) => process.stdout.write(`${dim(`[${stream}]`)} ${text}\n`),
+      log: (stream, text) => out.write(`${dim(`[${stream}]`)} ${text}\n`),
       env: () => resolveRecord({ ...entry.env, ...entry.dataEnvs }, vars),
     })
     if (args.json === true) {

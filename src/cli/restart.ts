@@ -2,8 +2,8 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { runDown } from '#src/cli/down'
 import { fail, invocation, paint } from '#src/cli/io'
-import { runServerAction } from '#src/cli/server'
-import { plainId } from '#src/cli/server-ref'
+import { refuseServerAction, runServerAction } from '#src/cli/server'
+import { plainIdProblem } from '#src/cli/server-ref'
 import { checkedUpFlags, exposureRefusal, runUp, upArgs } from '#src/cli/up'
 
 /** `restart` restarts the panel (`down`, then `up`) — or, given a server id, just that entry. */
@@ -32,11 +32,13 @@ export function restartCommand(entry: string) {
     run: async ({ args }) => {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
       // An unset variable (`restart "$ID"`) must not become the restart of the whole panel.
-      if (args.id !== undefined && id.length === 0)
-        fail(`the server id is empty, so nothing was restarted — name one, or run \`${invocation()} restart\` for the whole panel`)
+      const problem = args.id !== undefined && id.length === 0
+        ? `the server id is empty, so nothing was restarted — name one, or run \`${invocation()} restart\` for the whole panel`
+        : plainIdProblem(id, 'restart')
+      if (problem !== null)
+        return refuseServerAction(id, args.workspace?.trim(), args.json === true, problem)
 
       if (id.length > 0) {
-        plainId(id, 'restart')
         // One entry, so the panel stays up.
         if (args.withPersistent === true)
           fail('restart <id> restarts one server — drop --with-persistent, or use it on a bare `restart`')

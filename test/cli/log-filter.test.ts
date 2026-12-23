@@ -44,6 +44,10 @@ describe('matchesLog', () => {
     expect(matchesLog(row, { since: 101 })).toBe(false)
   })
 
+  it('looks through colour codes', () => {
+    expect(matchesLog({ text: '\u001B[31mERROR\u001B[0m: boom' }, { search: 'error: b' })).toBe(true)
+  })
+
   it('leaves out a line whose stream or time is unknown', () => {
     expect(matchesLog({ text: 'raw' }, { search: 'raw' })).toBe(true)
     expect(matchesLog({ text: 'raw' }, { stream: 'stdout' })).toBe(false)

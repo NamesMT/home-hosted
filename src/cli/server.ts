@@ -3,7 +3,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
-import { plainId, unknownRefusal } from '#src/cli/server-ref'
+import { plainIdProblem, unknownRefusal } from '#src/cli/server-ref'
 
 /**
  * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
@@ -218,6 +218,16 @@ async function currentView(id: string, workspace: string | undefined): Promise<L
   const runtime = readRuntime()
   const read = runtime === null ? null : await readView(runtime, id, workspace)
   return read?.status === 200 ? read.view : undefined
+}
+
+/** Why this id cannot be acted on, or `null`. */
+function idProblem(id: string, command: string, rest = ''): string | null {
+  return id.length === 0 ? `${command} needs a server id — \`${invocation()} ls\` lists them` : plainIdProblem(id, command, rest)
+}
+
+/** A refusal before anything was asked, in the same form as any other: with `--json`, one document. */
+export async function refuseServerAction(id: string, workspace: string | undefined, json: boolean, reason: string): Promise<void> {
+  await report(id, workspace, json, async () => refuse(reason))
 }
 
 export async function runServerAction(action: ServerAction, id: string, workspace?: string, options: { json?: boolean, freePort?: boolean } = {}): Promise<void> {
@@ -442,10 +452,10 @@ function serverCommand(action: ServerAction) {
     },
     run: async ({ args }) => {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (id.length === 0)
-        fail(`${action} needs a server id — \`${invocation()} ls\` lists them`)
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-      plainId(id, action, withFreePort && args['free-port'] === true ? ' --free-port' : '')
+      const problem = idProblem(id, action, withFreePort && args['free-port'] === true ? ' --free-port' : '')
+      if (problem !== null)
+        return refuseServerAction(id, workspace, args.json === true, problem)
       await runServerAction(action, id, workspace, { json: args.json === true, freePort: withFreePort && args['free-port'] === true })
     },
   })
@@ -460,10 +470,10 @@ export const freePortCommand = defineCommand({
   },
   run: async ({ args }) => {
     const id = typeof args.id === 'string' ? args.id.trim() : ''
-    if (id.length === 0)
-      fail(`free-port needs a server id — \`${invocation()} ls\` lists them`)
     const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-    plainId(id, 'free-port')
+    const problem = idProblem(id, 'free-port')
+    if (problem !== null)
+      return refuseServerAction(id, workspace, args.json === true, problem)
     await report(id, workspace, args.json === true, () => freePort(id, workspace))
   },
 })

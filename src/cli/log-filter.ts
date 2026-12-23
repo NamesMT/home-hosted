@@ -1,5 +1,7 @@
 /** Which lines `logs` and `job log` print: the flags, checked, and the test each line has to pass. */
 
+import { stripVTControlCharacters } from 'node:util'
+
 const STREAMS = ['stdout', 'stderr', 'system']
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const
 
@@ -69,5 +71,5 @@ export function parseLogFilter(input: { search?: string, stream?: string, since?
 export function matchesLog(row: LogRow, filter: LogFilter): boolean {
   return (filter.stream === undefined || row.stream === filter.stream)
     && (filter.since === undefined || (row.ts !== undefined && row.ts >= filter.since))
-    && (filter.search === undefined || row.text.toLowerCase().includes(filter.search))
+    && (filter.search === undefined || stripVTControlCharacters(row.text).toLowerCase().includes(filter.search))
 }

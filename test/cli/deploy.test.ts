@@ -58,6 +58,14 @@ describe('deploy offline', () => {
     expect(run.output, 'and it names the fix').toMatch(/start the panel/)
   })
 
+  it('prints one document with --json, and what the steps say on stderr', async () => {
+    const home = await homeWith({ id: 'app', command: process.execPath, secretEnv: ['A_TOKEN'], deploy: { steps: [{ command: process.execPath, args: ['-e', 'console.log("built")'] }], restart: false } })
+    const run = runCli(['deploy', 'app', '--json'], { home })
+    expect(run.status, run.output).toBe(0)
+    expect(JSON.parse(run.stdout)).toMatchObject({ server: 'app', ok: true })
+    expect(run.stderr).toContain('built')
+  })
+
   it('reports a failed step and exits 1', async () => {
     const home = await homeWith({
       id: 'app',

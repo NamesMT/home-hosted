@@ -77,7 +77,7 @@ describe('add and ls without a panel', () => {
 
     const invalid = runCli(['add', 'Bad Id', '--', 'node'], { home })
     expect(invalid.status).toBe(1)
-    expect(invalid.stderr).toContain('invalid server id "Bad Id": use lowercase letters')
+    expect(invalid.stderr).toContain('invalid id "Bad Id" — lowercase letters')
     expect(invalid.stderr).not.toContain('^[a-z0-9]')
 
     const listed = JSON.parse(runCli(['ls', '--json'], { home }).stdout) as { panelRunning: boolean, servers: Array<{ id: string, status: string | null, port: number }> }

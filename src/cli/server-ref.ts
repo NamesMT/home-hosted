@@ -17,10 +17,22 @@ export function readRef(raw: string, workspace?: string): EntryRef {
 
 /** For a command that changes something: a plain id. `rest` is what the pasted form needs after the id. */
 export function plainId(raw: string, command: string, rest = ''): string {
-  if (!raw.includes('/'))
-    return raw
-  const { id, workspace } = readRef(raw)
-  fail(`${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${id}${rest} -w ${workspace}\``)
+  const problem = plainIdProblem(raw, command, rest)
+  if (problem !== null)
+    fail(problem)
+  return raw
+}
+
+/** Why `raw` is no plain id, or `null`. An empty one is left to the caller, which knows what to suggest. */
+export function plainIdProblem(raw: string, command: string, rest = ''): string | null {
+  if (raw.length === 0)
+    return null
+  const ref = parseEntryRef(raw)
+  if ('error' in ref)
+    return ref.error
+  return ref.workspace === undefined
+    ? null
+    : `${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${ref.id}${rest} -w ${ref.workspace}\``
 }
 
 /** What an unknown id was asked for, so the answer can name the command that would have worked. */
