@@ -126,6 +126,7 @@ home-hosted ls -w media --json
 home-hosted ls --all                                         # every workspace, with a WORKSPACE column
 home-hosted ls --port 4000                                   # who declares the port, and what listens on it
 home-hosted show web                                         # the whole declaration, and its live state
+home-hosted show web --events 20                             # what happened to it, newest last
 home-hosted edit web --set port=4001 --set env.LOG=debug     # any field; one key of env, the rest kept
 home-hosted edit web --unset env.LOG --set health.http.path=/healthz
 home-hosted edit web --patch changes.json                    # or --patch - for stdin; --dry-run to check
@@ -152,6 +153,12 @@ is refused, and `add` never creates a workspace. An id is lowercase letters, dig
 starting with a letter or digit. The command is a program, not a shell line: `-- node server.js`, not
 `-- "node server.js"` (`add` warns about a space in it). `--secret-env NAME` (repeatable, or
 comma-separated) declares a secret's name, so `secret set` works straight after.
+
+`show` starts with the live half: why it failed, its health, how long it has been up, its last crash, and
+whether it still runs with older settings. Its last few events follow the declaration. `--events <n>`
+reads that many from the workspace's history file instead, with the panel up or down, and adds a
+top-level `events` to `--json` (`{ serverId, ts, type, detail, runtimeMs?, outcome?, actor? }`, newest
+last). The `detail` of a `start` is always empty: older releases recorded secrets there.
 
 `edit` reaches **every field** of an entry ([SERVERS.md](./SERVERS.md)) and checks the change against
 the same schema as `PATCH /api/servers/:id`:
