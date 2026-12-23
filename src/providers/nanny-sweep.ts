@@ -26,7 +26,7 @@ export interface PersistentHandle {
  * Every workspace's state directory, from `hhDir` rather than `workspaceStateDir()`, so `--home`
  * elsewhere never sweeps this process's state.
  */
-function stateDirs(hhDir: string): Array<{ workspaceId: string, dir: string }> {
+export function stateDirs(hhDir: string): Array<{ workspaceId: string, dir: string }> {
   try {
     return fs.readdirSync(hhDir, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))

@@ -316,7 +316,10 @@ A key the running panel cannot answer is left out, never sent as an empty list: 
 - `down` asks the panel to stop over its authenticated HTTP channel first. Before sending a
   fallback signal, it checks the process start time again. If it cannot verify the original
   process, it refuses the signal. A replacement panel keeps its own runtime record.
-- With the panel stopped, persistent entries still running are listed (`persistentRunning`).
+- With the panel stopped or dead, persistent entries still running are listed (`persistentRunning`).
+  `survivors` lists every server that outlived it, `{ workspaceId, id, pid, persistent, verified }`: a panel ended by `kill -9`
+  leaves its ordinary servers running too. `verified: false` means the pid could not be confirmed as
+  that server (always so on Windows for one that is not persistent). `status` only reports them.
 
 ## Coming from pm2 or compose
 

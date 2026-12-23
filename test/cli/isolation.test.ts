@@ -112,6 +112,7 @@ describe('the pure-symbol table covers the files that exist', () => {
       'run-deploy',
       'secret',
       'server-config',
+      'survivors',
       'token',
       'ui-revert',
       'ui-switch',

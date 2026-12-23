@@ -27,9 +27,8 @@ export async function runStatus(json: boolean): Promise<void> {
     const answering = listener?.kind === 'panel' ? listener.url : null
     // Not ours, but `up` will fail on it.
     const portTaken = listener?.kind === 'other' ? listener.port : null
-    // A persistent entry outlives the panel; "not running" must not hide it.
-    const { livePersistents, persistentLabel } = await import('#src/cli/down')
-    const persistent = await livePersistents()
+    // A panel that answers without a record still supervises its servers: none of them survived it.
+    const left = await leftRunning(answering === null)
     if (json) {
       // `liveness` is always present; `answering` separates a stopped panel from one serving without a record.
       printJson({
@@ -40,9 +39,7 @@ export async function runStatus(json: boolean): Promise<void> {
         ...(lastStop === null ? {} : { lastStopAt: lastStop.at }),
         ...(answering === null ? {} : { answeringWithoutRecord: answering }),
         ...(portTaken === null ? {} : { portTakenByOther: portTaken }),
-        ...(persistent.length === 0
-          ? {}
-          : { persistentRunning: persistent.map(handle => ({ workspaceId: handle.workspaceId, serverId: handle.serverId, nannyPid: handle.state.nannyPid, childPid: handle.state.childPid })) }),
+        ...left.json,
       })
     }
     else if (answering !== null) {
@@ -57,9 +54,9 @@ export async function runStatus(json: boolean): Promise<void> {
     else {
       process.stdout.write(`home-hosted is not running — nothing is set up here yet; \`${invocation()} init\` creates a project, \`${invocation()} up\` starts one here\n`)
     }
-    if (!json && persistent.length > 0) {
-      process.stdout.write(`  ${paint('33', `${persistent.length} persistent server(s) still running without the panel:`)} ${persistent.map(persistentLabel).join(', ')}\n`)
-      process.stdout.write(`  ${dim(`stop one with \`${invocation()} stop <id>\`, or all of them with \`${invocation()} down --with-persistent\``)}\n`)
+    if (!json) {
+      for (const line of left.lines)
+        process.stdout.write(`  ${line}\n`)
     }
     process.exitCode = 1
     return
@@ -78,6 +75,7 @@ export async function runStatus(json: boolean): Promise<void> {
     if (typeof required === 'boolean')
       authRequired = required
   }
+  const left = running ? null : await leftRunning(true)
   const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' } : undefined
 
   // Read once, so both outputs agree.
@@ -107,6 +105,7 @@ export async function runStatus(json: boolean): Promise<void> {
       servers: probe.servers,
       // Only a record whose process is gone has an exit to describe: nobody ran `down`, so it died.
       ...(running ? {} : { exitedCleanly: false }),
+      ...left?.json,
       ...safe,
       logsDir: serverLogsDir,
       ui: { custom: ui.custom, name: uiLabel, version: uiMeta.version },
@@ -155,8 +154,41 @@ export async function runStatus(json: boolean): Promise<void> {
   const width = Math.max(...rows.map(([label]) => label.length))
   for (const [label, value] of rows)
     process.stdout.write(`  ${dim(label.padEnd(width))} ${value}\n`)
+  for (const line of left?.lines ?? [])
+    process.stdout.write(`  ${line}\n`)
   if (!running)
     process.exitCode = 1
+}
+
+/** What still runs with no panel, for both outputs. `survivors` is left out when a panel may still own the processes. */
+async function leftRunning(panelGone: boolean): Promise<{ json: Record<string, unknown>, lines: string[] }> {
+  const { livePersistents, persistentLabel } = await import('#src/cli/down')
+  const { findSurvivors, survivorLabel } = await import('#src/cli/survivors')
+  const persistent = await livePersistents()
+  const survivors = panelGone ? await findSurvivors(persistent) : null
+  const children = (survivors ?? []).filter(survivor => !survivor.persistent)
+  return {
+    json: {
+      ...(persistent.length === 0
+        ? {}
+        : { persistentRunning: persistent.map(handle => ({ workspaceId: handle.workspaceId, serverId: handle.serverId, nannyPid: handle.state.nannyPid, childPid: handle.state.childPid })) }),
+      ...(survivors === null ? {} : { survivors }),
+    },
+    lines: [
+      ...(persistent.length === 0
+        ? []
+        : [
+            `${paint('33', `${persistent.length} persistent server(s) still running without the panel:`)} ${persistent.map(persistentLabel).join(', ')}`,
+            dim(`stop one with \`${invocation()} stop <id>\`, or all of them with \`${invocation()} down --with-persistent\``),
+          ]),
+      ...(children.length === 0
+        ? []
+        : [
+            `${paint('33', `${children.length} other server(s) outlived the panel:`)} ${children.map(survivorLabel).join(', ')}`,
+            dim(`after \`${invocation()} up\`, \`${invocation()} start <id>\` takes one back instead of starting a second copy`),
+          ]),
+    ],
+  }
 }
 
 export interface StatusServer {
