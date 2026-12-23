@@ -2,15 +2,32 @@ import net from 'node:net'
 import process from 'node:process'
 
 /**
- * Each vitest worker gets its own block below every OS's ephemeral range, so no `listen(0)` lands there.
- * Candidates are still probed, so a port a crashed run left behind is skipped.
+ * Each worker process holds one block of ports, below every OS's ephemeral range so no `listen(0)` lands
+ * there. It holds the block by listening on its first port until it exits, so two vitest runs on one
+ * machine never share one. Candidates are still probed: a crashed run may have left a panel behind.
  */
 const BASE = 20_000
-const BLOCK = 400
-// 30 blocks end at 32000, under Linux's ephemeral floor; a larger pool wraps rather than crossing it.
-const worker = ((Math.max(1, Number.parseInt(process.env.VITEST_POOL_ID ?? '1', 10) || 1) - 1) % 30) + 1
-const start = BASE + (worker - 1) * BLOCK
-let next = start
+const BLOCK = 200
+// 60 blocks end at 32000, under Linux's ephemeral floor.
+const BLOCKS = 60
+const first = Math.max(1, Number.parseInt(process.env.VITEST_POOL_ID ?? '1', 10) || 1) - 1
+
+/** On `globalThis`: a module evaluated again in the same process must not claim a second block. */
+const shared = globalThis as { hhTestPorts?: { block: Promise<number>, next: number } }
+
+async function claimBlock(): Promise<number> {
+  for (let tried = 0; tried < BLOCKS; tried++) {
+    const start = BASE + ((first + tried) % BLOCKS) * BLOCK
+    const held = await new Promise<boolean>((resolve) => {
+      const holder = net.createServer().unref()
+      holder.once('error', () => resolve(false))
+      holder.listen({ port: start, host: '127.0.0.1', exclusive: true }, () => resolve(true))
+    })
+    if (held)
+      return start
+  }
+  throw new Error(`every test port block from ${BASE} is held by another worker`)
+}
 
 function isFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -22,9 +39,11 @@ function isFree(port: number): Promise<boolean> {
 
 /** A port no other test is using, owned by this worker for the rest of the run. */
 export async function testPort(): Promise<number> {
-  for (let tried = 0; tried < BLOCK; tried++) {
-    const port = next
-    next = next + 1 >= start + BLOCK ? start : next + 1
+  const claim = shared.hhTestPorts ??= { block: claimBlock(), next: 1 }
+  const start = await claim.block
+  for (let tried = 1; tried < BLOCK; tried++) {
+    const port = start + claim.next
+    claim.next = claim.next + 1 >= BLOCK ? 1 : claim.next + 1
     if (await isFree(port))
       return port
   }

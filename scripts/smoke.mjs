@@ -410,23 +410,22 @@ async function exerciseFormSave(page, base) {
     return
   }
 
-  const before = await page.request.get(`${base}/api/settings/workspace?workspace=${workspace}`)
-  if (!before.ok()) {
-    fail('form', `GET /api/settings/workspace answered ${before.status()}`)
-    await page.request.delete(`${base}/api/workspaces/${workspace}`)
-    return
-  }
-
-  await page.goto(`${base}/w/${workspace}/settings`, { waitUntil: 'domcontentloaded' })
-  await page.waitForTimeout(1500)
-  // Stock renders `type="number"`, noc-console `inputmode="numeric"` on a text input.
-  const field = page.locator('input[type="number"], input[inputmode="numeric"]').first()
-  if (await field.count() === 0) {
-    fail('form', 'the workspace settings page has no numeric field to drive in either UI')
-    return
-  }
-
   try {
+    const before = await page.request.get(`${base}/api/settings/workspace?workspace=${workspace}`)
+    if (!before.ok()) {
+      fail('form', `GET /api/settings/workspace answered ${before.status()}`)
+      return
+    }
+
+    await page.goto(`${base}/w/${workspace}/settings`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(1500)
+    // Stock renders `type="number"`, noc-console `inputmode="numeric"` on a text input.
+    const field = page.locator('input[type="number"], input[inputmode="numeric"]').first()
+    if (await field.count() === 0) {
+      fail('form', 'the workspace settings page has no numeric field to drive in either UI')
+      return
+    }
+
     // A valid save: `900` is above the floor and distinct from any default.
     await field.fill('900')
     await page.getByRole('button', { name: /^save/i }).first().click()
