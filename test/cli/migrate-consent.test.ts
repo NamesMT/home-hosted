@@ -49,9 +49,9 @@ describe('migrate consent', () => {
     const questions: string[] = []
     vi.doMock('#src/cli/io', async importOriginal => ({
       ...await importOriginal<typeof import('#src/cli/io')>(),
-      prompt: async (question: string) => {
+      agreed: async (question: string) => {
         questions.push(question)
-        return 'n'
+        return false
       },
     }))
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
@@ -59,7 +59,7 @@ describe('migrate consent', () => {
 
     await runMigrate(false, false)
 
-    expect(questions).toEqual(['Apply 2 migration(s) to 2 file(s)? [y/N] '])
+    expect(questions).toEqual(['Apply 2 migration(s) to 2 file(s)?'])
     expect(stdout.mock.calls.map(call => String(call[0])).join('')).toContain('cancelled — nothing was written')
     for (const [file, text] of Object.entries(files)) {
       expect(fs.readFileSync(file, 'utf8'), file).toBe(text)

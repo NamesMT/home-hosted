@@ -5,7 +5,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
-import { bold, dim, fail, green, invocation, paint, printJson, prompt, promptHidden } from '#src/cli/io'
+import { agreed, bold, dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { errorMessage } from '#src/shared/error-message'
@@ -287,8 +287,7 @@ function withParam(suffix: string, key: string, value: string): string {
 async function consent(question: string): Promise<boolean> {
   if (process.stdin.isTTY !== true)
     fail('not applied — this session cannot ask for consent; re-run with --confirm to apply (or --json to only read the plan)')
-  const answer = await prompt(`${question} [y/N] `)
-  if (/^yes$|^y$/i.test(answer.trim())) {
+  if (await agreed(question)) {
     process.stdout.write('\n')
     return true
   }

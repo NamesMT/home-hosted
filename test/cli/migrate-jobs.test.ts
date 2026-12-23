@@ -48,6 +48,40 @@ describe('migrate, with a job still in the servers file', () => {
     expect(after.servers[0]).not.toHaveProperty('kind')
   })
 
+  it('keeps every field a job can have, and names what a job has no place for', async () => {
+    const { home, servers, jobs } = homeWithJob({
+      description: 'Dumps the database',
+      timeoutMs: 90_500,
+      catchUp: false,
+      enabled: false,
+      cwd: './app',
+      env: { TARGET: 's3' },
+      secretEnv: ['BACKUP_TOKEN'],
+      port: 4100,
+    })
+    const result = runCli(['migrate', '--yes'], { home, env: { HHOSTED_HOME: home } })
+    expect(result.status, result.output).toBe(0)
+
+    const { JobStore } = await import('#src/config/jobs')
+    // Read by the panel's own store: a field a job does not have would break the entry.
+    expect(new JobStore(jobs).read()).toEqual({ fileError: null, entries: [{ ok: true, job: {
+      id: 'nightly',
+      label: 'Nightly',
+      description: 'Dumps the database',
+      enabled: false,
+      command: './backup.sh',
+      args: ['--full'],
+      cwd: './app',
+      env: { TARGET: 's3' },
+      secretEnv: ['BACKUP_TOKEN'],
+      schedule: '0 3 * * *',
+      timeoutSeconds: 91,
+      catchUp: false,
+    } }] })
+    expect(result.stdout).toMatch(/nightly.*port/)
+    expect(fs.readFileSync(`${servers}.bak`, 'utf8')).toContain('4100')
+  })
+
   it('keeps a .bak of the file it rewrites, as the command promises', () => {
     const { home, servers } = homeWithJob()
     runCli(['migrate', '--yes'], { home, env: { HHOSTED_HOME: home } })

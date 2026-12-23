@@ -103,14 +103,64 @@ export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-export function prompt(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
+/**
+ * One line from the terminal, or `null` when the input ends first (Ctrl-D, an exhausted pipe). Ctrl-C ends
+ * the command: a raw-mode terminal hands it to readline, which would only close and let the command go on.
+ */
+function ask(question: string, output: NodeJS.WritableStream, hidden = false): Promise<string | null> {
+  const input = process.stdin
+  // An ended stream never says so again, so readline would wait for ever.
+  if (input.readableEnded)
+    return Promise.resolve(null)
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output })
-    rl.question(question, (answer) => {
+    const rl = readline.createInterface({ input, output, ...(hidden ? { terminal: true } : {}) })
+    const redraw = (): void => {
+      readline.clearLine(output, 0)
+      readline.cursorTo(output, 0)
+      output.write(question)
+    }
+    let answer: string | null = null
+    const take = (line: string): void => {
+      answer = line
       rl.close()
+    }
+    rl.once('close', () => {
+      input.off('data', redraw)
+      if (hidden || answer === null)
+        output.write('\n')
       resolve(answer)
     })
+    rl.once('SIGINT', () => {
+      rl.close()
+      process.exit(130)
+    })
+    if (hidden)
+      input.on('data', redraw)
+    // A last line with no newline arrives as `line`, not through the question.
+    rl.once('line', take)
+    rl.question(question, take)
   })
+}
+
+async function needAnswer(question: string, output: NodeJS.WritableStream, hidden: boolean): Promise<string> {
+  const answer = await ask(question, output, hidden)
+  if (answer === null)
+    fail('no answer — the input ended first')
+  return answer
+}
+
+export function prompt(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
+  return needAnswer(question, output, false)
+}
+
+/** Reads a line with echo suppressed, so the password never lands in scrollback. */
+export function promptHidden(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
+  return needAnswer(question, output, true)
+}
+
+/** A yes/no question that defaults to no; input that ends is a no. */
+export async function agreed(question: string, output: NodeJS.WritableStream = process.stdout): Promise<boolean> {
+  return /^y(?:es)?$/i.test((await ask(`${question} [y/N] `, output) ?? '').trim())
 }
 
 /**
@@ -123,33 +173,13 @@ export async function confirmed(question: string, yes: boolean): Promise<boolean
   if (process.stdin.isTTY !== true)
     fail(`${question} — pass --yes to confirm it without a terminal`)
   // Asked on stderr: stdout is the command's answer, and `--json` must leave it one document.
-  const answer = await prompt(`${question} [y/N] `, process.stderr)
-  return /^y(?:es)?$/i.test(answer.trim())
+  return await agreed(question, process.stderr)
 }
 
-/** Reads a line with echo suppressed, so the password never lands in scrollback. */
-export function promptHidden(question: string): Promise<string> {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true })
-    const onData = (): void => {
-      readline.clearLine(process.stdout, 0)
-      readline.cursorTo(process.stdout, 0)
-      process.stdout.write(question)
-    }
-
-    process.stdin.on('data', onData)
-    rl.question(question, (answer) => {
-      process.stdin.off('data', onData)
-      rl.close()
-      process.stdout.write('\n')
-      resolve(answer)
-    })
-  })
-}
-
+/** An empty answer takes the default; input that ends is a no, whatever the default. */
 export async function confirm(question: string, fallback: boolean): Promise<boolean> {
-  const answer = (await prompt(`${question} ${fallback ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase()
-  if (answer.length === 0)
+  const answer = (await ask(`${question} ${fallback ? '[Y/n]' : '[y/N]'} `, process.stdout))?.trim().toLowerCase()
+  if (answer === '')
     return fallback
   return answer === 'y' || answer === 'yes'
 }

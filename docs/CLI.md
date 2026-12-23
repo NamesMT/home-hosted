@@ -562,7 +562,9 @@ home-hosted migrate --dry-run   # what would change, writes nothing
 home-hosted migrate             # asks once before any schema step, keeps a .bak beside each file
 ```
 
-`-y/--yes` (or `HHOSTED_MIGRATE=allow`) applies without asking. A newer release always reads an older
+`-y/--yes` (or `HHOSTED_MIGRATE=allow`) applies without asking. A job still declared in
+`servers.config.json` moves to `jobs.config.json` with every field a job has; anything else it carried (a
+`port`, a health check) is named and left in the `.bak`. A newer release always reads an older
 config, and keys it does not know are kept and reported, never reset. A config it cannot read — a
 wrong value, a duplicate id, a newer schema — stops `up` with the exact problem instead of starting
 with defaults. A hand-written `servers.config.json` with no `meta` loads as it is. What each release
@@ -592,6 +594,7 @@ the way you installed it, then run `home-hosted restart`. A failed check only sh
 - `HHOSTED_CLIENT=<name>` labels a script's changes in history and the [audit log](SECURITY.md#who-changed-what).
 - Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
   state files.
+- A question whose input ends (Ctrl-D) is a **no** for a yes/no question; any other is refused with exit 1.
 - `--json` prints **one JSON document on stdout, or nothing**; a refusal goes to stderr, except that
   `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document. Branch on the exit
   code first, then the document. The one exception is a stream: `logs --follow --json`

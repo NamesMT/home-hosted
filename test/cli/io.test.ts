@@ -255,6 +255,51 @@ describe('cli io — confirm', () => {
   })
 })
 
+describe('cli io — input that ends before an answer', () => {
+  /** Ctrl-D at a prompt, or a pipe with nothing left in it. */
+  async function atEnd<T>(ask: () => Promise<T>, typed = ''): Promise<{ value: T | string, stderr: string }> {
+    const restoreIn = feed(typed)
+    setTimeout((stdin: PassThrough) => stdin.end(), 0, process.stdin as unknown as PassThrough)
+    const restoreOut = silenceStdout()
+    let stderr = ''
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      stderr += String(chunk)
+      return true
+    })
+    vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`)
+    }) as never)
+    const hung = new Promise<string>(resolve => setTimeout(resolve, 2_000, 'never answered'))
+    try {
+      return { value: await Promise.race([ask(), hung]).catch((error: Error) => error.message), stderr }
+    }
+    finally {
+      restoreOut()
+      restoreIn()
+    }
+  }
+
+  it('refuses a question that needs an answer, hidden or not', async () => {
+    const { prompt, promptHidden } = await import('#src/cli/io')
+    for (const ask of [prompt, promptHidden]) {
+      const { value, stderr } = await atEnd(() => ask('Name? '))
+      expect(value, ask.name).toBe('exit 1')
+      expect(stderr, ask.name).toContain('no answer')
+    }
+  })
+
+  it('takes it as no for a yes/no question, whatever the default', async () => {
+    const { agreed, confirm } = await import('#src/cli/io')
+    expect((await atEnd(() => agreed('Remove it?'))).value).toBe(false)
+    expect((await atEnd(() => confirm('Install now?', true))).value).toBe(false)
+  })
+
+  it('still takes a last line with no newline', async () => {
+    const { prompt } = await import('#src/cli/io')
+    expect((await atEnd(() => prompt('Name? '), 'web')).value).toBe('web')
+  })
+})
+
 describe('cli io — delay', () => {
   it('waits, and resolves to undefined', async () => {
     const { delay } = await import('#src/cli/io')

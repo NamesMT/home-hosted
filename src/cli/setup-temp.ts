@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, green, invocation, paint, prompt } from '#src/cli/io'
+import { agreed, bold, dim, fail, green, invocation, paint } from '#src/cli/io'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { globalSettingsPath } from '#src/helpers/paths'
 import { installLibreHardwareMonitor, isWsl, lhmDirectoryWindows, lhmInstalled, probeWslTemperature, removeWslTemperatureScript, tempCommandFor, windowsScriptPath, writeWslTemperatureScript, wslScriptPath } from '#src/providers/wsl-temperature'
@@ -156,8 +156,7 @@ async function offerLibreHardwareMonitor(flags: { download?: boolean }): Promise
       process.stdout.write(`${dim(`LibreHardwareMonitor is not installed; install it into ${where}, or pass --download`)}\n`)
       return
     }
-    const answer = await prompt(`LibreHardwareMonitor is required to read the sensor. Download it now (~6 MB)? [y/N] `)
-    if (!/^y(?:es)?$/i.test(answer.trim())) {
+    if (!await agreed('LibreHardwareMonitor is required to read the sensor. Download it now (~6 MB)?')) {
       process.stdout.write(`${dim(`left it alone — install it into ${where} and re-run this command`)}\n`)
       return
     }

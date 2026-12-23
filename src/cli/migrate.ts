@@ -2,7 +2,7 @@ import type { ConfigKind, MigrationPlan } from '#src/config/migrations'
 import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { dim, fail, green, prompt } from '#src/cli/io'
+import { agreed, dim, fail, green } from '#src/cli/io'
 import { liftJobsDocument } from '#src/config/jobs'
 import { applyConfigMigrations, CONFIG_SCHEMA, planConfigMigrations } from '#src/config/migrations'
 import { parseGlobalSettings, parseServersFile, parseWorkspaceSettings, readConfigStamp, stampConfig } from '#src/config/parse'
@@ -11,6 +11,7 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { globalSettingsPath, workspaceJobsPath, workspaceServersPath, workspaceSettingsPath } from '#src/helpers/paths'
 import { appVersion } from '#src/helpers/version'
+import { jobSchema } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 import { isRecord } from '#src/shared/shape'
 
@@ -146,6 +147,8 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
 
   for (const move of moves) {
     process.stdout.write(`moving ${move.ids.length} job(s) out of workspace ${move.workspaceId} servers: ${move.ids.join(', ')} → jobs.config.json\n`)
+    for (const { id, fields } of move.dropped)
+      process.stdout.write(`  ${dim(`${id}: a job has no ${fields.join(', ')} — left out; ${move.serversFile}.bak keeps the entry as it was`)}\n`)
   }
   for (const lift of jobLifts)
     process.stdout.write(`migrating workspace ${lift.workspaceId} jobs: \`timeoutMs\` → \`timeoutSeconds\` on ${lift.ids.join(', ')}\n`)
@@ -193,8 +196,7 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
     ].filter(part => part !== null).join(' and ')
     if (process.stdin.isTTY !== true)
       fail(`${wants} and this session cannot ask.\n  re-run with --yes, or set HHOSTED_MIGRATE=allow for unattended runs`)
-    const answer = await prompt(`Apply ${wants}? [y/N] `)
-    if (!/^yes$|^y$/i.test(answer.trim())) {
+    if (!await agreed(`Apply ${wants}?`)) {
       process.stdout.write('cancelled — nothing was written\n')
       return
     }
@@ -214,7 +216,9 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
 
   // A `.bak` beside each file this command rewrites, restamps included (docs promise it).
   for (const entry of [...restamps, ...lifts]) {
-    fs.copyFileSync(entry.target.file, `${entry.target.file}.bak`)
+    // A move already kept this file as it was; a second copy would replace that with the moved one.
+    if (!movedFrom.has(entry.target.file))
+      fs.copyFileSync(entry.target.file, `${entry.target.file}.bak`)
     writeFileAtomic(entry.target.file, `${JSON.stringify(entry.next, null, 2)}\n`)
     if (entry.plan.steps.length > 0) {
       process.stdout.write(`${green(`migrated ${entry.target.label} to schema ${entry.plan.to}`)} in ${entry.target.file}\n`)
@@ -255,6 +259,8 @@ export interface JobMove {
   serversFile: string
   jobsFile: string
   ids: string[]
+  /** Fields a job has no place for (`port`, `health`), by job id: a jobs entry holding one is refused on read. */
+  dropped: Array<{ id: string, fields: string[] }>
   /** Ids `jobs.config.json` already declares; `runMigrate` refuses while this is non-empty. */
   collisions: string[]
   servers: Record<string, unknown>
@@ -262,6 +268,8 @@ export interface JobMove {
 }
 
 export function planJobMoves(): JobMove[] {
+  // What a jobs entry may hold, plus `timeoutMs`, which `planJobLifts` renames.
+  const jobFields = new Set<string>([...jobSchema.props.map(prop => String(prop.key)), 'timeoutMs'])
   const registry = new WorkspaceRegistry()
   registry.load({ write: false })
   const moves: JobMove[] = []
@@ -293,6 +301,7 @@ export function planJobMoves(): JobMove[] {
     const already = Array.isArray(existing.jobs) ? existing.jobs as Array<Record<string, unknown>> : []
     const incoming = leaving.map((entry) => {
       const job: Record<string, unknown> = {
+        ...Object.fromEntries(Object.entries(entry).filter(([key]) => jobFields.has(key))),
         id: entry.id,
         enabled: entry.enabled ?? true,
         command: entry.command,
@@ -302,8 +311,8 @@ export function planJobMoves(): JobMove[] {
         secretEnv: entry.secretEnv ?? [],
         schedule: entry.schedule,
       }
-      if (typeof entry.label === 'string' && entry.label.length > 0)
-        job.label = entry.label
+      if (entry.label === '')
+        delete job.label
       return job
     })
     // An existing id in the jobs file is not overwritten; `collisions` makes `runMigrate` refuse.
@@ -315,6 +324,9 @@ export function planJobMoves(): JobMove[] {
       jobsFile,
       ids,
       collisions,
+      dropped: leaving
+        .map(entry => ({ id: String(entry.id), fields: Object.keys(entry).filter(key => key !== 'kind' && !jobFields.has(key)) }))
+        .filter(entry => entry.fields.length > 0),
       servers: { ...document, servers: staying },
       jobs: {
         meta: { writtenBy: `home-hosted ${appVersion()}`, schema: CONFIG_SCHEMA },
