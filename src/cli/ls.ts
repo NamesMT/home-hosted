@@ -7,13 +7,15 @@ import { isUnhealthy, readPanelState, reasonOf, serverNeedsAttention, STATE_PATH
 import { shellQuote } from '#src/helpers/shell'
 
 /**
- * `ls [--workspace W | --all] [--json]` — the entries one workspace (or every one) declares, live from
- * the panel when it is up, or read-only from each `servers.config.json` when it is not.
+ * `ls [--workspace W | --all | --port N] [--json]` — the entries one workspace (or every one) declares,
+ * live from the panel when it is up, or read-only from each `servers.config.json` when it is not.
+ * `--port` keeps the entries that declare a port and says what listens on it; it signals nothing.
  */
 
 export const lsArgs = {
   workspace: { type: 'string', alias: 'w', description: 'the workspace to list (default: the default workspace)' },
   all: { type: 'boolean', description: 'list every workspace' },
+  port: { type: 'string', description: 'only the servers that declare this port, in every workspace, and what listens on it' },
   json: { type: 'boolean', description: 'print machine-readable JSON' },
 } as const
 
@@ -164,13 +166,14 @@ async function offlineReader(): Promise<{ defaultId: string, ids: string[] | nul
 const cannotRead = (id: string): string => `cannot read the servers of workspace "${id}" — \`${invocation()} up\` names the problem`
 
 /** Every workspace's rows, and the ones that could not be read. */
-async function everyWorkspace(): Promise<{ live: boolean, rows: LsRow[], unreadable: string[], problems: string[] }> {
+async function everyWorkspace(): Promise<{ panelPid: number | null, live: boolean, rows: LsRow[], unreadable: string[], problems: string[] }> {
   const result = await liveControl('GET', STATE_PATH, {})
   if (result !== null) {
     const state = stateFrom(result.answer)
     if (state === null)
       fail(`the panel on ${result.runtime.url} is home-hosted ${result.runtime.version}, which cannot list every workspace from the CLI — restart it on this release`)
-    return { live: true, rows: state.flatMap(workspace => workspace.servers.map(server => rowFromView(server, workspace.id))), unreadable: [], problems: [] }
+    const { readRuntime } = await import('#src/helpers/daemon')
+    return { panelPid: readRuntime()?.pid ?? null, live: true, rows: state.flatMap(workspace => workspace.servers.map(server => rowFromView(server, workspace.id))), unreadable: [], problems: [] }
   }
   const offline = await offlineReader()
   const problems: string[] = []
@@ -188,19 +191,79 @@ async function everyWorkspace(): Promise<{ live: boolean, rows: LsRow[], unreada
       rows.push(...read)
     }
   }
-  return { live: false, rows, unreadable, problems }
+  return { panelPid: null, live: false, rows, unreadable, problems }
 }
 
 const NO_STATUS = (): string => `${dim(`the panel is not running, so no status — \`${invocation()} up\``)}\n`
 
-/** `ls --all`. What can be read is printed; anything that cannot is named on stderr and exits 1. */
-async function runLsAll(json: boolean): Promise<void> {
-  const { live, rows, unreadable, problems } = await everyWorkspace()
+/** A pid on the port that this panel knows: one of its servers' processes, or the panel and its helpers. */
+export type PortOwner = { pid: number, workspaceId: string, id: string } | { pid: number, panel: true }
+
+export interface PortUse {
+  number: number
+  listening: boolean
+  /** Empty while `listening` when this user may not see whose socket it is. */
+  pids: number[]
+  owners?: PortOwner[]
+}
+
+/** Two readings, because either alone misleads: a connect cannot name a pid, and an unlisted pid is not a free port. */
+async function portUse(port: number, rows: readonly LsRow[], panelPid: number | null): Promise<PortUse> {
+  const { networkInterfaces } = await import('node:os')
+  const { listPortHolders, probePort } = await import('#src/providers/port')
+  // A server may be bound to one LAN address only.
+  const addresses = Object.values(networkInterfaces()).flatMap(list => list ?? []).filter(entry => entry.family === 'IPv4').map(entry => entry.address)
+  const hosts = [...new Set(['127.0.0.1', '::1', ...addresses])]
+  const [pids, ...answers] = await Promise.all([listPortHolders(port), ...hosts.map(host => probePort(host, port))])
+  const use: PortUse = { number: port, listening: pids.length > 0 || answers.includes(true), pids }
+  if (panelPid === null || pids.length === 0)
+    return use
+  const { processTreeOwners } = await import('#src/providers/proc')
+  const servers = new Map(rows.flatMap(row => row.pid === null ? [] : [[row.pid, row] as const]))
+  // The panel last: its servers are its descendants, and the first root to claim a pid keeps it.
+  const roots = await processTreeOwners([...servers.keys(), panelPid])
+  const owners = pids.flatMap((pid): PortOwner[] => {
+    const root = roots.get(pid)
+    const row = root === undefined ? undefined : servers.get(root)
+    return row !== undefined ? [{ pid, workspaceId: row.workspaceId, id: row.id }] : root === panelPid ? [{ pid, panel: true }] : []
+  })
+  return { ...use, ...(owners.length === 0 ? {} : { owners }) }
+}
+
+export function portLine(use: PortUse, live: boolean): string {
+  if (!use.listening)
+    return `port ${use.number}: nothing listens on it`
+  if (use.pids.length === 0)
+    return `port ${use.number}: in use, owner not visible to this user`
+  const named = use.pids.map((pid) => {
+    const owner = use.owners?.find(entry => entry.pid === pid)
+    // With no panel there is nobody to ask whose it is.
+    const whose = owner === undefined ? live ? ' (not supervised by this panel)' : '' : 'panel' in owner ? ' (this panel)' : ` (${owner.workspaceId}/${owner.id})`
+    return `pid ${pid}${whose}`
+  })
+  return `port ${use.number}: in use by ${named.join(', ')}`
+}
+
+/** A whole decimal port, or a refusal. */
+function readPort(raw: string): number {
+  const port = /^\d+$/.test(raw) ? Number(raw) : 0
+  if (port < 1 || port > 65_535)
+    fail(`--port takes a whole number from 1 to 65535, not "${raw}"`)
+  return port
+}
+
+/** `ls --all` and `ls --port`. What can be read is printed; anything that cannot is named on stderr and exits 1. */
+async function runLsAll(json: boolean, port?: number): Promise<void> {
+  const { panelPid, live, rows: every, unreadable, problems } = await everyWorkspace()
+  const rows = port === undefined ? every : every.filter(row => row.port === port)
+  const use = port === undefined ? undefined : await portUse(port, every, panelPid)
   if (json) {
-    printJson({ workspace: null, panelRunning: live, servers: rows, ...(unreadable.length === 0 ? {} : { unreadableWorkspaces: unreadable }) })
+    printJson({ workspace: null, panelRunning: live, ...(use === undefined ? {} : { port: use }), servers: rows, ...(unreadable.length === 0 ? {} : { unreadableWorkspaces: unreadable }) })
   }
   else if (rows.length === 0) {
-    if (problems.length === 0)
+    if (port !== undefined)
+      process.stdout.write(`${dim(`no server declares port ${port}`)}\n`)
+    else if (problems.length === 0)
       process.stdout.write(`${dim(`no servers in any workspace — \`${invocation()} add <id> -- <command>\` declares one`)}\n`)
   }
   else {
@@ -208,18 +271,21 @@ async function runLsAll(json: boolean): Promise<void> {
     if (!live)
       process.stdout.write(NO_STATUS())
   }
+  if (use !== undefined && !json)
+    process.stdout.write(`${portLine(use, live)}\n`)
   for (const problem of problems)
     refusal(problem)
   if (problems.length > 0)
     process.exitCode = 1
 }
 
-export async function runLs(input: { workspace?: string, all?: boolean, json?: boolean }): Promise<void> {
+export async function runLs(input: { workspace?: string, all?: boolean, port?: string, json?: boolean }): Promise<void> {
   const workspace = input.workspace === undefined || input.workspace.length === 0 ? undefined : input.workspace
-  if (input.all === true) {
+  if (input.all === true || input.port !== undefined) {
+    const flag = input.port === undefined ? '--all' : '--port'
     if (workspace !== undefined)
-      fail('ls --all lists every workspace — drop --workspace, or --all')
-    await runLsAll(input.json === true)
+      fail(`ls ${flag} looks in every workspace — drop --workspace, or ${flag}`)
+    await runLsAll(input.json === true, input.port === undefined ? undefined : readPort(input.port))
     return
   }
 
@@ -289,6 +355,7 @@ export const lsCommand = defineCommand({
     await runLs({
       workspace: typeof args.workspace === 'string' ? args.workspace.trim() : undefined,
       all: args.all === true,
+      port: typeof args.port === 'string' ? args.port.trim() : undefined,
       json: args.json === true,
     })
   },

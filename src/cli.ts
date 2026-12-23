@@ -45,7 +45,7 @@ const SYNOPSIS: Record<string, string> = {
   'ui-revert': 'home-hosted ui-revert',
   'service': 'home-hosted service [install|uninstall|status] [--user|--system|--startup] [--print]',
   'add': 'home-hosted add <id> [--port <n>] [--cwd <dir>] [--workspace <id>] [--persistent] [--autostart] [--secret-env <names>] [--set <key=value>]… [--patch <file|->] -- <command> [args…]',
-  'ls': 'home-hosted ls [--workspace <id>] [--all] [--json]',
+  'ls': 'home-hosted ls [--workspace <id>] [--all] [--port <n>] [--json]',
   'show': 'home-hosted show <id> [--workspace <id>] [--json]',
   'edit': 'home-hosted edit <id> [--set <key=value>]… [--unset <key>]… [--patch <file|->] [--dry-run] [--workspace <id>] [--json]',
   'rm': 'home-hosted rm <id> [--yes] [--workspace <id>] [--json]',
@@ -351,6 +351,7 @@ const LS_SECTION: OptionSection = {
   lines: [
     ['-w, --workspace <id>', 'the workspace to list (default: the default workspace)'],
     ['--all', 'list every workspace'],
+    ['--port <n>', 'only the servers that declare this port, in every workspace, and which pid listens on it'],
     ['--json', 'print machine-readable JSON'],
   ],
 }

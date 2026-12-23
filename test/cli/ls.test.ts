@@ -1,7 +1,9 @@
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
+import process from 'node:process'
 import { describe, expect, it } from 'vitest'
-import { lsLines, otherWorkspacesLine, rowFromView } from '#src/cli/ls'
+import { lsLines, otherWorkspacesLine, portLine, rowFromView } from '#src/cli/ls'
 import { cliPanelFixture } from '../support/cli-panel-fixture'
 
 const { home, runCli, routes, writeRuntime } = await cliPanelFixture()
@@ -94,6 +96,59 @@ describe('ls with the panel down', () => {
     expect(all.stdout).toContain('web')
     expect(all.stderr).toContain('workspaces.json')
     expect(JSON.parse(one.stdout)).not.toHaveProperty('otherWorkspaces')
+  })
+})
+
+describe('ls --port', () => {
+  async function listener(): Promise<{ port: number, close: () => void }> {
+    const server = net.createServer(socket => socket.destroy())
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    return { port: (server.address() as net.AddressInfo).port, close: () => server.close() }
+  }
+
+  it('keeps the rows that declare the port and marks the pid the panel supervises', async () => {
+    const { port, close } = await listener()
+    // This process is the listener, so claim it as a server's.
+    const mine = { ...web, status: 'running', pid: process.pid, config: config(port) }
+    const other = { ...db, id: 'same', config: config(port) }
+    writeRuntime((await routes({ '/_hh/api/state': { body: { workspaces: [{ id: 'default', servers: [mine] }, { id: 'media', servers: [db, other] }] } } })).url)
+    try {
+      const parsed = JSON.parse((await runCli(['ls', '--port', String(port), '--json'])).stdout)
+      expect(parsed.servers.map((row: { id: string }) => row.id)).toEqual(['web', 'same'])
+      expect(parsed.workspace).toBeNull()
+      expect(parsed.port).toMatchObject({ number: port, listening: true })
+      // No `lsof`/`fuser` on this machine means no pid to name, which is an answer too.
+      if (parsed.port.pids.length > 0)
+        expect(parsed.port).toMatchObject({ pids: [process.pid], owners: [{ pid: process.pid, workspaceId: 'default', id: 'web' }] })
+    }
+    finally {
+      close()
+    }
+  })
+
+  it('answers for a port nobody declares or holds, with the panel down', async () => {
+    declare({ default: ['web'] })
+    const { port, close } = await listener()
+    close()
+    const result = await runCli(['ls', '--port', String(port)])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain(`no server declares port ${port}`)
+    expect(result.stdout).toContain(`port ${port}: nothing listens on it`)
+  })
+
+  it('refuses what is not a port, and a workspace', async () => {
+    const results = await Promise.all([['0'], ['65536'], ['1e3'], ['web'], ['4000', '-w', 'media']].map(args => runCli(['ls', '--port', ...args])))
+    for (const result of results) {
+      expect(result.status).toBe(1)
+      expect(result.stdout).toBe('')
+    }
+  })
+
+  it('says whose each pid is, and when nobody can tell', () => {
+    const use = { number: 80, listening: true, pids: [1, 2, 3], owners: [{ pid: 1, workspaceId: 'media', id: 'db' }, { pid: 2, panel: true as const }] }
+    expect(portLine(use, true)).toBe('port 80: in use by pid 1 (media/db), pid 2 (this panel), pid 3 (not supervised by this panel)')
+    expect(portLine({ number: 80, listening: true, pids: [3] }, false)).toBe('port 80: in use by pid 3')
+    expect(portLine({ number: 80, listening: true, pids: [] }, true)).toBe('port 80: in use, owner not visible to this user')
   })
 })
 

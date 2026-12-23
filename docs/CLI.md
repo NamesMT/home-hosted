@@ -124,6 +124,7 @@ home-hosted add web --set env.NODE_ENV=production --set health.mode=http -- node
 home-hosted ls                                               # ID STATUS PORT COMMAND
 home-hosted ls -w media --json
 home-hosted ls --all                                         # every workspace, with a WORKSPACE column
+home-hosted ls --port 4000                                   # who declares the port, and what listens on it
 home-hosted show web                                         # the whole declaration, and its live state
 home-hosted edit web --set port=4001 --set env.LOG=debug     # any field; one key of env, the rest kept
 home-hosted edit web --unset env.LOG --set health.http.path=/healthz
@@ -138,6 +139,11 @@ where it applies; there `status` stays the process state. The live fields are `n
 down. `otherWorkspaces` lists `{ id, servers, running, needingAttention }`, and is left out when it
 cannot be read. `ls --all --json` answers `workspace: null`. With the panel down, a workspace that
 cannot be read is named on stderr (and in `unreadableWorkspaces`), the rest is printed, and the exit code is 1.
+
+`ls --port <n>` keeps the servers that declare that port, in every workspace, and adds `port: { number,
+listening, pids, owners }`. It only looks; `free-port <id>` is what frees one. `owners` names the pids
+this panel supervises, or that belong to the panel itself. `listening` with no `pids` means the port is
+in use but this user may not see by whom (another user's process, or a docker-published port).
 
 With the panel up, `add` and `ls` go through it, with the same validation as **➕ Add server**. With it
 down they read and write the workspace's `servers.config.json` directly; `ls` then shows no status. An
