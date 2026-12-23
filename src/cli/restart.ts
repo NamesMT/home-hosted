@@ -29,6 +29,9 @@ export function restartCommand(entry: string) {
     },
     run: async ({ args }) => {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
+      // An unset variable (`restart "$ID"`) must not become the restart of the whole panel.
+      if (args.id !== undefined && id.length === 0)
+        fail(`the server id is empty, so nothing was restarted — name one, or run \`${invocation()} restart\` for the whole panel`)
 
       if (id.length > 0) {
         // One entry, so the panel stays up.

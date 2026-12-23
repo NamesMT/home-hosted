@@ -4,6 +4,8 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { followLog, readLog, tailLog } from '#src/helpers/daemon-log'
 
+type RunLogsInput = Parameters<typeof import('#src/cli/logs').runLogs>[0]
+
 const dirs: string[] = []
 
 function tempLog(contents: string | null, rotated: string | null = null): string {
@@ -99,7 +101,7 @@ describe('runLogs', () => {
     vi.resetModules()
   })
 
-  async function captureStreams(home: string, input: { lines?: string, json?: boolean }): Promise<{ stdout: string, stderr: string }> {
+  async function captureStreams(home: string, input: RunLogsInput): Promise<{ stdout: string, stderr: string }> {
     process.env.HHOSTED_HOME = home
     vi.resetModules()
     const { runLogs } = await import('#src/cli/logs')
@@ -123,7 +125,7 @@ describe('runLogs', () => {
     return { stdout: out.join(''), stderr: err.join('') }
   }
 
-  async function capture(home: string, input: { lines?: string, json?: boolean }): Promise<string> {
+  async function capture(home: string, input: RunLogsInput): Promise<string> {
     return (await captureStreams(home, input)).stdout
   }
 
@@ -160,6 +162,30 @@ describe('runLogs', () => {
   it('says so plainly when the panel has not written anything yet', async () => {
     const root = home(null)
     expect(await capture(root, {})).toContain('no output yet')
+  })
+
+  it('reads no file outside the logs directory, whatever the id or workspace says', async () => {
+    const root = home('panel console\n')
+    fs.writeFileSync(path.join(root, '.hh', 'outside.log'), 'must not be read\n')
+    const cases: RunLogsInput[] = [
+      { id: '../../outside' },
+      { id: '..\\..\\outside' },
+      { id: 'web', workspace: '../..' },
+      { id: 'default/../../outside' },
+      { id: 'Web' },
+      { id: '/' },
+      // An empty variable is not a request for the panel console.
+      { id: '' },
+      { id: ' ' },
+    ]
+    for (const input of cases) {
+      process.exitCode = 0
+      const { stdout, stderr } = await captureStreams(root, input)
+      expect(process.exitCode, JSON.stringify(input)).toBe(1)
+      expect(stdout, JSON.stringify(input)).toBe('')
+      expect(stderr, JSON.stringify(input)).toMatch(/invalid (?:id|workspace)|the id is empty/)
+    }
+    process.exitCode = 0
   })
 
   it('refuses a count that is not a whole number of at least 1', async () => {

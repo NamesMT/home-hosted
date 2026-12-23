@@ -5,7 +5,7 @@ import { cliPanelFixture } from '../support/cli-panel-fixture'
 
 /** `spawn`, never `spawnSync`: the panel is a listener in this process, and a sync wait freezes its event loop. */
 
-const { home, runCli, panel, writeRuntime } = await cliPanelFixture()
+const { home, runCli, panel, writeRuntime, recycledPid } = await cliPanelFixture()
 
 describe('restart, for one server or the panel', () => {
   it('sends a per-server restart over the local control channel', async () => {
@@ -53,6 +53,18 @@ describe('restart, for one server or the panel', () => {
     expect(result.status, `the flag must be refused, not ignored\n${result.stderr}`).toBe(1)
     expect(result.stderr).toContain('restart --workspace needs a server id')
     expect(result.stderr).toContain('--workspace <id>')
+  })
+
+  it('refuses an empty id instead of restarting the whole panel', async () => {
+    for (const id of ['', '  ']) {
+      const created = await panel(200, JSON.stringify({ ok: true }))
+      // The recycled pid keeps a `down` that did run away from this test process.
+      writeRuntime(created.url, '0.9.9', await recycledPid())
+      const result = await runCli(['restart', id, '--print-config'])
+      expect(result.status, result.stderr).toBe(1)
+      expect(result.stderr).toContain('the server id is empty')
+      expect(created.seen.path).toBeUndefined()
+    }
   })
 
   it('does not reach the control channel when no id is given', async () => {

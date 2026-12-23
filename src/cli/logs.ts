@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { parseEntryRef } from '#src/cli/entry-ref'
 import { bold, dim, fail, printJson, refusal } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -51,20 +52,17 @@ export interface LogTarget {
  * The panel's own console, or one server's JSONL log, readable with no answering panel. An omitted
  * `--workspace` resolves through the panel's default-workspace rule.
  */
-async function resolveTarget(input: { id?: string, workspace?: string }): Promise<LogTarget> {
+async function resolveTarget(input: { id?: string, workspace?: string }): Promise<LogTarget | { error: string }> {
   const { daemonLogPath, workspaceLogsDir, workspacesPath } = await import('#src/helpers/paths')
-  if (input.id === undefined || input.id.length === 0)
+  if (input.id === undefined)
     return { file: daemonLogPath }
 
-  const id = input.id.trim()
-  const explicit = input.workspace !== undefined && input.workspace.length > 0
-  if (!explicit) {
-    const workspaceId = await defaultWorkspace(workspacesPath)
-    return { file: path.join(workspaceLogsDir(workspaceId), `${id}.log`), workspaceId, serverId: id }
-  }
-  // Refused rather than guessed: a server id is only unique inside a workspace.
-  const workspaceId = input.workspace!.trim()
-  return { file: path.join(workspaceLogsDir(workspaceId), `${id}.log`), workspaceId, serverId: id }
+  // Checked before a path is made of it: an id is a file name here, and `../../x` reads another file.
+  const ref = parseEntryRef(input.id, input.workspace)
+  if ('error' in ref)
+    return ref
+  const workspaceId = ref.workspace ?? await defaultWorkspace(workspacesPath)
+  return { file: path.join(workspaceLogsDir(workspaceId), `${ref.id}.log`), workspaceId, serverId: ref.id }
 }
 
 async function defaultWorkspace(registryFile: string): Promise<string> {
@@ -131,6 +129,11 @@ export async function runLogs(input: { id?: string, lines?: string, follow?: boo
   }
   const lines = count.lines
   const target = await resolveTarget({ id: input.id, workspace: input.workspace })
+  if ('error' in target) {
+    refusal(target.error)
+    process.exitCode = 1
+    return
+  }
   const logPath = target.file
   // `--json` hands back the stored record; only the human form is rendered.
   const isServerLog = target.serverId !== undefined

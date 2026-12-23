@@ -21,7 +21,8 @@ in its configuration. Restarting the panel leaves existing persistent nannies on
   `--with-persistent`.
 - **`restart`** with no id is `down` then `up`, taking `up`'s flags; it checks them before stopping
   anything. To move the port or bind without stopping servers, use **Global settings → Listener**.
-  **`restart <id>`** restarts one server and leaves the panel up; panel flags are refused there.
+  **`restart <id>`** restarts one server and leaves the panel up; panel flags are refused there, and so
+  is an empty id (`restart "$UNSET"`).
 - **`start <id>`** starts one server, bringing up what it `dependsOn` first, and waits for it to be
   ready, up to its `health.startTimeoutMs`. One that never answers is supervised anyway: `start` exits
   0 with a note that it is unhealthy. `--free-port` frees its port before starting. An entry already running says `already running`
@@ -309,7 +310,7 @@ home-hosted usage                # CPU and memory per server, loudest first
 ```
 
 `logs` reads files directly, so it works when the panel is wedged. An id the workspace does not
-declare is refused with a suggestion. In `usage`, a stopped server shows a dash, never `0`, and
+declare is refused with a suggestion, and an empty or malformed one is refused outright. In `usage`, a stopped server shows a dash, never `0`, and
 `STARTS` counts start events over the history window — a flapping server climbs even while its CPU
 looks idle.
 
