@@ -1,8 +1,8 @@
 import type { Context } from 'hono'
 import fs from 'node:fs'
 import path from 'node:path'
-import { DetailedError } from '@namesmt/utils'
 import { Hono } from 'hono'
+import { noRoute } from '#src/helpers/error'
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -45,17 +45,17 @@ export function createStaticRoute(options: StaticRouteOptions): Hono {
 
     // An unmatched `/api` path is a client mistake, never a UI route.
     if (isApiPath(pathname))
-      throw noRoute(c)
+      throw noRoute(c.req.method, new URL(c.req.url).pathname)
 
     const file = resolveWithin(root, pathname)
     if (file === null)
-      throw noRoute(c)
+      throw noRoute(c.req.method, new URL(c.req.url).pathname)
     const response = await serveFile(c, file, pathname)
     if (response !== null)
       return response
 
     if (!isClientRoute(pathname, c.req.header('accept')))
-      throw noRoute(c)
+      throw noRoute(c.req.method, new URL(c.req.url).pathname)
 
     const indexFile = path.join(root, 'index.html')
     if (fs.existsSync(indexFile)) {
@@ -69,22 +69,10 @@ export function createStaticRoute(options: StaticRouteOptions): Hono {
 
   // Non-GET methods that got here matched no route: answer the API's envelope.
   route.all('*', (c) => {
-    throw noRoute(c)
+    throw noRoute(c.req.method, new URL(c.req.url).pathname)
   })
 
   return route
-}
-
-/** A miss under `/api` names the route list: a guessed route name is the usual cause. */
-export const ROUTE_INDEX_PATH = '/openapi/index.json'
-
-function noRoute(c: Context): DetailedError {
-  const pathname = new URL(c.req.url).pathname
-  const isApi = pathname === '/api' || pathname.startsWith('/api/')
-  return new DetailedError(
-    isApi ? `no route for ${c.req.method} ${pathname} — ${ROUTE_INDEX_PATH} lists every route` : `no route for ${c.req.method} ${pathname}`,
-    { statusCode: 404, code: 'NOT_FOUND', ...(isApi ? { detail: { routes: ROUTE_INDEX_PATH } } : {}) },
-  )
 }
 
 /** The panel's own JSON surfaces: never a UI route, so a miss there is a 404, not `index.html`. */

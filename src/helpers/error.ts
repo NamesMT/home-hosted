@@ -25,6 +25,17 @@ export function configFailure(error: unknown, code: string, statusCode = 400): u
   return new DetailedError(error.message, { statusCode, code })
 }
 
+const ROUTE_INDEX_PATH = '/openapi/index.json'
+
+/** A miss under `/api` names the route list: a guessed route name is the usual cause. */
+export function noRoute(method: string, pathname: string): DetailedError {
+  const isApi = pathname === '/api' || pathname.startsWith('/api/')
+  return new DetailedError(
+    isApi ? `no route for ${method} ${pathname} — ${ROUTE_INDEX_PATH} lists every route` : `no route for ${method} ${pathname}`,
+    { statusCode: 404, code: 'NOT_FOUND', ...(isApi ? { detail: { routes: ROUTE_INDEX_PATH } } : {}) },
+  )
+}
+
 export const errorHandler: HonoErrorHandler = (raw, c) => {
   const error: unknown = raw instanceof ConfigError && raw.code === 'CONFIG_CHANGED_ON_DISK' ? configFailure(raw, raw.code) : raw
   const body = toErrorBody(error)

@@ -534,7 +534,11 @@ describe('the declaration', () => {
     for (const [method, path] of [['GET', '/api/totally-bogus'], ['POST', '/api/nope']] as const) {
       const answer = await created.app.request(path, { method, headers: account.headers })
       expect(answer.status, `${method} ${path}`).toBe(404)
-      expect(await answer.json()).toMatchObject({ code: 'NOT_FOUND' })
+      expect(await answer.json()).toEqual({
+        code: 'NOT_FOUND',
+        message: `no route for ${method} ${path} — /openapi/index.json lists every route`,
+        detail: { routes: '/openapi/index.json' },
+      })
     }
   })
 })

@@ -1,6 +1,7 @@
 import type { Context, Next } from 'hono'
 import type { ApiTokenScope } from '#src/config/secrets'
 import { DetailedError } from '@namesmt/utils'
+import { noRoute } from '#src/helpers/error'
 import { guardIdentity, PUBLIC_API_PATHS } from '#src/middleware/auth'
 import { tokenAllows } from '#src/shared/api-scopes'
 import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
@@ -199,7 +200,7 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
     const match = ruleFor(method, path)
     if (match === null) {
       // The guard runs before routing; an undeclared path answers 404, still fail-closed.
-      throw new DetailedError(`no route for ${method} ${path}`, { statusCode: 404, code: 'NOT_FOUND' })
+      throw noRoute(method, path)
     }
     const { rule } = match
     if (!tokenAllows(account.scopes, rule.scope)) {
