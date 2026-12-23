@@ -380,7 +380,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted add <id> -- <command…>` / `ls` | declare a server, or list them — with the panel up or down |
 | `home-hosted show` / `edit <id> --set key=value` / `rm <id>` | read, change any field of, or remove a server — with the panel up or down |
 | `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |
-| `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up |
+| `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
 | `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value |
 | `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
 | `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps; list, run or read scheduled jobs |
@@ -394,7 +394,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted mcp` | serve the panel to an AI tool as an MCP server over stdio (`--print-config`, `--scope`) |
 
 Every command takes `--help` (`home-hosted add --help`) for its own flags, and `home-hosted --help`
-lists them all. `--json` prints one document; refusals go to stderr. Scripting rules and exit codes:
+lists them all. `--json` prints one document. Scripting rules and exit codes:
 [CLI.md](./docs/CLI.md#for-scripts).
 
 **Upgrading:** a newer release reads an older config; `home-hosted migrate --dry-run` shows what it

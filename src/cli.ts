@@ -31,9 +31,9 @@ const SYNOPSIS: Record<string, string> = {
   'logs': 'home-hosted logs [<id>] [--lines <n>] [--search <text>] [--stream <name>] [--since <when>] [--timestamps] [--follow] [--json] [--workspace <id>]',
   'usage': 'home-hosted usage [--json]',
   'backup': 'home-hosted backup [list|create|restore] [options]',
-  'start': 'home-hosted start <id> [--workspace <id>] [--free-port]',
-  'stop': 'home-hosted stop <id> [--workspace <id>]',
-  'free-port': 'home-hosted free-port <id> [--workspace <id>]',
+  'start': 'home-hosted start <id> [--workspace <id>] [--free-port] [--json]',
+  'stop': 'home-hosted stop <id> [--workspace <id>] [--json]',
+  'free-port': 'home-hosted free-port <id> [--workspace <id>] [--json]',
   'account': 'home-hosted account create|ls|edit|secret|revoke|reset|shared|disable-auth|enable-auth [<id>] [options]',
   'setup-temp': 'home-hosted setup-temp [--wsl] [--download|--no-download] [--clear]',
   'mcp': 'home-hosted mcp [--scope <scopes>] [--print-config]',
@@ -162,6 +162,7 @@ const SERVER_SECTION: OptionSection = {
   lines: [
     ['<id>', 'the server id from servers.config.json'],
     ['-w, --workspace <id>', 'the workspace to act in (default: the default workspace)'],
+    ['--json', 'print one document: ok, id, workspaceId, status, health; a refusal adds error and code, and exits 1'],
   ],
 }
 
@@ -171,6 +172,7 @@ const START_SECTION: OptionSection = {
     ['<id>', 'the server id from servers.config.json'],
     ['-w, --workspace <id>', 'the workspace to act in (default: the default workspace)'],
     ['--free-port', 'free the port first, then start — the panel\'s Free port button'],
+    ['--json', 'print one document: ok, id, workspaceId, status, health; a refusal adds error and code, and exits 1'],
   ],
 }
 
@@ -187,6 +189,7 @@ const RESTART_SECTION: OptionSection = {
     // Its own section: `restart` takes an id and `up` does not.
     ['<id>', 'restart just this server, leaving the panel up (optional)'],
     ['-w, --workspace <id>', 'the workspace to act in, with an id'],
+    ['--json', 'with an id: print one document, as start does'],
     PERSISTENT_LINE,
   ],
 }

@@ -22,7 +22,8 @@ in its configuration. Restarting the panel leaves existing persistent nannies on
 - **`restart`** with no id is `down` then `up`, taking `up`'s flags; it checks them before stopping
   anything. To move the port or bind without stopping servers, use **Global settings → Listener**.
   **`restart <id>`** restarts one server and leaves the panel up; panel flags are refused there, and so
-  is an empty id (`restart "$UNSET"`).
+  is an empty id (`restart "$UNSET"`). It ends with the state it came back in: `running, healthy`, or
+  `running, no health check` when nothing checks it.
 - **`start <id>`** starts one server, bringing up what it `dependsOn` first, and waits for it to be
   ready, up to its `health.startTimeoutMs`. One that never answers is supervised anyway: `start` exits
   0 with a note that it is unhealthy. `--free-port` frees its port before starting. An entry already running says `already running`
@@ -31,6 +32,11 @@ in its configuration. Restarting the panel leaves existing persistent nannies on
   through its own supervisor.
 - **`free-port <id>`** asks whatever holds that server's port to stop, from a fresh lookup. A process
   the panel supervises is refused.
+- **`--json`** on `start`, `stop`, `restart <id>` and `free-port` prints one document:
+  `{ ok, id, workspaceId, status, health }`, plus `already` when there was nothing to do, `dependents`
+  after a stop, and the `port` and pids `free-port` acted on. A refusal prints `ok: false` with `error`
+  and, when the panel gave one, `code`, and exits 1. `status` and `health` are missing when nothing could
+  read them, and `health` stays `unknown` for a server with no port. A bare `restart` takes no `--json`.
 
 ## Accounts and tokens
 
@@ -509,13 +515,16 @@ then upgrade.
 - Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
   state files.
 
-- `--json` prints **one JSON document on stdout, or nothing**; every refusal goes to stderr. Branch
-  on the exit code first, then the document. The one exception is a stream: `logs --follow --json`
+- `--json` prints **one JSON document on stdout, or nothing**; a refusal goes to stderr, except that
+  `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document. Branch on the exit
+  code first, then the document. The one exception is a stream: `logs --follow --json`
   prints one `{ path, line }` object per line.
 - Piping into `head` or `grep -q` exits 0, not with a broken-pipe error, so `set -o pipefail` is safe.
 - `start` and `restart <id>` wait until a server with a `port` is **running** (its readiness probe
   passed, bounded by its `health.startTimeoutMs`), so `start web && curl …` works; one without a port
-  is watched for a second. A crash on boot, or a probe that never passes, exits 1.
+  is watched for a second. A crash on boot exits 1, and so does a server still `starting` when the wait
+  ends. **One that came up but never answered its probe exits 0**: the panel supervises it, marked
+  unhealthy. To require health, read `health` from `--json`.
 - Anything that writes on your behalf without a terminal to ask at — `backup create`/`restore`,
   `import` — prints the plan and **exits 1** unless given `--confirm`, so a cron job without it fails
   loudly. `backup … --json` without `--confirm` is a plan request and exits 0.

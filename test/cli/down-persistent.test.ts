@@ -79,6 +79,15 @@ describe('down --with-persistent', () => {
     expect(fs.existsSync(stateFile)).toBe(false)
   })
 
+  it('says so in one document with --json', async () => {
+    const pid = spawnStub()
+    writePersistent('media', 'keep', pid)
+    const result = await runCli(['stop', 'keep', '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ ok: true, id: 'keep', workspaceId: 'media', status: 'stopped' })
+    expect(isProcessAlive(pid)).toBe(false)
+  })
+
   it('does not signal a nanny whose pid is not the process it names', async () => {
     const pid = spawnStub()
     // Heartbeat two minutes old: liveness falls through to the identity check, which this stub fails.

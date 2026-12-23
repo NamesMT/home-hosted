@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { delay, dim, fail, green, invocation, paint } from '#src/cli/io'
+import { workspaceFlag } from '#src/cli/entry-ref'
+import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 
 /**
  * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
@@ -19,6 +20,26 @@ interface ActionBody {
   message?: string
   code?: string
   dependents?: string[]
+  /** The workspace of a persistent entry stopped through its nanny, with no panel running. */
+  offline?: string
+}
+
+/** Why an action was not done: a line on stderr, or with `--json` the `error` of the one document. */
+class ActionRefused extends Error {
+  constructor(message: string, readonly info: {
+    code?: string
+    /** `message` without its output excerpt and hint, for `--json`. */
+    headline?: string
+    view?: LooseServerAnswer
+    /** The panel gave this answer, so it can also say what state the server is in. */
+    answered?: boolean
+  } = {}) {
+    super(message)
+  }
+}
+
+function refuse(message: string, info?: ActionRefused['info']): never {
+  throw new ActionRefused(message, info)
 }
 
 type Runtime = import('#src/helpers/daemon').Runtime
@@ -34,8 +55,7 @@ async function unknownServer(runtime: Runtime, reason: string, id: string, works
   const answer = await requestControl(runtime, `/_hh/servers${workspaceQuery(workspace)}`, 5000, 'GET')
   const ids = answer?.status === 200 ? ((answer.body as { servers?: Array<{ id: string }> } | null)?.servers ?? []).map(entry => entry.id) : []
   const nearest = nearestWord(id, ids)
-  const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
-  fail(`${reason}${nearest === null ? '' : ` — did you mean \`${nearest}\`?`} (\`${invocation()} ls${flag}\` lists them)`)
+  refuse(`${reason}${nearest === null ? '' : ` — did you mean \`${nearest}\`?`} (\`${invocation()} ls${workspaceFlag(workspace)}\` lists them)`, { code: 'UNKNOWN_SERVER' })
 }
 
 /** Asks the running panel to act on one entry and maps its answer to an exit code; a refusal never returns. */
@@ -49,12 +69,12 @@ async function callServerAction(action: string, id: string, workspace?: string, 
     // A persistent entry outlives the panel, so `stop` still has a target: its nanny.
     if (action === 'stop')
       return stopPersistentWithoutPanel(id, workspace)
-    fail(`home-hosted is not running — start it with \`${invocation()} up\``)
+    refuse(`home-hosted is not running — start it with \`${invocation()} up\``)
   }
 
   const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}/${action}${workspaceQuery(workspace)}`)
   if (answer === null)
-    fail(`the control panel is not answering on ${runtime.probeUrl}`)
+    refuse(`the control panel is not answering on ${runtime.probeUrl}`)
 
   const body = (answer.body ?? {}) as ActionBody
   if (body.ok !== true) {
@@ -65,11 +85,11 @@ async function callServerAction(action: string, id: string, workspace?: string, 
     if (body.code === 'UNKNOWN_SERVER')
       await unknownServer(runtime, reason ?? `unknown server "${id}"`, id, workspace)
     if (reason !== undefined)
-      fail(reason)
+      refuse(reason, { code: body.code, answered: true })
     // A panel from before this command answers a bare 404.
     if (answer.status === 404)
-      fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which does not know this command — restart it on this release`)
-    fail(`the panel answered ${answer.status}`)
+      refuse(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which does not know this command — restart it on this release`)
+    refuse(`the panel answered ${answer.status}`)
   }
   return body
 }
@@ -84,17 +104,16 @@ async function stopPersistentWithoutPanel(id: string, workspace?: string): Promi
     const others = live.length === 0
       ? ''
       : `; ${live.length} persistent server(s) are still running without it (${live.map(persistentLabel).join(', ')}) — \`${invocation()} down --with-persistent\` stops them`
-    fail(`home-hosted is not running, and no persistent entry "${label(id, workspace)}" is either${others}`)
+    refuse(`home-hosted is not running, and no persistent entry "${label(id, workspace)}" is either${others}`)
   }
   if (matches.length > 1)
-    fail(`"${id}" is a persistent entry in ${matches.map(handle => handle.workspaceId).join(' and ')} — name one with --workspace`)
+    refuse(`"${id}" is a persistent entry in ${matches.map(handle => handle.workspaceId).join(' and ')} — name one with --workspace`)
 
   const { stopPersistentEntries } = await import('#src/providers/nanny-sweep')
   const [result] = await stopPersistentEntries(matches, { stopFor: await stopPolicyLookup() })
   if (result === undefined || !result.stopped)
-    fail(`persistent ${persistentLabel(matches[0]!)}: ${result?.error ?? 'the stop did not complete'}`)
-  process.stdout.write(`${dim('the panel is not running — stopped the persistent entry through its nanny')}\n`)
-  return { ok: true }
+    refuse(`persistent ${persistentLabel(matches[0]!)}: ${result?.error ?? 'the stop did not complete'}`)
+  return { ok: true, offline: matches[0]!.workspaceId }
 }
 
 function label(id: string, workspace?: string): string {
@@ -131,7 +150,86 @@ const ALREADY: Record<'start' | 'stop', readonly string[]> = {
   stop: ['stopped'],
 }
 
-export async function runServerAction(action: ServerAction, id: string, workspace?: string): Promise<void> {
+/** What an action came to: the lines for a person, and what `--json` adds to the common fields. */
+interface Outcome {
+  lines: string[]
+  view?: LooseServerAnswer
+  workspaceId?: string
+  extra?: Record<string, unknown>
+}
+
+/**
+ * Runs an action and prints what came of it: its lines, or with `--json` one document
+ * `{ ok, id, workspaceId, status, health, … }`, which a refusal prints too before exiting 1.
+ */
+async function report(id: string, workspace: string | undefined, json: boolean, act: () => Promise<Outcome>): Promise<void> {
+  let outcome: Outcome
+  try {
+    outcome = await act()
+  }
+  catch (error) {
+    if (!(error instanceof ActionRefused))
+      throw error
+    if (!json)
+      fail(error.message)
+    const { answered, code, headline, view } = error.info
+    printJson({
+      ok: false,
+      ...await target(id, workspace, view ?? (answered === true ? await currentView(id, workspace) : undefined)),
+      error: headline ?? error.message,
+      ...(code === undefined ? {} : { code }),
+    })
+    process.exitCode = 1
+    return
+  }
+  if (json) {
+    const view = outcome.view ?? await currentView(id, workspace)
+    printJson({ ok: true, ...await target(id, outcome.workspaceId ?? workspace, view), ...outcome.extra })
+    return
+  }
+  for (const line of outcome.lines)
+    process.stdout.write(`${line}\n`)
+}
+
+/** The fields every document has. `status` and `health` are left out when the panel could not say. */
+async function target(id: string, workspace: string | undefined, view: LooseServerAnswer | undefined): Promise<Record<string, unknown>> {
+  return {
+    id,
+    workspaceId: await workspaceName(workspace),
+    ...(view?.status === undefined ? {} : { status: view.status }),
+    ...(view?.health === undefined ? {} : { health: view.health }),
+  }
+}
+
+async function workspaceName(workspace: string | undefined): Promise<string> {
+  if (workspace !== undefined && workspace.length > 0)
+    return workspace
+  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
+  const { workspacesPath } = await import('#src/helpers/paths')
+  return readDefaultWorkspaceId(workspacesPath)
+}
+
+async function currentView(id: string, workspace: string | undefined): Promise<LooseServerAnswer | undefined> {
+  const { readRuntime } = await import('#src/helpers/daemon')
+  const runtime = readRuntime()
+  const read = runtime === null ? null : await readView(runtime, id, workspace)
+  return read?.status === 200 ? read.view : undefined
+}
+
+export async function runServerAction(action: ServerAction, id: string, workspace?: string, options: { json?: boolean, freePort?: boolean } = {}): Promise<void> {
+  await report(id, workspace, options.json === true, async () => {
+    // A port that stays taken would fail the start anyway; stop here with the port's own reason.
+    const freed = options.freePort === true ? (await freePort(id, workspace, { tolerateFree: true })).lines : []
+    // With `--json` nothing is printed before the document.
+    if (options.json !== true) {
+      for (const line of freed)
+        process.stdout.write(`${line}\n`)
+    }
+    return serverAction(action, id, workspace)
+  })
+}
+
+async function serverAction(action: ServerAction, id: string, workspace?: string): Promise<Outcome> {
   // Asked first, so a start of a running entry says so instead of claiming it started it.
   if (action === 'start' || action === 'stop') {
     const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
@@ -141,25 +239,55 @@ export async function runServerAction(action: ServerAction, id: string, workspac
       if (before?.status === 404 && before.view.code === 'UNKNOWN_SERVER')
         await unknownServer(runtime, before.view.message ?? `unknown server "${id}"`, id, workspace)
       if (before?.status === 200 && before.view.status !== undefined && ALREADY[action].includes(before.view.status)) {
-        process.stdout.write(`${green(action === 'start' ? 'already running' : 'already stopped')} ${label(id, workspace)}${before.view.status === 'starting' ? dim(' (still starting)') : ''}\n`)
-        return
+        return {
+          lines: [`${green(action === 'start' ? 'already running' : 'already stopped')} ${label(id, workspace)}${before.view.status === 'starting' ? dim(' (still starting)') : ''}`],
+          view: before.view,
+          extra: { already: true },
+        }
       }
     }
   }
 
   const body = await callServerAction(action, id, workspace)
-
-  const settled = action === 'start' || action === 'restart' ? await confirmStarted(id, workspace) : null
+  const settled = action === 'stop' ? null : await confirmStarted(id, workspace)
 
   const verb = action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'
-  process.stdout.write(`${green(verb)} ${label(id, workspace)}\n`)
+  const state = action === 'restart' && settled !== null ? stateText(settled) : null
+  const lines = [`${green(verb)} ${label(id, workspace)}${state === null ? '' : ` — ${state}`}`]
+  if (body.offline !== undefined)
+    lines.unshift(dim('the panel is not running — stopped the persistent entry through its nanny'))
   // The panel stops waiting at `startTimeoutMs` and supervises it anyway: "started" alone would hide that.
   if (settled?.health === 'unhealthy') {
     const port = settled.config?.port
-    process.stdout.write(`${paint('33', 'note')} it never answered${typeof port === 'number' ? ` on port ${port}` : ''}, so it is marked unhealthy — \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\` shows why\n`)
+    lines.push(`${paint('33', 'note')} it never answered${typeof port === 'number' ? ` on port ${port}` : ''}, so it is marked unhealthy — \`${invocation()} logs ${id}${workspaceFlag(workspace)}\` shows why`)
   }
-  if (action === 'stop' && (body.dependents ?? []).length > 0)
-    process.stdout.write(`${paint('33', 'note')} still running and depending on this: ${body.dependents!.join(', ')}\n`)
+  const dependents = action === 'stop' ? body.dependents ?? [] : []
+  if (dependents.length > 0)
+    lines.push(`${paint('33', 'note')} still running and depending on this: ${dependents.join(', ')}`)
+  return {
+    lines,
+    ...(settled === null ? {} : { view: settled }),
+    // No panel to ask, and the nanny confirmed the exit.
+    ...(body.offline === undefined ? {} : { view: { status: 'stopped' }, workspaceId: body.offline }),
+    ...(dependents.length === 0 ? {} : { extra: { dependents } }),
+  }
+}
+
+/** `running, healthy`: a restart that came back is not yet one that works. */
+function stateText(view: LooseServerAnswer): string | null {
+  if (view.status !== 'running')
+    return view.status ?? null
+  switch (view.health) {
+    case undefined:
+      return 'running'
+    case 'disabled':
+      return 'running, no health check'
+    case 'unknown':
+      // With no port there is nothing to probe, so it stays unknown.
+      return typeof view.config?.port === 'number' ? 'running, health not known yet' : 'running, no health check'
+    default:
+      return `running, ${view.health}`
+  }
 }
 
 /**
@@ -193,7 +321,7 @@ async function confirmStarted(id: string, workspace?: string): Promise<LooseServ
     if (Date.now() >= deadline) {
       if (!hasPort)
         return view
-      fail(`server "${label(id, workspace)}" is not ready after ${Math.round((deadline - started) / 1000)}s — it is still starting; \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\` shows why`)
+      refuse(`server "${label(id, workspace)}" is not ready after ${Math.round((deadline - started) / 1000)}s — it is still starting; \`${invocation()} logs ${id}${workspaceFlag(workspace)}\` shows why`, { view })
     }
   }
 
@@ -202,7 +330,8 @@ async function confirmStarted(id: string, workspace?: string): Promise<LooseServ
     : view.lastError
   const tail = await lastErrorLines(id, workspace)
   const shown = tail.length === 0 ? '' : `\n${tail.map(line => `  ${line}`).join('\n')}`
-  fail(`server "${label(id, workspace)}" did not stay up — ${why}${tail.length === 0 ? '' : ' — its last output:'}${shown}\nthe whole log: \`${invocation()} logs ${id}${workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`}\``)
+  const headline = `server "${label(id, workspace)}" did not stay up — ${why}`
+  refuse(`${headline}${tail.length === 0 ? '' : ' — its last output:'}${shown}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``, { headline, view })
 }
 
 const CRASH_TAIL_LINES = 5
@@ -255,7 +384,7 @@ async function lastErrorLines(id: string, workspace?: string): Promise<string[]>
  * `free-port` — the report separates pids that left, ones that had to be killed, and ones this panel
  * supervises and deliberately left alone.
  */
-export async function runFreePort(id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<void> {
+async function freePort(id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<Outcome> {
   const body = await callServerAction('free-port', id, workspace, { tolerateFree: options.tolerateFree }) as ActionBody & {
     port?: number | null
     terminated?: number[]
@@ -281,16 +410,13 @@ export async function runFreePort(id: string, workspace?: string, options: { tol
   // `free: false` with nothing signalled: the port was already idle, or a socket survived.
   const idle = terminated.length === 0 && forced.length === 0 && skipped.length === 0
   if (port === null || idle) {
-    process.stdout.write(`${green('port is free')} ${where}${port === null ? '' : ` on ${port}`}\n`)
-    return
+    return { lines: [`${green('port is free')} ${where}${port === null ? '' : ` on ${port}`}`], extra: { port } }
   }
 
   const detail = parts.join('; ')
-  if (body.free === true) {
-    process.stdout.write(`${green('freed')} port ${port} for ${where} — ${detail}\n`)
-    return
-  }
-  fail(`port ${port} is still in use for ${where} — ${detail}`)
+  if (body.free === true)
+    return { lines: [`${green('freed')} port ${port} for ${where} — ${detail}`], extra: { port, terminated, forced, skipped } }
+  refuse(`port ${port} is still in use for ${where} — ${detail}`, { answered: true })
 }
 
 /** `start`, and `start --free-port`: free the port first, then start. */
@@ -305,6 +431,7 @@ function serverCommand(action: ServerAction) {
       // `required: false` so the message below names the id and where to find it.
       id: { type: 'positional', required: false, description: 'the server id from the workspace\'s servers.config.json' },
       workspace: { type: 'string', alias: 'w', description: 'the workspace to act in (default: the panel\'s default workspace)' },
+      json: { type: 'boolean', description: 'print one document on stdout' },
       ...(withFreePort
         ? { 'free-port': { type: 'boolean', description: 'free the port first, then start (what the panel\'s Free port button does)' } }
         : {}),
@@ -314,10 +441,7 @@ function serverCommand(action: ServerAction) {
       if (id.length === 0)
         fail(`${action} needs a server id — \`${invocation()} ls\` lists them`)
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-      // A port that stays taken would fail the start anyway; stop here with the port's own reason.
-      if (withFreePort && args['free-port'] === true)
-        await runFreePort(id, workspace, { tolerateFree: true })
-      await runServerAction(action, id, workspace)
+      await runServerAction(action, id, workspace, { json: args.json === true, freePort: withFreePort && args['free-port'] === true })
     },
   })
 }
@@ -327,13 +451,14 @@ export const freePortCommand = defineCommand({
   args: {
     id: { type: 'positional', required: false, description: 'the server whose port should be freed' },
     workspace: { type: 'string', alias: 'w', description: 'the workspace to act in (default: the panel\'s default workspace)' },
+    json: { type: 'boolean', description: 'print one document on stdout' },
   },
   run: async ({ args }) => {
     const id = typeof args.id === 'string' ? args.id.trim() : ''
     if (id.length === 0)
       fail(`free-port needs a server id — \`${invocation()} ls\` lists them`)
     const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-    await runFreePort(id, workspace)
+    await report(id, workspace, args.json === true, () => freePort(id, workspace))
   },
 })
 

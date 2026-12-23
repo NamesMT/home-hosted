@@ -25,6 +25,7 @@ export function restartCommand(entry: string) {
       // `down`'s own flag; citty reads one command's definitions, so it is declared here too.
       withPersistent: { type: 'boolean', description: 'stop the persistent entries too, instead of leaving them running' },
       id: { type: 'positional', required: false, description: 'restart just this server instead of the panel' },
+      json: { type: 'boolean', description: 'with an id: print one document on stdout' },
       workspace: { type: 'string', alias: 'w', description: 'the workspace to act in (default: the panel\'s default workspace)' },
     },
     run: async ({ args }) => {
@@ -41,12 +42,15 @@ export function restartCommand(entry: string) {
         if (panelFlag !== undefined)
           fail(`restart <id> restarts one server and takes no panel option — drop ${panelFlag[1]}, or use it on a bare \`restart\``)
         const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-        await runServerAction('restart', id, workspace)
+        await runServerAction('restart', id, workspace, { json: args.json === true })
         return
       }
 
       if (args.workspace !== undefined)
         fail(`restart --workspace needs a server id — \`${invocation()} restart <id> --workspace <id>\``)
+
+      if (args.json !== undefined)
+        fail(`restart --json needs a server id — a restart of the panel prints no document; \`${invocation()} status --json\` reads it afterwards`)
 
       // Every `up` flag is checked before anything is stopped. `--with-persistent` stops persistent entries
       // (otherwise `up` reattaches to them), and those with `autostart: false` are started back explicitly.
