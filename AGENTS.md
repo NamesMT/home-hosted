@@ -58,6 +58,7 @@ path naming one.
   home first. A test that sets or deletes the variable itself restores it.
 - **A caller that only reads a store loads it with `{ write: false }`.** A bare `load()` seeds every
   missing file, so a command that promises to look would create `.hh`.
+- **New directories under `.hh` go through `ensureStateDir()`** (`0700`), never a bare `mkdirSync`.
 
 ## Commands
 

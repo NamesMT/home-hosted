@@ -64,7 +64,7 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 | jobs | `src/services/jobs.ts` (the run), `src/services/scheduler.ts` (the tick), `src/config/jobs.ts` | `src/shared/cron.ts`, `src/api/jobs.ts`, `src/cli/job.ts`, the Jobs page in both UIs |
 | deploy | `src/services/deploy.ts` | `deploy` on `serverSchema`, `src/cli/run-deploy.ts`, both UIs' server forms |
 | secret environment | `src/config/secrets.ts`, `secretEnv` on `serverSchema` and `jobSchema` | `src/cli/secret.ts`, the secret block in both UIs |
-| accounts and scopes | `src/config/accounts.ts` (records, hashing), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the limits) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`, `token.ts`; `src/config/shared-account.ts` (the one credential local agents share) |
+| accounts and scopes | `src/config/accounts.ts` (records, hashing), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the limits) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`; `src/config/shared-account.ts` (the one credential local agents share) |
 | backups and restore | `src/services/backups.ts`, `src/services/backups/offsite.ts` | `src/providers/archive.ts`, `src/helpers/copy-tree.ts`, `src/cli/backup.ts` |
 | reverse proxy | `src/services/proxy.ts` (engine, routes, sync), `src/services/proxy-config.ts` (Caddy JSON) | `src/shared/proxy-form.ts` (both UIs' form) |
 | a DDNS provider | one file in `src/providers/ddns/` and a line in its `index.ts` | the form and validation follow from its metadata; `docs/DDNS.md` |
