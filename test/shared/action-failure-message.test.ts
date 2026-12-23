@@ -33,6 +33,7 @@ describe('every UI reads a failed action through failureMessage', () => {
       }
     }
     walk(path.join(root, 'uis', ui, 'src'))
+    walk(path.join(root, 'uis', 'shared'))
     return found.sort((a, b) => a.rel.localeCompare(b.rel))
   }
 

@@ -83,6 +83,7 @@ describe('the attention rule lives in one place', () => {
       ...sources(path.join(root, 'src')),
       ...sources(path.join(root, 'uis', 'stock', 'src')),
       ...sources(path.join(root, 'uis', 'noc-console', 'src')),
+      ...sources(path.join(root, 'uis', 'shared')),
     ]
     const offenders: string[] = []
     for (const file of files) {

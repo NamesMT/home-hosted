@@ -73,7 +73,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 ## Proxy
 
 - **An unroutable route is left out of the render, never thrown for** — only a save refuses a route it adds or changes (`routeProblems`). (`src/services/proxy.ts`, `src/services/proxy-routes.ts`; `test/services/proxy.test.ts`)
-- **A manual certificate is loaded by path, so the rendered configuration cannot carry its content** — the certificate carries its content's fingerprint as a `tags` entry, which is what makes the render change. (`src/services/proxy.ts`; `test/services/proxy.test.ts`)
+- **A manual certificate is loaded by path, so the rendered configuration cannot carry its content** — the certificate carries its content's fingerprint as a `tags` entry, which is what makes the render change. (`src/services/proxy-certificates/certificates.ts`; `test/services/proxy.test.ts`)
 - **A host, a path and an upstream each have exactly one parser** — a second spelling of "same host" or "same prefix" is how a route shadowed another. Use `routeHostKey`, `canonicalRoutePath` and `upstreamTarget`. (`src/shared/proxy-form.ts`; `test/services/proxy-config.test.ts`)
 - **A Caddy name no automation policy names gets the public CA** — local-only names are named in the internal policy, and `local` is decided from the stored leaf. (`src/services/proxy-config.ts`; `test/services/proxy-config.test.ts`)
 
