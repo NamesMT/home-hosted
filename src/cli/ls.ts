@@ -1,67 +1,88 @@
+import type { StateServer, StateWorkspace } from '#src/cli/panel-state'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
+import { bold, dim, fail, green, invocation, paint, printJson, refusal } from '#src/cli/io'
 import { liveControl } from '#src/cli/panel-api'
+import { isUnhealthy, readPanelState, reasonOf, serverNeedsAttention, STATE_PATH, stateFrom } from '#src/cli/panel-state'
 import { shellQuote } from '#src/helpers/shell'
 
 /**
- * `ls [--workspace W] [--json]` — the entries one workspace declares, live from the panel when it is
- * up (`GET /_hh/servers`), or read-only from `servers.config.json` when it is not.
+ * `ls [--workspace W | --all] [--json]` — the entries one workspace (or every one) declares, live from
+ * the panel when it is up, or read-only from each `servers.config.json` when it is not.
  */
 
 export const lsArgs = {
   workspace: { type: 'string', alias: 'w', description: 'the workspace to list (default: the default workspace)' },
+  all: { type: 'boolean', description: 'list every workspace' },
   json: { type: 'boolean', description: 'print machine-readable JSON' },
 } as const
 
 export interface LsRow {
+  workspaceId: string
   id: string
-  /** `null` with no panel: nothing can say whether it runs. */
+  /** `null` with no panel, like every live field below: nothing can say whether it runs. */
   status: string | null
+  health: string | null
   port: number | null
+  url: string | null
+  pid: number | null
   command: string
   args: string[]
   autostart: boolean
   persistent: boolean
   enabled: boolean
+  /** One line: the last error, or what the failing health check found. */
+  lastError: string | null
+  restartRequired: boolean | null
+  attention?: true
 }
 
-interface ViewLike {
-  id: string
-  status?: string
-  config?: { port?: number | null, command?: string, args?: string[], autostart?: boolean, persistent?: boolean, enabled?: boolean }
-}
-
-export function rowFromView(view: ViewLike): LsRow {
+export function rowFromView(view: StateServer, workspaceId: string): LsRow {
   const config = view.config ?? {}
   return {
+    workspaceId,
     id: view.id,
     status: view.status ?? null,
+    health: view.health ?? null,
     port: config.port ?? null,
+    url: view.url ?? null,
+    pid: view.pid ?? null,
     command: config.command ?? '',
     args: config.args ?? [],
     autostart: config.autostart === true,
     persistent: config.persistent === true,
     enabled: config.enabled !== false,
+    lastError: reasonOf(view),
+    restartRequired: view.restartRequired === true,
+    ...(serverNeedsAttention(view) ? { attention: true } : {}),
   }
 }
 
-/** The table: `ID STATUS PORT COMMAND`, flags after the command. Jobs have `job ls`. */
-export function lsLines(rows: readonly LsRow[]): string[] {
-  const header = ['ID', 'STATUS', 'PORT', 'COMMAND']
+type TableRow = Pick<LsRow, 'id' | 'status' | 'port' | 'command' | 'args' | 'autostart' | 'persistent' | 'enabled'> & Partial<LsRow>
+
+/** One word: an entry that runs but fails its health check is not simply `running`. */
+function statusWord(row: Pick<TableRow, 'status' | 'health'>): string {
+  if (row.status === null)
+    return '—'
+  return isUnhealthy({ status: row.status, health: row.health ?? undefined }) ? 'unhealthy' : row.status
+}
+
+/** The table: `ID STATUS PORT COMMAND`, flags after the command; `WORKSPACE` first across workspaces. Jobs have `job ls`. */
+export function lsLines(rows: readonly TableRow[], options: { workspaces?: boolean } = {}): string[] {
+  const header = [...(options.workspaces === true ? ['WORKSPACE'] : []), 'ID', 'STATUS', 'PORT', 'COMMAND']
   const cells = rows.map((row) => {
     const flags = [
       row.autostart ? 'autostart' : '',
       row.persistent ? 'persistent' : '',
       row.enabled ? '' : 'disabled',
     ].filter(Boolean)
-    const columns = [
+    return [
+      ...(options.workspaces === true ? [row.workspaceId ?? '—'] : []),
       row.id,
-      row.status ?? '—',
+      statusWord(row),
       row.port === null ? '—' : String(row.port),
       `${[row.command, ...row.args].map(word => /[\s'"$`\\;()&|<>*?]/.test(word) ? shellQuote(word) : word).join(' ')}${flags.length === 0 ? '' : `  (${flags.join(', ')})`}`,
     ]
-    return columns
   })
   const widths = header.slice(0, -1).map((title, index) => Math.max(title.length, ...cells.map(cell => cell[index]!.length)))
   const line = (columns: string[]): string => [
@@ -71,11 +92,140 @@ export function lsLines(rows: readonly LsRow[]): string[] {
   return [line(header), ...cells.map(line)]
 }
 
-export async function runLs(input: { workspace?: string, json?: boolean }): Promise<void> {
+function printTable(rows: readonly LsRow[], options: { workspaces?: boolean } = {}): void {
+  const [header, ...lines] = lsLines(rows, options)
+  process.stdout.write(`${bold(header!)}\n`)
+  for (const [index, line] of lines.entries()) {
+    const row = rows[index]!
+    process.stdout.write(`${row.attention === true ? paint('31', line) : row.status === 'running' ? line.replace(/(?<=\s)running(?=\s)/, green('running')) : line}\n`)
+  }
+}
+
+/** Another workspace, so an entry that is not in this list can still be found. Counts are absent when unknown. */
+export interface OtherWorkspace {
+  id: string
+  servers?: number
+  running?: number
+  needingAttention?: number
+}
+
+export function otherWorkspacesLine(others: readonly OtherWorkspace[]): string | null {
+  if (others.length === 0)
+    return null
+  const named = others.map(({ id, servers, needingAttention = 0 }) => {
+    const count = servers === undefined ? 'cannot be read' : `${servers} server${servers === 1 ? '' : 's'}`
+    return `${id} (${count}${needingAttention === 0 ? '' : `, ${needingAttention} need${needingAttention === 1 ? 's' : ''} attention`})`
+  })
+  return `other workspaces: ${named.join(', ')} — \`${invocation()} ls --all\` lists them`
+}
+
+function liveOthers(state: readonly StateWorkspace[], current: string): OtherWorkspace[] {
+  return state.filter(workspace => workspace.id !== current).map(workspace => ({
+    id: workspace.id,
+    servers: workspace.servers.length,
+    running: workspace.servers.filter(server => server.status === 'running').length,
+    needingAttention: workspace.servers.filter(serverNeedsAttention).length,
+  }))
+}
+
+/** What this home declares, read with no panel. `rows` is `null` for a workspace whose files cannot be read. */
+async function offlineReader(): Promise<{ defaultId: string, ids: string[] | null, rows: (id: string) => LsRow[] | null }> {
+  const { default: fs } = await import('node:fs')
+  const { defaultWorkspaceId, declaredWorkspaceIds, readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
+  const { readStateFile } = await import('#src/helpers/config-text')
+  const { workspacesPath } = await import('#src/helpers/paths')
+  const { serversReader } = await import('#src/cli/down')
+  const read = await serversReader()
+  let ids: string[] | null = []
+  if (fs.existsSync(workspacesPath)) {
+    try {
+      ids = declaredWorkspaceIds(JSON.parse(readStateFile(workspacesPath)))
+    }
+    catch {
+      ids = null
+    }
+  }
+  return {
+    defaultId: readDefaultWorkspaceId(workspacesPath),
+    // A home before its first `up`, or an empty registry, has only the default workspace.
+    ids: ids !== null && ids.length === 0 ? [defaultWorkspaceId([])] : ids,
+    rows: (id) => {
+      const { servers, complete } = read(id)
+      return complete
+        ? servers.map(server => ({
+            ...rowFromView({ id: server.id, config: { ...server, port: server.port ?? null } }, id),
+            restartRequired: null,
+          }))
+        : null
+    },
+  }
+}
+
+const cannotRead = (id: string): string => `cannot read the servers of workspace "${id}" — \`${invocation()} up\` names the problem`
+
+/** Every workspace's rows, and the ones that could not be read. */
+async function everyWorkspace(): Promise<{ live: boolean, rows: LsRow[], unreadable: string[], problems: string[] }> {
+  const result = await liveControl('GET', STATE_PATH, {})
+  if (result !== null) {
+    const state = stateFrom(result.answer)
+    if (state === null)
+      fail(`the panel on ${result.runtime.url} is home-hosted ${result.runtime.version}, which cannot list every workspace from the CLI — restart it on this release`)
+    return { live: true, rows: state.flatMap(workspace => workspace.servers.map(server => rowFromView(server, workspace.id))), unreadable: [], problems: [] }
+  }
+  const offline = await offlineReader()
+  const problems: string[] = []
+  if (offline.ids === null)
+    problems.push(`cannot read the list of workspaces (workspaces.json), so only "${offline.defaultId}" is shown — \`${invocation()} up\` names the problem`)
+  const rows: LsRow[] = []
+  const unreadable: string[] = []
+  for (const id of offline.ids ?? [offline.defaultId]) {
+    const read = offline.rows(id)
+    if (read === null) {
+      unreadable.push(id)
+      problems.push(cannotRead(id))
+    }
+    else {
+      rows.push(...read)
+    }
+  }
+  return { live: false, rows, unreadable, problems }
+}
+
+const NO_STATUS = (): string => `${dim(`the panel is not running, so no status — \`${invocation()} up\``)}\n`
+
+/** `ls --all`. What can be read is printed; anything that cannot is named on stderr and exits 1. */
+async function runLsAll(json: boolean): Promise<void> {
+  const { live, rows, unreadable, problems } = await everyWorkspace()
+  if (json) {
+    printJson({ workspace: null, panelRunning: live, servers: rows, ...(unreadable.length === 0 ? {} : { unreadableWorkspaces: unreadable }) })
+  }
+  else if (rows.length === 0) {
+    if (problems.length === 0)
+      process.stdout.write(`${dim(`no servers in any workspace — \`${invocation()} add <id> -- <command>\` declares one`)}\n`)
+  }
+  else {
+    printTable(rows, { workspaces: true })
+    if (!live)
+      process.stdout.write(NO_STATUS())
+  }
+  for (const problem of problems)
+    refusal(problem)
+  if (problems.length > 0)
+    process.exitCode = 1
+}
+
+export async function runLs(input: { workspace?: string, all?: boolean, json?: boolean }): Promise<void> {
   const workspace = input.workspace === undefined || input.workspace.length === 0 ? undefined : input.workspace
+  if (input.all === true) {
+    if (workspace !== undefined)
+      fail('ls --all lists every workspace — drop --workspace, or --all')
+    await runLsAll(input.json === true)
+    return
+  }
 
   let rows: LsRow[]
   let workspaceId: string
+  let others: OtherWorkspace[] | null
   const result = await liveControl('GET', '/_hh/servers', { query: { workspace } })
   const live = result !== null
   if (live) {
@@ -84,8 +234,7 @@ export async function runLs(input: { workspace?: string, json?: boolean }): Prom
       fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which cannot list servers from the CLI — restart it on this release`)
     if (answer.status !== 200)
       fail((answer.body as { message?: string } | null)?.message ?? `the panel answered ${answer.status}`)
-    const body = answer.body as { servers?: ViewLike[], workspaceId?: string } | null
-    rows = (body?.servers ?? []).map(rowFromView)
+    const body = answer.body as { servers?: StateServer[], workspaceId?: string } | null
     const selected = workspace ?? body?.workspaceId
     if (typeof selected === 'string') {
       workspaceId = selected
@@ -96,49 +245,51 @@ export async function runLs(input: { workspace?: string, json?: boolean }): Prom
       const { workspacesPath } = await import('#src/helpers/paths')
       workspaceId = readDefaultWorkspaceId(workspacesPath)
     }
+    rows = (body?.servers ?? []).map(view => rowFromView(view, workspaceId))
+    // Only a pointer to more, so a panel that cannot answer it costs the line, never the list.
+    const { readRuntime } = await import('#src/helpers/daemon')
+    const current = readRuntime()
+    const state = current === null ? null : await readPanelState(current, 2500)
+    others = state === null ? null : liveOthers(state, workspaceId)
   }
   else {
-    const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
-    const { workspacesPath } = await import('#src/helpers/paths')
-    const { serversReader } = await import('#src/cli/down')
-    workspaceId = workspace ?? readDefaultWorkspaceId(workspacesPath)
-    const read = (await serversReader())(workspaceId)
-    if (!read.complete)
-      fail(`cannot read the servers of workspace "${workspaceId}" — \`${invocation()} up\` names the problem`)
-    rows = read.servers.map(server => ({
-      id: server.id,
-      status: null,
-      port: server.port ?? null,
-      command: server.command,
-      args: server.args,
-      autostart: server.autostart,
-      persistent: server.persistent,
-      enabled: server.enabled,
-    }))
+    const offline = await offlineReader()
+    workspaceId = workspace ?? offline.defaultId
+    const read = offline.rows(workspaceId)
+    if (read === null)
+      fail(cannotRead(workspaceId))
+    rows = read
+    others = offline.ids?.filter(id => id !== workspaceId).map((id) => {
+      const servers = offline.rows(id)?.length
+      return { id, ...(servers === undefined ? {} : { servers }) }
+    }) ?? null
   }
 
   if (input.json === true) {
-    printJson({ workspace: workspaceId, panelRunning: live, servers: rows })
+    printJson({ workspace: workspaceId, panelRunning: live, servers: rows, ...(others === null ? {} : { otherWorkspaces: others }) })
     return
   }
   if (rows.length === 0) {
     process.stdout.write(`${dim(`no servers in workspace "${workspaceId}" — \`${invocation()} add <id> -- <command>\` declares one`)}\n`)
-    return
   }
-  const [header, ...lines] = lsLines(rows)
-  process.stdout.write(`${bold(header!)}\n`)
-  for (const [index, line] of lines.entries()) {
-    const status = rows[index]!.status
-    process.stdout.write(`${status === 'running' ? line.replace(/running/, green('running')) : status === 'crashed' || status === 'conflict' ? paint('31', line) : line}\n`)
+  else {
+    printTable(rows)
+    if (!live)
+      process.stdout.write(NO_STATUS())
   }
-  if (!live)
-    process.stdout.write(`${dim(`the panel is not running, so no status — \`${invocation()} up\``)}\n`)
+  const line = otherWorkspacesLine(others ?? [])
+  if (line !== null)
+    process.stdout.write(`${dim(line)}\n`)
 }
 
 export const lsCommand = defineCommand({
   meta: { name: 'ls' },
   args: lsArgs,
   run: async ({ args }) => {
-    await runLs({ workspace: typeof args.workspace === 'string' ? args.workspace.trim() : undefined, json: args.json === true })
+    await runLs({
+      workspace: typeof args.workspace === 'string' ? args.workspace.trim() : undefined,
+      all: args.all === true,
+      json: args.json === true,
+    })
   },
 })

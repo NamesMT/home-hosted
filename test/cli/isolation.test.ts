@@ -17,7 +17,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'server': new Set(),
   'status': new Set(['serverLines', 'problemLines', 'statusServer']),
   // `readPanelState` asks the runtime it is handed; the rest read only their arguments.
-  'panel-state': new Set(['readPanelState', 'panelProblems', 'reasonOf', 'oneLine', 'serverNeedsAttention', 'isUnhealthy', 'StateServer', 'StateWorkspace']),
+  'panel-state': new Set(['readPanelState', 'panelProblems', 'reasonOf', 'oneLine', 'serverNeedsAttention', 'isUnhealthy', 'StateServer', 'StateWorkspace', 'stateFrom', 'STATE_PATH']),
   'logs': new Set(),
   'backup': new Set(),
   'migrate': new Set(),
@@ -32,7 +32,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'patch-args': new Set(['buildPatch', 'parseValue', 'repeatedFlag', 'validatePatch', 'hasPatchFlags', 'flattenFields']),
   'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs', 'mcpClient', 'mcpClientConfig', 'MCP_CLIENTS', 'McpClient']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
-  'ls': new Set(['lsLines', 'rowFromView']),
+  'ls': new Set(['lsLines', 'rowFromView', 'otherWorkspacesLine']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'serviceEntry', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),
 }
 

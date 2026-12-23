@@ -123,12 +123,21 @@ home-hosted add app --secret-env DATABASE_URL,API_KEY -- node app.js   # declare
 home-hosted add web --set env.NODE_ENV=production --set health.mode=http -- node server.js
 home-hosted ls                                               # ID STATUS PORT COMMAND
 home-hosted ls -w media --json
+home-hosted ls --all                                         # every workspace, with a WORKSPACE column
 home-hosted show web                                         # the whole declaration, and its live state
 home-hosted edit web --set port=4001 --set env.LOG=debug     # any field; one key of env, the rest kept
 home-hosted edit web --unset env.LOG --set health.http.path=/healthz
 home-hosted edit web --patch changes.json                    # or --patch - for stdin; --dry-run to check
 home-hosted rm web                                           # stops it, then removes it (asks; --yes)
 ```
+
+`ls` prints one word of status: `unhealthy` is a process that runs but fails its health check. Its last
+line names the other workspaces and how many servers each has. In `--json` a row also carries
+`workspaceId`, `health`, `url`, `pid`, `lastError` (one line), `restartRequired`, and `attention: true`
+where it applies; there `status` stays the process state. The live fields are `null` with the panel
+down. `otherWorkspaces` lists `{ id, servers, running, needingAttention }`, and is left out when it
+cannot be read. `ls --all --json` answers `workspace: null`. With the panel down, a workspace that
+cannot be read is named on stderr (and in `unreadableWorkspaces`), the rest is printed, and the exit code is 1.
 
 With the panel up, `add` and `ls` go through it, with the same validation as **➕ Add server**. With it
 down they read and write the workspace's `servers.config.json` directly; `ls` then shows no status. An

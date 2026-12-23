@@ -3,6 +3,7 @@
  * more than one workspace. Typed loosely and checked by hand: an older panel may answer, and the
  * schemas cost a short command more than all its other work.
  */
+import type { ControlAnswer } from '#src/helpers/daemon'
 import type { Runtime } from '#src/helpers/runtime-record'
 import type { HealthState, HistoryEvent, JobEntryView, ServerOrphan, ServerStatus } from '#src/shared/contracts'
 import { needsAttention } from '#src/shared/server-attention'
@@ -32,10 +33,16 @@ export interface StateWorkspace {
   jobs?: JobEntryView[]
 }
 
+export const STATE_PATH = '/_hh/api/state'
+
 /** Every workspace with its live servers and jobs, or `null` when this panel cannot say (an older one, no answer). */
 export async function readPanelState(runtime: Runtime, timeoutMs = 5000): Promise<StateWorkspace[] | null> {
   const { requestControl } = await import('#src/helpers/daemon')
-  const answer = await requestControl(runtime, '/_hh/api/state', timeoutMs, 'GET')
+  return stateFrom(await requestControl(runtime, STATE_PATH, timeoutMs, 'GET'))
+}
+
+/** The workspaces of an answer to `STATE_PATH`, or `null` when it is not one. */
+export function stateFrom(answer: ControlAnswer | null): StateWorkspace[] | null {
   if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.workspaces))
     return null
   return (answer.body.workspaces as unknown[])
