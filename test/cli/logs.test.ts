@@ -188,6 +188,121 @@ describe('runLogs', () => {
     process.exitCode = 0
   })
 
+  describe('filters', () => {
+    const at = (minutesAgo: number): number => Date.now() - minutesAgo * 60_000
+    const row = (ts: number, stream: string, text: string): string => `${JSON.stringify({ ts, stream, text })}\n`
+
+    /** `media` holds `db`; `default` holds `web`, whose log spans one rotation. */
+    function serverHome(): string {
+      const root = home('Panel up\nother\n')
+      const hh = path.join(root, '.hh')
+      fs.writeFileSync(path.join(hh, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'default', label: 'Default' }, { id: 'media', label: 'Media' }] }))
+      for (const [workspace, id] of [['default', 'web'], ['media', 'db']] as const) {
+        fs.mkdirSync(path.join(hh, workspace, '.logs'), { recursive: true })
+        fs.writeFileSync(path.join(hh, workspace, 'servers.config.json'), JSON.stringify({ servers: [{ id }] }))
+      }
+      const web = path.join(hh, 'default', '.logs', 'web.log')
+      fs.writeFileSync(`${web}.1`, row(at(300), 'stderr', 'ERROR one') + row(at(200), 'stdout', 'fine'))
+      fs.writeFileSync(web, `${row(at(90), 'stderr', 'Error two')
+      + Array.from({ length: 80 }, (_, i) => row(at(60), 'stdout', `noise ${i}`)).join('')
+      + row(at(5), 'stderr', 'error three') + row(at(4), 'system', 'exited with code 1')}torn "error" row\n`)
+      fs.writeFileSync(path.join(hh, 'media', '.logs', 'db.log'), row(at(1), 'stdout', 'db says hi'))
+      return root
+    }
+    const texts = (stdout: string): string[] => stdout.trimEnd().split('\n').slice(1)
+
+    it('searches the whole rotation first, then keeps the last lines', async () => {
+      const root = serverHome()
+      expect(texts(await capture(root, { id: 'web', search: ' error ' }))).toEqual(['ERROR one', 'Error two', 'error three', 'torn "error" row'])
+      const cut = await capture(root, { id: 'web', search: 'error', lines: '2' })
+      expect(texts(cut)).toEqual(['error three', 'torn "error" row'])
+      expect(cut).toContain('the last 2 of 4 matching lines')
+    })
+
+    it('does not match the JSON around the text', async () => {
+      expect(await capture(serverHome(), { id: 'web', search: 'stderr' })).toContain('no line matches')
+    })
+
+    it('combines --stream and --since', async () => {
+      const root = serverHome()
+      expect(texts(await capture(root, { id: 'web', stream: 'stderr', since: '2h' }))).toEqual(['Error two', 'error three'])
+      expect(texts(await capture(root, { id: 'web', stream: 'system' }))).toEqual(['exited with code 1'])
+    })
+
+    it('keeps raw rows in --json and counts the matches, only when it filtered', async () => {
+      const root = serverHome()
+      const answer = JSON.parse(await capture(root, { id: 'web', search: 'error', lines: '2', json: true })) as { lines: string[], matched: number }
+      expect(answer.matched).toBe(4)
+      expect(JSON.parse(answer.lines[0]!)).toMatchObject({ stream: 'stderr', text: 'error three' })
+      expect(JSON.parse(await capture(root, { id: 'web', json: true }))).not.toHaveProperty('matched')
+    })
+
+    it('puts the date before a line with --timestamps', async () => {
+      const lines = texts(await capture(serverHome(), { id: 'web', timestamps: true, lines: '2' }))
+      expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} exited with code 1$/)
+      expect(lines[1], 'a row with no time stays as it is').toBe('torn "error" row')
+    })
+
+    it('takes <workspace>/<id>, and says where an unknown id lives', async () => {
+      const root = serverHome()
+      expect(await capture(root, { id: 'media/db' })).toContain('db says hi')
+      const { stdout, stderr } = await captureStreams(root, { id: 'db' })
+      process.exitCode = 0
+      expect(stdout).toBe('')
+      expect(stderr).toContain('it is in `media/db`')
+    })
+
+    it('searches the panel console, and refuses there what a plain text line cannot answer', async () => {
+      const root = serverHome()
+      expect(texts(await capture(root, { search: 'PANEL' }))).toEqual(['Panel up'])
+      for (const input of [{ stream: 'stderr' }, { since: '1h' }, { timestamps: true }]) {
+        const { stdout, stderr } = await captureStreams(root, input)
+        expect(process.exitCode).toBe(1)
+        expect(stdout).toBe('')
+        expect(stderr).toContain('needs a server id')
+        process.exitCode = 0
+      }
+    })
+
+    it('refuses flags that contradict each other', async () => {
+      const root = serverHome()
+      for (const input of [{ since: '1h', follow: true }, { timestamps: true, json: true }]) {
+        expect((await captureStreams(root, { id: 'web', ...input })).stdout).toBe('')
+        expect(process.exitCode, JSON.stringify(input)).toBe(1)
+        process.exitCode = 0
+      }
+    })
+
+    it('follows only the lines that match, the opening ones included', async () => {
+      const root = serverHome()
+      process.env.HHOSTED_HOME = root
+      vi.resetModules()
+      const { runLogs } = await import('#src/cli/logs')
+      const written: string[] = []
+      const spy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+        written.push(String(chunk))
+        return true
+      }) as never)
+      try {
+        const running = runLogs({ id: 'web', follow: true, search: 'error', stream: 'stderr', lines: '1' })
+        await new Promise(resolve => setTimeout(resolve, 300))
+        const log = path.join(root, '.hh', 'default', '.logs', 'web.log')
+        // Torn across two polls: the row must be judged whole.
+        const late = row(at(0), 'stderr', 'late error')
+        fs.appendFileSync(log, row(at(0), 'stdout', 'error on stdout') + late.slice(0, 20))
+        await new Promise(resolve => setTimeout(resolve, 400))
+        fs.appendFileSync(log, late.slice(20))
+        await new Promise(resolve => setTimeout(resolve, 400))
+        process.emit('SIGINT')
+        await running
+      }
+      finally {
+        spy.mockRestore()
+      }
+      expect(written.join('')).toBe('error three\nlate error\n')
+    })
+  })
+
   it('refuses a count that is not a whole number of at least 1', async () => {
     const root = home(`${Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n')}\n`)
 

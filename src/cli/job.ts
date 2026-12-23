@@ -1,9 +1,11 @@
 import type { JobEntryView, JobRun, LogLine } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { workspaceFlag } from '#src/cli/entry-ref'
+import { parseEntryRef, workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config'
+import { matchesLog, parseSearch } from '#src/cli/log-filter'
+import { parseLines } from '#src/cli/logs'
 import { liveControl } from '#src/cli/panel-api'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
@@ -17,6 +19,10 @@ import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/u
 const workspaceArg = { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the panel\'s default workspace)' } as const
 const idArg = { type: 'positional', required: false, description: 'the job id from the workspace\'s jobs.config.json' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
+
+/** The most the panel answers of a job's log at once, and what it answers when nothing is asked for. */
+const LOG_MAX_TAIL = 5000
+const LOG_DEFAULT_LINES = 500
 
 /** How often `log --follow` asks for new lines. */
 const FOLLOW_POLL_MS = 1000
@@ -241,18 +247,34 @@ export const jobLogCommand = defineCommand({
   args: {
     id: idArg,
     workspace: workspaceArg,
+    lines: { type: 'string', description: `how many lines to show: 1 to ${LOG_MAX_TAIL} (default ${LOG_DEFAULT_LINES})` },
+    search: { type: 'string', description: 'only lines containing this text, upper or lower case' },
     run: { type: 'string', description: 'only this run\'s lines (an id from `job runs`)' },
     follow: { type: 'boolean', alias: 'f', description: 'keep printing new lines until interrupted' },
     json: jsonArg,
   },
   async run({ args }) {
-    const id = readId(args.id, 'log')
-    const workspace = readWorkspace(args.workspace)
+    const ref = parseEntryRef(readId(args.id, 'log'), readWorkspace(args.workspace))
+    if ('error' in ref)
+      fail(ref.error)
+    const { id, workspace } = ref
+    const filter = parseSearch(args.search)
+    if ('error' in filter)
+      fail(filter.error)
+    const count = args.lines === undefined ? { lines: LOG_DEFAULT_LINES } : parseLines(args.lines)
+    if ('error' in count || count.lines < 1 || count.lines > LOG_MAX_TAIL)
+      fail(`--lines takes a whole number from 1 to ${LOG_MAX_TAIL}, the most the panel reads of a job's log — got "${args.lines}"`)
     const run = typeof args.run === 'string' && args.run.trim().length > 0 ? args.run.trim() : undefined
     const json = args.json === true
     const follow = args.follow === true
+    const searching = filter.search !== undefined
     const read = async (after?: string): Promise<LogLine[]> => {
       const query: Record<string, string> = {}
+      // Searched here, not by the panel: `--follow` needs the cursor of the last line, matching or not.
+      // Fewer than the default is cut here too: a cursor counts from the start of the panel's window.
+      const tail = searching ? LOG_MAX_TAIL : count.lines
+      if (after === undefined && tail > LOG_DEFAULT_LINES)
+        query.tail = String(tail)
       if (run !== undefined)
         query.run = run
       if (after !== undefined)
@@ -260,6 +282,7 @@ export const jobLogCommand = defineCommand({
       const { body } = await control(jobPath(id, '/log'), { workspace, query, why: 'a job\'s log is written by the panel' })
       return (body.lines ?? []) as LogLine[]
     }
+    const matching = (lines: LogLine[]): LogLine[] => searching ? lines.filter(line => matchesLog(line, filter)) : lines
     const print = (lines: LogLine[]): void => {
       for (const line of lines) {
         // A stream has no document: one `{ job, line }` object per line, like `logs --follow --json`.
@@ -270,22 +293,24 @@ export const jobLogCommand = defineCommand({
       }
     }
 
-    const lines = await read()
+    const opening = await read()
+    const matched = matching(opening)
+    const lines = matched.slice(-count.lines)
     if (json && !follow) {
-      printJson({ job: id, ...(run === undefined ? {} : { run }), lines })
+      printJson({ job: id, ...(run === undefined ? {} : { run }), lines, ...(searching ? { matched: matched.length } : {}) })
       return
     }
     if (lines.length === 0 && !follow && !json)
-      process.stdout.write(`${dim(run === undefined ? `no output yet — ${id} has not run since it was declared` : `run ${run} wrote nothing`)}\n`)
+      process.stdout.write(`${dim(opening.length > 0 ? 'no line matches' : run === undefined ? `no output yet — ${id} has not run since it was declared` : `run ${run} wrote nothing`)}\n`)
     print(lines)
     if (!follow)
       return
     // The panel's cursor names one line exactly, so a page after it neither repeats nor skips one.
-    let cursor = lines.at(-1)?.cursor
+    let cursor = opening.at(-1)?.cursor
     for (;;) {
       await delay(FOLLOW_POLL_MS)
       const fresh = await read(cursor)
-      print(fresh)
+      print(matching(fresh))
       cursor = fresh.at(-1)?.cursor ?? cursor
     }
   },

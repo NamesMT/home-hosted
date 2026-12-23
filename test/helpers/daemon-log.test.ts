@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { followLog, readLog, rotateInPlace, rotateLog } from '#src/helpers/daemon-log'
+import { followLog, logLines, readLog, rotateInPlace, rotateLog } from '#src/helpers/daemon-log'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -161,5 +161,21 @@ describe('a character on a read boundary', () => {
     process.emit('SIGINT')
     await following
     expect(chunks.join('')).toBe('a€b\n')
+  })
+})
+
+describe('followLog hands its opening lines the byte it follows from', () => {
+  it('neither misses nor repeats a line written while they are read', async () => {
+    const file = written('one\n')
+    const chunks: string[] = []
+    const following = followLog(file, 10, chunk => chunks.push(chunk), 20, (end) => {
+      fs.appendFileSync(file, 'two\n')
+      return [...logLines(file, end)]
+    })
+    await new Promise(resolve => setTimeout(resolve, 150))
+    process.emit('SIGINT')
+    await following
+    expect(chunks.join('')).toBe('one\ntwo\n')
+    expect(readLog(file, 5, 4)).toEqual(['one'])
   })
 })

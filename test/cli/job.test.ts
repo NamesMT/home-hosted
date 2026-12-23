@@ -1,9 +1,12 @@
+import type net from 'node:net'
+import http from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { lsLines } from '#src/cli/ls'
 import { cliPanelFixture } from '../support/cli-panel-fixture'
+import { runCliAsync } from '../support/run-cli'
 
 /** `spawn`, never `spawnSync`: the panel is a listener in this process, and a sync wait freezes its event loop. */
-const { runCli, panel, writeRuntime } = await cliPanelFixture()
+const { home, runCli, servers, panel, writeRuntime } = await cliPanelFixture()
 
 function ran(outcome: string, extra: Record<string, unknown> = {}) {
   return { runId: 'r1', run: { runId: 'r1', trigger: 'manual', startedAt: 1_000, endedAt: 3_500, outcome, exitCode: outcome === 'ok' ? 0 : null, signal: null, ...extra } }
@@ -222,6 +225,61 @@ describe('log reads a job\'s own output', () => {
     expect(result.stdout).toContain('backup starting')
     expect(result.stdout).toContain('disk full')
     expect(result.stdout).toContain('stderr')
+  })
+
+  const line = (n: number, text: string) => ({ ts: 1_000 + n, stream: 'stdout', text, cursor: `${1_000 + n}:0` })
+
+  it('takes <workspace>/<id>, and refuses a --workspace that disagrees', async () => {
+    const created = await panel(200, JSON.stringify({ lines: [line(1, 'hi')] }))
+    writeRuntime(created.url)
+    const [named, clash] = await Promise.all([
+      runCli(['job', 'log', 'media/nightly']),
+      runCli(['job', 'log', 'media/nightly', '-w', 'default']),
+    ])
+    expect(named.status, named.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/log?workspace=media')
+    expect(clash.status).toBe(1)
+    expect(clash.stderr).toContain('give one of them')
+  })
+
+  it('searches the widest window the panel has, then keeps the last --lines', async () => {
+    const created = await panel(200, JSON.stringify({ lines: [line(1, 'Error a'), line(2, 'fine'), line(3, 'error b'), line(4, 'ERROR c'), line(5, 'end')] }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'log', 'nightly', '--search', 'error', '--lines', '2', '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/log?tail=5000')
+    const body = JSON.parse(result.stdout) as { lines: Array<{ text: string }>, matched: number }
+    expect(body.lines.map(entry => entry.text)).toEqual(['error b', 'ERROR c'])
+    expect(body.matched).toBe(3)
+
+    const none = await runCli(['job', 'log', 'nightly', '--search', 'absent'])
+    expect(none.status).toBe(0)
+    expect(none.stdout).toContain('no line matches')
+  })
+
+  it('refuses a --lines the panel cannot answer', async () => {
+    const results = await Promise.all(['0', 'all', '5001', 'x'].map(value => runCli(['job', 'log', 'nightly', '--lines', value])))
+    for (const result of results) {
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('from 1 to 5000')
+    }
+  })
+
+  it('follows past lines that do not match, from the last line it saw', async () => {
+    const asked: string[] = []
+    const server = http.createServer((req, res) => {
+      asked.push(req.url!)
+      res.setHeader('content-type', 'application/json')
+      const after = new URL(req.url!, 'http://x').searchParams.get('after')
+      res.end(JSON.stringify({ lines: after === null ? [line(1, 'error a'), line(2, 'fine')] : after === '1002:0' ? [line(3, 'quiet'), line(4, 'error b'), line(5, 'done')] : [] }))
+    })
+    servers.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    writeRuntime(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`)
+    // It follows until it is killed.
+    const result = await runCliAsync(['job', 'log', 'nightly', '--search', 'error', '--follow'], { home, timeout: 5000 })
+    expect(asked).toContain('/_hh/jobs/nightly/log?after=1005%3A0')
+    expect(result.stdout.trim().split('\n').map(row => row.split(' ').slice(-2).join(' '))).toEqual(['error a', 'error b'])
   })
 
   it('prints one document with --json, and an empty log is an empty list rather than silence', async () => {

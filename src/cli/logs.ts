@@ -1,16 +1,23 @@
+import type { LogFilter, LogRow } from '#src/cli/log-filter'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { parseEntryRef } from '#src/cli/entry-ref'
 import { bold, dim, fail, printJson, refusal } from '#src/cli/io'
+import { matchesLog, parseLogFilter } from '#src/cli/log-filter'
 import { errorMessage } from '#src/shared/error-message'
+import { formatDateTimeIso } from '#src/shared/ui-format'
 
 /** `logs` answers "what has the panel been saying" — the file `up` redirects it into. */
 
 export const logsArgs = {
-  id: { type: 'positional', required: false, description: 'show one server\'s own log instead of the panel console' },
+  id: { type: 'positional', required: false, description: 'show one server\'s own log (<id> or <workspace>/<id>) instead of the panel console' },
   lines: { type: 'string', description: 'how many lines to show: a count of at least 1 (default 50), or `all`' },
+  search: { type: 'string', description: 'only lines containing this text, upper or lower case' },
+  stream: { type: 'string', description: 'only one stream: stdout, stderr or system' },
+  since: { type: 'string', description: 'only lines since an age (30m, 2h, 3d) or an ISO date' },
+  timestamps: { type: 'boolean', description: 'put each line\'s date and time before it' },
   follow: { type: 'boolean', description: 'keep printing as the panel writes (like tail -f)' },
   json: { type: 'boolean', description: 'print machine-readable JSON' },
   workspace: { type: 'string', alias: 'w', description: 'the workspace the server is in (default: the panel\'s default workspace)' },
@@ -109,80 +116,127 @@ async function refuseUnknownServer(target: LogTarget, json: boolean): Promise<bo
   }
 
   const suggestion = nearestWord(serverId, declared)
+  const elsewhere = await workspacesDeclaring(serverId)
   // Names the config file, not `usage`, which needs an answering panel.
-  const hint = suggestion === null
-    ? `it is not in ${workspaceServersPath(workspaceId)}`
-    : `did you mean \`${suggestion}\`? (${workspaceServersPath(workspaceId)})`
+  const hint = elsewhere.length > 0
+    ? `it is in ${elsewhere.map(other => `\`${other}/${serverId}\``).join(' and ')}`
+    : suggestion === null
+      ? `it is not in ${workspaceServersPath(workspaceId)}`
+      : `did you mean \`${suggestion}\`? (${workspaceServersPath(workspaceId)})`
   // `{ lines: [] }` would be the empty success this refusal exists to stop.
   refusal(`unknown server "${serverId}" in workspace "${workspaceId}" — ${hint}`)
   process.exitCode = 1
   return true
 }
 
-export async function runLogs(input: { id?: string, lines?: string, follow?: boolean, json?: boolean, workspace?: string }): Promise<void> {
-  const { readLog } = await import('#src/helpers/daemon-log')
-  const count = parseLines(input.lines)
-  if ('error' in count) {
-    refusal(count.error)
-    process.exitCode = 1
-    return
+/** Best effort, from the files: every workspace that declares this id. */
+async function workspacesDeclaring(serverId: string): Promise<string[]> {
+  const { workspaceServersPath, workspacesPath } = await import('#src/helpers/paths')
+  const { readDeclaredServerIds } = await import('#src/config/server-ids')
+  const { readWorkspaceIds } = await import('#src/config/workspace-ids')
+  return (readWorkspaceIds(workspacesPath) ?? []).filter(id => readDeclaredServerIds(workspaceServersPath(id))?.includes(serverId) === true)
+}
+
+export interface LogsInput {
+  id?: string
+  lines?: string
+  search?: string
+  stream?: string
+  since?: string
+  timestamps?: boolean
+  follow?: boolean
+  json?: boolean
+  workspace?: string
+}
+
+/** The flags as this target can honour them, or why it cannot. */
+function readFilter(input: LogsInput, isServerLog: boolean): LogFilter | { error: string } {
+  if (!isServerLog) {
+    const flag = input.stream !== undefined ? '--stream' : input.since !== undefined ? '--since' : input.timestamps === true ? '--timestamps' : null
+    if (flag !== null)
+      return { error: `${flag} needs a server id — the panel console is plain text, with no stream or time per line` }
   }
+  if (input.timestamps === true && input.json === true)
+    return { error: '--timestamps is for text — with --json every line already carries its `ts`' }
+  if (input.since !== undefined && input.follow === true)
+    return { error: '--follow shows what is written from now on, so it takes no --since — use --lines for the lines before it' }
+  return parseLogFilter(input)
+}
+
+export async function runLogs(input: LogsInput): Promise<void> {
+  const { followLog, logLines, readLog } = await import('#src/helpers/daemon-log')
+  const refuse = (message: string): void => {
+    refusal(message)
+    process.exitCode = 1
+  }
+  const count = parseLines(input.lines)
+  if ('error' in count)
+    return refuse(count.error)
   const lines = count.lines
   const target = await resolveTarget({ id: input.id, workspace: input.workspace })
-  if ('error' in target) {
-    refusal(target.error)
-    process.exitCode = 1
-    return
-  }
+  if ('error' in target)
+    return refuse(target.error)
   const logPath = target.file
-  // `--json` hands back the stored record; only the human form is rendered.
   const isServerLog = target.serverId !== undefined
+  const filter = readFilter(input, isServerLog)
+  if ('error' in filter)
+    return refuse(filter.error)
+  const filtered = Object.keys(filter).length > 0
 
   if (await refuseUnknownServer(target, input.json === true))
     return
 
+  const accepts = (raw: string): boolean => !filtered || matchesLog(readRow(raw, isServerLog), filter)
+  // `--json` hands back the stored record; only the human form is rendered.
+  const render = (raw: string): string => {
+    const row = readRow(raw, isServerLog)
+    return input.timestamps === true && row.ts !== undefined ? `${dim(formatDateTimeIso(row.ts))} ${row.text}` : row.text
+  }
+  /** Filter first, then keep the last lines: "the last 50 errors", not "the errors in the last 50 lines". */
+  const readMatching = (end?: number): { lines: string[], matched: number } => {
+    const kept: string[] = []
+    let matched = 0
+    for (const raw of logLines(logPath, end)) {
+      if (!accepts(raw))
+        continue
+      matched += 1
+      kept.push(raw)
+      // Trimmed in batches, so memory is bounded without a shift per line.
+      if (lines > 0 && kept.length >= lines * 2)
+        kept.splice(0, kept.length - lines)
+    }
+    return { lines: lines > 0 ? kept.slice(-lines) : kept, matched }
+  }
+
   if (input.follow === true) {
-    const { followLog } = await import('#src/helpers/daemon-log')
-    if (input.json !== true) {
-      // A chunk can end mid-line, so only complete lines are rendered and the tail carried over.
-      if (!isServerLog) {
-        await followLog(logPath, lines, chunk => process.stdout.write(chunk))
-        return
-      }
-      let partial = ''
-      const emitLine = (raw: string): void => {
-        process.stdout.write(`${renderLine(raw, true)}\n`)
-      }
-      await followLog(logPath, lines, (chunk) => {
-        partial += chunk
-        const parts = partial.split('\n')
-        partial = parts.pop() ?? ''
-        for (const part of parts) {
-          if (part.length > 0)
-            emitLine(part)
-        }
-      })
-      if (partial.length > 0)
-        emitLine(partial)
+    const opening = filtered ? (end: number) => readMatching(end).lines : undefined
+    if (input.json !== true && !isServerLog && !filtered) {
+      await followLog(logPath, lines, chunk => process.stdout.write(chunk))
       return
     }
     // A stream has no single document: `--follow --json` is NDJSON, each line carrying its `path`.
-    const emit = (line: string): void => {
-      process.stdout.write(`${JSON.stringify({ path: logPath, line })}\n`)
+    const emit = (raw: string): void => {
+      if (accepts(raw))
+        process.stdout.write(`${input.json === true ? JSON.stringify({ path: logPath, line: raw }) : render(raw)}\n`)
     }
-    let pending = ''
+    // A chunk can end mid-line, so only complete lines are printed and the tail carried over.
+    let partial = ''
     await followLog(logPath, lines, (chunk) => {
-      pending += chunk
-      const parts = pending.split('\n')
-      pending = parts.pop() ?? ''
-      for (const part of parts) emit(part)
-    })
-    if (pending.length > 0)
-      emit(pending)
+      partial += chunk
+      const parts = partial.split('\n')
+      partial = parts.pop() ?? ''
+      for (const part of parts) {
+        // A stored row is never blank; `--json` keeps every line as it is on disk.
+        if (part.length > 0 || input.json === true || !isServerLog)
+          emit(part)
+      }
+    }, undefined, opening)
+    if (partial.length > 0)
+      emit(partial)
     return
   }
 
-  const output = readLog(logPath, lines)
+  const { lines: output, matched } = filtered ? readMatching() : { lines: readLog(logPath, lines), matched: null }
 
   // Checked before either output form so `--json` and text agree on an unreadable log.
   if (output.length === 0 && isUnreadable(logPath)) {
@@ -198,32 +252,38 @@ export async function runLogs(input: { id?: string, lines?: string, follow?: boo
   }
 
   if (input.json === true) {
-    printJson({ path: logPath, lines: output })
+    printJson({ path: logPath, lines: output, ...(matched === null ? {} : { matched }) })
     return
   }
 
   if (output.length === 0) {
-    process.stdout.write(`${dim(`no output yet — ${logPath}`)}\n`)
+    process.stdout.write(`${dim(`${matched === null ? 'no output yet' : 'no line matches'} — ${logPath}`)}\n`)
     return
   }
 
-  process.stdout.write(`${bold(logPath)}\n`)
+  const cut = matched !== null && matched > output.length ? dim(` (the last ${output.length} of ${matched} matching lines)`) : ''
+  process.stdout.write(`${bold(logPath)}${cut}\n`)
   for (const line of output)
-    process.stdout.write(`${renderLine(line, isServerLog)}\n`)
+    process.stdout.write(`${render(line)}\n`)
 }
 
-/** One stored JSONL line as text; a line that does not parse is shown raw, not dropped. */
-function renderLine(raw: string, server: boolean): string {
+/** One stored JSONL line; one that does not parse is its raw text, not dropped. */
+function readRow(raw: string, server: boolean): LogRow {
   if (!server)
-    return raw
+    return { text: raw }
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { text?: unknown }).text === 'string')
-      return (parsed as { text: string }).text
+    const parsed = JSON.parse(raw) as { text?: unknown, stream?: unknown, ts?: unknown } | null
+    if (typeof parsed?.text === 'string') {
+      return {
+        text: parsed.text,
+        ...(typeof parsed.stream === 'string' ? { stream: parsed.stream } : {}),
+        ...(typeof parsed.ts === 'number' ? { ts: parsed.ts } : {}),
+      }
+    }
   }
   catch {
   }
-  return raw
+  return { text: raw }
 }
 
 export const logsCommand = defineCommand({
@@ -232,7 +292,7 @@ export const logsCommand = defineCommand({
   args: logsArgs,
   async run({ args }) {
     try {
-      await runLogs({ id: args.id, lines: args.lines, follow: args.follow, json: args.json, workspace: args.workspace })
+      await runLogs({ id: args.id, lines: args.lines, search: args.search, stream: args.stream, since: args.since, timestamps: args.timestamps, follow: args.follow, json: args.json, workspace: args.workspace })
     }
     catch (error) {
       fail(errorMessage(error))

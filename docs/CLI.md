@@ -201,12 +201,14 @@ home-hosted job enable|disable nightly-backup   # switches its schedule on or of
 home-hosted job runs nightly-backup             # the last runs, newest first
 home-hosted job log nightly-backup              # what its runs wrote, newest last
 home-hosted job log nightly-backup --run <id>   # one run's lines; --follow keeps printing new ones
+home-hosted job log media/nightly-backup --search error --lines 20   # another workspace; the last 20 matches
 ```
 
 `job run` prints the outcome rather than streaming output (that goes to the job's log). It is refused
 while a run is already in flight (`JOB_RUNNING`), and every `job` command needs a running panel. `NEXT`
 reads `never` for an expression that cannot come due, and `—` for a disabled or broken job. `log
---follow --json` prints one `{ job, line }` object per line. `ls` lists services only.
+--follow --json` prints one `{ job, line }` object per line. `log` reads the last 5000 lines at most, so
+`--lines` stops there and `--search` looks no further. `ls` lists services only.
 
 ## Workspaces
 
@@ -305,14 +307,27 @@ Nothing is started: `home-hosted start <id>` when you are ready.
 home-hosted logs                 # the panel's console
 home-hosted logs --follow        # like tail -f
 home-hosted logs web --lines all # one server's whole log (default: the last 50 lines)
-home-hosted logs api -w staging  # a server in another workspace
+home-hosted logs staging/api     # a server in another workspace (or: logs api -w staging)
+home-hosted logs web --search "connection refused" --since 2h   # why it failed, lately
+home-hosted logs web --stream stderr --timestamps               # when each error was written
 home-hosted usage                # CPU and memory per server, loudest first
 ```
 
 `logs` reads files directly, so it works when the panel is wedged. An id the workspace does not
-declare is refused with a suggestion, and an empty or malformed one is refused outright. In `usage`, a stopped server shows a dash, never `0`, and
-`STARTS` counts start events over the history window — a flapping server climbs even while its CPU
-looks idle.
+declare is refused with a suggestion, and an empty or malformed one is refused outright.
+
+- **`--search <text>`** keeps the lines that contain the text, in any case. **`--stream`** keeps
+  `stdout`, `stderr` or `system` (what the panel noted, such as an exit code). **`--since`** takes an age
+  (`30m`, `2h`, `3d`) or an ISO date, in local time unless it has an offset.
+- Filters read the whole log, rotations included, and **then** keep the last `--lines`: 50 matches, not the
+  matches among 50 lines. With `--json`, a filtered answer adds `matched`, how many lines matched in all;
+  `lines` stays the stored rows.
+- `--timestamps` puts the date and time before each line. `--follow` applies `--search` and `--stream`
+  and refuses `--since`.
+- The panel's console is plain text: it takes `--search` and refuses the other filters.
+
+In `usage`, a stopped server shows a dash, never `0`, and `STARTS` counts start events over the
+history window — a flapping server climbs even while its CPU looks idle.
 
 ## Backups, UIs and temperature
 

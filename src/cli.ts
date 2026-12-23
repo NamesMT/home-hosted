@@ -28,7 +28,7 @@ const SYNOPSIS: Record<string, string> = {
   'down': 'home-hosted down [--with-persistent]',
   'restart': 'home-hosted restart [<id>] [options]',
   'status': 'home-hosted status [--json]',
-  'logs': 'home-hosted logs [<id>] [--lines <n>] [--follow] [--json] [--workspace <id>]',
+  'logs': 'home-hosted logs [<id>] [--lines <n>] [--search <text>] [--stream <name>] [--since <when>] [--timestamps] [--follow] [--json] [--workspace <id>]',
   'usage': 'home-hosted usage [--json]',
   'backup': 'home-hosted backup [list|create|restore] [options]',
   'start': 'home-hosted start <id> [--workspace <id>] [--free-port]',
@@ -54,7 +54,7 @@ const SYNOPSIS: Record<string, string> = {
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>] [--json]',
   'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
-  'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--follow] [--workspace <id>] [--json]',
+  'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
 }
 
 const SUMMARIES: Record<string, string> = {
@@ -122,8 +122,12 @@ const STATUS_SECTION: OptionSection = {
 const LOGS_SECTION: OptionSection = {
   heading: 'Options for logs',
   lines: [
-    ['<id>', 'one server\'s own log instead of the panel console (optional)'],
+    ['<id>', 'one server\'s own log instead of the panel console (optional); <workspace>/<id> works too'],
     ['--lines <n>', 'how many lines to show: 1 or more (default 50), or `all`'],
+    ['--search <text>', 'only lines containing it, in any case; every filter reads the whole log, then keeps the last --lines'],
+    ['--stream <name>', 'only stdout, stderr or system (what the panel itself noted); needs an id'],
+    ['--since <when>', 'only lines since an age (30m, 2h, 3d) or an ISO date; needs an id, not with --follow'],
+    ['--timestamps', 'put each line\'s date and time before it; needs an id'],
     ['--follow', 'keep printing as the panel writes (like tail -f)'],
     ['--json', 'print machine-readable JSON (one object per line with --follow)'],
     ['-w, --workspace <id>', 'the workspace the server is in (default: the panel\'s default)'],
@@ -404,7 +408,9 @@ const JOB_SECTION: OptionSection = {
     ['stop <id>', 'end the run in flight'],
     ['enable|disable <id>', 'switch its schedule on or off'],
     ['runs <id>', 'its recent runs, newest first'],
-    ['log <id>', 'what its runs wrote, newest last'],
+    ['log <id>', 'what its runs wrote, newest last; <workspace>/<id> works too'],
+    ['--lines <n>', 'with log: how many lines, 1 to 5000 (default 500)'],
+    ['--search <text>', 'with log: only lines containing it, in any case, among the last 5000'],
     ['--run <runId>', 'with log: only that run\'s lines'],
     ['-f, --follow', 'with log: keep printing new lines'],
     ['-w, --workspace <id>', 'the workspace that owns it (default: the panel\'s default workspace)'],
