@@ -1,10 +1,11 @@
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { rotateInPlace, rotateLog } from '#src/helpers/daemon-log'
+import { followLog, readLog, rotateInPlace, rotateLog } from '#src/helpers/daemon-log'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -123,5 +124,42 @@ describe('rotateInPlace', () => {
     dirs.push(dir)
     expect(() => rotateInPlace(path.join(dir, 'missing.log'))).not.toThrow()
     expect(fs.existsSync(path.join(dir, 'missing.log'))).toBe(false)
+  })
+})
+
+function written(content: string): string {
+  const file = logFile(0)
+  fs.writeFileSync(file, content)
+  return file
+}
+
+describe('a character on a read boundary', () => {
+  it('survives a tail longer than one block', () => {
+    // Three bytes each, so 64 KB blocks counted from the end cut some of them in two.
+    const line = '€'.repeat(100_000)
+    expect(readLog(written(`${line}\nend\n`), 2)).toEqual([line, 'end'])
+  })
+
+  it('survives a rotation cut inside it', () => {
+    const file = written('')
+    const bytes = Buffer.from('a€b\n')
+    fs.writeFileSync(`${file}.1`, bytes.subarray(0, 2))
+    fs.writeFileSync(file, bytes.subarray(2))
+    expect(readLog(file, 5)).toEqual(['a€b'])
+  })
+
+  it('survives a poll that catches half of it', async () => {
+    const file = written('')
+    const chunks: string[] = []
+    const following = followLog(file, 10, chunk => chunks.push(chunk), 20)
+    const bytes = Buffer.from('a€b\n')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    fs.appendFileSync(file, bytes.subarray(0, 2))
+    await new Promise(resolve => setTimeout(resolve, 120))
+    fs.appendFileSync(file, bytes.subarray(2))
+    await new Promise(resolve => setTimeout(resolve, 120))
+    process.emit('SIGINT')
+    await following
+    expect(chunks.join('')).toBe('a€b\n')
   })
 })

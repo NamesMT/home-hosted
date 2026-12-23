@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { Utf8Chunks } from '#src/helpers/utf8-chunks'
 
 /** The panel's console log — the file `up` redirects the daemon's stdout/stderr into. */
 
@@ -105,37 +106,40 @@ export function logExists(file: string): boolean {
 }
 
 /**
- * The last `lines` lines of one file, read backwards in blocks. `''` when there is nothing, `null`
- * when the file cannot be read. A leading fragment is harmless: at least `lines` full lines follow it.
+ * The last `lines` lines of one file, read backwards in blocks. Empty when there is nothing, `null`
+ * when the file cannot be read. Bytes, not text: a block boundary can fall inside a character.
+ * A leading fragment is harmless: at least `lines` full lines follow it.
  */
-function readTail(file: string, lines: number): string | null {
+function readTail(file: string, lines: number): Buffer | null {
   let handle: number
   try {
     handle = fs.openSync(file, 'r')
   }
   catch {
-    return ''
+    return Buffer.alloc(0)
   }
 
   try {
     const size = fs.fstatSync(handle).size
     if (size === 0)
-      return ''
+      return Buffer.alloc(0)
     const block = 64 * 1024
     let end = size
-    let text = ''
+    const blocks: Buffer[] = []
+    let newlines = 0
 
     // `lines + 1` separators, because a file's own trailing newline terminates no line.
-    while (end > 0 && countNewlines(text) < lines + 1) {
+    while (end > 0 && newlines < lines + 1) {
       const start = Math.max(0, end - block)
       const length = end - start
       const buffer = Buffer.alloc(length)
       fs.readSync(handle, buffer, 0, length, start)
-      text = buffer.toString('utf8') + text
+      blocks.unshift(buffer)
+      newlines += countNewlines(buffer)
       end = start
     }
 
-    return text
+    return Buffer.concat(blocks)
   }
   catch {
     return null
@@ -157,18 +161,20 @@ function readRotated(file: string, lines: number): string[] {
   if (lines <= 0)
     return readRotatedAll(files)
 
-  // Concatenate text, not arrays: a rotation's unterminated last line joins the next file's first.
-  let text = ''
+  // Concatenate bytes, not arrays of lines: a rotation's unterminated last line joins the next file's first.
+  const chunks: Buffer[] = []
+  let newlines = 0
   for (const candidate of files) {
     const chunk = readTail(candidate, lines + 1)
     // A file that exists but cannot be read: fall back to reading everything.
     if (chunk === null)
       return readRotatedAll(files)
-    text = `${chunk}${text}`
-    if (countNewlines(text) >= lines + 1)
+    chunks.unshift(chunk)
+    newlines += countNewlines(chunk)
+    if (newlines >= lines + 1)
       break
   }
-  return withoutTrailingBlank(text.split('\n')).slice(-lines)
+  return withoutTrailingBlank(Buffer.concat(chunks).toString('utf8').split('\n')).slice(-lines)
 }
 
 function readRotatedAll(files: readonly string[]): string[] {
@@ -207,12 +213,10 @@ function rotationFiles(file: string): string[] {
   return fs.existsSync(file) ? [file, ...rotated] : rotated
 }
 
-function countNewlines(text: string): number {
+function countNewlines(bytes: Buffer): number {
   let count = 0
-  for (let index = 0; index < text.length; index += 1) {
-    if (text.charCodeAt(index) === 10)
-      count += 1
-  }
+  for (let index = bytes.indexOf(10); index !== -1; index = bytes.indexOf(10, index + 1))
+    count += 1
   return count
 }
 
@@ -233,6 +237,8 @@ export async function followLog(
     write(`${initial.join('\n')}\n`)
 
   let offset = sizeOf(file)
+  // A read can end inside a character, which the next one completes.
+  const decoder = new Utf8Chunks()
   let stopped = false
   const stop = (): void => {
     stopped = true
@@ -248,8 +254,10 @@ export async function followLog(
 
       const size = sizeOf(file)
       // Truncated or rotated away: start again from the top of what is there now.
-      if (size < offset)
+      if (size < offset) {
         offset = 0
+        decoder.reset()
+      }
       if (size === offset)
         continue
 
@@ -260,7 +268,7 @@ export async function followLog(
           const buffer = Buffer.alloc(length)
           fs.readSync(handle, buffer, 0, length, offset)
           // Written exactly as read, fragments and blank lines included, as `tail -f` does.
-          write(buffer.toString('utf8'))
+          write(decoder.write(buffer))
         }
         finally {
           fs.closeSync(handle)
