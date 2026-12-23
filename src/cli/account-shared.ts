@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { confirmed, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { errorMessage } from '#src/shared/error-message'
 
 /**
  * `account shared` — the one credential every agent and tool on this machine uses, so none mints its
@@ -142,6 +143,6 @@ function attempt(work: () => void): void {
     work()
   }
   catch (error) {
-    fail(error instanceof Error ? error.message : String(error))
+    fail(errorMessage(error))
   }
 }

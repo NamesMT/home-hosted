@@ -170,11 +170,11 @@ async function installFromUrl(url: string, fallbackName: string, context: Switch
   await report(ui, await installReleaseAsset(ui, { url, fallbackName, tag: installedTag, digest, context }), context)
 }
 
-async function installArchive(archivePath: string, fallbackName: string, context: SwitchContext, installedTag?: string): Promise<void> {
+async function installArchive(archivePath: string, fallbackName: string, context: SwitchContext): Promise<void> {
   const { UiService } = await import('#src/services/ui')
   const { hhDir: dataRoot } = await import('#src/helpers/paths')
   const ui = new UiService({ dataRoot })
-  await report(ui, await ui.install(archivePath, fallbackName, installedTag), context)
+  await report(ui, await ui.install(archivePath, fallbackName), context)
 }
 
 async function report(ui: import('#src/services/ui').UiService, result: import('#src/services/ui').UiInstallResult, context: SwitchContext): Promise<void> {

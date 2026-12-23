@@ -36,8 +36,7 @@ export function invocation(): string {
 
 /**
  * The invocation, without the `--home` that only reaches a checkout (`pnpm exec tsx src/cli.ts --home`).
- * For a hint that another person — or an agent reading an MCP tool result — may have to run: a
- * developer-checkout command and its absolute state path are noise, and often unrunnable, for them.
+ * For a hint someone else, or an agent reading an MCP result, may have to run elsewhere.
  */
 export function portableInvocation(): string {
   return invocationProgram()
@@ -83,7 +82,7 @@ export function treatClosedReaderAsDone(): void {
 }
 
 export function fail(message: string): never {
-  process.stderr.write(`${paint('31', 'error')} ${message}\n`)
+  refusal(message)
   process.exit(1)
 }
 
@@ -95,10 +94,7 @@ export function refusal(message: string): void {
   process.stderr.write(`${paint('31', 'error')} ${message}\n`)
 }
 
-/**
- * A `--json` answer: one pretty-printed document on stdout. Every command prints through this, so a
- * script sees one shape everywhere.
- */
+/** A `--json` answer: one pretty-printed document on stdout. */
 export function printJson(document: unknown): void {
   process.stdout.write(`${JSON.stringify(document, null, 2)}\n`)
 }
@@ -107,9 +103,9 @@ export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-export function prompt(question: string): Promise<string> {
+export function prompt(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+    const rl = readline.createInterface({ input: process.stdin, output })
     rl.question(question, (answer) => {
       rl.close()
       resolve(answer)
@@ -127,13 +123,7 @@ export async function confirmed(question: string, yes: boolean): Promise<boolean
   if (process.stdin.isTTY !== true)
     fail(`${question} — pass --yes to confirm it without a terminal`)
   // Asked on stderr: stdout is the command's answer, and `--json` must leave it one document.
-  const answer = await new Promise<string>((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stderr })
-    rl.question(`${question} [y/N] `, (line) => {
-      rl.close()
-      resolve(line)
-    })
-  })
+  const answer = await prompt(`${question} [y/N] `, process.stderr)
   return /^y(?:es)?$/i.test(answer.trim())
 }
 
@@ -188,9 +178,4 @@ export async function firstRunPasswordState(file?: string): Promise<FirstRunPass
 
 export function unrecordedFirstRunHint(): string {
   return `the first-run secret is in use but no longer recorded — run \`${invocation()} account reset\``
-}
-
-export async function firstRunPassword(): Promise<string | null> {
-  const state = await firstRunPasswordState()
-  return state?.kind === 'recorded' ? state.password : null
 }

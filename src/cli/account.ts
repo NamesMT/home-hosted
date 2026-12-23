@@ -4,6 +4,7 @@ import { createSharedCommand } from '#src/cli/account-shared'
 import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
 import { isProgramAccount, SHARED_ACCOUNT_ID } from '#src/config/shared-account'
+import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
 /**
@@ -19,7 +20,7 @@ export function passwordWarning(password: string): string | null {
 const idArg = { type: 'positional', required: false, description: 'the account id' } as const
 const scopeArg = { type: 'string', description: `comma-separated, any of ${API_TOKEN_SCOPES.join(', ')} (default: all)` } as const
 const workspaceArg = { type: 'string', alias: 'w', description: 'limit it to these workspaces (comma-separated)' } as const
-const serversArg = { type: 'string', description: `limit its start, stop, restart and deploy to these server ids (comma-separated; "${'-'}" allows none, "" lifts it)` } as const
+const serversArg = { type: 'string', description: `limit its start, stop, restart and deploy to these server ids (comma-separated; "-" allows none, "" lifts it)` } as const
 const labelArg = { type: 'string', description: 'a human label, defaults to the id' } as const
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
 
@@ -54,21 +55,10 @@ function newWorkspaceLimit(raw: unknown): string[] | undefined {
   return workspacesOf(raw)
 }
 
-/**
- * The flag that means "no server": a lone `-`.
- *
- * A server id must start with a letter or digit (`^[a-z0-9][a-z0-9_-]*$`), so `-` can never name one —
- * which is why it can say "none" without a reserved word that a real server could collide with.
- */
+/** `--servers -` means "no server"; an id starts with a letter or digit, so `-` can never name one. */
 const NO_SERVER = '-'
 
-/**
- * What `--servers` asks for, in the three states the narrowing has. `-` alone is an empty grant;
- * `""` is a clear; a list is those ids. Absent is `undefined`: leave it as it is.
- *
- * `-` exists because `""` already means *lift the grant* (`edit` reads it the same way `-w ""`
- * clears a workspace limit), and "no server" is the other thing a person may need to say.
- */
+/** What `--servers` asks for: `-` allows no server, `""` lifts the limit (as `-w ""` does), a list is those ids. */
 function serversOf(raw: unknown): { kind: 'absent' } | { kind: 'clear' } | { kind: 'none' } | { kind: 'list', ids: string[] } {
   if (typeof raw !== 'string')
     return { kind: 'absent' }
@@ -146,7 +136,7 @@ const accountCreateCommand = defineCommand({
       })
     }
     catch (error) {
-      fail(error instanceof Error ? error.message : String(error))
+      fail(errorMessage(error))
     }
     await (await import('#src/cli/audit')).auditCli('account create', { id })
     if (args.json === true) {
@@ -194,6 +184,12 @@ const accountSecretCommand = defineCommand({
   },
 })
 
+/** Refuses to take away the last account a person can sign in with. */
+function requireOtherSignIn(store: SecretsStore, id: string): void {
+  if (!store.listAccounts().some(account => account.id !== id && account.enabled && !isProgramAccount(account.id)))
+    fail('that is the last account that can sign in — create another first, or the panel would have no way in')
+}
+
 const accountRevokeCommand = defineCommand({
   meta: { name: 'revoke' },
   args: { id: idArg, json: jsonArg },
@@ -202,9 +198,7 @@ const accountRevokeCommand = defineCommand({
     if (id.length === 0)
       fail(`which account? \`${invocation()} account revoke admin\``)
     const { store } = await openStore()
-    const remaining = store.listAccounts().filter(account => account.id !== id && account.enabled && !isProgramAccount(account.id))
-    if (remaining.length === 0)
-      fail('that is the last account that can sign in — create another first, or the panel would have no way in')
+    requireOtherSignIn(store, id)
     if (id === SHARED_ACCOUNT_ID) {
       const { SharedAccount } = await import('#src/config/shared-account')
       const { sharedCredentialPath } = await import('#src/helpers/paths')
@@ -256,8 +250,8 @@ const accountEditCommand = defineCommand({
     const { store } = await openStore()
     if (store.account(id) === null)
       unknownAccount(id)
-    if (enabled === false && !store.listAccounts().some(account => account.id !== id && account.enabled && !isProgramAccount(account.id)))
-      fail('that is the last account that can sign in — create another first, or the panel would have no way in')
+    if (enabled === false)
+      requireOtherSignIn(store, id)
     try {
       store.updateAccount(id, {
         ...(enabled === undefined ? {} : { enabled }),
@@ -268,7 +262,7 @@ const accountEditCommand = defineCommand({
       })
     }
     catch (error) {
-      fail(error instanceof Error ? error.message : String(error))
+      fail(errorMessage(error))
     }
     const fields = Object.entries({ enabled, workspaces: workspaceLimit, servers: serverLimit, scopes: scopes ?? undefined, label })
       .filter(([, value]) => value !== undefined)

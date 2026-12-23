@@ -433,7 +433,7 @@ async function freePort(id: string, workspace?: string, options: { tolerateFree?
   refuse(`port ${port} is still in use for ${where} — ${detail}`, { answered: true })
 }
 
-/** `start`, and `start --free-port`: free the port first, then start. */
+/** `start` and `stop`; `start --free-port` frees the port first. */
 function serverCommand(action: ServerAction) {
   const withFreePort = action === 'start'
   return defineCommand({

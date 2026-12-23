@@ -16,6 +16,7 @@ import { buildPatch, flattenFields, hasPatchFlags, repeatedFlag, validatePatch }
 import { declaredElsewhere, plainId, readRef } from '#src/cli/server-ref'
 import { shellQuote } from '#src/helpers/shell'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
+import { errorMessage } from '#src/shared/error-message'
 import { originLabel } from '#src/shared/origin-label'
 import { formatAgo, formatDateTimeIso, formatDuration, formatRatio } from '#src/shared/ui-format'
 
@@ -86,7 +87,7 @@ async function recentEvents(id: string, workspaceId: string, count: number, live
       stored = readableHistory(JSON.parse(fs.readFileSync(file, 'utf8'))).events.filter(event => event.serverId === id)
     }
     catch (error) {
-      fail(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      fail(`cannot read ${file}: ${errorMessage(error)}`)
     }
   }
   const newest = stored.at(-1)?.ts ?? 0
@@ -270,7 +271,7 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
       server = store.updateServer(id, patch as never) as unknown as Record<string, unknown>
     }
     catch (error) {
-      fail(error instanceof Error ? error.message : String(error))
+      fail(errorMessage(error))
     }
     await (await import('#src/cli/audit')).auditCli('edit', { workspace: options.workspace, id, fields: Object.keys(patch) })
   }

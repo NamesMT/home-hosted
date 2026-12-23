@@ -11,25 +11,6 @@ import { errorMessage } from '#src/shared/error-message'
  * Nothing here prints a value, on any path, including an error.
  */
 
-export const secretSetArgs = {
-  id: { type: 'positional', required: true, description: 'the server or job id' },
-  name: { type: 'positional', required: true, description: 'the variable name (A-Z, 0-9 and _)' },
-  stdin: { type: 'boolean', description: 'read the value from stdin instead of prompting' },
-  workspace: { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the default workspace)' },
-} as const
-
-export const secretUnsetArgs = {
-  id: { type: 'positional', required: true, description: 'the server or job id' },
-  name: { type: 'positional', required: true, description: 'the variable name' },
-  workspace: { type: 'string', alias: 'w', description: 'the workspace that owns it' },
-} as const
-
-export const secretLsArgs = {
-  id: { type: 'positional', required: true, description: 'the server or job id' },
-  workspace: { type: 'string', alias: 'w', description: 'the workspace that owns it' },
-  json: { type: 'boolean', description: 'print one document on stdout' },
-} as const
-
 interface SecretContext {
   workspace: string
   store: import('#src/config/store').WorkspaceStore

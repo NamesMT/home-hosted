@@ -5,6 +5,7 @@ import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { errorMessage } from '#src/shared/error-message'
 
 /**
  * `import pm2 <file> | import compose <file>` — carry an existing setup into a workspace. Plan first;
@@ -29,7 +30,7 @@ function readText(file: string): string {
     return fs.readFileSync(file, 'utf8')
   }
   catch (error) {
-    fail(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`)
+    fail(`cannot read ${file}: ${errorMessage(error)}`)
   }
 }
 
@@ -56,7 +57,7 @@ async function readEcosystem(file: string, options: { allowJs: boolean }): Promi
       loaded = await import(pathToFileURL(resolved).href)
     }
     catch (error) {
-      fail(`could not evaluate ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      fail(`could not evaluate ${file}: ${errorMessage(error)}`)
     }
     const value = (loaded as { default?: unknown } | null)?.default ?? loaded
     return appsOf(value, file)
@@ -67,7 +68,7 @@ async function readEcosystem(file: string, options: { allowJs: boolean }): Promi
     parsed = JSON.parse(readText(resolved))
   }
   catch (error) {
-    fail(`${file} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`)
+    fail(`${file} is not readable JSON: ${errorMessage(error)}`)
   }
   return appsOf(parsed, file)
 }
@@ -112,7 +113,7 @@ async function writePlan(plan: ImportPlan, workspace: string | undefined): Promi
       added.push(String(entry.id))
     }
     catch (error) {
-      failed.push(`${String(entry.id)}: ${error instanceof Error ? error.message : String(error)}`)
+      failed.push(`${String(entry.id)}: ${errorMessage(error)}`)
     }
   }
   return { added, failed }
@@ -155,7 +156,7 @@ export const importCommand = defineCommand({
       plan.errors.push(...mapped.errors)
     }
     else {
-      const { composeEntry, looksLikeCompose } = await import('#src/cli/import-plan')
+      const { composeEntry, looksLikeCompose, slugifyId } = await import('#src/cli/import-plan')
       const text = readText(file)
       // Only the presence of `services` matters (docker parses the file itself), so no YAML parser.
       let asJson: unknown = null
@@ -169,7 +170,7 @@ export const importCommand = defineCommand({
         fail(`${file} has no \`services\` — that is what makes it a compose file`)
       const id = typeof args.id === 'string' && args.id.length > 0
         ? args.id
-        : (await import('#src/cli/import-plan')).slugifyId(path.basename(path.dirname(path.resolve(file))))
+        : slugifyId(path.basename(path.dirname(path.resolve(file))))
       plan.entries.push(composeEntry(path.resolve(file), id, path.dirname(path.resolve(file))))
     }
 

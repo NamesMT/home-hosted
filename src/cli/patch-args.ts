@@ -1,15 +1,14 @@
-import type { type } from 'arktype'
 /**
  * `--set key=value`, `--unset key` and `--patch <file|->`: every field a schema has, from the CLI.
  *
- * One flag per field would cover a dozen fields and drift from the schema the moment one is added;
- * this covers all of them, because the result is the same patch the API takes and is validated by the
- * same schema. Keys are dotted paths into the entry (`health.http.path`, `env.NODE_ENV`). A value that reads
- * as JSON (a number, `true`/`false`/`null`, an array, an object, a quoted string) is parsed; anything
- * else is a string. A JSON-looking value where the schema wants a string (`env.PORT=8080`) is retried
- * as the string it was typed as, so the common case needs no quoting.
+ * The result is the same patch the API takes, validated by the same schema. Keys are dotted paths into
+ * the entry (`health.http.path`, `env.NODE_ENV`). A value that reads as JSON (a number,
+ * `true`/`false`/`null`, an array, an object, a quoted string) is parsed; anything else is a string. A
+ * JSON-looking value where the schema wants a string (`env.PORT=8080`) is retried as the string typed.
  */
+import type { type } from 'arktype'
 import fs from 'node:fs'
+import { errorMessage } from '#src/shared/error-message'
 
 export interface PatchFlags {
   /** Every `--set` value, in order. */
@@ -123,7 +122,7 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
       parsed = JSON.parse(read(flags.patch))
     }
     catch (error) {
-      return { error: `--patch ${flags.patch}: ${error instanceof Error ? error.message : String(error)}` }
+      return { error: `--patch ${flags.patch}: ${errorMessage(error)}` }
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
       return { error: `--patch ${flags.patch} must hold a JSON object` }

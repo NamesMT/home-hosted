@@ -19,10 +19,9 @@ import { appVersion } from './helpers/version'
 
 const CLI_ENTRY = fileURLToPath(import.meta.url)
 
-/** The curated prose: one piece per command, so the full reference and `<command> --help` share lines. */
-
 const HEADER = 'home-hosted — a control panel for the processes on your home server'
 
+/** The curated prose: one piece per command, so the full reference and `<command> --help` share lines. */
 const SYNOPSIS: Record<string, string> = {
   'up': 'home-hosted up [options]',
   'down': 'home-hosted down [--with-persistent]',
@@ -555,10 +554,6 @@ export function commandHelp(command: string): string {
   ].join('\n')
 }
 
-function version(): void {
-  process.stdout.write(`${appVersion()}\n`)
-}
-
 /** Lazy imports, so a command's `#src` modules load only after `applyDirFlags()`. */
 const COMMANDS = {
   'up': () => import('#src/cli/up').then(module => module.upCommand(CLI_ENTRY)),
@@ -651,7 +646,7 @@ async function main(): Promise<void> {
     return
   }
   if (invocation.kind === 'version') {
-    version()
+    process.stdout.write(`${appVersion()}\n`)
     return
   }
   if (invocation.kind === 'unknown') {
@@ -668,9 +663,8 @@ async function main(): Promise<void> {
 
   // citty parses permissively, so a mistyped flag is checked against `flagTarget` (a group declares its
   // flags on its subcommands).
-  const sub = COMMANDS[invocation.argv[0]! as keyof typeof COMMANDS]
-  const command = typeof sub === 'function' ? await sub() : sub
-  const target = await flagTarget(invocation.argv.slice(1), command as CommandShape | undefined)
+  const command = await COMMANDS[invocation.argv[0]! as keyof typeof COMMANDS]()
+  const target = await flagTarget(invocation.argv.slice(1), command as CommandShape)
   const problem = rejectUnknownFlags(target.argsFor, target.args)
   if (problem !== null)
     fail(problem)

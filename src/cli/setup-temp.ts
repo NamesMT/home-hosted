@@ -4,7 +4,7 @@ import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, paint, prompt } from '#src/cli/io'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { globalSettingsPath } from '#src/helpers/paths'
-import { installLibreHardwareMonitor, lhmDirectoryWindows, lhmInstalled, probeWslTemperature, removeWslTemperatureScript, tempCommandFor, windowsScriptPath, writeWslTemperatureScript, wslScriptPath } from '#src/providers/wsl-temperature'
+import { installLibreHardwareMonitor, isWsl, lhmDirectoryWindows, lhmInstalled, probeWslTemperature, removeWslTemperatureScript, tempCommandFor, windowsScriptPath, writeWslTemperatureScript, wslScriptPath } from '#src/providers/wsl-temperature'
 
 /**
  * `setup-temp` — teach the panel how to read this machine's CPU temperature.
@@ -118,7 +118,6 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
   }
 
   if (source === 'wsl') {
-    const { isWsl } = await import('#src/providers/wsl-temperature')
     if (!isWsl()) {
       fail(`--wsl is for a WSL2 guest, and this is not one. Run \`${invocation()} setup-temp\` with no flag to see the options`)
     }

@@ -2,6 +2,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { API_TOKEN_SCOPES } from '#src/config/secrets'
+import { errorMessage } from '#src/shared/error-message'
 import { formatDateTimeIso } from '#src/shared/ui-format'
 
 /**
@@ -96,7 +97,7 @@ const tokenCreateCommand = defineCommand({
       created = (await openStore()).createApiToken({ name, scopes: scopes as never, ...(workspaces === undefined ? {} : { workspaces }) })
     }
     catch (error) {
-      fail(error instanceof Error ? error.message : String(error))
+      fail(errorMessage(error))
     }
 
     await (await import('#src/cli/audit')).auditCli('token create', { id: created.record.id })

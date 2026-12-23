@@ -368,10 +368,7 @@ export function planJobLifts(moves: JobMove[]): JobLift[] {
 export function applyJobMove(move: JobMove): void {
   fs.copyFileSync(move.serversFile, `${move.serversFile}.bak`)
   writeFileAtomic(move.serversFile, `${JSON.stringify(move.servers, null, 2)}\n`)
-  if (!fs.existsSync(move.jobsFile)) {
-    writeFileAtomic(move.jobsFile, `${JSON.stringify(move.jobs, null, 2)}\n`)
-    return
-  }
-  fs.copyFileSync(move.jobsFile, `${move.jobsFile}.bak`)
+  if (fs.existsSync(move.jobsFile))
+    fs.copyFileSync(move.jobsFile, `${move.jobsFile}.bak`)
   writeFileAtomic(move.jobsFile, `${JSON.stringify(move.jobs, null, 2)}\n`)
 }

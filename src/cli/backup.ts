@@ -160,6 +160,10 @@ type Scope = { kind: 'all' } | { kind: 'include', ids: string[] }
 
 type RestoreSource = { kind: 'name', name: string } | { kind: 'from', path: string }
 
+function splitIds(raw: string): string[] {
+  return raw.split(',').map(part => part.trim()).filter(part => part.length > 0)
+}
+
 /** `null` means "neither flag"; every other combination is decided here, before any panel lookup. */
 function parseScope(all: boolean, raw: string | undefined): Scope | null {
   if (all && raw !== undefined)
@@ -168,7 +172,7 @@ function parseScope(all: boolean, raw: string | undefined): Scope | null {
     return { kind: 'all' }
   if (raw === undefined)
     return null
-  const ids = raw.split(',').map(part => part.trim()).filter(part => part.length > 0)
+  const ids = splitIds(raw)
   if (ids.length === 0)
     fail('--include is empty — name the ids to act on, or pass --all for everything')
   return { kind: 'include', ids }
@@ -212,7 +216,7 @@ function assertKnown(ids: string[] | undefined, entries: PlanItem[], flag: strin
 function parseExclude(raw: string | undefined): string[] | undefined {
   if (raw === undefined)
     return undefined
-  const ids = raw.split(',').map(part => part.trim()).filter(part => part.length > 0)
+  const ids = splitIds(raw)
   if (ids.length === 0)
     fail('--exclude is empty — name the ids to leave out, or drop the flag')
   return ids
@@ -457,6 +461,12 @@ function planRefusal(plan: RestoreOutcome | null): string | null {
   return null
 }
 
+function requireArchiveFile(file: string): void {
+  // `existsSync` alone says yes to a directory.
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile())
+    fail(`no file at ${file} — \`--from\` takes the path to an archive on this machine`)
+}
+
 export async function runBackupRestore(options: { name?: string, from?: string, password?: string, scope: Scope, exclude?: string[], confirm: boolean, json: boolean }): Promise<void> {
   const scope = options.scope
   const online = await usesPanel()
@@ -471,22 +481,30 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   const label = source.kind === 'from' ? path.basename(source.path) : source.name
 
   // Checked here even when the panel is up, so a missing path reads as a typo, not a bad archive.
-  if (source.kind === 'from' && (!fs.existsSync(source.path) || !fs.statSync(source.path).isFile()))
-    fail(`no file at ${source.path} — \`--from\` takes the path to an archive on this machine`)
+  if (source.kind === 'from')
+    requireArchiveFile(source.path)
 
   const service = online ? null : (await offlineBackup()).service
   if (service !== null)
     await service.warm()
 
+  // Read at each call: the password may be asked for after the first plan.
+  const restoreOptions = (confirm: boolean) => ({
+    confirm,
+    password: options.password,
+    include: scope.kind === 'include' ? scope.ids : undefined,
+    exclude: options.exclude,
+  })
+
   const readPlan = async (): Promise<RestoreOutcome | null> => {
     if (service !== null) {
       if (source.kind === 'from')
-        return await service.restore(source.path, { confirm: false, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
+        return await service.restore(source.path, restoreOptions(false))
       const archive = service.resolve(source.name)
       // The name is an allowlist entry, not a path; point at `--from` for a file elsewhere.
       if (archive === null)
         fail(`no backup named "${source.name}" in ${service.directory} — a restore takes the archive's file name, not a path; pass --from <path> to read the file where it is, or copy it into that directory (\`${invocation()} backup list\` shows what is there)`)
-      return await service.restore(archive, { confirm: false, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
+      return await service.restore(archive, restoreOptions(false))
     }
     const runtime = await livePanel()
     if (runtime === null)
@@ -517,8 +535,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   // `--include` narrows the selection, not the list.
   const items = (plan?.items ?? []).filter(item => item.selected !== false)
   const archiveItems = plan?.items ?? []
-  if (options.exclude !== undefined)
-    assertKnown(options.exclude, archiveItems, '--exclude', 'restore')
+  assertKnown(options.exclude, archiveItems, '--exclude', 'restore')
   if (scope.kind === 'include')
     assertKnown(scope.ids, archiveItems, '--include', 'restore')
 
@@ -549,78 +566,76 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     return
 
   // No lock here: `BackupService.restore` takes it on apply.
-  {
-    const outcome = await (async (): Promise<RestoreOutcome> => {
-      if (service !== null) {
-        const archive = source.kind === 'from' ? source.path : service.resolve(source.name)!
-        const result = await service.restore(archive, { confirm: true, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
-        const refused = planRefusal(result) !== null
-        // One that stopped part way wrote something too.
-        if (!refused || result.applied.length > 0)
-          await (await import('#src/cli/audit')).auditCli('backup restore', { id: path.basename(archive), ...(refused ? { outcome: 'failed' } : {}) })
-        return { ...result, items: (result.items ?? []).filter(item => item.selected !== false) }
-      }
-      const runtime = await livePanel()
-      if (runtime === null)
-        fail('the control panel stopped answering — nothing further was written')
-      const base = restoreQuery(source, options, scope)
-      const answer = await runtime.request(runtime, `/_hh/backups/restore${withParam(suffixOf(base), 'confirm', 'true')}`, 600000, 'POST', undefined, passwordHeader(options.password))
-      if (answer === null)
-        fail(`the control panel is not answering at ${runtime.probeUrl}`)
-      if (answer.status !== 200)
-        failWithAnswer(answer)
-      const result = answer.body as RestoreOutcome | null
-      return {
-        ...result,
-        items: (result?.items ?? plan?.items ?? []).filter(item => item.selected !== false),
-        ...(result?.hooks === undefined && plan?.hooks !== undefined ? { hooks: plan.hooks } : {}),
-      }
-    })()
-
-    const applyRefused = planRefusal(outcome)
-    if (applyRefused !== null) {
-      if (options.json)
-        printJson({ action: 'restore', apply: true, name: label, error: applyRefused })
-      fail(applyRefused)
+  const outcome = await (async (): Promise<RestoreOutcome> => {
+    if (service !== null) {
+      const archive = source.kind === 'from' ? source.path : service.resolve(source.name)!
+      const result = await service.restore(archive, restoreOptions(true))
+      const refused = planRefusal(result) !== null
+      // One that stopped part way wrote something too.
+      if (!refused || result.applied.length > 0)
+        await (await import('#src/cli/audit')).auditCli('backup restore', { id: path.basename(archive), ...(refused ? { outcome: 'failed' } : {}) })
+      return { ...result, items: (result.items ?? []).filter(item => item.selected !== false) }
     }
-
-    const applied = (outcome.items ?? []).filter(item => item.selected !== false)
-    const hooks = (outcome.hooks ?? []).filter(hook => hook.action === 'load')
-    // The apply's skips, not the plan's: a dump with no `load` hook is only discovered here.
-    const notes = outcome.skipped ?? []
-
-    if (options.json) {
-      printJson({
-        action: 'restore',
-        apply: true,
-        name: label,
-        items: applied,
-        hooks,
-        skipped: notes,
-        ...(outcome.restartRequired === true ? { restartRequired: true } : {}),
-        ...((outcome.createdWorkspaces ?? []).length === 0 ? {} : { createdWorkspaces: outcome.createdWorkspaces }),
-        ...((outcome.replacedUnderRunning ?? []).length === 0 ? {} : { replacedUnderRunning: outcome.replacedUnderRunning }),
-      })
-      return
+    const runtime = await livePanel()
+    if (runtime === null)
+      fail('the control panel stopped answering — nothing further was written')
+    const base = restoreQuery(source, options, scope)
+    const answer = await runtime.request(runtime, `/_hh/backups/restore${withParam(suffixOf(base), 'confirm', 'true')}`, 600000, 'POST', undefined, passwordHeader(options.password))
+    if (answer === null)
+      fail(`the control panel is not answering at ${runtime.probeUrl}`)
+    if (answer.status !== 200)
+      failWithAnswer(answer)
+    const result = answer.body as RestoreOutcome | null
+    return {
+      ...result,
+      items: (result?.items ?? plan?.items ?? []).filter(item => item.selected !== false),
+      ...(result?.hooks === undefined && plan?.hooks !== undefined ? { hooks: plan.hooks } : {}),
     }
-    if (applied.length === 0)
-      process.stdout.write(`${green('restored')} nothing — the archive carried no item this host can take\n`)
-    else
-      process.stdout.write(`${green('restored')} ${applied.length} ${applied.length === 1 ? 'item' : 'items'} from ${label}\n`)
-    for (const hook of hooks)
-      // "staged", not "ran": the hook runs on the entry's next start.
-      process.stdout.write(`  ${dim(`load ${hook.serverId}: ${hook.output ?? 'staged'}`)}\n`)
-    for (const note of notes)
-      process.stdout.write(`  ${dim('!')} ${note}\n`)
-    if (outcome.restartRequired === true)
-      process.stdout.write(`  ${dim(`! the panel's listener changed — restart it so it binds where the archive says (\`${invocation()} restart\`)`)}\n`)
-    for (const line of replacedUnderRunningLines(outcome.replacedUnderRunning ?? [], true))
-      process.stdout.write(`  ${paint('33', line)}\n`)
-    if ((outcome.createdWorkspaces ?? []).length > 0)
-      process.stdout.write(`  ${dim(`! created ${outcome.createdWorkspaces!.join(', ')}, which this host did not have`)}\n`)
-    if (service !== null)
-      process.stdout.write(dim(`the panel is not running, so nothing was reloaded — the next \`${invocation()} up\` reads what was restored\n`))
+  })()
+
+  const applyRefused = planRefusal(outcome)
+  if (applyRefused !== null) {
+    if (options.json)
+      printJson({ action: 'restore', apply: true, name: label, error: applyRefused })
+    fail(applyRefused)
   }
+
+  const applied = (outcome.items ?? []).filter(item => item.selected !== false)
+  const hooks = (outcome.hooks ?? []).filter(hook => hook.action === 'load')
+  // The apply's skips, not the plan's: a dump with no `load` hook is only discovered here.
+  const notes = outcome.skipped ?? []
+
+  if (options.json) {
+    printJson({
+      action: 'restore',
+      apply: true,
+      name: label,
+      items: applied,
+      hooks,
+      skipped: notes,
+      ...(outcome.restartRequired === true ? { restartRequired: true } : {}),
+      ...((outcome.createdWorkspaces ?? []).length === 0 ? {} : { createdWorkspaces: outcome.createdWorkspaces }),
+      ...((outcome.replacedUnderRunning ?? []).length === 0 ? {} : { replacedUnderRunning: outcome.replacedUnderRunning }),
+    })
+    return
+  }
+  if (applied.length === 0)
+    process.stdout.write(`${green('restored')} nothing — the archive carried no item this host can take\n`)
+  else
+    process.stdout.write(`${green('restored')} ${applied.length} ${applied.length === 1 ? 'item' : 'items'} from ${label}\n`)
+  for (const hook of hooks)
+    // "staged", not "ran": the hook runs on the entry's next start.
+    process.stdout.write(`  ${dim(`load ${hook.serverId}: ${hook.output ?? 'staged'}`)}\n`)
+  for (const note of notes)
+    process.stdout.write(`  ${dim('!')} ${note}\n`)
+  if (outcome.restartRequired === true)
+    process.stdout.write(`  ${dim(`! the panel's listener changed — restart it so it binds where the archive says (\`${invocation()} restart\`)`)}\n`)
+  for (const line of replacedUnderRunningLines(outcome.replacedUnderRunning ?? [], true))
+    process.stdout.write(`  ${paint('33', line)}\n`)
+  if ((outcome.createdWorkspaces ?? []).length > 0)
+    process.stdout.write(`  ${dim(`! created ${outcome.createdWorkspaces!.join(', ')}, which this host did not have`)}\n`)
+  if (service !== null)
+    process.stdout.write(dim(`the panel is not running, so nothing was reloaded — the next \`${invocation()} up\` reads what was restored\n`))
 }
 
 const BACKUP_PASSWORD_ENV = 'HHOSTED_BACKUP_PASSWORD'
@@ -756,9 +771,9 @@ export const backupCommand = defineCommand({
         const suffix = from !== undefined
           ? `?from=${encodeURIComponent(resolveUserPath(from))}`
           : `?name=${encodeURIComponent(name!)}`
-        // A file question before a scope question; `existsSync` alone says yes to a directory.
-        if (from !== undefined && parsed === null && !(fs.existsSync(resolveUserPath(from)) && fs.statSync(resolveUserPath(from)).isFile()))
-          fail(`no file at ${resolveUserPath(from)} — \`--from\` takes the path to an archive on this machine`)
+        // A file question before a scope question.
+        if (from !== undefined && parsed === null)
+          requireArchiveFile(resolveUserPath(from))
         const scope = parsed ?? await refuseWithoutScope('restore', suffix)
         await runBackupRestore({
           ...(name === undefined ? {} : { name }),

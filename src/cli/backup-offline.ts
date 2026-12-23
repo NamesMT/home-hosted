@@ -22,10 +22,6 @@ import { buildBackupSources, BackupService as Service } from '#src/services/back
  * from `.state/*.json`: a persistent entry keeps running when the panel stops.
  */
 
-function workspaceIds(registry: WorkspaceRegistry): Array<{ id: string, label: string }> {
-  return registry.all().map(workspace => ({ id: workspace.id, label: workspace.label }))
-}
-
 /** Entries whose nanny is alive, from the state files. Every path comes from `hhDir`, never the module-level helpers. */
 async function runningFromDisk(hhDir: string, ids: string[]): Promise<Array<{ workspaceId: string, serverId: string }>> {
   const running: Array<{ workspaceId: string, serverId: string }> = []
@@ -60,7 +56,6 @@ async function runningFromDisk(hhDir: string, ids: string[]): Promise<Array<{ wo
 
 export interface OfflineBackup {
   service: BackupService
-  workspaceIds: string[]
   runningNow: () => ReturnType<typeof runningFromDisk>
 }
 
@@ -79,7 +74,7 @@ export function createOfflineBackup(options: { hhDir?: string, settingsPath?: st
   const registry = new WorkspaceRegistry(registryPath)
   registry.load({ write: false })
 
-  const workspaces = workspaceIds(registry)
+  const workspaces = registry.all()
   const ids = workspaces.map(workspace => workspace.id)
 
   // The same paths the panel's own stores read.
@@ -127,5 +122,5 @@ export function createOfflineBackup(options: { hhDir?: string, settingsPath?: st
     }),
   })
 
-  return { service, workspaceIds: ids, runningNow: () => runningFromDisk(hhDir, ids) }
+  return { service, runningNow: () => runningFromDisk(hhDir, ids) }
 }

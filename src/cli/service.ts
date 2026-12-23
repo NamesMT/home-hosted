@@ -156,13 +156,7 @@ export function startupCommandLine(spec: Pick<ServiceSpec, 'node' | 'entry' | 'h
  * restart policy or supervision; a crash waits for the next logon.
  */
 export function startupCmd(spec: ServiceSpec): string {
-  return `${[
-    // `@echo off` first, then the ownership marker.
-    '@echo off',
-    `rem ${SERVICE_MARKER}`,
-    startupCommandLine(spec),
-    '',
-  ].join('\r\n')}`
+  return ['@echo off', `rem ${SERVICE_MARKER}`, startupCommandLine(spec), ''].join('\r\n')
 }
 
 export function startupFolderDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -596,16 +590,9 @@ export async function runService(options: ServiceOptions, entry: string): Promis
     return
   }
 
-  // Refused for `install`; `status` reports it, since looking is not acting.
   const container = options.container === undefined ? detectContainer() : options.container
-  if (container !== null) {
-    if (options.action === 'install')
-      fail(`this panel runs inside ${container}, where ${rendered.fileName} would live in the container's own filesystem and never reach the host's service manager — ${CONTAINER_RESTART_HINT}`)
-    if (options.action === 'status') {
-      out(`${paint('33', 'note')} this panel runs inside ${container}\n`)
-      out(`${dim(`  ${CONTAINER_RESTART_HINT}`)}\n`)
-    }
-  }
+  if (container !== null)
+    fail(`this panel runs inside ${container}, where ${rendered.fileName} would live in the container's own filesystem and never reach the host's service manager — ${CONTAINER_RESTART_HINT}`)
 
   // Refused over an existing one: it may have been edited, and re-registering is an unasked restart.
   if (fs.existsSync(file))
