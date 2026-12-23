@@ -372,7 +372,7 @@ const runsJob = computed(() => jobs.value.find(job => job.id === runsFor.value) 
       :open="runsFor !== null"
       :job-id="runsFor ?? ''"
       :workspace-id="workspaceId"
-      :revision="runsJob?.current?.runId ?? runsJob?.last?.runId ?? ''"
+      :revision="[runsJob?.current?.runId, runsJob?.last?.runId].join()"
       :now="now"
       @update:open="(value: boolean) => { if (!value) runsFor = null }"
     />
