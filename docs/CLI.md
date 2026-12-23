@@ -553,7 +553,7 @@ If an older service points into a versioned `.pnpm` directory, run `service unin
 - An install over an existing unit is refused. `status` and `uninstall` act only on a file this
   command wrote; anything else is reported and left alone.
 - **Inside a container, `install` refuses** — a boot entry there is never seen by the host. Use the
-  container's restart policy (`--restart unless-stopped`) instead.
+  container's restart policy (`--restart unless-stopped`) instead; `status` says so too.
 
 ## Upgrading
 

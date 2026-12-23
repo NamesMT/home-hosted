@@ -505,7 +505,7 @@ function asPlatform(platform: NodeJS.Platform): ServicePlatform {
  * Whether the file carries this command's marker. A failed read counts as not ours: deleting the
  * wrong file is not recoverable. A scheduled task is checked through `schtasks /Query /XML`.
  */
-function ownsFile(file: string, platform: ServicePlatform, run: ServiceRunner, name: string, scope?: ServiceScope): boolean {
+function ownsFile(file: string, platform: ServicePlatform, run: ServiceRunner, name: string, scope: ServiceScope): boolean {
   try {
     // A Startup `.cmd` is the artifact itself; only a scheduled task needs the manager asked.
     if (platform === 'win32' && scope !== 'startup') {
@@ -517,7 +517,7 @@ function ownsFile(file: string, platform: ServicePlatform, run: ServiceRunner, n
       // `FragmentPath` names the file systemd actually loaded: a same-named unit elsewhere on the search
       // path can shadow ours.
       const unit = `${name}.service`
-      const probe = run('systemctl', ['--user', 'show', '-p', 'FragmentPath', unit])
+      const probe = run('systemctl', [...(scope === 'system' ? [] : ['--user']), 'show', '-p', 'FragmentPath', unit])
       const loaded = /FragmentPath=(.+)/.exec(probe.stdout)?.[1]?.trim()
       if (loaded !== undefined && loaded.length > 0 && loaded !== file)
         return isServiceOurs(readMaybe(loaded) ?? '', platform)
@@ -554,9 +554,14 @@ export async function runService(options: ServiceOptions, entry: string): Promis
   const file = path.join(dir, rendered.fileName)
   const commands = managerCommands(platform, options.scope, options.action, file, spec.name)
 
+  const container = options.container === undefined ? detectContainer() : options.container
+
   if (options.action === 'status') {
     if (!fs.existsSync(file)) {
-      out(`not installed ${dim(`(no ${file}) — \`${invocation()} service install${options.scope === 'system' ? ' --system' : ''}\` adds it`)}\n`)
+      const next = container === null
+        ? `\`${invocation()} service install${options.scope === 'system' ? ' --system' : ''}\` adds it`
+        : `this panel runs inside ${container}; ${CONTAINER_RESTART_HINT}`
+      out(`not installed ${dim(`(no ${file}) — ${next}`)}\n`)
       process.exitCode = 1
       return
     }
@@ -567,6 +572,8 @@ export async function runService(options: ServiceOptions, entry: string): Promis
       return
     }
     out(`${green('installed')} ${file}\n`)
+    if (container !== null)
+      out(`${paint('33', 'note')} this panel runs inside ${container}, so the host's service manager never reads that file — ${CONTAINER_RESTART_HINT}\n`)
     for (const [command, args] of commands) {
       const result = run(command, args)
       out(`  ${dim(`${command} ${args.join(' ')}:`)} ${(result.stdout.trim() || result.stderr.trim() || `exit ${result.status}`).split('\n')[0]}\n`)
@@ -590,7 +597,6 @@ export async function runService(options: ServiceOptions, entry: string): Promis
     return
   }
 
-  const container = options.container === undefined ? detectContainer() : options.container
   if (container !== null)
     fail(`this panel runs inside ${container}, where ${rendered.fileName} would live in the container's own filesystem and never reach the host's service manager — ${CONTAINER_RESTART_HINT}`)
 

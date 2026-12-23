@@ -169,6 +169,60 @@ describe('installing', () => {
     expect(printed).toContain('loginctl enable-linger me')
   })
 
+  /** What each manager reports: the user one has a same-named unit of somebody else's, the system one has ours. */
+  function twoManagers(dir: string): { run: ServiceRunner, calls: string[] } {
+    const foreign = path.join(scratch(), 'home-hosted.service')
+    fs.writeFileSync(foreign, '[Unit]\nDescription=somebody elses panel\n')
+    const calls: string[] = []
+    return { calls, run: (command, args) => {
+      calls.push([command, ...args].join(' '))
+      if (!args.includes('show'))
+        return { status: 0, stdout: 'active', stderr: '' }
+      return { status: 0, stdout: `FragmentPath=${args.includes('--user') ? foreign : path.join(dir, 'home-hosted.service')}\n`, stderr: '' }
+    } }
+  }
+
+  it.each(['status', 'uninstall'] as const)('asks the system manager about a --system unit on %s, never the user one', async (action) => {
+    const dir = scratch()
+    const file = path.join(dir, 'home-hosted.service')
+    const system: ServiceSpec = { ...spec, scope: 'system' }
+    fs.writeFileSync(file, systemdUnit(system))
+    const { run, calls } = twoManagers(dir)
+    let printed = ''
+    await runService({ action, scope: 'system', print: false, platform: 'linux', container: null, targetDir: dir, run, spec: system, out: (text) => { printed += text } }, 'unused')
+
+    expect(printed).toContain(`${action === 'status' ? 'installed' : 'removed'} ${file}`)
+    expect(calls.filter(call => call.includes('--user'))).toEqual([])
+  })
+
+  it('still sees a user unit that shadows ours', async () => {
+    const dir = scratch()
+    fs.writeFileSync(path.join(dir, 'home-hosted.service'), systemdUnit(spec))
+    let printed = ''
+    await runService({ action: 'status', scope: 'user', print: false, platform: 'linux', container: null, targetDir: dir, run: twoManagers(dir).run, spec, out: (text) => { printed += text } }, 'unused')
+    expect(printed).toContain('was not written by this command')
+    process.exitCode = undefined
+  })
+
+  it('says on status that it runs inside a container, installed or not', async () => {
+    const dir = scratch()
+    const status = async (container: string | null): Promise<string> => {
+      let printed = ''
+      await runService({ action: 'status', scope: 'user', print: false, platform: 'linux', container, targetDir: dir, run: recorder().run, spec, out: (text) => { printed += text } }, 'unused')
+      return printed
+    }
+    const missing = await status('Docker (/.dockerenv)')
+    expect(missing).toContain('not installed')
+    expect(missing).toContain('inside Docker (/.dockerenv)')
+    expect(missing).toContain('--restart unless-stopped')
+    expect(missing, 'install refuses here, so it is not the hint').not.toContain('service install')
+
+    fs.writeFileSync(path.join(dir, 'home-hosted.service'), systemdUnit(spec))
+    expect(await status('Docker (/.dockerenv)')).toContain('inside Docker (/.dockerenv)')
+    expect(await status(null)).not.toContain('inside')
+    process.exitCode = undefined
+  })
+
   it('prints without writing or running anything with --print', async () => {
     const dir = scratch()
     const { run, calls } = recorder()
