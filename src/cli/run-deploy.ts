@@ -78,6 +78,7 @@ export const deployCommand = defineCommand({
       log: (stream, text) => out.write(`${dim(`[${stream}]`)} ${text}\n`),
       env: () => resolveRecord({ ...entry.env, ...entry.dataEnvs }, vars),
     })
+    await (await import('#src/cli/audit')).auditCli('deploy', { workspace: workspaceId, id, ...(outcome.ok ? {} : { outcome: 'failed' }) })
     if (args.json === true) {
       printJson({ server: id, ...outcome })
       if (!outcome.ok)

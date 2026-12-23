@@ -77,6 +77,21 @@ describe('deploy offline', () => {
     expect(run.output).toMatch(/code 4/)
   })
 
+  it('records the deploy in the audit log, failed or not, and never what a step printed', async () => {
+    const { AuditLog } = await import('#src/services/audit-log')
+    for (const [code, outcome] of [[0, 'ok'], [4, 'failed']] as const) {
+      const home = await homeWith({
+        id: 'app',
+        command: process.execPath,
+        deploy: { steps: [{ command: process.execPath, args: ['-e', `console.log("step-output"); process.exitCode = ${code}`] }], restart: false },
+      })
+      runCli(['deploy', 'app'], { home, env: { HHOSTED_CLIENT: 'cron' } })
+      const file = path.join(home, '.hh', '.logs', 'audit.ndjson')
+      expect(new AuditLog({ file }).recent(5)).toEqual([expect.objectContaining({ action: 'cli deploy', via: 'cli', client: 'cron', workspace: 'default', id: 'app', outcome })])
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('step-output')
+    }
+  })
+
   it('refuses an entry with no deploy steps', async () => {
     const home = await homeWith({ id: 'plain', command: process.execPath })
     const run = runCli(['deploy', 'plain'], { home })

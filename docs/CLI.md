@@ -218,7 +218,8 @@ home-hosted deploy web              # every step, then a restart
 home-hosted deploy web --json       # { server, ok, failedStep?, error?, durationMs }
 ```
 
-With the panel down it runs the same steps and says nothing was restarted.
+With the panel down it runs the same steps, records the deploy in the
+[audit log](SECURITY.md#who-changed-what) and says nothing was restarted.
 
 ## Jobs
 
