@@ -102,10 +102,13 @@ Start at the top and stop when you know the cause.
 
 | What | Command |
 | --- | --- |
-| is the panel up, how many servers run, API access | \`{{hh}} status --json\` |
+| is the panel up, what is unhealthy and why, API access | \`{{hh}} status --json\` |
 | which workspace | \`{{hh}} workspace ls\` |
 | declared servers and their state | \`{{hh}} ls --workspace <workspace>\` |
+| every workspace at once | \`{{hh}} ls --all\` |
+| what holds a port | \`{{hh}} ls --port <n>\` |
 | one server's declaration and live state | \`{{hh}} show <id> --workspace <workspace>\` |
+| what happened to it: crashes, restarts | \`{{hh}} show <id> --events 20 --workspace <workspace>\` |
 | why it failed, in its own words | \`{{hh}} logs <id> --search error --since 2h\` (\`--stream stderr\`, \`--timestamps\`) |
 | what the panel noted: exits, retries | \`{{hh}} logs <id> --stream system --timestamps\` |
 | live CPU and memory | \`{{hh}} usage\` |
