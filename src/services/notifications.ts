@@ -5,7 +5,10 @@ import { formatTelegramMessage, listTelegramChats, sendTelegramMessage, verifyTe
 import { sendWebhook, targetProblem } from '#src/providers/webhook'
 import { errorMessage } from '#src/shared/error-message'
 
-export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed'
+export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered'
+
+/** `unwanted`: no destination has this event switched on. */
+export type AnnounceOutcome = 'sent' | 'failed' | 'unwanted'
 
 export interface NotificationEvent {
   serverId: string
@@ -30,6 +33,8 @@ const REASON_LABEL: Record<NotificationReason, string> = {
   'ddns-error': 'hit a dynamic DNS error',
   'deploy': 'deploy failed',
   'job-failed': 'job run failed',
+  'backup-failed': 'failed',
+  'backup-recovered': 'is working again',
 }
 
 const TITLE: Record<NotificationReason, string> = {
@@ -45,6 +50,8 @@ const TITLE: Record<NotificationReason, string> = {
   'ddns-error': '🌐 DNS update failed',
   'deploy': '🔴 deploy failed',
   'job-failed': '🔴 job run failed',
+  'backup-failed': '🔴 scheduled backup failed',
+  'backup-recovered': '🟢 scheduled backup recovered',
 }
 
 type NotificationPolicy = NotificationDefaults
@@ -65,6 +72,8 @@ const COVERS: Record<NotificationReason, (policy: NotificationPolicy) => boolean
   // A failed deploy or job is crash-grade news to a reader.
   'deploy': policy => policy.onCrash,
   'job-failed': policy => policy.onCrash,
+  'backup-failed': policy => policy.onBackup,
+  'backup-recovered': policy => policy.onBackup,
 }
 
 /**
@@ -159,6 +168,7 @@ export class NotificationService {
         onRecovered: target.onRecovered,
         onHost: target.onHost,
         onDdns: target.onDdns,
+        onBackup: target.onBackup,
         cooldownMs: target.cooldownMs,
       }
     }
@@ -225,6 +235,17 @@ export class NotificationService {
     }
     // `targetsFor` owns the toggles and the cooldown, so the policy lives once.
     return this.sendTo(this.targetsFor(event, now), event)
+  }
+
+  /**
+   * Sends a panel alert that `StandingAlerts` already limits to one per change of state, so the cooldown
+   * does not apply, and says whether anyone got it.
+   */
+  async announce(event: NotificationEvent): Promise<AnnounceOutcome> {
+    const targets = this.wanting(event)
+    if (targets.length === 0)
+      return 'unwanted'
+    return await this.sendTo(targets, event) ? 'sent' : 'failed'
   }
 
   /** Keeps the newest swallowed state change, to send when the window ends: only the final state matters. */

@@ -54,7 +54,8 @@ A data directory is anything an entry declares in `dataEnvs` or `backupPaths`:
 A schedule writes one archive every N hours, named `auto-…`, with its own retention; `Keep` bounds the
 archives you take by hand, which a scheduled pass never prunes. Only archives the panel wrote are ever
 pruned, and age is read from the name, not the file date. A scheduled pass is skipped while a restore
-runs.
+runs. When the schedule starts failing, and when it works again, your
+[notification destinations](./NOTIFICATIONS.md#panel-wide-alerts) get one message.
 
 | Mode | Carries | CLI spelling |
 | --- | --- | --- |

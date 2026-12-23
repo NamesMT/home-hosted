@@ -5,7 +5,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { type } from 'arktype'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SecretsStore } from '#src/config/secrets'
 import { forgetBots, formatTelegramMessage, getBot } from '#src/providers/telegram'
 import { parseHeaders, sendWebhook, targetProblem } from '#src/providers/webhook'
@@ -161,6 +161,8 @@ describe('reason toggles', () => {
       ['recovered', 'onRecovered'],
       ['host', 'onHost'],
       ['host-recovered', 'onHost'],
+      ['backup-failed', 'onBackup'],
+      ['backup-recovered', 'onBackup'],
     ]
 
     for (const [reason, toggle] of cases) {
@@ -177,6 +179,24 @@ describe('reason toggles', () => {
 
     expect(defaults.shouldNotify(crash)).toBe(true)
     expect(defaults.shouldNotify({ ...crash, reason: 'recovered' })).toBe(false)
+  })
+})
+
+describe('panel alerts', () => {
+  it('announces past the cooldown, and tells a failed send from one nobody wants', async () => {
+    const service = await makeService({ telegram: { enabled: true, chatId: '1', cooldownMs: 600_000 }, token: BOT_TOKEN })
+    const event: NotificationEvent = { serverId: 'backup', label: 'Scheduled backup', reason: 'backup-failed', detail: 'disk full' }
+    const send = vi.fn().mockResolvedValue({ ok: true })
+    stubApi(BOT_TOKEN, 'sendMessage', send)
+    expect(await service.announce(event)).toBe('sent')
+    expect(await service.announce(event), 'one per change of state is the caller\'s job').toBe('sent')
+    expect(send).toHaveBeenCalledTimes(2)
+
+    send.mockRejectedValue(new Error('offline'))
+    expect(await service.announce(event)).toBe('failed')
+
+    const off = await makeService({ telegram: { enabled: true, chatId: '1', onBackup: false }, token: BOT_TOKEN })
+    expect(await off.announce(event)).toBe('unwanted')
   })
 })
 

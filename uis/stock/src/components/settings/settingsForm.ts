@@ -128,6 +128,7 @@ export interface PolicyForm {
   onRecovered: boolean
   onHost: boolean
   onDdns: boolean
+  onBackup: boolean
   cooldownMs: number
 }
 
@@ -223,6 +224,7 @@ export function createWorkspaceForm(): WorkspaceSettingsForm {
       onRecovered: false,
       onHost: true,
       onDdns: true,
+      onBackup: true,
       cooldownMs: 120_000,
     },
     // Filled from the live status on load; empty until then.
@@ -445,7 +447,7 @@ export function logsPatch(current: LogsConfig, form: LogsForm, filled?: unknown)
 }
 
 /** The general block as the form holds it. */
-export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean }): PolicyForm {
+export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean, onBackup?: boolean }): PolicyForm {
   return {
     onCrash: status.onCrash,
     onUnhealthy: status.onUnhealthy,
@@ -454,6 +456,7 @@ export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'o
     onHost: status.onHost,
     // A panel from before DDNS sends no flag; the form treats that as "on".
     onDdns: status.onDdns ?? true,
+    onBackup: status.onBackup ?? true,
     cooldownMs: status.cooldownMs,
   }
 }
@@ -483,6 +486,14 @@ export function policyPatch(current: NotificationDefaults, form: PolicyForm): Pa
   return Object.keys(diff).length === 0 ? null : diff
 }
 
+/**
+ * A destination's own policy on the wire. The newer toggles travel only when off: the list is replaced,
+ * so absent means on, and an older panel refuses a key it does not know.
+ */
+function policyWire({ onBackup, ...policy }: PolicyForm): Record<string, unknown> {
+  return { ...policy, ...(onBackup ? {} : { onBackup }) }
+}
+
 /** One destination as the API takes it: an inheriting one sends no policy columns. */
 function destinationWire(form: DestinationForm): Record<string, unknown> {
   return {
@@ -491,7 +502,7 @@ function destinationWire(form: DestinationForm): Record<string, unknown> {
     enabled: form.enabled,
     useOwnSettings: form.useOwnSettings,
     ...(form.kind === 'telegram' ? { chatId: form.chatId } : { url: form.url, method: form.method, format: form.format, headers: form.headers }),
-    ...(form.useOwnSettings ? form.policy : {}),
+    ...(form.useOwnSettings ? policyWire(form.policy) : {}),
   }
 }
 

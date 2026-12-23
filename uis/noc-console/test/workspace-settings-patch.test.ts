@@ -60,7 +60,7 @@ function live(overrides: { notifications?: NotificationView } = {}): { logs: Wor
   return {
     logs: { persist: true, maxBytes: 2_000_000, keep: 3 },
     notifications: overrides.notifications ?? {
-      defaults: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, cooldownMs: 120_000 },
+      defaults: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, cooldownMs: 120_000 },
       destinations: [destination()],
     },
   }
@@ -79,6 +79,13 @@ function formFrom(source = live()) {
 }
 
 describe('policyConfig', () => {
+  it('reads an absent onBackup as on, and sends it only when off', () => {
+    const own = destinationConfig({ ...destination(), useOwnSettings: true } as never)
+    expect(own.onBackup).toBe(true)
+    expect(destinationWire(own)).not.toHaveProperty('onBackup')
+    expect(destinationWire({ ...own, onBackup: false })).toMatchObject({ onBackup: false })
+  })
+
   it('reads an absent onDdns as on', () => {
     // A panel from before DDNS sends no flag; absent must not read as "off".
     expect(policyConfig({ ...destination(), onDdns: undefined } as never).onDdns).toBe(true)

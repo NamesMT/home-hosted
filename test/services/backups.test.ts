@@ -2233,6 +2233,38 @@ describe('the backup schedule', () => {
     expect(working.view().scheduleError).toBeUndefined()
   })
 
+  it('tells the reporter how each pass ended, without what a hook printed', async () => {
+    const report = vi.fn()
+    const forget = vi.fn()
+    let script = 'console.log("password=hunter2"); process.exit(3)'
+    const fixture = await makeFixture({ schedule: { intervalMs: 60_000, keep: 7 } })
+    const servers = () => [serverConfig({ id: 'app', dump: { command: process.execPath, args: ['-e', script] } })]
+    let schedule = fixture.config.schedule
+    const service = new BackupService({
+      dataRoot: fixture.dataRoot,
+      getConfig: () => ({ ...fixture.config, schedule }),
+      getSources: () => ({ ...fixture.sources, workspaces: [{ ...fixture.sources.workspaces[0]!, servers: servers() }] }),
+      scheduleReporter: { report, forget },
+    })
+    const now = Date.now()
+    service.tick(now)
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(1), { timeout: 15_000 })
+    expect(report).toHaveBeenLastCalledWith('archive', 'the dump hook for "app" failed (exit 3)')
+    expect(service.view().scheduleError?.message, 'the page still shows it').toContain('hunter2')
+
+    script = ''
+    await new Promise(resolve => setTimeout(resolve, 0))
+    service.tick(now + 61_000)
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2), { timeout: 15_000 })
+    expect(report).toHaveBeenLastCalledWith('archive', null)
+
+    expect(forget).not.toHaveBeenCalled()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    schedule = { ...schedule, intervalMs: 0 }
+    service.tick(now + 122_000)
+    expect(forget).toHaveBeenCalledWith()
+  })
+
   it('exposes the schedule and the last automatic time to the page', async () => {
     const fixture = await makeFixture({ schedule: { intervalMs: 3_600_000, keep: 3 } })
     expect(fixture.service.view().schedule).toEqual({ intervalMs: 3_600_000, keep: 3 })

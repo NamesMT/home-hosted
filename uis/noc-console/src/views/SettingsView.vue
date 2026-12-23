@@ -64,6 +64,7 @@ const form = reactive({
       onRecovered: false,
       onHost: true,
       onDdns: true,
+      onBackup: true,
       cooldownMs: 120000,
     } as PolicyDraft,
     /** One list, whatever the kind, because a panel alerts more than one place. */
@@ -125,6 +126,7 @@ const POLICY_TOGGLES = [
   { key: 'onRecovered', label: 'recovered' },
   { key: 'onHost', label: 'host vitals' },
   { key: 'onDdns', label: 'dynamic DNS' },
+  { key: 'onBackup', label: 'scheduled backups' },
 ] as const
 
 /** A row's own message (test result, token saved), by destination id. */

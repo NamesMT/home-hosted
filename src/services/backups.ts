@@ -449,6 +449,17 @@ function newRestorePlan(options: RestoreCommandOptions): AppRestorePlan {
   }
 }
 
+/** Hears how each scheduled pass ended. `BackupAlerts` turns it into one message per change of state. */
+export interface ScheduleReporter {
+  /**
+   * `reason` is why this part of the pass failed, `null` when it worked. Call it once per pass and part
+   * (`archive` is the local one); each part is tracked on its own.
+   */
+  report: (part: string, reason: string | null) => void
+  /** Drops one part without a message, or every part when none is named: it is no longer scheduled. */
+  forget: (part?: string) => void
+}
+
 /**
  * Archives of the control plane's own state plus whatever paths the configs declare. Restore stays
  * safe by two rules: the archive layout is an allowlist, and a data path is written back only when a
@@ -475,6 +486,7 @@ export class BackupService {
       /** Relative `backups.dir` values resolve against it (the panel passes `$HHOSTED_HOME/.hh`). */
       dataRoot: string
       getConfig: () => BackupsConfig
+      scheduleReporter?: ScheduleReporter
       getSources: () => BackupSources
       /** Creates a workspace the archive brought and this host lacks (registry entry and runtime). */
       ensureWorkspace?: (input: { id: string, label: string }) => void
@@ -554,7 +566,7 @@ export class BackupService {
    * `password` encrypts the archive; it is never stored. `automatic` keeps the two retention counts
    * apart, so a scheduled pass never prunes a manual backup.
    */
-  async create(options: { password?: string, include?: string[], exclude?: string[], automatic?: boolean } = {}): Promise<{ ok: boolean, file?: BackupFile, error?: string, warnings?: string[] }> {
+  async create(options: { password?: string, include?: string[], exclude?: string[], automatic?: boolean } = {}): Promise<{ ok: boolean, file?: BackupFile, error?: string, publicError?: string, warnings?: string[] }> {
     const config = this.options.getConfig()
     if (!config.enabled)
       return { ok: false, error: 'backups are disabled' }
@@ -657,7 +669,8 @@ export class BackupService {
           const result = await runBackupHook(hook, server, dumpDir)
           if (!result.ok) {
             await fs.promises.rm(staging, { recursive: true, force: true })
-            return { ok: false, error: hookFailure('dump', server, result) }
+            // What the hook printed may hold a credential, so it stays out of a message that leaves the machine.
+            return { ok: false, error: hookFailure('dump', server, result), publicError: hookFailure('dump', server, { ...result, output: '' }) }
           }
           dumped.push({ workspaceId: workspace.id, serverId: server.id })
         }
@@ -1670,8 +1683,10 @@ export class BackupService {
     if (this.disposed || this.running)
       return
     const config = this.options.getConfig()
-    if (!config.enabled || config.schedule.intervalMs <= 0)
+    if (!config.enabled || config.schedule.intervalMs <= 0) {
+      this.options.scheduleReporter?.forget()
       return
+    }
 
     // The newest archive is the durable clock; the last attempt bounds a pass that wrote none.
     const last = this.lastAutomatic()
@@ -1698,15 +1713,18 @@ export class BackupService {
         // Remembered for the page: a silent failure looks like a schedule not yet due.
         if (result.ok) {
           this.scheduleError = null
+          this.options.scheduleReporter?.report('archive', null)
           for (const warning of result.warnings ?? [])
             logger.warn('the scheduled backup', warning)
           return
         }
         this.scheduleError = { message: result.error ?? 'the scheduled backup failed', at: Date.now() }
+        this.options.scheduleReporter?.report('archive', result.publicError ?? this.scheduleError.message)
         logger.warn('the scheduled backup failed', result.error)
       })
       .catch((error: unknown) => {
         this.scheduleError = { message: errorMessage(error), at: Date.now() }
+        this.options.scheduleReporter?.report('archive', this.scheduleError.message)
         logger.error('the scheduled backup failed', error)
       })
       .finally(() => {

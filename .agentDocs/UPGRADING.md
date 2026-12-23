@@ -6,6 +6,11 @@ changelog in the GitHub release body. One bold sentence per action, at most one 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
+## 0.24.10
+
+**Switch off "Scheduled backup failed" in a workspace whose destinations should not hear about it.** It
+is on for every existing destination, "Own settings" ones included, because it goes to all workspaces.
+
 ## 0.24.9
 
 **Before downgrading below 0.24.9, stop the proxy and run `home-hosted down --with-persistent`.**

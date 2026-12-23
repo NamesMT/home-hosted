@@ -40,6 +40,7 @@ Releasing: [`.agentDocs/RELEASING.md`](.agentDocs/RELEASING.md), with upgrade no
 | change process lifecycle | `src/services/supervisor.ts` (the state machine); one concern per module in `src/services/supervisor/` (`entry`, `spawn`, `port-preflight`, `health`, `persistent`, `compose`, `records`, `pending-load`, `job-run`, `output`, `restart-required`, `view`) | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` + `src/providers/nanny.ts`; tests in `test/services/supervisor.test.ts` (real child processes) |
 | add a DDNS provider | one file in `src/providers/ddns/` + a line in its `index.ts` | the settings form and validation follow from the provider's metadata; `docs/DDNS.md` |
 | add a notification channel | `src/services/notifications.ts`, `src/providers/telegram.ts` / `webhook.ts` | `docs/NOTIFICATIONS.md` |
+| raise a panel-wide alert once per change of state | `src/services/standing-alerts.ts` (the durable record), `backup-alerts.ts` | `ScheduleReporter` in `backups.ts` is the hook for a scheduled backup; `docs/NOTIFICATIONS.md` |
 | touch backups/restore | `src/services/backups.ts`, `src/providers/archive.ts`, `src/helpers/copy-tree.ts` | `src/cli/backup.ts` (CLI), `docs/BACKUPS.md` |
 | touch the reverse proxy | `src/services/proxy.ts` (engine, routes, sync), `src/services/proxy-config.ts` (Caddy JSON) | `src/shared/proxy-form.ts` (both UIs' form), `docs/REVERSE_PROXY.md` |
 | add a CLI command | `src/cli/<command>.ts`, registered lazily in `src/cli.ts` (`subCommands`, help text) | output helpers in `src/cli/io.ts` (`fail`, `refusal`, `invocation`); `docs/CLI.md` + the README CLI table |
@@ -61,7 +62,7 @@ and Node refuses a directory import).
 
 Everything lives in `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`, mode `0700`). Panel-wide:
 `settings.json`, `workspaces.json`, `.control-secrets.json` (0600), `.tls/`, `.backups/`, `.ui/`,
-`.logs/`, `.proxy/`, `run.json` (0600), `update-check.json`. Per workspace, `.hh/<id>/`: `settings.json`,
+`.logs/`, `.proxy/`, `.alerts/`, `run.json` (0600), `update-check.json`. Per workspace, `.hh/<id>/`: `settings.json`,
 `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/`, `.state/` (nanny state,
 `<id>.run.json`, `ddns.cache.json`). The package ships no servers: never commit a config, seed entry or
 path naming one.

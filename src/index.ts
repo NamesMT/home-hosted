@@ -1,6 +1,6 @@
 import type { AppType } from '#src/app'
 import type { Runtime } from '#src/helpers/daemon'
-import type { NotificationEvent } from '#src/services/notifications'
+import type { AnnounceOutcome, NotificationEvent } from '#src/services/notifications'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +19,7 @@ import { clearRuntime, newToken, readRuntime, runtimeIsAlive, runtimeIsGone, wri
 import { logger } from '#src/helpers/logger'
 import { openBrowser } from '#src/helpers/open'
 import {
+  alertsDir,
   auditLogPath,
   daemonLogPath,
   dataRoot,
@@ -46,6 +47,7 @@ import { isPortFree, listPortHolders } from '#src/providers/port'
 import { AcmeChallengeService } from '#src/services/acme-challenge'
 import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
+import { BackupAlerts } from '#src/services/backup-alerts'
 import { BackupService } from '#src/services/backups'
 import { ConfigWatch } from '#src/services/config-watch'
 import { ControlServer, probeUrlFor } from '#src/services/control-server'
@@ -55,6 +57,7 @@ import { HostMonitor } from '#src/services/host-monitor'
 import { McpCallLog } from '#src/services/mcp-call-log'
 import { PanelService } from '#src/services/panel'
 import { ProxyService } from '#src/services/proxy'
+import { announceAll } from '#src/services/standing-alerts'
 import { TlsStore } from '#src/services/tls'
 import { UiService } from '#src/services/ui'
 import { autoUpdateOfficialUi } from '#src/services/ui-update'
@@ -301,10 +304,15 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     onStateChange: () => panel?.notifyStateChange(),
   })
 
+  // Panel-wide, like the host's: every workspace's destinations get it.
+  const announce = (event: NotificationEvent): Promise<AnnounceOutcome> => announceAll((panel?.workspaces() ?? []).map(workspace => workspace.notifications), event)
+  const backupAlerts = new BackupAlerts({ file: path.join(alertsDir, 'backup.json'), announce })
+
   // The panel and backups need each other; one closure bridges the pair.
   const backups = new BackupService({
     dataRoot: hhDir,
     getConfig: () => settings.backups,
+    scheduleReporter: backupAlerts,
     getSources: () => panel!.backupSources(),
     ensureWorkspace: input => panel?.ensureWorkspace(input),
     onRestored: () => panel?.reloadAll(),
@@ -320,6 +328,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     backups,
     ui,
     hostMonitor,
+    alerts: [backupAlerts],
     hub,
     updates: new UpdateCheckService({ enabled: () => settings.control.updateCheck, file: updateCheckPath, running: appVersion() }),
     control: () => controlServer.endpoint,

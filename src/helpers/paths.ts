@@ -82,6 +82,8 @@ export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')
 /** Who changed what: `src/services/audit-log.ts`. */
 export const auditLogPath = path.join(hhDir, '.logs', 'audit.ndjson')
 export const mcpCallLogPath = path.join(hhDir, '.logs', 'mcp-calls.ndjson')
+/** Which panel alerts are standing, one file per kind, so a restart does not repeat them. */
+export const alertsDir = path.join(hhDir, '.alerts')
 export const runtimePath = path.join(hhDir, 'run.json')
 export const uiDir = path.join(hhDir, '.ui')
 

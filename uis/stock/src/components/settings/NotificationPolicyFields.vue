@@ -22,6 +22,7 @@ const toggles = computed(() => [
   { key: 'onRecovered' as const, label: t('settings.telegram.onRecovered') },
   { key: 'onHost' as const, label: t('settings.telegram.onHost'), hint: t('settings.telegram.onHostHint') },
   { key: 'onDdns' as const, label: t('settings.telegram.onDdns'), hint: t('settings.telegram.onDdnsHint') },
+  { key: 'onBackup' as const, label: t('settings.telegram.onBackup'), hint: t('settings.telegram.onBackupHint') },
 ])
 </script>
 

@@ -739,6 +739,12 @@ describe('dynamic DNS schema', () => {
     expect(settingsPatchSchema({ notifications: { defaults: {} } } as unknown) instanceof type.errors).toBe(true)
   })
 
+  it('carries the backup alert into the general policy, defaulting on', () => {
+    expect(unwrap(notificationDefaultsSchema({})).onBackup).toBe(true)
+    const patch = unwrap(workspaceSettingsPatchSchema({ notifications: { defaults: { onBackup: false } } }))
+    expect(patch.notifications?.defaults).toEqual({ onBackup: false })
+  })
+
   it('lets a state frame from a panel without DDNS still parse', () => {
     const withDdns = unwrap(ddnsStatusSchema({ enabled: true, running: false, lastRunAt: null, lastResult: null, ipv4: '203.0.113.7', ipv6: null, records: [] }))
     expect(withDdns.records).toEqual([])

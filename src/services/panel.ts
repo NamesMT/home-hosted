@@ -79,6 +79,8 @@ export interface PanelServiceOptions {
   backups: BackupService
   ui: UiService
   hostMonitor: HostMonitor
+  /** Panel-wide alerts with a durable record (backups, certificates). */
+  alerts?: Array<{ tick: (now: number) => unknown }>
   hub: EventHub
   updates: UpdateCheckService
   /** Read lazily: the listener is created after this service. */
@@ -698,6 +700,8 @@ export class PanelService {
     // Backups, the update check and DDNS are deliberately not awaited: a slow one must not hold up the frame.
     this.options.backups.tick(now)
     void this.options.updates.tick(now)
+    // Not awaited either: a send waits on a chat or webhook API.
+    for (const alerts of this.options.alerts ?? []) alerts.tick(now)
     for (const runtime of this.workspaces()) {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)

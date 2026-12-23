@@ -61,10 +61,23 @@ it.
 | a server recovered | `onRecovered` | ⬜ |
 | host thresholds breached, and recovered | `onHost` | ✅ |
 | a [dynamic DNS](./DDNS.md) record changed, or a pass failed | `onDdns` | ✅ |
+| the [scheduled backup](./BACKUPS.md#automatic-backups) started failing, and works again | `onBackup` | ✅ |
 
 A job that succeeded or that a person stopped sends nothing. A **forced restart** is two messages: the
 restart, then its outcome (serving again, or a crash). Host thresholds — disk, memory, swap, load,
 temperature — are set in **Global settings → Host vitals**.
+
+### Panel-wide alerts
+
+Host vitals and scheduled backups belong to the panel, not to one workspace, so **every workspace's**
+destinations get them. Switch the toggle off where you do not want them.
+
+- **Scheduled backup**: one message when it starts failing, with the reason, and one when it works
+  again. Further failures in between are silent, across panel restarts too (`.hh/.alerts/`). Output of
+  a `dump` hook is left out, since it may hold a credential; the Backups settings show it. A backup you
+  take by hand sends nothing, and switching the schedule off closes the alert silently.
+- The cooldown below does not apply to it. A message no destination accepted is tried again
+  after 5 minutes, then ever more slowly, up to once a day.
 
 ## Webhooks
 

@@ -482,6 +482,8 @@ const notificationPolicyShape = {
   /** Host vitals breaches (disk, memory, swap, load, temperature). */
   onHost: 'boolean = true',
   onDdns: 'boolean = true',
+  /** Scheduled backup failures, and the recovery. */
+  onBackup: 'boolean = true',
   /** Per server *and* reason, so a flapping server cannot spam the chat. */
   cooldownMs: 'number >= 0 = 120000',
 } as const
@@ -704,6 +706,7 @@ const notificationPolicyPatchShape = {
   onRecovered: 'boolean?',
   onHost: 'boolean?',
   onDdns: 'boolean?',
+  onBackup: 'boolean?',
   cooldownMs: 'number >= 0?',
 } as const
 
@@ -953,6 +956,8 @@ const notificationPolicyStatusShape = {
   onHost: 'boolean',
   /** Dynamic DNS, when this panel knows about it (optional for an older panel). */
   onDdns: 'boolean?',
+  /** Optional for an older panel. */
+  onBackup: 'boolean?',
   cooldownMs: 'number',
 } as const
 
