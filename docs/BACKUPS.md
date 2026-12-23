@@ -259,6 +259,8 @@ seen are created, data lands where *this* machine's config says, and `autostart`
   excluded secret keeps its local copy.
 - **Account secret hashes are secrets too**: restoring them reinstates the old machine's
   credentials. Leave `global:secrets` unticked, or rotate afterwards (`home-hosted account secret <id>`).
+- **Two restores need a signed-in session over the API**, not a token: the panel's accounts, and settings
+  that switch authentication off. The CLI on the machine may do both.
 - **The plaintext first-run secret is never archived**, only its hash. It still signs in, but `up`
   and `status` say "the first-run secret is in use but no longer recorded" until you run
   `home-hosted account reset`.

@@ -100,6 +100,20 @@ describe('the two restore routes', () => {
     expect(created.globalSecrets.account('script'), 'the archive is from before that account').toBeNull()
   })
 
+  it('differ on settings that switch authentication off, in the same way', async () => {
+    const { created, api, local } = await setup()
+    created.settings.updateControl({ auth: { enabled: false } })
+    const { name } = (await created.backups.create({})).file!
+    created.settings.updateControl({ auth: { enabled: true } })
+    const request = { name, confirm: true, include: ['global:settings'] }
+    expect(await api({ name, include: ['global:settings'] }), 'a plan is free').toMatchObject({ status: 200 })
+    expect(await api(request)).toMatchObject({ status: 403, body: { code: 'SESSION_REQUIRED' } })
+    const onDisk = (): boolean | undefined => (JSON.parse(fs.readFileSync(created.settings.path, 'utf8')) as { control: { auth?: { enabled?: boolean } } }).control.auth?.enabled
+    expect(onDisk()).not.toBe(false)
+    expect(await local(request)).toMatchObject({ status: 200 })
+    expect(onDisk()).toBe(false)
+  })
+
   it('take a folder in the backups directory for no archive', async () => {
     const { created, api, local } = await setup()
     fs.mkdirSync(path.join(created.backups.directory, 'uploads'), { recursive: true })

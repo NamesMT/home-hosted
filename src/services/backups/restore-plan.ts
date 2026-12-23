@@ -31,6 +31,8 @@ export interface RestoreCommandOptions {
   include?: string[]
   /** Item ids to leave out, applied after `include` (e.g. `--exclude global:secrets`). */
   exclude?: string[]
+  /** Asked before anything is written when the settings being restored switch authentication off; throws to refuse. */
+  authorizeAuthOff?: () => void
 }
 
 /** What every phase of a restore reads and writes, passed explicitly so each phase shows what it touches. */
@@ -146,6 +148,9 @@ export function planGlobalItems(ctx: RestoreContext, encryptsSchedule: boolean):
       writeFileAtomic(sources.globalSettingsPath, globalText)
     }, [...GLOBAL_RESTORE_ITEMS.settings.aliases])
   }
+
+  if (ctx.options.confirm && parsedGlobal?.control.auth.enabled === false && actions.has(GLOBAL_RESTORE_ITEMS.settings.id))
+    ctx.options.authorizeAuthOff?.()
 
   const globalSecrets = readText(path.join(staging, 'global', 'secrets.json'))
   if (globalSecrets !== null) {

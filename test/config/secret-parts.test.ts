@@ -1,6 +1,6 @@
 import type { SecretPart } from '#src/config/secret-parts'
 import { describe, expect, it } from 'vitest'
-import { mergeSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts } from '#src/config/secret-parts'
+import { archivableSecrets, mergeSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts } from '#src/config/secret-parts'
 
 const ALL_KEYS = ['password', 'apiToken', 'telegram', 'ddns']
 
@@ -103,6 +103,13 @@ describe('pickSecrets', () => {
     const picked = JSON.parse(pickSecrets(source, ['password'])!)
     expect(picked.password.initial, 'the plaintext must not travel in an archive').toBeUndefined()
     expect(picked.password).toMatchObject({ algo: 'scrypt', hash: 'h', salt: 's', isDefault: true })
+  })
+
+  it('leaves the first-run secret of every account behind too', () => {
+    const source = { accounts: [{ id: 'admin', hash: 'h', salt: 's', initial: 'abcd-efgh-jkmn' }, { id: 'bot', hash: 'i', salt: 't' }] }
+    const kept = { accounts: [{ id: 'admin', hash: 'h', salt: 's' }, { id: 'bot', hash: 'i', salt: 't' }] }
+    expect(JSON.parse(pickSecrets(source, ['accounts'])!)).toEqual(kept)
+    expect(JSON.parse(archivableSecrets(JSON.stringify(source))!)).toEqual(kept)
   })
 
   it('leaves an already-changed record untouched', () => {

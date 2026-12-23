@@ -188,6 +188,10 @@ export function createBackupsRoute(deps: AppDeps) {
           confirm,
           // Restoring `global:secrets` replaces every account, so it needs a session, like editing one.
           authorizeCredentials: () => requireSession(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`),
+          authorizeAuthOff: () => {
+            if (deps.panel.settings.control.auth.enabled)
+              requireSession(c, deps, 'restoring settings that switch authentication off', `${invocation()} backup restore`)
+          },
         })
         // A wrong or missing password is a prompt, not a failure.
         if (plan.needsPassword)

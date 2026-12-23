@@ -473,6 +473,7 @@ export function createControlRoute(deps: AppDeps) {
           exclude: idList(query.exclude),
           // The run token proves this machine's owner, who can replace the accounts with no panel at all.
           authorizeCredentials: () => {},
+          authorizeAuthOff: () => {},
         }))
       },
     )

@@ -33,11 +33,13 @@ export interface RestoreInput extends BackupSelectionInput {
   confirm: boolean
   /** Throws unless this caller may replace the panel's accounts; asked before a restore that would. */
   authorizeCredentials: () => void
+  /** The same for a restore whose settings switch authentication off, known only once the archive is open. */
+  authorizeAuthOff: () => void
 }
 
 /** Plans or applies a restore. A refused archive or password is in the plan; each route answers it its own way. */
-export async function restoreBackup(backups: BackupService, { archive, confirm, authorizeCredentials, password, include, exclude }: RestoreInput): Promise<RestorePlan> {
+export async function restoreBackup(backups: BackupService, { archive, confirm, authorizeCredentials, authorizeAuthOff, password, include, exclude }: RestoreInput): Promise<RestorePlan> {
   if (confirm && selectionWritesCredentials({ include, exclude }))
     authorizeCredentials()
-  return await backups.restore(archive, { confirm, password, include, exclude })
+  return await backups.restore(archive, { confirm, password, include, exclude, authorizeAuthOff })
 }

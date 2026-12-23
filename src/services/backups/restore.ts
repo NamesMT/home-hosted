@@ -6,6 +6,7 @@ import type { BackupSources, BackupWorkspaceSource } from '#src/services/backups
 import type { RestorePlan, ServerConfig } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { parseGlobalSettings } from '#src/config/parse'
@@ -118,6 +119,9 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
     return plan
   }
   catch (error) {
+    // The caller's refusal keeps its status; it comes before every write.
+    if (error instanceof DetailedError && error.code === 'SESSION_REQUIRED')
+      throw error
     // Extraction precedes every write, so a rejected password changed nothing.
     if (isInvalidPassword(error))
       return { ...plan, encrypted: true, needsPassword: true, error: 'the password is wrong' }

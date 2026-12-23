@@ -72,8 +72,13 @@ export function pickSecrets(source: Record<string, unknown>, fields: string[]): 
   return Object.keys(picked).length === 0 ? null : JSON.stringify(picked)
 }
 
-/** Drops `password.initial`: an archive leaves the box, and the hash alone restores the password. */
+/**
+ * Drops the plaintext first-run secret, from the `password` record or from each of `accounts`: an
+ * archive leaves the box, and the hash alone restores the credential.
+ */
 function withoutFirstRunPassword(value: unknown): unknown {
+  if (Array.isArray(value))
+    return value.map(withoutFirstRunPassword)
   if (!isRecord(value) || !('initial' in value))
     return value
   const { initial: _initial, ...rest } = value
@@ -93,7 +98,11 @@ export function archivableSecrets(text: string): string | null {
     return null
   // Returned normalised even when clean, so a caller never falls back to copying the original bytes.
   const kept = Object.fromEntries(Object.entries(parsed).filter(([key]) => !NEVER_ARCHIVED.has(key)))
-  return `${JSON.stringify('password' in kept ? { ...kept, password: withoutFirstRunPassword(kept.password) } : kept)}\n`
+  for (const key of ['password', 'accounts']) {
+    if (key in kept)
+      kept[key] = withoutFirstRunPassword(kept[key])
+  }
+  return `${JSON.stringify(kept)}\n`
 }
 
 /** Parses a secrets document, tolerating anything: not-an-object, or broken JSON returns {}. */
