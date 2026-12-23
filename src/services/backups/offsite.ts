@@ -26,6 +26,8 @@ export interface OffsiteArchive {
   file: string
   encrypted: boolean
   automatic: boolean
+  /** A person asked for this copy, so no newer archive takes its place. */
+  asked?: boolean
 }
 
 type StoredCopies = typeof backupCopiesFileSchema.infer
@@ -47,8 +49,8 @@ export function offsiteProblem(config: BackupOffsiteConfig): string | null {
 
 export class OffsiteCopies {
   private running: OffsiteArchive | null = null
-  /** At most one per kind: a copy slower than its schedule must not pile up archives. */
-  private readonly waiting = new Map<'automatic' | 'manual', OffsiteArchive>()
+  /** Finished archives wait at most one per kind: a copy slower than its schedule must not pile them up. */
+  private readonly waiting: OffsiteArchive[] = []
   private worker: Promise<void> | null = null
   private readonly abort = new AbortController()
   private stored: StoredCopies | null = null
@@ -62,11 +64,12 @@ export class OffsiteCopies {
   submit(archive: OffsiteArchive): void {
     if (this.abort.signal.aborted || this.options.getConfig()?.enabled !== true)
       return
-    const kind = archive.automatic ? 'automatic' : 'manual'
-    const replaced = this.waiting.get(kind)
-    if (replaced !== undefined)
-      this.record(replaced, { status: 'skipped', reason: `${archive.name} was ready before its turn came` })
-    this.waiting.set(kind, archive)
+    const older = archive.asked === true ? -1 : this.waiting.findIndex(entry => entry.asked !== true && entry.automatic === archive.automatic)
+    if (older !== -1) {
+      const [replaced] = this.waiting.splice(older, 1)
+      this.record(replaced!, { status: 'skipped', reason: `${archive.name} was ready before its turn came` })
+    }
+    this.waiting.push(archive)
     this.worker ??= this.drain()
   }
 
@@ -78,7 +81,7 @@ export class OffsiteCopies {
 
   /** Whether an archive is being sent or is about to be, so retention leaves it alone. */
   holds(name: string): boolean {
-    return this.running?.name === name || [...this.waiting.values()].some(archive => archive.name === name)
+    return this.running?.name === name || this.waiting.some(archive => archive.name === name)
   }
 
   /** Resolves once nothing is queued: the CLI, whose process ends after it, waits here. */
@@ -89,9 +92,8 @@ export class OffsiteCopies {
 
   /** Kills a running copy, whose record already says it was interrupted, and says the same of those waiting. */
   dispose(): void {
-    for (const archive of this.waiting.values())
+    for (const archive of this.waiting.splice(0))
       this.record(archive, { status: 'failed', reason: INTERRUPTED })
-    this.waiting.clear()
     this.abort.abort()
   }
 
@@ -119,38 +121,43 @@ export class OffsiteCopies {
   }
 
   private async drain(): Promise<void> {
-    while (!this.abort.signal.aborted) {
-      const next = this.waiting.get('automatic') ?? this.waiting.get('manual')
-      if (next === undefined)
-        break
+    while (!this.abort.signal.aborted && this.waiting.length > 0) {
       try {
-        await this.copy(next)
+        await this.copyNext()
       }
       catch (error) {
         logger.error('the off-site backup copy failed', error)
       }
       finally {
         this.running = null
-        // Still there when it never got the lock.
-        for (const [kind, archive] of this.waiting) {
-          if (archive === next)
-            this.waiting.delete(kind)
-        }
       }
     }
     // In the same step as the empty check, so an archive submitted next starts a new worker.
     this.worker = null
   }
 
-  private async copy(archive: OffsiteArchive): Promise<void> {
-    const lock = await this.lock()
+  /** The next to send: a scheduled archive, then a fresh one, then those a person asked for, in order. */
+  private take(): OffsiteArchive | undefined {
+    const rank = (entry: OffsiteArchive): number => (entry.asked === true ? 2 : entry.automatic ? 0 : 1)
+    const next = this.waiting.toSorted((a, b) => rank(a) - rank(b))[0]
+    if (next !== undefined)
+      this.waiting.splice(this.waiting.indexOf(next), 1)
+    return next
+  }
+
+  private async copyNext(): Promise<void> {
+    const lock = await this.lock().catch((error: unknown) => {
+      // Dropped, or the worker would try the same one for ever.
+      this.take()
+      throw error
+    })
     if (lock === null)
       return
     try {
-      const kind = archive.automatic ? 'automatic' : 'manual'
-      // A newer one may have taken the slot while this waited for the lock.
-      const current = this.waiting.get(kind) ?? archive
-      this.waiting.delete(kind)
+      // Only now: a newer archive may have replaced one while this waited for the lock.
+      const current = this.take()
+      if (current === undefined)
+        return
       const config = this.options.getConfig()
       if (config?.enabled !== true || !fs.existsSync(current.file))
         return

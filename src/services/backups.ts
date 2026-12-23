@@ -520,7 +520,7 @@ export class BackupService {
     await this.refresh()
     // Only the newest automatic archive says whether automatic copies work again.
     const automatic = this.scan().find(isAutomatic)?.name === name
-    this.offsite.submit({ name, file, encrypted: this.flags.get(name)?.encrypted === true, automatic })
+    this.offsite.submit({ name, file, encrypted: this.flags.get(name)?.encrypted === true, automatic, asked: true })
     return null
   }
 

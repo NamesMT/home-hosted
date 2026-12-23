@@ -118,7 +118,7 @@ in a `PATCH` replaces the whole array; every other key you leave out stays as it
 - **Keep credentials in the tool's own config**, never in the arguments: those are stored in
   `settings.json` and visible in the process list. The tool must also work with nobody there to answer.
 - One copy runs at a time. If a newer archive is ready before a waiting one starts, the newer one goes
-  and the older is marked skipped. Retention leaves an archive alone until its copy ends.
+  and the older is marked skipped; a copy you asked for keeps its place. Retention leaves an archive alone until its copy ends.
 - **A failed copy never touches the local archive**, and is not retried; the next archive is sent as
   usual. Send one again with its **Copy off-site** button, or `home-hosted backup copy <name>`.
 - The panel never deletes anything at the second place, so set retention there yourself.

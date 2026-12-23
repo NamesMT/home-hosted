@@ -116,4 +116,17 @@ describe('sending an archive again', () => {
     await created.backups.copiesIdle()
     expect(created.backups.view().copies?.failing).toBeUndefined()
   })
+
+  it('sends every archive asked for, however many wait', async () => {
+    const created = await app()
+    const names: string[] = []
+    for (let i = 0; i < 4; i++)
+      names.push((await created.backups.create({})).file!.name)
+    created.settings.updateBackups({ offsite: { enabled: true, command: process.execPath, args: ['-e', '', '{archive}'], allowUnencrypted: true } })
+    for (const name of names)
+      expect(await created.backups.copyNow(name)).toBeNull()
+    expect(await created.backups.copyNow(names[3]!), 'one still waiting is not queued twice').toMatchObject({ code: 'OFFSITE_UNAVAILABLE' })
+    await created.backups.copiesIdle()
+    expect(created.backups.list().map(file => file.copy?.status)).toEqual(['copied', 'copied', 'copied', 'copied'])
+  })
 })
