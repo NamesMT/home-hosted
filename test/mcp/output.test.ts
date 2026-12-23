@@ -9,6 +9,7 @@ describe('plainText', () => {
     ['short escapes', '\u001B(Ba\u001Bcb\u001B7', 'ab'],
     ['lone controls', 'a\u0000\u0007\b\r\u007F\u0085b\u001B', 'ab'],
     ['text that is hidden or reordered', 'a\u202Eb\u200Bc\u2066d\uFEFF', 'abcd'],
+    ['tag characters, which spell text nobody sees', 'ok\u{E0001}\u{E0068}\u{E0069}\xAD\u061C 👍', 'ok 👍'],
   ])('removes %s', (_what, input, expected) => {
     expect(plainText(input)).toBe(expected)
   })
