@@ -13,7 +13,7 @@ import { GlobalSettingsStore } from '#src/config/settings'
 import { nannyStatePath, writeNannyState } from '#src/providers/nanny'
 import { serveNannyProof } from '#src/providers/nanny-proof'
 import { isProcessAlive } from '#src/providers/port'
-import { setUpstreamResolver } from '#src/services/exposure'
+import { checkProxyExposure, setUpstreamResolver } from '#src/services/exposure'
 import { ProxyService } from '#src/services/proxy'
 import { groupDns01Policies } from '#src/services/proxy-dns01'
 import { proxyConfigSchema } from '#src/shared/contracts'
@@ -2128,6 +2128,138 @@ describe('applying while the exposure rule refuses the panel routes', () => {
 
     await expect(service.start()).rejects.toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED' })
     expect(launch).not.toHaveBeenCalled()
+  })
+
+  /** The rule as `index.ts` wires it, over a panel whose authentication can be switched. */
+  async function guarded() {
+    const auth = { enabled: true }
+    let store: GlobalSettingsStore | null = null
+    const made = await harness({
+      exposureBlocked: hosts => checkProxyExposure(store!.proxy, auth.enabled, true, false, [3999], hosts),
+    })
+    store = made.settings
+    const { service, settings } = made
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
+    stubPortPreflight()
+    const posted: string[] = []
+    const post = vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async (rendered) => { posted.push(JSON.stringify(rendered)) })
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+    const panel = { id: 'panel', host: 'panel.example.com', target: 'panel' as const }
+    const retry = { id: 'retry', host: 'retry.example.com', target: 'external' as const, url: 'http://10.0.0.5:3000' }
+    const other = { id: 'other', host: 'other.example.com', target: 'external' as const, url: 'http://10.0.0.5:3001' }
+    const save = (...routes: Array<typeof panel | typeof retry>): void => {
+      settings.updateProxy({ enabled: true, routes })
+    }
+    return { ...made, auth, posted, post, panel, retry, other, save }
+  }
+
+  it('refuses a revert to a revision that serves the panel, whatever the routes say now', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    save(other)
+    await service.apply()
+    auth.enabled = false
+    posted.length = 0
+    await expect(service.revert()).rejects.toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED' })
+    expect(posted).toEqual([])
+  })
+
+  it('takes a reverted panel route off the engine once authentication goes away', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    save(other)
+    await service.apply()
+    await service.sync()
+    await service.revert()
+    expect(posted.at(-1)).toContain('panel.example.com')
+    posted.length = 0
+    await service.sync()
+    expect(posted, 'a revert is left alone while the panel is guarded').toEqual([])
+
+    auth.enabled = false
+    await service.sync()
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).not.toContain('panel.example.com')
+    await service.sync()
+    await service.sync()
+    expect(posted, 'it settles').toHaveLength(1)
+  })
+
+  it('checks the revision and the routes again after the port check', async () => {
+    const { service, auth, posted, panel, retry, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    save(other)
+    await service.apply()
+    posted.length = 0
+    const ports = vi.spyOn(ProxyService.prototype as unknown as { assertPortsFree: () => Promise<void> }, 'assertPortsFree')
+      .mockImplementation(async () => { auth.enabled = false })
+    await expect(service.revert()).rejects.toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED' })
+    expect(posted).toEqual([])
+
+    auth.enabled = true
+    save(panel, retry, other)
+    await service.apply()
+    expect(ports).toHaveBeenCalled()
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain('retry.example.com')
+    expect(posted[0]).not.toContain('panel.example.com')
+  })
+
+  it('does not restore a served panel route the table no longer has', async () => {
+    const { service, auth, posted, panel, retry, other, save } = await guarded()
+    save(panel, retry, other)
+    await service.apply()
+    save(retry, other)
+    auth.enabled = false
+    posted.length = 0
+    vi.spyOn(service as unknown as { applyNow: () => Promise<void> }, 'applyNow').mockRejectedValue(new Error('the engine rejected it'))
+    await expect(service.retryCertificate('retry')).rejects.toThrow('the engine rejected it')
+    expect(posted).toHaveLength(2)
+    expect(posted[1]).toContain('retry.example.com')
+    expect(posted[1]).not.toContain('panel.example.com')
+  })
+
+  it('restores the served file, not the refused table, when that file is safe', async () => {
+    const { service, auth, posted, post, panel, retry, other, save } = await guarded()
+    auth.enabled = false
+    save(panel, retry, other)
+    await service.apply()
+    save(panel, retry, other, { ...other, id: 'bad', host: 'bad.example.com' })
+    posted.length = 0
+    post.mockImplementation(async (rendered) => {
+      const text = JSON.stringify(rendered)
+      if (text.includes('bad.example.com') && text.includes('retry.example.com'))
+        throw new Error('the engine rejected it')
+      posted.push(text)
+    })
+    await expect(service.retryCertificate('retry')).rejects.toThrow('the engine rejected it')
+    expect(posted, 'the staged one, then the one it served').toHaveLength(2)
+    expect(posted[1]).toContain('retry.example.com')
+    expect(posted[1]).not.toContain('bad.example.com')
+  })
+
+  it('applies again after a fallback that differs from the file, even when the file already matches', async () => {
+    const { service, options, auth, posted, panel, retry, other, save } = await guarded()
+    save(panel, retry, other)
+    await service.apply()
+    auth.enabled = false
+    const apply = vi.spyOn(service as unknown as { applyNow: () => Promise<void> }, 'applyNow').mockRejectedValue(new Error('port 443 is in use'))
+    await expect(service.retryCertificate('retry')).rejects.toThrow('port 443 is in use')
+    apply.mockRestore()
+
+    auth.enabled = true
+    posted.length = 0
+    await service.sync()
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain('panel.example.com')
+    await service.apply()
+    expect(posted, 'and only once').toHaveLength(1)
+    expect(fs.existsSync(options.previousConfigPath), 'the same revision again is nothing to revert to').toBe(false)
   })
 
   /** Asserted on the rendered configuration, because that is what the engine loads. */

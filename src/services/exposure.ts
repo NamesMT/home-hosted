@@ -59,6 +59,8 @@ export function checkProxyExposure(
   usingDefaultPassword = false,
   /** The ports the panel listens on (live, and configured): an `external` route dialing one on this machine is a panel route. */
   panelPorts: readonly number[] = [],
+  /** Names an engine configuration serves the panel at, which the route table may no longer list. */
+  documentHosts: readonly string[] = [],
 ): string | null {
   if (!proxy.enabled)
     return null
@@ -66,10 +68,11 @@ export function checkProxyExposure(
   // `external` route whose upstream is the panel's own listener.
   const panelRoutes = proxy.routes.filter(route => route.enabled
     && (route.target === 'panel' || (route.target === 'external' && dialsPanel(route.url, panelPorts))))
-  if (panelRoutes.length === 0)
+  const names = new Set([...panelRoutes.map(route => route.host), ...documentHosts])
+  if (names.size === 0)
     return null
 
-  const hosts = panelRoutes.map(route => route.host).join(', ')
+  const hosts = [...names].join(', ')
   if (!authEnabled && !passwordSet)
     return `the reverse proxy would serve the control panel at ${hosts} but authentication is disabled and no account can sign in`
   if (!authEnabled)
@@ -166,11 +169,14 @@ async function resolveUpstream(host: string): Promise<string[] | null> {
  * never waits on DNS; the paths that can await resolve here first.
  */
 export async function primeUpstreamResolutions(proxy: ProxyConfig): Promise<void> {
+  await primeUpstreams(proxy.routes.flatMap(route => route.target === 'external' ? [route.url] : []))
+}
+
+/** The same, for upstreams that are not in the route table. */
+export async function primeUpstreams(upstreams: readonly string[]): Promise<void> {
   const hosts = new Set<string>()
-  for (const route of proxy.routes) {
-    if (route.target !== 'external')
-      continue
-    const upstream = upstreamOf(route.url)
+  for (const value of upstreams) {
+    const upstream = upstreamOf(value)
     if (upstream !== null && isIP(upstream.host) === 0)
       hosts.add(upstream.host)
   }

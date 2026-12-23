@@ -205,6 +205,26 @@ describe('auth routes', () => {
     expect(created.auth.passwordSet).toBe(true)
   })
 
+  /** After a revert or a refused apply, the engine serves a name the table no longer has. */
+  it('refuses to turn authentication off while the engine still serves the panel', async () => {
+    const created = await fixture({ password: 'correct horse' })
+    created.settings.updateProxy({ enabled: true, routes: [] })
+    const cookie = await signIn(created, 'correct horse')
+    vi.spyOn(created.proxy, 'servedPanelHosts').mockReturnValue(['old.example.com'])
+
+    const removed = await created.app.request('/api/auth/password', { method: 'DELETE', headers: { cookie } })
+    const patched = await created.app.request('/api/settings', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ control: { auth: { enabled: false } } }),
+    })
+    for (const response of [removed, patched]) {
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ code: 'PROXY_EXPOSURE_BLOCKED', message: expect.stringContaining('old.example.com') })
+    }
+    expect(created.settings.control.auth.enabled).toBe(true)
+  })
+
   it('demands the current secret to change your own', async () => {
     const created = await fixture({ password: 'correct horse' })
     const cookie = await signIn(created, 'correct horse')

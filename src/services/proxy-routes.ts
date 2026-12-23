@@ -99,3 +99,28 @@ export function panelServingRouteIds(routes: readonly ProxyRoute[], panelPorts: 
     .filter(route => route.target === 'panel' || (route.target === 'external' && dialsPanel(route.url, panelPorts)))
     .map(route => route.id))
 }
+
+/** Every upstream an engine configuration dials, with the names it is served at. */
+export function documentUpstreams(document: unknown): Array<{ dial: string, hosts: string[] }> {
+  const found: Array<{ dial: string, hosts: string[] }> = []
+  const walk = (node: unknown, hosts: string[]): void => {
+    if (Array.isArray(node)) {
+      for (const entry of node) walk(entry, hosts)
+      return
+    }
+    if (typeof node !== 'object' || node === null)
+      return
+    const { match, upstreams } = node as { match?: unknown, upstreams?: unknown }
+    const own = Array.isArray(match) ? match.flatMap(entry => (entry as { host?: string[] } | null)?.host ?? []) : []
+    const names = own.length > 0 ? own : hosts
+    if (Array.isArray(upstreams)) {
+      for (const upstream of upstreams as Array<{ dial?: unknown } | null>) {
+        if (typeof upstream?.dial === 'string')
+          found.push({ dial: upstream.dial, hosts: names })
+      }
+    }
+    for (const value of Object.values(node)) walk(value, names)
+  }
+  walk(document, [])
+  return found
+}

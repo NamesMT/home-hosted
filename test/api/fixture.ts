@@ -90,6 +90,7 @@ export interface Fixture {
   notifications: Notifications
   ddns: DdnsService
   supervisor: FakeSupervisor
+  proxy: ProxyService
   controlServer: { endpoint: ControlEndpoint, rebind: (next: { host: Bind, port: number }) => Promise<{ ok: boolean, error?: string }>, restart: () => Promise<{ ok: boolean, error?: string }> }
   shutdownCalls: () => number
   shutdownOptions: () => Array<{ withPersistent?: boolean } | undefined>
@@ -490,7 +491,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       }
     })),
     defaultWorkspaceId: () => registry.defaultId,
-    exposureBlocked: () => checkProxyExposure(settings.proxy, settings.control.auth.enabled, auth.passwordSet, auth.usingDefaultPassword),
+    exposureBlocked: documentHosts => checkProxyExposure(settings.proxy, settings.control.auth.enabled, auth.passwordSet, auth.usingDefaultPassword, [], documentHosts),
     onStateChange: () => undefined,
   })
 
@@ -548,6 +549,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     notifications: defaultWorkspace.notifications,
     ddns: defaultWorkspace.ddns,
     supervisor: defaultWorkspace.supervisor,
+    proxy,
     controlServer,
     shutdownCalls: () => shutdowns,
     shutdownOptions: () => shutdownAsked,

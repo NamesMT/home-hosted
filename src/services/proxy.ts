@@ -31,7 +31,7 @@ import {
 } from '#src/providers/nanny'
 import { proxyEngine, proxyEngineInfos } from '#src/providers/proxy'
 import { adminRequest, engineMessage } from '#src/providers/proxy/admin'
-import { primeUpstreamResolutions } from '#src/services/exposure'
+import { dialsPanel, primeUpstreamResolutions, primeUpstreams } from '#src/services/exposure'
 import { chooseAdmin, readAdmin, unixAdmin } from '#src/services/proxy-admin'
 import { CertificateDesk } from '#src/services/proxy-certificates/certificates'
 import { forgetStoredCertificates, sweepUnroutedCertificates } from '#src/services/proxy-certificates/stored'
@@ -40,7 +40,7 @@ import { challengeAuth, DnsAccounts, groupDns01Policies } from '#src/services/pr
 import { EngineBinary } from '#src/services/proxy-engine-binary'
 import { EngineProcess, PROXY_ID, READY_TIMEOUT_MS } from '#src/services/proxy-engine-process'
 import { appliedRecordPath, assertPortsFree, recordApplied } from '#src/services/proxy-ports'
-import { engineRoutes, panelServingRouteIds, resolveRoutes } from '#src/services/proxy-routes'
+import { documentUpstreams, engineRoutes, panelServingRouteIds, resolveRoutes } from '#src/services/proxy-routes'
 import { EngineFactsCache, engineStatus, proxyStatus } from '#src/services/proxy-status'
 import { errorMessage } from '#src/shared/error-message'
 import { isPublicHost, routeHostKey } from '#src/shared/proxy-form'
@@ -80,8 +80,11 @@ export interface ProxyServiceOptions {
   resolveDnsAccount?: (workspaceId: string, accountId: string) => { provider: string, credentials: Record<string, string> | null } | null
   listDnsAccounts?: () => ProxyDnsAccountView[]
   defaultWorkspaceId?: () => string
-  /** Injected so the exposure rule keeps its one home in `exposure.ts`. */
-  exposureBlocked: () => string | null
+  /**
+   * Injected so the exposure rule keeps its one home in `exposure.ts`. Judges the route table, plus any
+   * names an engine configuration serves the panel at.
+   */
+  exposureBlocked: (documentHosts?: readonly string[]) => string | null
   onStateChange: () => void
 }
 
@@ -95,6 +98,9 @@ export class ProxyService {
 
   /** What the last apply was built from — certificates and upstreams — so a change re-applies once. */
   private certificateSignature: string | null = null
+
+  /** The engine may run something else than `configPath` holds, so matching that file proves nothing. */
+  private engineDiffers = false
 
   private readonly certificates: CertificateDesk
   private readonly accounts: DnsAccounts
@@ -351,6 +357,7 @@ export class ProxyService {
       )
     }
     const servedText = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
+    this.engineDiffers = true
     await this.postConfiguration(staged)
     forgetStoredCertificates(this.options.engineDir, route.host)
     try {
@@ -359,15 +366,28 @@ export class ProxyService {
     catch (error) {
       // The engine is still on the staged config, which leaves this name dark: put back what it
       // served before. Its stored pair is already gone, so the engine still asks the CA again.
-      // That file may hold the panel's routes from before the exposure rule blocked them.
-      const { blocked, routes } = this.withheld()
       if (servedText !== null) {
-        await this.postConfiguration(blocked === null ? JSON.parse(servedText) : this.render(routes)).catch((restoreError: unknown) => {
+        await this.restoreServed(servedText).catch((restoreError: unknown) => {
           logger.error(`proxy:    could not restore the configuration after a failed certificate retry: ${errorMessage(restoreError)}`)
         })
       }
+      // Not what the file holds: the next sync has to apply again.
+      if (this.engineDiffers)
+        this.certificateSignature = null
       throw error
     }
+  }
+
+  /** Puts back what the engine served, or the current table when that would now publish an unguarded panel. */
+  private async restoreServed(text: string): Promise<void> {
+    const served: unknown = JSON.parse(text)
+    await this.primeDocument(served)
+    if (this.documentBlocked(served) !== null) {
+      await this.postConfiguration(this.render(this.withheld().routes))
+      return
+    }
+    await this.postConfiguration(served)
+    this.engineDiffers = false
   }
 
   /**
@@ -403,7 +423,7 @@ export class ProxyService {
     const { blocked, routes } = this.withheld()
     const rendered = this.render(routes)
     const text = `${JSON.stringify(rendered, null, 2)}\n`
-    if (options.force !== true && fs.existsSync(this.options.configPath) && fs.readFileSync(this.options.configPath, 'utf8') === text) {
+    if (options.force !== true && !this.engineDiffers && fs.existsSync(this.options.configPath) && fs.readFileSync(this.options.configPath, 'utf8') === text) {
       this.certificateSignature = signature
       this.lastError = blocked
       return
@@ -411,8 +431,12 @@ export class ProxyService {
 
     // Ask first, so a port a stranger holds names the pid to stop.
     await this.assertPortsFree(this.config.httpPort, this.config.httpsPort)
+    // The verdict may have moved during the awaits above, and this configuration was built on the old one.
+    if (this.options.exposureBlocked() !== blocked)
+      return this.applyNow(options)
 
     await this.postConfiguration(rendered, options.force === true)
+    this.engineDiffers = false
 
     // Only now is this the configuration: the boot file never holds a revision the engine refused.
     this.rememberConfig(text)
@@ -438,8 +462,45 @@ export class ProxyService {
     return { blocked, routes: blocked === null ? new Set() : panelServingRouteIds(this.config.routes, [this.options.control().port, this.options.settings.control.port]) }
   }
 
-  private assertExposable(): void {
-    const blocked = this.options.exposureBlocked()
+  /** The names at which a configuration hands out the panel itself. Prime its upstreams first. */
+  private documentPanelHosts(document: unknown): string[] {
+    const endpoint = this.options.control()
+    const own = `${dialHost(endpoint.bindHost)}:${endpoint.port}`
+    const ports = [endpoint.port, this.options.settings.control.port]
+    return documentUpstreams(document)
+      .filter(({ dial }) => dial === own || dialsPanel(dial, ports))
+      .flatMap(({ hosts }) => hosts.length > 0 ? hosts : ['any name'])
+  }
+
+  private primeDocument(document: unknown): Promise<void> {
+    return primeUpstreams(documentUpstreams(document).map(({ dial }) => dial))
+  }
+
+  /** Why this configuration may not be served; `null` for one that leaves the panel out. */
+  private documentBlocked(document: unknown): string | null {
+    const hosts = this.documentPanelHosts(document)
+    return hosts.length === 0 ? null : this.options.exposureBlocked(hosts)
+  }
+
+  /**
+   * The names the running engine serves the panel at. After a revert or a refused apply these can be
+   * names the route table no longer has.
+   */
+  servedPanelHosts(): string[] {
+    return this.process.isRunning() ? this.documentPanelHosts(this.servedDocument()) : []
+  }
+
+  private servedDocument(): unknown {
+    try {
+      return JSON.parse(fs.readFileSync(this.options.configPath, 'utf8'))
+    }
+    catch {
+      return null
+    }
+  }
+
+  private assertExposable(documentHosts: readonly string[] = []): void {
+    const blocked = this.options.exposureBlocked(documentHosts)
     if (blocked !== null)
       throw new DetailedError(blocked, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
   }
@@ -463,8 +524,10 @@ export class ProxyService {
   private rememberConfig(text: string): void {
     // 0600: the generated configuration carries the DNS-01 challenge password in
     // cleartext, because the engine has to read it. The engine runs as this user.
-    if (fs.existsSync(this.options.configPath))
-      writeFileAtomic(this.options.previousConfigPath, fs.readFileSync(this.options.configPath, 'utf8'), { mode: 0o600 })
+    const current = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
+    // The same revision applied again must not push out the one a revert goes back to.
+    if (current !== null && current !== text)
+      writeFileAtomic(this.options.previousConfigPath, current, { mode: 0o600 })
     writeFileAtomic(this.options.configPath, text, { mode: 0o600 })
   }
 
@@ -480,6 +543,8 @@ export class ProxyService {
     return this.resolveRoutes()
       .map(({ route, status, upstream, upstreamTls, skipVerify }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}`)
       .concat(this.options.exposureBlocked() === null ? [] : ['exposure-blocked'])
+      // The file is read only while the panel is unguarded, so the one-second tick stays cheap.
+      .concat(this.options.exposureBlocked(['any name']) === null || this.documentBlocked(this.servedDocument()) === null ? [] : ['serves-unguarded-panel'])
       .join('|')
   }
 
@@ -548,9 +613,6 @@ export class ProxyService {
     const current = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
     const previous = fs.readFileSync(this.options.previousConfigPath, 'utf8')
 
-    // The gates `apply()` passes: a stored revision may serve a panel route the exposure rule now
-    // refuses, or bind a port a stranger took since.
-    this.assertExposable()
     const admin = this.admin ?? readAdmin(this.options.adminPath)
     if (admin === null)
       throw new DetailedError('the proxy engine is not running', { statusCode: 400, code: 'ENGINE_NOT_RUNNING' })
@@ -558,9 +620,14 @@ export class ProxyService {
     // The admin block is the current one, not the stored one: on Windows the admin port is chosen
     // per start, and a revision from an earlier run would move the engine off the port the panel uses.
     const restored = { ...(JSON.parse(previous) as Record<string, unknown>), admin: adminBlock(admin) }
+    // The gates `apply()` passes: a stored revision may serve the panel at a name the route table no
+    // longer has, or bind a port a stranger took since. The exposure rule last, right before the post.
+    await this.primeDocument(restored)
     await this.assertPortsFree(...boundPorts(restored))
+    this.assertExposable(this.documentPanelHosts(restored))
 
     await this.postConfiguration(restored)
+    this.engineDiffers = false
 
     // 0600: the configuration carries the DNS-01 challenge password.
     writeFileAtomic(this.options.configPath, `${JSON.stringify(restored, null, 2)}\n`, { mode: 0o600 })
@@ -780,6 +847,7 @@ export class ProxyService {
 
     this.process.forget()
     this.admin = null
+    this.engineDiffers = false
     this.certificates.invalidate()
     this.certificateSignature = null
     // The failure described the run that just ended.

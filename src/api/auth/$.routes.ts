@@ -268,7 +268,7 @@ export function createAuthRoute(deps: AppDeps) {
         }
 
         // A `target: "panel"` proxy route serves this panel publicly; its guard only runs on a route write.
-        const proxyExposure = checkProxyExposure(deps.proxy.config, false, false, false, [deps.controlServer.endpoint.port, deps.panel.settings.control.port])
+        const proxyExposure = checkProxyExposure(deps.proxy.config, false, false, false, [deps.controlServer.endpoint.port, deps.panel.settings.control.port], deps.proxy.servedPanelHosts())
         if (proxyExposure !== null)
           throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
 

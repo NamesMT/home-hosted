@@ -125,6 +125,7 @@ export function createSettingsRoute(deps: AppDeps) {
         deps.auth.passwordSet,
         deps.auth.usingDefaultPassword,
         [deps.controlServer.endpoint.port, current.port],
+        deps.proxy.servedPanelHosts(),
       )
       if (proxyExposure !== null)
         throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
