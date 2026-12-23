@@ -24,7 +24,7 @@ const stateQuery = lazy(() => type({ 'workspace?': type.unit(false).describe('pa
  */
 function metaOf(deps: AppDeps, c: Context): MetaView {
   const identity = requestIdentity(c, deps.auth)
-  const credential = credentialOf(identity, deps.auth.apiTokenHint)
+  const credential = credentialOf(identity)
   return {
     version: appVersion(),
     apiVersion: 1,

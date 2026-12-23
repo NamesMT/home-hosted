@@ -273,7 +273,7 @@ seen are created, data lands where *this* machine's config says, and `autostart`
 | Jobs — schedules, commands, `secretEnv` names | ✅ | secret **values** come back with the workspace's secrets; schedules fire from the next matching time |
 | Declared data directories | ✅ | see [Databases](#databases) |
 | Notification and DDNS config | ✅ | DDNS credentials need the same `HHOSTED_DDNS_SECRET` |
-| Accounts and API tokens | per secret | leave unticked, or rotate |
+| Accounts | per secret | leave unticked, or rotate |
 | Reverse-proxy routes | ✅ | certificates are reissued; re-upload a `manual` pair |
 | Reverse-proxy engine | ❌ | reinstall it from the Reverse Proxy page |
 | Logs, crash history, nanny state | ❌ | they describe the old box |

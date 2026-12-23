@@ -280,7 +280,7 @@ describe('flagTarget', () => {
   /** Runs each command bare and refuses citty's own phrasings. `Unknown command` is allowed: it reads correctly. */
   it('never lets citty\'s own wording reach a person', async () => {
     const { runCli } = await import('../support/run-cli')
-    const commands = ['job', 'import', 'token', 'account', 'secret', 'backup', 'service', 'logs', 'status', 'ui-switch']
+    const commands = ['job', 'import', 'account', 'secret', 'backup', 'service', 'logs', 'status', 'ui-switch']
     const leaked: string[] = []
     for (const command of commands) {
       const result = runCli([command], { home: path.join(process.cwd(), '.cli-wording-probe'), timeout: 20_000 })

@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { generateApiToken, SecretsStore } from '#src/config/secrets'
+import { generateAccountSecret, SecretsStore } from '#src/config/secrets'
 import { missingServer } from '#src/helpers/action-result'
 import { logger } from '#src/helpers/logger'
 import { listZip } from '#src/providers/archive'
@@ -1044,7 +1044,7 @@ describe('settings route: listener and UI upload', () => {
 
   it('refuses a token-only attempt to switch authentication off, and allows one that turns it on', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
 
     const off = await created.app.request('/api/settings', {
@@ -1066,7 +1066,7 @@ describe('settings route: listener and UI upload', () => {
 
   it('refuses a UI upload made with an API token, before reading it', async () => {
     const created = await fixture()
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     const form = new FormData()
     form.append('file', new File([new Uint8Array([1, 2, 3])], 'ui.zip'))
@@ -1383,7 +1383,7 @@ describe('accounts, from the panel', () => {
 
   it('refuses to let a bearer credential create an account', async () => {
     const created = await fixture({ password: 'a-good-password' })
-    const bearer = setApiToken(created, generateApiToken())
+    const bearer = setApiToken(created, generateAccountSecret())
     const response = await created.app.request('/api/auth/accounts', {
       method: 'POST',
       headers: { 'authorization': `Bearer ${bearer}`, 'content-type': 'application/json' },
@@ -1395,7 +1395,7 @@ describe('accounts, from the panel', () => {
 
   it('refuses a bearer credential revoking an account, and an anonymous caller revoking anything', async () => {
     const created = await fixture({ password: 'a-good-password' })
-    const bearer = setApiToken(created, generateApiToken())
+    const bearer = setApiToken(created, generateAccountSecret())
 
     const byCredential = await created.app.request('/api/auth/accounts/default', { method: 'DELETE', headers: { authorization: `Bearer ${bearer}` } })
     expect(byCredential.status, 'a credential may not revoke an account').toBe(403)
@@ -1418,7 +1418,7 @@ describe('the temperature probe shares one spawn between concurrent readers', ()
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-temp-probe-'))
     const counter = path.join(dir, 'count.txt')
     const created = await fixture({ password: 'a-good-password' })
-    const bearer = setApiToken(created, generateApiToken(), 'monitor')
+    const bearer = setApiToken(created, generateAccountSecret(), 'monitor')
     new SecretsStore(path.join(created.dir, '.hh', '.control-secrets.json'), undefined, 'global')
       .updateAccount('monitor', { scopes: ['read'] })
 

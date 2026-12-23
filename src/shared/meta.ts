@@ -23,13 +23,12 @@ export function credentialRefusals(kind: CredentialKind): string[] {
 }
 
 /** `local` is auth unarmed and a loopback peer, admitted only because the caller is this machine. */
-export function credentialOf(identity: AuthIdentity, apiTokenHint: string | null): CredentialView {
+export function credentialOf(identity: AuthIdentity): CredentialView {
   if (identity.method === 'cookie')
     return { kind: 'session' }
   if (identity.method === 'token') {
-    // The readable head is the fallback for a token migrated from the single pre-0.14 one.
-    const name = identity.account?.label ?? apiTokenHint
-    return name === null || name === undefined ? { kind: 'token' } : { kind: 'token', name }
+    const name = identity.account?.label
+    return name === undefined ? { kind: 'token' } : { kind: 'token', name }
   }
   return { kind: 'local' }
 }

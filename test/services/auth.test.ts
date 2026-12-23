@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiTokenRecord, generateApiToken, hashPassword, SecretsStore, verifyApiToken, verifyPassword } from '#src/config/secrets'
+import { hashApiToken, hashPassword, SecretsStore, verifyApiToken, verifyPassword } from '#src/config/secrets'
 import { AuthService, bearerToken } from '#src/services/auth'
 import { authSchema } from '#src/shared/contracts'
 
@@ -325,32 +325,21 @@ describe('secrets store', () => {
   })
 })
 
-describe('api tokens', () => {
-  it('generates a prefixed, url-safe token every time', () => {
-    const first = generateApiToken()
-    const second = generateApiToken()
-
-    expect(first.startsWith('hh_')).toBe(true)
-    expect(first).not.toBe(second)
-    expect(first.length).toBeGreaterThan(30)
-    expect(first).toMatch(/^[\w-]+$/)
-  })
-
+describe('bearer credentials', () => {
   it('verifies only the token it hashed, and never stores it readably', () => {
-    const record = apiTokenRecord('hh_secret-value')
+    const record = { hash: hashApiToken('hh_secret-value') }
 
     expect(verifyApiToken('hh_secret-value', record)).toBe(true)
     expect(verifyApiToken('hh_secret-valu3', record)).toBe(false)
     expect(verifyApiToken('', record)).toBe(false)
-    expect(record.hint).toBe('hh_secre')
     expect(record.hash).not.toContain('secret-value')
   })
 
   it('refuses a corrupt token hash instead of throwing on every request', () => {
-    const record = apiTokenRecord('hh_secret-value')
+    const record = { hash: hashApiToken('hh_secret-value') }
 
-    expect(verifyApiToken('hh_secret-value', { ...record, hash: record.hash.slice(0, 8) })).toBe(false)
-    expect(verifyApiToken('hh_secret-value', { ...record, hash: '' })).toBe(false)
+    expect(verifyApiToken('hh_secret-value', { hash: record.hash.slice(0, 8) })).toBe(false)
+    expect(verifyApiToken('hh_secret-value', { hash: '' })).toBe(false)
   })
 
   it('reads the Authorization header, header scheme included', () => {
@@ -418,78 +407,40 @@ describe('api tokens', () => {
 
   it('prefers a live session when a request carries both credentials', async () => {
     const { auth, secrets } = await makeAuth()
-    secrets.setApiToken(generateApiToken())
+    seedAccount(auth, secrets, 'a-script-secret', { id: 'script', scopes: ['read'] })
     seedAccount(auth, secrets, 'a-good-password')
 
     const outcome = auth.login('default', 'a-good-password', null)
     if (!outcome.ok)
       throw new Error('login failed')
 
-    const identity = auth.authenticate({ cookieToken: outcome.token, bearerToken: secrets.apiToken?.hint ?? null })
+    const identity = auth.authenticate({ cookieToken: outcome.token, bearerToken: 'script:a-script-secret' })
     expect(identity.method).toBe('cookie')
     expect(identity.session?.token).toBe(outcome.token)
   })
 
-  it('reports the token as a flag, never as a value', async () => {
+  it('reports a credential as a flag, never as a value', async () => {
     const { auth, secrets } = await makeAuth()
     expect(auth.sessionView(false).apiTokenSet).toBe(false)
 
-    const token = generateApiToken()
-    secrets.setApiToken(token)
+    const { secret } = secrets.createAccount({ id: 'script', scopes: ['read'] })
     const view = auth.sessionView(true)
-
     expect(view.apiTokenSet).toBe(true)
-    expect(view.authenticated).toBe(true)
-    expect(JSON.stringify(view)).not.toContain(token)
+    expect(JSON.stringify(view)).not.toContain(secret)
   })
 
-  it('writes a file that never contains the token itself', async () => {
+  it('stores a generated secret as a hash only', async () => {
     const { secrets, file } = await makeAuth()
-    const token = generateApiToken()
-    secrets.setApiToken(token)
-
-    const raw = await fs.promises.readFile(file, 'utf8')
-    expect(raw).toContain('"apiToken"')
-    expect(raw).not.toContain(token)
+    const { secret } = secrets.createAccount({ id: 'script', scopes: ['read'] })
+    expect(await fs.promises.readFile(file, 'utf8')).not.toContain(secret)
+    if (process.platform !== 'win32')
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it.skipIf(process.platform === 'win32')('writes that token file with mode 0600', async () => {
-    const { secrets, file } = await makeAuth()
-    secrets.setApiToken(generateApiToken())
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
-  })
-
-  it('revokes the token so it stops authenticating', async () => {
-    const { auth, secrets } = await makeAuth()
-    const token = generateApiToken()
-    secrets.setApiToken(token)
-
-    expect(auth.authenticate({ cookieToken: null, bearerToken: `default:${token}` }).authenticated).toBe(true)
-
-    expect(secrets.revokeApiToken('default')).toBe(true)
-    expect(auth.apiTokenSet).toBe(false)
-    expect(auth.authenticate({ cookieToken: null, bearerToken: `default:${token}` }).authenticated).toBe(false)
-  })
-
-  it('picks up a token written by another process, and tolerates an older file', async () => {
-    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-secrets-'))
-    dirs.push(dir)
-    const file = path.join(dir, 'secrets.json')
-
-    const live = new SecretsStore(file)
-    expect(live.apiTokenSet).toBe(false)
-
-    new SecretsStore(file).setApiToken('hh_written-elsewhere')
-    expect(live.apiTokenSet).toBe(true)
-    const record = live.apiToken
-    expect(record).not.toBeNull()
-    if (record)
-      expect(verifyApiToken('hh_written-elsewhere', record)).toBe(true)
-
+  it('reads a file that names no account', async () => {
+    const { file } = await makeAuth()
     await fs.promises.writeFile(file, JSON.stringify({ password: null, telegram: null }))
-    const older = new SecretsStore(file)
-    expect(older.apiTokenSet).toBe(false)
-    expect(older.passwordSet).toBe(false)
+    expect(new SecretsStore(file).passwordSet).toBe(false)
   })
 })
 

@@ -69,7 +69,7 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
 - **Upgrading removes no access.** An older release's password and API tokens become accounts on
   first read: the password becomes `default` with every scope, and each token an account with its own id
   and scopes (the single pre-0.14 token is `default` too, with every scope). A token whose id is taken
-  becomes `default-token`; `home-hosted token ls` shows the ids.
+  becomes `default-token`; `home-hosted account ls` shows the ids.
 
 ## An account is scoped, and the scopes mean something
 

@@ -40,7 +40,7 @@ export function createAuthRoute(deps: AppDeps) {
       }),
       (c) => {
         const identity = requestIdentity(c, deps.auth)
-        return c.json(deps.auth.sessionView(identity.authenticated, credentialOf(identity, deps.auth.apiTokenHint)))
+        return c.json(deps.auth.sessionView(identity.authenticated, credentialOf(identity)))
       },
     )
 

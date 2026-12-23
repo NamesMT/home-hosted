@@ -95,7 +95,7 @@ describe('cli smoke', () => {
     const names = listed.map(line => line.trim().slice('home-hosted '.length).split(/[\s[]/)[0]!)
 
     // `nanny` is the hidden command the panel spawns; everything a person can type belongs here.
-    for (const command of ['up', 'down', 'restart', 'status', 'logs', 'usage', 'backup', 'start', 'stop', 'free-port', 'account', 'setup-temp', 'migrate', 'init', 'ui-switch', 'ui-update', 'ui-revert', 'service', 'add', 'ls', 'secret', 'import', 'token', 'deploy', 'job'])
+    for (const command of ['up', 'down', 'restart', 'status', 'logs', 'usage', 'backup', 'start', 'stop', 'free-port', 'account', 'setup-temp', 'migrate', 'init', 'ui-switch', 'ui-update', 'ui-revert', 'service', 'add', 'ls', 'secret', 'import', 'deploy', 'job'])
       expect(names, `the reference must list \`${command}\``).toContain(command)
 
     expect(help.stdout).not.toContain('undefined')
@@ -104,7 +104,7 @@ describe('cli smoke', () => {
 
   /** `commandHelp` returns the whole reference for a name it has no synopsis of, so a fallthrough is silent. */
   it('scopes `--help` for every command, rather than falling through to the full reference', () => {
-    for (const command of ['job', 'deploy', 'secret', 'backup', 'account', 'token', 'migrate', 'add', 'ls', 'import', 'usage', 'logs']) {
+    for (const command of ['job', 'deploy', 'secret', 'backup', 'account', 'migrate', 'add', 'ls', 'import', 'usage', 'logs']) {
       const result = runCli([command, '--help'])
       expect(result.status, `${command}\n${result.stderr}`).toBe(0)
       expect(result.stdout, `${command} must show its own synopsis`).toContain(`home-hosted ${command}`)
@@ -164,11 +164,16 @@ describe('cli smoke', () => {
     expect(all).toContain('Alias')
   })
 
+  it('sends a script that still calls `token` to `account`', () => {
+    const gone = runCli(['token', 'create', '--name', 'monitor', '--scope', 'read'])
+    expect(gone.status).toBe(1)
+    expect(gone.stderr).toContain('account create <id> --scope read')
+  })
+
   it('lists the flags each command really takes', () => {
     const wanted: Array<[string, string[]]> = [
       ['service', ['--startup']],
       ['account', ['--label', '--json', 'enable-auth']],
-      ['token', ['--json']],
       ['add', ['--secret-env']],
       ['import', ['--env', '--id', '--json']],
     ]

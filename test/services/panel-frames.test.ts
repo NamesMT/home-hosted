@@ -115,10 +115,10 @@ describe('panelService', () => {
       await new Promise(resolve => setTimeout(resolve, 150))
 
       const before = frames.length
-      secrets.setApiToken('hh_a-token-minted-in-another-tab')
+      secrets.createAccount({ id: 'script', scopes: ['read'] })
       panel.notifyStateChange()
       await waitFor(() => frames.length > before)
-      expect(frames.length, 'a minted token published no frame').toBeGreaterThan(before)
+      expect(frames.length, 'a new account published no frame').toBeGreaterThan(before)
       expect(frames.at(-1)?.control.auth.apiTokenSet).toBe(true)
     }
     finally {

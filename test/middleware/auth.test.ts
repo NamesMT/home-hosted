@@ -4,7 +4,7 @@ import path from 'node:path'
 import { type } from 'arktype'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it } from 'vitest'
-import { generateApiToken, SecretsStore } from '#src/config/secrets'
+import { generateAccountSecret, SecretsStore } from '#src/config/secrets'
 import { serializeCookie } from '#src/helpers/cookies'
 import { errorHandler } from '#src/helpers/error'
 import { createAuthGuard } from '#src/middleware/auth'
@@ -145,7 +145,7 @@ describe('auth guard with an API credential', () => {
   }
 
   it('accepts a token with no session cookie at all', async () => {
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const { app } = await makeApp({ enabled: true, password: 'a-good-password', token })
 
     const authorized = await app.request('http://127.0.0.1:3999/api/state', { headers: bearer(token) })
@@ -153,7 +153,7 @@ describe('auth guard with an API credential', () => {
   })
 
   it('rejects a wrong token and says which scheme is accepted', async () => {
-    const { app } = await makeApp({ enabled: true, password: 'a-good-password', token: generateApiToken() })
+    const { app } = await makeApp({ enabled: true, password: 'a-good-password', token: generateAccountSecret() })
 
     const forged = await app.request('http://127.0.0.1:3999/api/state', { headers: bearer('not-the-token') })
     expect(forged.status).toBe(401)
@@ -176,7 +176,7 @@ describe('auth guard with an API credential', () => {
   })
 
   it('lets an account through from a remote address, with no session cookie', async () => {
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const { app } = await makeApp({ enabled: true, password: 'a-good-password', token })
 
     const remote = await app.request('http://192.168.1.10:3999/api/state', { headers: bearer(token) })
@@ -188,7 +188,7 @@ describe('auth guard with an API credential', () => {
   })
 
   it('authorises mutations from any origin, since a browser never attaches a token itself', async () => {
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const { app } = await makeApp({ enabled: true, password: 'a-good-password', token })
 
     const scripted = await app.request('http://127.0.0.1:3999/api/servers/demo/start', {
@@ -211,7 +211,7 @@ describe('auth guard with an API credential', () => {
   })
 
   it('with auth off, a remote caller needs the token', async () => {
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const { app } = await makeApp({ enabled: false, token, ip: '192.168.1.20' })
     expect((await app.request('http://192.168.1.10:3999/api/state')).status).toBe(401)
     expect((await app.request('http://192.168.1.10:3999/api/state', { headers: bearer(token) })).status).toBe(200)

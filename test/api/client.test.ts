@@ -3,7 +3,7 @@ import type { Fixture } from './fixture'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createClient, HomeHostedError, readEventStream } from '#src/client'
-import { generateApiToken, SecretsStore } from '#src/config/secrets'
+import { generateAccountSecret, SecretsStore } from '#src/config/secrets'
 import { makeFixture, makeView } from './fixture'
 
 const fixtures: Fixture[] = []
@@ -14,7 +14,7 @@ afterEach(async () => {
 async function clientFor(options: Parameters<typeof makeFixture>[0] = {}) {
   const created = await makeFixture({ password: 'a-good-password', ...options })
   fixtures.push(created)
-  const secret = generateApiToken()
+  const secret = generateAccountSecret()
   new SecretsStore(path.join(created.dir, '.hh', '.control-secrets.json'), undefined, 'global')
     .createAccount({ id: 'script', label: 'script', scopes: ['read', 'lifecycle', 'config', 'admin'], secret })
   const token = `script:${secret}`

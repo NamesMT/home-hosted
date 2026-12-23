@@ -218,12 +218,10 @@ describe('secret scopes', () => {
     const store = new SecretsStore(file, 's', 'global')
 
     store.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-password' })
-    store.setApiToken('hh_a-token')
     store.setTelegramToken('tg', 'bot-token')
     store.setDdnsCredentials('cf', 'cloudflare', { apiToken: 'cf-token-value' })
 
     expect(store.passwordSet).toBe(true)
-    expect(store.apiTokenSet).toBe(true)
     expect(store.telegramToken('tg')).toBeNull()
     expect(store.ddnsAccountIds).toEqual([])
     expect(fs.readFileSync(file, 'utf8')).not.toContain('bot-token')
@@ -240,12 +238,10 @@ describe('secret scopes', () => {
     store.setTelegramToken('tg', 'bot-token')
     store.setDdnsCredentials('cf', 'cloudflare', { apiToken: 'cf-token-value' })
     store.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-password' })
-    store.setApiToken('hh_a-token')
 
     expect(store.telegramToken('tg')).toBe('bot-token')
     expect(store.getDdnsCredentials('cf', 'cloudflare')?.values).toEqual({ apiToken: 'cf-token-value' })
     expect(store.passwordSet).toBe(false)
-    expect(store.apiTokenSet).toBe(false)
     expect(fs.readFileSync(file, 'utf8')).not.toContain('a-password')
     expect(read(file).password).toBeNull()
     expect(read(file).apiToken).toBeNull()
@@ -255,13 +251,11 @@ describe('secret scopes', () => {
     const file = await tempFile()
     const both = new SecretsStore(file, 's', 'all')
     both.createAccount({ id: 'default', label: 'default', scopes: ['read', 'admin'], secret: 'a-password' })
-    both.setApiToken('hh_a-token')
     both.setTelegramToken('tg', 'bot-token')
     both.setDdnsCredentials('cf', 'cloudflare', { apiToken: 'cf-token-value' })
 
     const global = new SecretsStore(file, 's', 'global')
     expect(global.passwordSet).toBe(true)
-    expect(global.apiTokenSet).toBe(true)
     expect(global.telegramToken('tg')).toBeNull()
     expect(global.ddnsAccountIds).toEqual([])
 
@@ -269,7 +263,6 @@ describe('secret scopes', () => {
     expect(workspace.telegramToken('tg')).toBe('bot-token')
     expect(workspace.getDdnsCredentials('cf', 'cloudflare')?.values).toEqual({ apiToken: 'cf-token-value' })
     expect(workspace.passwordSet).toBe(false)
-    expect(workspace.apiTokenSet).toBe(false)
   })
 
   it('a global store leaves the all-scope file it reads intact on a write', async () => {
@@ -300,7 +293,6 @@ describe('an unreadable secrets file', () => {
     expect(store.configError).toContain('not readable JSON')
     expect(store.configError).toContain(file)
     expect(store.passwordSet).toBe(false)
-    expect(store.apiTokenSet).toBe(false)
   })
 
   it('does not report an absent file, which is a real first boot', async () => {

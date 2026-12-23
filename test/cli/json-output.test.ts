@@ -54,7 +54,7 @@ describe('the CLI\'s machine-readable output', () => {
   it('prints every one-shot document the same pretty way', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-json-shape-'))
     dirs.push(home)
-    for (const argv of [['token', 'ls', '--json'], ['account', 'ls', '--json']]) {
+    for (const argv of [['backup', 'list', '--json'], ['account', 'ls', '--json']]) {
       const result = runCli(argv, { home })
       expect(result.status, result.stderr).toBe(0)
       expect(result.stdout, argv.join(' ')).toBe(`${JSON.stringify(JSON.parse(result.stdout), null, 2)}\n`)

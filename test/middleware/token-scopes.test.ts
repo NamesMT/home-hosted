@@ -482,14 +482,10 @@ describe('the declaration', () => {
   it('covers every route in the published spec', async () => {
     const created = await fixture()
     const { tokenScopesFor } = await import('#src/middleware/token-scope')
-    const spec = await (await created.app.request('/openapi/spec.json', {
-      headers: { authorization: `Bearer ${created.auth.apiTokenHint ?? ''}` },
-    })).json().catch(() => null) as { paths?: Record<string, Record<string, unknown>> } | null
-    // The spec may refuse an unauthenticated read; ask with the real credential instead.
-    const withToken = spec ?? await (await created.app.request('/openapi/spec.json')).json() as { paths?: Record<string, Record<string, unknown>> }
+    const spec = await (await created.app.request('/openapi/spec.json')).json() as { paths?: Record<string, Record<string, unknown>> }
 
     const missing: string[] = []
-    for (const [route, methods] of Object.entries(withToken.paths ?? {})) {
+    for (const [route, methods] of Object.entries(spec.paths ?? {})) {
       if (!route.startsWith('/api'))
         continue
       for (const method of Object.keys(methods)) {

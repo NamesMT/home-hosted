@@ -1,7 +1,7 @@
 import type { Fixture } from './fixture'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { generateApiToken, SecretsStore } from '#src/config/secrets'
+import { generateAccountSecret, SecretsStore } from '#src/config/secrets'
 import { ERROR_CODES } from '#src/shared/error-codes'
 import { makeFixture, makeView } from './fixture'
 
@@ -49,7 +49,7 @@ describe('panel metadata', () => {
 
   it('names the account that answered, and never echoes its secret', async () => {
     const created = await fixture({ views: [makeView('web')] })
-    const secret = generateApiToken()
+    const secret = generateAccountSecret()
     const bearer = setApiToken(created, secret)
 
     const response = await created.app.request('/api/meta', { headers: { authorization: `Bearer ${bearer}` } })
@@ -63,7 +63,7 @@ describe('panel metadata', () => {
 
   it('names an account by its label, whatever the id is', async () => {
     const created = await fixture({ views: [makeView('web')] })
-    const secret = generateApiToken()
+    const secret = generateAccountSecret()
     created.globalSecrets.createAccount({ id: 'monitor', label: 'the monitor', scopes: ['read'], secret })
 
     const body = await (await created.app.request('/api/meta', { headers: { authorization: `Bearer monitor:${secret}` } })).json() as Meta
@@ -76,7 +76,7 @@ describe('panel metadata', () => {
     const local = await (await created.app.request('/api/meta')).json() as Meta
     expect(local.refused).toEqual([])
 
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     const asToken = await (await created.app.request('/api/meta', { headers: { authorization: `Bearer ${bearer}` } })).json() as Meta
 
@@ -181,7 +181,7 @@ describe('the session route’s credential field', () => {
     const local = await (await created.app.request('/api/auth/session')).json() as { credential?: { kind: string } }
     expect(local.credential).toEqual({ kind: 'local' })
 
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     const viaToken = await (await created.app.request('/api/auth/session', { headers: { authorization: `Bearer ${bearer}` } })).json() as { credential?: { kind: string, name?: string } }
     expect(viaToken.credential?.kind).toBe('token')

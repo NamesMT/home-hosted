@@ -20,10 +20,10 @@ export function accountIdProblem(id: string): string | null {
 }
 
 /**
- * The account id a token's name asks for, or that id with `-2`, `-3`… when it is taken. `default` and
- * the program accounts are never handed out: `account reset` and `account shared` act on them by id.
+ * The id a migrated token gets when it cannot keep its own: made valid, with `-2`, `-3`… when taken. Never
+ * `default` or a program account's: `account reset` and `account shared` act on those by id.
  */
-export function freeTokenId(name: string, taken: ReadonlySet<string>): string {
+function freeTokenId(name: string, taken: ReadonlySet<string>): string {
   const base = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, ACCOUNT_ID_MAX).replace(/-+$/, '') || 'token'
   let id = base
   for (let index = 2; taken.has(id) || id === 'default' || isProgramAccount(id); index++) {
@@ -105,7 +105,6 @@ export function readAccounts(value: unknown): AccountRecord[] {
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(servers === undefined ? {} : { servers }),
-      ...(entry.token === true ? { token: true } : {}),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
       ...(typeof entry.initial === 'string' ? { initial: entry.initial } : {}),
       ...(entry.short === true ? { short: true } : {}),
@@ -165,7 +164,6 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
       hash: token.hash,
       scopes: token.scopes,
       enabled: true,
-      token: true,
       ...(token.workspaces === undefined ? {} : { workspaces: token.workspaces }),
       createdAt: token.updatedAt,
       updatedAt: token.updatedAt,
@@ -182,7 +180,6 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
       hash: contents.apiToken.hash,
       scopes: [...API_TOKEN_SCOPES],
       enabled: true,
-      token: true,
       createdAt: contents.apiToken.updatedAt,
       updatedAt: contents.apiToken.updatedAt,
     })

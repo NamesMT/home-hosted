@@ -144,11 +144,6 @@ export class AuthService {
     return this.secrets.anyAccountEnabled
   }
 
-  /** The readable head of the stored token, never the token itself. */
-  get apiTokenHint(): string | null {
-    return this.secrets.apiTokenHint
-  }
-
   /**
    * Resolves whichever credential the request carried; the token is only consulted when no session
    * matched, so a stale cookie cannot mask it. `ip` contains failed bearer guesses.

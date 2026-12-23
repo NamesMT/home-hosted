@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateApiToken, SecretsStore } from '#src/config/secrets'
+import { generateAccountSecret, SecretsStore } from '#src/config/secrets'
 import { missingServer } from '#src/helpers/action-result'
 import { homeFingerprint } from '#src/helpers/paths'
 import { backupLocalResponseSchema, healthResponseSchema, serverSchema } from '#src/shared/contracts'
@@ -110,7 +110,7 @@ describe('auth guard', () => {
   it('with auth off, still lets the API token through from anywhere', async () => {
     const remote = await fixture({ ip: '10.0.0.5' })
     remote.settings.updateControl({ auth: { enabled: false } })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(remote, token)
     expect((await remote.app.request('/api/state', { headers: { authorization: `Bearer ${bearer}` } })).status).toBe(200)
   })
@@ -735,7 +735,7 @@ async function archiveName(created: Fixture): Promise<string> {
 describe('/api/backups restore and the credential store', () => {
   it('refuses a token-only restore that would write global:secrets', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     const reached: unknown[] = []
     created.backups.restore = async (_archive, options) => {
@@ -762,7 +762,7 @@ describe('/api/backups restore and the credential store', () => {
 
   it('allows the same restore when the credentials are excluded, which is the documented move', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     created.backups.restore = async () => restorePlan({ dryRun: false, applied: ['workspace:default'] })
     const name = await archiveName(created)
@@ -792,7 +792,7 @@ describe('/api/backups restore and the credential store', () => {
   /** Every spelling of the credential item (id, alias `secrets`, its leaves) must reach the same refusal. */
   it('refuses a token-only restore naming the credential item by any of its spellings', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     const reached: unknown[] = []
     created.backups.restore = async (_archive, options) => {
@@ -815,7 +815,7 @@ describe('/api/backups restore and the credential store', () => {
 
   it('still lets a token restore everything except the credentials, by either spelling', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const token = generateApiToken()
+    const token = generateAccountSecret()
     const bearer = setApiToken(created, token)
     created.backups.restore = async () => restorePlan({ dryRun: false, applied: ['global:settings'] })
     const name = await archiveName(created)
@@ -1704,7 +1704,7 @@ describe('auth: cookies and first-time setup', () => {
 
   it('refuses a credential-only DELETE, and names the ways a person can still do it', async () => {
     const created = await fixture({ password: 'correct horse' })
-    const bearer = setApiToken(created, generateApiToken())
+    const bearer = setApiToken(created, generateAccountSecret())
 
     // The credential does authenticate, so the refusal is not for the wrong reason.
     expect((await created.app.request('/api/state', { headers: { authorization: `Bearer ${bearer}` } })).status).toBe(200)
@@ -1721,7 +1721,7 @@ describe('auth: cookies and first-time setup', () => {
 
   it('still lets a signed-in browser turn it off, even with a credential also set', async () => {
     const created = await fixture({ password: 'correct horse' })
-    setApiToken(created, generateApiToken())
+    setApiToken(created, generateAccountSecret())
     const cookie = await signIn(created, 'correct horse')
 
     const response = await created.app.request('/api/auth/password', { method: 'DELETE', headers: { cookie } })
@@ -1738,7 +1738,7 @@ describe('auth: cookies and first-time setup', () => {
 
   it('refuses a bearer credential creating an account, whatever its scopes', async () => {
     const created = await fixture({ ip: '10.0.0.5' })
-    const bearer = setApiToken(created, generateApiToken())
+    const bearer = setApiToken(created, generateAccountSecret())
 
     const response = await created.app.request('/api/auth/accounts', {
       method: 'POST',

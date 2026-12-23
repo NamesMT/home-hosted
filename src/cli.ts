@@ -6,7 +6,7 @@ import { defineCommand, runCommand } from 'citty'
 import { API_TOKEN_SCOPES as SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { applyDirFlags, extractDirFlags, flagTarget, rejectUnknownFlags, resolveInvocation } from './cli/args'
-import { cyan, dim, fail, heading, treatClosedReaderAsDone } from './cli/io'
+import { cyan, dim, fail, heading, invocation as invokedAs, treatClosedReaderAsDone } from './cli/io'
 import { nearestWord } from './cli/nearest'
 import { NANNY_COMMAND } from './helpers/runtime'
 import { appVersion } from './helpers/version'
@@ -51,7 +51,6 @@ const SYNOPSIS: Record<string, string> = {
   'workspace': 'home-hosted workspace ls|add|rename|rm [<id>] [--label <name>] [--yes] [--json]',
   'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--stdin] [--workspace <id>] [--json]',
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
-  'token': 'home-hosted token create|ls|revoke [--name <name>] [--scope <scopes>] [--workspace <ids>] [--json]',
   'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
 }
@@ -84,7 +83,6 @@ const SUMMARIES: Record<string, string> = {
   'workspace': 'list, add, rename or remove workspaces',
   'secret': 'a server\'s secret environment — the names are listed, the values never printed',
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
-  'token': 'named, scoped API tokens — create, list or revoke',
   'deploy': 'run an entry\'s deploy steps and report the outcome',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
   'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
@@ -150,7 +148,7 @@ const BACKUP_SECTION: OptionSection = {
     ['--from <path>', 'restore from an archive file anywhere on this machine, instead of a name'],
     ['--include <ids>', 'comma-separated item ids to act on (required for create/restore)'],
     ['--all', 'act on everything; one of --include or --all is required'],
-    ['--exclude <ids>', 'leave these out; --all --exclude global:secrets keeps the accounts and API tokens out of the archive'],
+    ['--exclude <ids>', 'leave these out; --all --exclude global:secrets keeps the accounts out of the archive'],
     ['--encrypt', 'create: encrypt it with a password asked for without echo'],
     ['--password <text>', 'deprecated — shows in shell history; use HHOSTED_BACKUP_PASSWORD or --encrypt'],
     ['--confirm', 'apply without asking (create and restore plan first)'],
@@ -384,17 +382,6 @@ const IMPORT_SECTION: OptionSection = {
   ],
 }
 
-const TOKEN_SECTION: OptionSection = {
-  heading: 'Commands for token',
-  lines: [
-    ['create --name <name> --scope <scopes>', `a new token; scopes are comma-separated (${SCOPES.join(', ')}) and cumulative`],
-    ['create … -w, --workspace <ids>', 'limit it to those workspaces (default: every workspace)'],
-    ['ls', 'the ids, names, scopes and when each was last used — never a value'],
-    ['revoke <id>', 'stop a token working, immediately'],
-    ['--json', 'print one document on stdout'],
-  ],
-}
-
 const DEPLOY_SECTION: OptionSection = {
   heading: 'Options for deploy',
   lines: [
@@ -512,7 +499,6 @@ const SECTIONS: Record<string, OptionSection> = {
   'ls': LS_SECTION,
   'secret': SECRET_SECTION,
   'import': IMPORT_SECTION,
-  'token': TOKEN_SECTION,
   'deploy': DEPLOY_SECTION,
   'job': JOB_SECTION,
   'show': EDIT_SECTION,
@@ -581,7 +567,6 @@ const COMMANDS = {
   'ls': () => import('#src/cli/ls').then(module => module.lsCommand),
   'secret': () => import('#src/cli/secret').then(module => module.secretCommand),
   'import': () => import('#src/cli/import').then(module => module.importCommand),
-  'token': () => import('#src/cli/token').then(module => module.tokenCommand),
   'deploy': () => import('#src/cli/run-deploy').then(module => module.deployCommand),
   'job': () => import('#src/cli/job').then(module => module.jobCommand),
   'show': () => import('#src/cli/server-config').then(module => module.showCommand),
@@ -651,6 +636,8 @@ async function main(): Promise<void> {
     return
   }
   if (invocation.kind === 'unknown') {
+    if (invocation.command === 'token')
+      fail(`\`token\` is gone: a script uses an account — \`${invokedAs()} account create <id> --scope read\`, then \`account ls\` and \`account revoke <id>\``)
     const suggestion = suggestCommand(invocation.command)
     process.stderr.write(`unknown command: ${invocation.command}\n`)
     if (suggestion !== null)
