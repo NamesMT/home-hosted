@@ -1,14 +1,55 @@
 /** Backups: the archive list, the capture tree, the restore plan and both request shapes. */
 import { type } from 'arktype'
-import { backupScheduleSchema } from '../contracts'
+import { backupOffsiteSchema, backupScheduleSchema } from '../contracts'
 import { lazy } from '../lazy'
 import { passwordValueSchema } from './accounts'
 
+/** How the copy of one archive to the second place went. */
+export const backupCopySchema = lazy(() => type({
+  'archive': 'string',
+  'automatic': 'boolean',
+  /**
+   * `copied`: the command exited 0; `refused`: a plain archive that may not leave; `skipped`: a newer
+   * one was ready first.
+   */
+  'status': '"running" | "copied" | "failed" | "refused" | "skipped"',
+  'at': 'number',
+  /** In words; for a failed command, with its last output lines. */
+  'reason?': 'string',
+  'durationMs?': 'number',
+}))
+export type BackupCopy = typeof backupCopySchema.infer
+
+const copiesFailingSchema = lazy(() => type({
+  /** When the first automatic archive of this run of failures was not copied. */
+  since: 'number',
+  archive: 'string',
+  reason: 'string',
+}))
+
+/** Where the off-site copies stand. `failing` lasts from the first failed automatic copy to the next good one. */
+export const backupCopiesViewSchema = lazy(() => type({
+  /** The archive being sent now. */
+  'running?': 'string',
+  'last?': backupCopySchema,
+  'failing?': copiesFailingSchema,
+}))
+export type BackupCopiesView = typeof backupCopiesViewSchema.infer
+
+/** `.hh/backup-copies.json`: the results, kept so a restart neither forgets nor repeats a failure. */
+export const backupCopiesFileSchema = lazy(() => type({
+  'last?': backupCopySchema,
+  'failing?': copiesFailingSchema,
+  'copies': backupCopySchema.array(),
+}))
+
 export const backupFileSchema = lazy(() => type({
-  name: 'string',
-  sizeBytes: 'number',
-  createdAt: 'number',
-  encrypted: 'boolean',
+  'name': 'string',
+  'sizeBytes': 'number',
+  'createdAt': 'number',
+  'encrypted': 'boolean',
+  /** Absent when no off-site copy was ever tried. */
+  'copy?': backupCopySchema,
 }))
 
 export type BackupFile = typeof backupFileSchema.infer
@@ -50,6 +91,8 @@ export type BackupEntry = typeof backupEntrySchema.infer
 /** The schedule as a response carries it: undeclared keys are accepted at every level (`scope` is nested). */
 export const backupScheduleViewSchema = lazy(() => backupScheduleSchema.onDeepUndeclaredKey('ignore'))
 
+export const backupOffsiteViewSchema = lazy(() => backupOffsiteSchema.onDeepUndeclaredKey('ignore'))
+
 export const backupsViewSchema = lazy(() => type({
   'enabled': 'boolean',
   'dir': 'string',
@@ -58,6 +101,9 @@ export const backupsViewSchema = lazy(() => type({
   'schedule?': backupScheduleViewSchema,
   /** Whether a password for automatic archives is stored — never the value. Absent on an older panel. */
   'schedulePasswordSet?': 'boolean',
+  /** The off-site copy's settings, absent until set up; and how the copies are going. */
+  'offsite?': backupOffsiteViewSchema,
+  'copies?': backupCopiesViewSchema,
   /** When the last automatic archive was written; null until one has run. */
   'lastAutomaticAt?': 'number | null',
   /** Why the last scheduled pass failed, and when; null once a pass succeeds. */

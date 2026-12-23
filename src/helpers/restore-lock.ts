@@ -11,6 +11,8 @@ import { ensureStateDir } from '#src/helpers/paths'
 
 /** How long a restore may hold the lock before another waits no longer on it. */
 const STALE_AFTER_MS = 30 * 60_000
+/** A copy off the machine may take its two full command timeouts, a day each. */
+const COPY_STALE_AFTER_MS = 49 * 60 * 60_000
 
 /** Absorbs the one-second granularity of a birth-time reading against the moment we recorded it. */
 const BIRTH_TOLERANCE_MS = 2000
@@ -135,8 +137,8 @@ export function restoreLockHolder(hhDir: string): LockRecord | null {
   return existing !== null && isLiveHolder(existing) ? existing : null
 }
 
-function isLiveHolder(record: LockRecord): boolean {
-  return holderIsAlive(record) && Date.now() - record.startedAt <= STALE_AFTER_MS
+function isLiveHolder(record: LockRecord, staleAfterMs = STALE_AFTER_MS): boolean {
+  return holderIsAlive(record) && Date.now() - record.startedAt <= staleAfterMs
 }
 
 /** Take the restore lock, or return its current holder (the caller reports, never queues). */
@@ -144,7 +146,7 @@ export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLo
   return acquireStateLock(hhDir, 'restore.lock', action)
 }
 
-export type StateLockName = 'restore.lock' | 'run.lock' | 'shared-account.lock' | 'secrets.lock'
+export type StateLockName = 'restore.lock' | 'run.lock' | 'shared-account.lock' | 'secrets.lock' | 'backup-copy.lock'
 
 /** The same lock for a write that takes milliseconds: waits for its turn, `null` when it never came. */
 export function waitForStateLock(hhDir: string, name: StateLockName, action: string, waitMs: number): RestoreLock | null {
@@ -162,6 +164,7 @@ export function waitForStateLock(hhDir: string, name: StateLockName, action: str
 /** Independent locks for restores and for the short updates of run.json, a secrets file and the shared account. */
 export function acquireStateLock(hhDir: string, name: StateLockName, action: string): RestoreLock | { heldBy: LockRecord } {
   const file = path.join(hhDir, name)
+  const staleAfterMs = name === 'backup-copy.lock' ? COPY_STALE_AFTER_MS : STALE_AFTER_MS
   ensureStateDir(hhDir)
 
   const mine: LockRecord = { pid: process.pid, startedAt: Date.now(), action, birthAt: processBirthSync(process.pid) }
@@ -173,13 +176,13 @@ export function acquireStateLock(hhDir: string, name: StateLockName, action: str
   }
 
   const existing = readRecord(file)
-  if (existing !== null && isLiveHolder(existing))
+  if (existing !== null && isLiveHolder(existing, staleAfterMs))
     return { heldBy: existing }
   // The holder died, or has held it absurdly long.
   if (existing !== null) {
     clearAbandoned(file, () => {
       const current = readRecord(file)
-      return current !== null && !isLiveHolder(current)
+      return current !== null && !isLiveHolder(current, staleAfterMs)
     })
   }
   else if (name !== 'restore.lock' && isInterruptedWrite(file)) {

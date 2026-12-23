@@ -611,6 +611,24 @@ export const backupScheduleSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type BackupScheduleConfig = typeof backupScheduleSchema.infer
 
+/** A second is the least that can start a program; a day bounds a hung upload. */
+const offsiteTimeoutSchema = lazy(() => type('1000 <= number.integer <= 86400000'))
+
+/**
+ * Sending each finished archive to a second place: one program and its argument list, never a shell.
+ * `{archive}` is the archive's path and `{name}` its file name. No `env` on purpose: this file is no
+ * place for a credential, and rclone, ssh and restic each have their own.
+ */
+export const backupOffsiteSchema = lazy(() => type({
+  enabled: 'boolean = false',
+  command: 'string <= 1024 = ""',
+  args: type('string <= 4096').array().atMostLength(64).default(() => []),
+  timeoutMs: offsiteTimeoutSchema.default(3_600_000),
+  /** An archive can hold secrets, so a plain one stays on the machine unless this says otherwise. */
+  allowUnencrypted: 'boolean = false',
+}).onUndeclaredKey('reject'))
+export type BackupOffsiteConfig = typeof backupOffsiteSchema.infer
+
 export const backupsSchema = lazy(() => type({
   enabled: 'boolean = true',
   dir: 'string = ".backups"',
@@ -618,6 +636,8 @@ export const backupsSchema = lazy(() => type({
   keep: 'number.integer >= 1 = 5',
   includePaths: type('string[]').default(() => []),
   schedule: backupScheduleSchema.default(() => ({})),
+  /** Absent until someone sets it up. */
+  offsite: backupOffsiteSchema.optional(),
 }).onUndeclaredKey('reject'))
 export type BackupsConfig = typeof backupsSchema.infer
 
@@ -760,12 +780,21 @@ const backupSchedulePatchSchema = lazy(() => type({
   encrypt: 'boolean?',
 }).onUndeclaredKey('reject'))
 
+const backupOffsitePatchSchema = lazy(() => type({
+  enabled: 'boolean?',
+  command: 'string <= 1024?',
+  args: type('string <= 4096').array().atMostLength(64).optional(),
+  timeoutMs: offsiteTimeoutSchema.optional(),
+  allowUnencrypted: 'boolean?',
+}).onUndeclaredKey('reject'))
+
 const backupsPatchSchema = lazy(() => type({
   enabled: 'boolean?',
   dir: 'string?',
   keep: 'number.integer >= 1?',
   includePaths: type('string[]').optional(),
   schedule: backupSchedulePatchSchema.optional(),
+  offsite: backupOffsitePatchSchema.optional(),
 }).onUndeclaredKey('reject'))
 
 const logsPatchSchema = lazy(() => type({
@@ -1498,6 +1527,9 @@ export type {
 } from './contracts/accounts'
 
 export {
+  backupCopiesFileSchema,
+  backupCopiesViewSchema,
+  backupCopySchema,
   backupCreateSchema,
   backupEntrySchema,
   backupFileSchema,
@@ -1510,6 +1542,8 @@ export {
   restoreSkipSchema,
 } from './contracts/backups'
 export type {
+  BackupCopiesView,
+  BackupCopy,
   BackupCreate,
   BackupEntry,
   BackupFile,

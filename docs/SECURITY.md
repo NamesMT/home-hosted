@@ -197,6 +197,17 @@ keep the scopes narrow for an agent that reads logs.
 `cookieSecure: auto` (the default) adds `Secure` when the request arrived over https. To terminate TLS
 in the panel itself, upload a PEM pair under Global settings → TLS.
 
+## The off-site backup command
+
+[Copying archives off the machine](./BACKUPS.md#a-copy-off-the-machine) runs a program you name, as the
+panel's own user. Setting it takes `config` **without a workspace limit**: `config` can already run
+commands through servers, jobs and hooks, but the archive this command receives holds every workspace,
+which a limited account may not read. The same rule covers the automatic-backup password and switch.
+
+The program is started with an argument list, never through a shell, and without the panel's `HHOSTED_*`
+variables. Its arguments sit in `settings.json` and are visible to anyone with `read`, so keep
+credentials in the tool's own config. A failure's last output lines are shown on the Backups page.
+
 ## Secrets on disk
 
 Never in a config file. The state directory (`.hh`) is created `0700` (`up` tightens an older one),

@@ -1,5 +1,6 @@
 import type { ResolvedGlobalConfig } from '#src/config/schema'
 import type { SecretScope } from '#src/config/secret-parts'
+import type { BackupCopyStateChange } from '#src/services/backups/offsite'
 import type { BackupPath, BackupVars } from '#src/services/backups/paths'
 import type { BackupEntry, BackupFile, BackupsConfig, BackupSelection, BackupsView, RestoreItem, RestorePlan, RestoreSkip, ServerConfig } from '#src/shared/contracts'
 import fs from 'node:fs'
@@ -25,6 +26,7 @@ import { hookFailure, runBackupHook } from '#src/providers/backup-hook'
 import { isProcessAlive } from '#src/providers/port'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { admitArchive, isInside, isInsideResolved, MANIFEST, resolveExisting } from '#src/services/backups/archive-safety'
+import { OffsiteCopies } from '#src/services/backups/offsite'
 import { legacySlug, resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
 import { GLOBAL_RESTORE_ITEMS, scopeSelection, selectedBy, selectionOf } from '#src/shared/backup-scope'
 import { jobsFileSchema, serverSchema, workspaceIdSchema } from '#src/shared/contracts'
@@ -34,6 +36,7 @@ import { isRecord } from '#src/shared/shape'
 
 export type { ArchiveAdmission } from '#src/services/backups/archive-safety'
 export { admitArchive, isInside, isInsideResolved, isSafeArchiveEntry } from '#src/services/backups/archive-safety'
+export type { BackupCopyStateChange } from '#src/services/backups/offsite'
 export type { BackupPath, BackupVars } from '#src/services/backups/paths'
 export { resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
 
@@ -480,6 +483,7 @@ export class BackupService {
   private deferredForRestore = false
   /** Why the most recent scheduled pass failed, cleared by the next that works. */
   private scheduleError: { message: string, at: number } | null = null
+  private readonly offsite: OffsiteCopies
 
   constructor(
     private readonly options: {
@@ -496,8 +500,16 @@ export class BackupService {
       onLoadPending?: (workspaceId: string, serverId: string, dumpDir: string) => void
       /** The stored password for scheduled archives; read only when one is about to be written. */
       getSchedulePassword?: () => string | null
+      /** The off-site copy of automatic archives started failing, or recovered. Once per change. */
+      onCopyStateChange?: (change: BackupCopyStateChange) => void
     },
-  ) {}
+  ) {
+    this.offsite = new OffsiteCopies({
+      dataRoot: options.dataRoot,
+      getConfig: () => options.getConfig().offsite,
+      onStateChange: options.onCopyStateChange,
+    })
+  }
 
   /** Reads every archive once, so the first `list()` is already accurate. */
   async warm(): Promise<void> {
@@ -506,6 +518,12 @@ export class BackupService {
 
   dispose(): void {
     this.disposed = true
+    this.offsite.dispose()
+  }
+
+  /** Resolves once no off-site copy is queued or running, for a process that ends after its backup. */
+  async copiesIdle(): Promise<void> {
+    await this.offsite.idle()
   }
 
   get directory(): string {
@@ -526,6 +544,8 @@ export class BackupService {
       schedule: { ...config.schedule },
       schedulePasswordSet: (this.options.getSchedulePassword?.() ?? null) !== null,
       lastAutomaticAt: this.lastAutomatic(),
+      ...(config.offsite === undefined ? {} : { offsite: { ...config.offsite } }),
+      copies: this.offsite.view(),
       ...(this.scheduleError === null ? {} : { scheduleError: { ...this.scheduleError } }),
       includePaths: [...sources.includePaths],
     }
@@ -550,9 +570,11 @@ export class BackupService {
 
     return files.map((file) => {
       const cached = this.flags.get(file.name)
+      const copy = this.offsite.of(file.name)
       return {
         ...file,
         encrypted: cached !== undefined && cached.key === cacheKey(file) ? cached.encrypted : false,
+        ...(copy === undefined ? {} : { copy }),
       }
     })
   }
@@ -744,6 +766,7 @@ export class BackupService {
       this.flags.set(name, { key: cacheKey({ sizeBytes: stats.size, createdAt }), encrypted: password !== null })
       if (options.automatic === true && this.lastAutomaticSeen !== null && this.lastAutomaticSeen.dir === dir)
         this.lastAutomaticSeen = { dir, at: Math.max(this.lastAutomaticSeen.at ?? 0, createdAt) }
+      this.offsite.submit({ name, file: destination, encrypted: password !== null, automatic: options.automatic === true })
       return { ok: true, file: { name, sizeBytes: stats.size, createdAt, encrypted: password !== null }, ...(warnings.length === 0 ? {} : { warnings }) }
     }
     catch (error) {
@@ -1643,8 +1666,11 @@ export class BackupService {
     const automatic = files.filter(isAutomatic)
     const manual = files.filter(file => ARCHIVE_NAME.exec(file.name)?.[1] === MANUAL_PREFIX)
 
-    for (const file of automatic.slice(config.schedule.keep)) this.remove(file.name)
-    for (const file of manual.slice(config.keep)) this.remove(file.name)
+    // One being sent stays until the next prune: Windows cannot delete it, and elsewhere its copy would fail.
+    for (const file of [...automatic.slice(config.schedule.keep), ...manual.slice(config.keep)]) {
+      if (!this.offsite.holds(file.name))
+        this.remove(file.name)
+    }
     this.sweepPartials()
   }
 

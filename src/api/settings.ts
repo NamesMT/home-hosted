@@ -20,10 +20,12 @@ import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/opena
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { createBodyCeiling } from '#src/middleware/body-limit'
+import { offsiteProblem } from '#src/services/backups/offsite'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { buildControlView } from '#src/services/state'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import {
+  backupOffsiteSchema,
   backupPasswordSchema,
   okResponseSchema,
   settingsPatchSchema,
@@ -150,6 +152,16 @@ export function createSettingsRoute(deps: AppDeps) {
         requireWholePanel(c, 'how automatic backups are encrypted')
       if (patch.backups?.schedule?.encrypt === true && !deps.secrets.backupPasswordSet)
         throw new DetailedError('store a backup password before switching the encryption of automatic backups on', { statusCode: 400, code: 'INVALID_SETTINGS' })
+
+      // The off-site command runs as the panel and is handed every workspace's data.
+      const offsite = patch.backups?.offsite
+      if (offsite !== undefined) {
+        requireWholePanel(c, 'the off-site backup copy')
+        const next = backupOffsiteSchema.assert({ ...settings.backups.offsite, ...offsite })
+        const problem = next.enabled ? offsiteProblem(next) : null
+        if (problem !== null)
+          throw new DetailedError(problem, { statusCode: 400, code: 'INVALID_SETTINGS' })
+      }
 
       const previous = { trustProxy: current.auth.trustProxy, tlsEnabled: current.tls.enabled }
       try {

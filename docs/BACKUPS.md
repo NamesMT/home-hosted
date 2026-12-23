@@ -82,6 +82,11 @@ automatic backups**. Over the API: `PUT /api/settings/backup-password` with `{ "
 
 Manual backups keep asking for their own password.
 
+## A copy off the machine
+
+Each finished archive, automatic or manual, can be handed to a program that sends it elsewhere. An
+unencrypted archive is refused unless you allow it.
+
 ## Restoring
 
 Start a **blank** home-hosted anywhere, upload the archive, restore. Workspaces the target has never

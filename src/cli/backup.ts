@@ -407,6 +407,8 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     const result = await service.create({ password: options.password, include, exclude })
     if (!result.ok)
       fail(result.error ?? 'the backup failed')
+    // No panel is up to finish an off-site copy, so this process does.
+    await service.copiesIdle()
     return { file: result.file, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
   })()
 

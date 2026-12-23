@@ -8,8 +8,8 @@ export const NOTIFICATION_MERGE_KEYS = new Set(['defaults'])
 export const DDNS_MERGE_KEYS = new Set(['ipv4', 'ipv6'])
 /** The proxy's one nested group; `routes` and `certificates` are lists a patch replaces. */
 export const PROXY_MERGE_KEYS = new Set(['dns01'])
-/** Backups' scheduled half merges, so a patch sending only `intervalMs` keeps the retention. */
-export const BACKUP_MERGE_KEYS = new Set(['schedule'])
+/** Backups' nested groups merge, so a patch sending only `intervalMs` keeps the retention. */
+export const BACKUP_MERGE_KEYS = new Set(['schedule', 'offsite'])
 export const EMPTY_MERGE_KEYS = new Set<string>()
 
 export function applyPatch(target: Record<string, unknown>, patch: Record<string, unknown>, mergeKeys: Set<string>): void {
