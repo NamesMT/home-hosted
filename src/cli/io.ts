@@ -153,9 +153,12 @@ export function prompt(question: string, output: NodeJS.WritableStream = process
   return needAnswer(question, output, false)
 }
 
-/** Reads a line with echo suppressed, so the password never lands in scrollback. */
-export function promptHidden(question: string, output: NodeJS.WritableStream = process.stdout): Promise<string> {
-  return needAnswer(question, output, true)
+/**
+ * Reads a line with echo suppressed, so the password never lands in scrollback. On stderr: readline still
+ * writes what is typed before it is cleared, and stdout may be a file.
+ */
+export function promptHidden(question: string): Promise<string> {
+  return needAnswer(question, process.stderr, true)
 }
 
 /** A yes/no question that defaults to no; input that ends is a no. */

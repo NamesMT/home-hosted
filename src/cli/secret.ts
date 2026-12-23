@@ -163,7 +163,7 @@ async function apply(id: string, workspace: string, domain: 'server' | 'job', bo
  * The value, without echo or a shell history entry: `--stdin` reads one line, else a prompt with echo
  * off. Empty is refused — it is indistinguishable from unset.
  */
-async function readValue(id: string, name: string, fromStdin: boolean, json: boolean): Promise<string> {
+async function readValue(id: string, name: string, fromStdin: boolean): Promise<string> {
   let value: string
   if (fromStdin) {
     const { readFileSync } = await import('node:fs')
@@ -175,7 +175,7 @@ async function readValue(id: string, name: string, fromStdin: boolean, json: boo
     }
   }
   else if (process.stdin.isTTY === true) {
-    value = await promptHidden(`${id}/${name}: `, json ? process.stderr : process.stdout)
+    value = await promptHidden(`${id}/${name}: `)
   }
   else {
     fail(`no value: pass \`--stdin\` and pipe one line in, or run this at a terminal to be prompted`)
@@ -247,7 +247,7 @@ export const secretCommand = defineCommand({
     // `stored`, not `set`: in `ls --json` that is the list of names.
     const document = { [context.domain]: id, workspace: context.workspace, name, stored: command === 'set' }
     if (command === 'set') {
-      const value = await readValue(id, name, args.stdin === true, args.json === true)
+      const value = await readValue(id, name, args.stdin === true)
       await apply(id, context.workspace, context.domain, { set: { [name]: value } }, runtime)
       if (args.json === true) {
         printJson(document)

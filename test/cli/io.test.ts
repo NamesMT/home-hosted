@@ -180,6 +180,22 @@ describe('cli io — interactive', () => {
     }
   })
 
+  it('keeps a hidden prompt off stdout, which may be a file', async () => {
+    const { promptHidden } = await import('#src/cli/io')
+    const restoreIn = feed('s3cret\n')
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await promptHidden('Password: ')
+      expect(stdout.mock.calls).toEqual([])
+    }
+    finally {
+      stdout.mockRestore()
+      stderr.mockRestore()
+      restoreIn()
+    }
+  })
+
   it('does not accumulate stdin listeners across repeated prompts', async () => {
     // One `data` listener legitimately remains (readline's own, reused), so asserting zero would be wrong.
     const { promptHidden } = await import('#src/cli/io')
