@@ -2053,6 +2053,31 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     expect(JSON.stringify(posted[1])).toContain('panel.example.com')
   })
 
+  it('keeps them out while a certificate of another name is retried', async () => {
+    const { service, settings } = await harness({ exposureBlocked: () => 'no password is set' })
+    settings.updateProxy({
+      enabled: true,
+      routes: [
+        { id: 'panel', host: 'panel.example.com', target: 'panel' },
+        { id: 'retry', host: 'retry.example.com', target: 'external', url: 'http://10.0.0.5:3000' },
+        { id: 'other', host: 'other.example.com', target: 'external', url: 'http://10.0.0.5:3001' },
+      ],
+    })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
+    stubPortPreflight()
+    const posted: string[] = []
+    vi.spyOn(service as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async (rendered) => { posted.push(JSON.stringify(rendered)) })
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+
+    await service.retryCertificate('retry')
+    expect(posted).toHaveLength(2)
+    expect(posted[0]).toContain('other.example.com')
+    for (const rendered of posted)
+      expect(rendered).not.toContain('panel.example.com')
+  })
+
   /** Asserted on the rendered configuration, because that is what the engine loads. */
   it('withholds a route whose upstream is a name resolving to the panel', async () => {
     setUpstreamResolver(async host => (host === '127.0.0.1.nip.io' ? ['127.0.0.1'] : null))

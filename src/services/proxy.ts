@@ -341,7 +341,9 @@ export class ProxyService {
     // Every route on this hostname leaves: the certificate belongs to the name. Refuse when the staged
     // config would serve nothing, since a `load` the engine accepts would take the site dark.
     const hostKey = routeHostKey(route.host)
-    const staged = this.render(new Set(this.config.routes.filter(entry => routeHostKey(entry.host) === hostKey).map(entry => entry.id)))
+    await primeUpstreamResolutions(this.config)
+    const sameHost = this.config.routes.filter(entry => routeHostKey(entry.host) === hostKey).map(entry => entry.id)
+    const staged = this.render(new Set([...sameHost, ...this.withheld().routes]))
     if (boundPorts(staged).length === 0) {
       throw new DetailedError(
         `making the engine forget its certificate for "${route.host}" would leave nothing served — add another working route first`,
@@ -396,9 +398,8 @@ export class ProxyService {
     }
 
     const signature = this.syncSignature()
-    // While the exposure rule blocks, routes serving the panel wait; every other route keeps serving.
-    const blocked = this.options.exposureBlocked()
-    const rendered = this.render(blocked === null ? undefined : panelServingRouteIds(this.config.routes, [this.options.control().port, this.options.settings.control.port]))
+    const { blocked, routes } = this.withheld()
+    const rendered = this.render(routes)
     const text = `${JSON.stringify(rendered, null, 2)}\n`
     if (options.force !== true && fs.existsSync(this.options.configPath) && fs.readFileSync(this.options.configPath, 'utf8') === text) {
       this.certificateSignature = signature
@@ -423,6 +424,15 @@ export class ProxyService {
     if (blocked !== null)
       logger.error(`proxy:    not serving the panel's own routes — ${blocked}`)
     this.options.onStateChange()
+  }
+
+  /**
+   * While the exposure rule blocks, the routes serving the panel wait; every other route keeps serving.
+   * Every configuration rendered for the engine leaves these out; prime the upstream names first.
+   */
+  private withheld(): { blocked: string | null, routes: Set<string> } {
+    const blocked = this.options.exposureBlocked()
+    return { blocked, routes: blocked === null ? new Set() : panelServingRouteIds(this.config.routes, [this.options.control().port, this.options.settings.control.port]) }
   }
 
   /** Posts one rendered configuration and records a refusal in `lastError`, which `status()` shows. */
