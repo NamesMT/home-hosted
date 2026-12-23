@@ -1,6 +1,7 @@
 import type { JobEntryView, JobRun, LogLine } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config'
 import { liveControl } from '#src/cli/panel-api'
@@ -143,9 +144,10 @@ export const jobRunCommand = defineCommand({
     const id = readId(args.id, 'run')
     const json = args.json === true
     const detach = args.detach === true
+    const workspace = readWorkspace(args.workspace)
     const { status, body } = await control(jobPath(id, '/run'), {
       method: 'POST',
-      workspace: readWorkspace(args.workspace),
+      workspace,
       ...(detach ? { query: { detach: 'true' } } : {}),
       // The transport's bound, not the run's: the panel ends a run at its own timeout (a day at most).
       timeoutMs: detach ? 15_000 : 25 * 60 * 60_000,
@@ -164,7 +166,7 @@ export const jobRunCommand = defineCommand({
       if (json)
         printJson({ job: id, runId })
       else
-        process.stdout.write(`${green('started')} ${id} — run ${runId}\n${dim(`follow it with \`${invocation()} job log ${id} --run ${runId} --follow\``)}\n`)
+        process.stdout.write(`${green('started')} ${id} — run ${runId}\n${dim(`follow it with \`${invocation()} job log ${id} --run ${runId}${workspaceFlag(workspace)} --follow\``)}\n`)
       return
     }
     const ok = run.outcome === 'ok'
@@ -173,7 +175,7 @@ export const jobRunCommand = defineCommand({
     }
     else {
       process.stdout.write(`${ok ? green('ran') : paint('31', 'ran')} ${id} — ${runLine(run)}\n`)
-      process.stdout.write(`${dim(`its output: \`${invocation()} job log ${id} --run ${runId}\``)}\n`)
+      process.stdout.write(`${dim(`its output: \`${invocation()} job log ${id} --run ${runId}${workspaceFlag(workspace)}\``)}\n`)
     }
     if (!ok)
       process.exitCode = 1

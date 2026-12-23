@@ -30,6 +30,22 @@ describe('run, a job now', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(created.seen.path).toBe('/_hh/jobs/nightly/run?detach=true&workspace=staging')
     expect(result.stdout).toContain('started')
+    expect(result.stdout, 'the hint reaches the same job').toContain('job log nightly --run r1 -w staging --follow')
+  })
+
+  it('names the workspace in the hint after a run', async () => {
+    const created = await panel(200, JSON.stringify(ran('ok')))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'run', 'nightly', '-w', 'staging'])
+    expect(result.stdout).toContain('job log nightly --run r1 -w staging')
+  })
+
+  it('names the workspace in the hint after an add', async () => {
+    const created = await panel(201, JSON.stringify({ job: { id: 'nightly' } }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'add', 'nightly', '-w', 'staging', '--', 'node', 'x.js'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('job run nightly -w staging')
   })
 
   it('prints the panel\'s own sentence when a run is refused', async () => {

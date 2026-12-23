@@ -6,6 +6,7 @@
 import process from 'node:process'
 import { defineCommand, parseArgs } from 'citty'
 import { commandAfterDashes, declarationAfterDashes } from '#src/cli/add'
+import { workspaceFlag } from '#src/cli/entry-ref'
 import { confirmed, dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { requirePanelApi } from '#src/cli/panel-api'
 import { buildPatch, hasPatchFlags, validatePatch } from '#src/cli/patch-args'
@@ -55,7 +56,7 @@ export const jobAddCommand = defineCommand({
     const answer = await requirePanelApi('POST', '/api/jobs', { query: { workspace }, body: checked.value, why: WHY })
     if (args.json === true)
       return printJson(answer)
-    process.stdout.write(`${green('added')} job ${id}\n${dim(`run it now with \`${invocation()} job run ${id}\``)}\n`)
+    process.stdout.write(`${green('added')} job ${id}\n${dim(`run it now with \`${invocation()} job run ${id}${workspaceFlag(workspace)}\``)}\n`)
   },
 })
 
