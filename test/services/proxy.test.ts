@@ -1159,6 +1159,18 @@ describe('proxyService', () => {
     expect(service.servedCertificates().size).toBe(0)
   })
 
+  it('reports an uploaded pair for an automatic route it covers, once the engine loads the pairs', async () => {
+    const { service, settings } = await harness()
+    const wildcard = makePair('*.example.com')
+    service.saveCertificate('wild', 'Wild', wildcard.certificate, wildcard.privateKey)
+    const external = { target: 'external', url: 'http://10.0.0.5:3000' } as const
+    const automatic = { id: 'b', host: 'b.example.com', ...external } as const
+    settings.updateProxy({ enabled: true, routes: [automatic] })
+    expect(service.servedCertificates().get('b.example.com')).toBeNull()
+    settings.updateProxy({ routes: [automatic, { id: 'a', host: 'a.example.com', tls: 'manual', ...external }] })
+    expect(service.servedCertificates().get('b.example.com')).toMatchObject({ id: 'uploaded:wild', source: 'uploaded' })
+  })
+
   it('takes every route on the name out for a retry, and forgets it in the case Caddy stores it', async () => {
     const { service, options, settings } = await harness()
     writeStubEngine(service.enginePath, [])

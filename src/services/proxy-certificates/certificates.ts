@@ -291,12 +291,14 @@ export class CertificateDesk {
    */
   servedCertificates(): Map<string, ServedCertificate | null> {
     const served = new Map<string, ServedCertificate | null>()
+    // The engine loads every uploaded pair once a route uses one, and then manages no name those cover.
+    const uploadedLoaded = this.config.routes.some(route => route.tls === 'manual')
     for (const route of this.config.routes) {
       const name = route.host.toLowerCase()
       if (!route.enabled || route.tls === 'off' || (route.tls !== 'manual' && !isPublicHost(route.host)))
         continue
       if ((served.get(name) ?? null) === null)
-        served.set(name, route.tls === 'manual' ? this.uploadedFor(name) : this.issuedFor(name))
+        served.set(name, route.tls === 'manual' || (uploadedLoaded && this.bestCover(name) !== null) ? this.uploadedFor(name) : this.issuedFor(name))
     }
     return served
   }
