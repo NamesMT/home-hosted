@@ -51,8 +51,7 @@ export async function supervisedPids(
       own(entry.child.pid, `${workspaceId}/${entry.config.id}`)
   }
 
-  const siblings = [...await siblingServers?.() ?? []]
-  for (const sibling of siblings)
+  for (const sibling of await siblingServers?.() ?? [])
     own(sibling.pid, `${sibling.workspaceId}/${sibling.serverId}`)
 
   const tree = await processTreeOwners(roots)
@@ -168,7 +167,7 @@ export async function freePort(ctx: PortContext, entry: Entry): Promise<FreePort
       const free = released && await waitForPortRelease(entry, port)
       if (free) {
         markPortFreed(ctx, entry, `port ${port} is free (stopped the docker container "${docker.container}")`)
-        return { ...empty, ok: true, port, terminated: [], forced: [], skipped: [], free: true }
+        return { ...empty, ok: true, port, free: true }
       }
       return {
         ...empty,

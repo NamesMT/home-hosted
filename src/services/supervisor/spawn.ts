@@ -82,7 +82,7 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpaw
 
 /** Whether this entry runs a compose stack, read from what it would spawn; a shell running docker is not guessed at. */
 export function detectCompose(entry: Entry, resolved: ResolvedSpawn): void {
-  entry.compose = composeTarget({ command: resolved.command, args: resolved.args, cwd: resolved.cwd, env: resolved.env })
+  entry.compose = composeTarget(resolved)
 }
 
 export function killBootstrap(entry: Entry): void {
@@ -111,7 +111,7 @@ export async function runBootstrap(ctx: SupervisorContext, entry: Entry, current
     if (text.trim().length > 0)
       ctx.log(entry, 'system', `[bootstrap] ${text}`)
   }
-  // One splitter per stream: a shared one merged a half-written stdout line with stderr's.
+  // One splitter per stream, so a half-written stdout line cannot absorb stderr's.
   const stdout = new LineSplitter(emit)
   const stderr = new LineSplitter(emit)
 

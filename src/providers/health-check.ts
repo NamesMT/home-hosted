@@ -26,7 +26,7 @@ export interface HttpProbeOptions extends Pick<HttpCheckConfig, 'scheme' | 'allo
 
 /**
  * How much of a response body a probe reads. Also a safety cap: `http.request`'s `timeout` is idle-only,
- * so an endless stream grew a string until V8 threw inside the data handler and killed the panel.
+ * so an endless stream would grow the string until V8 throws and takes the panel down.
  */
 const MAX_BODY_BYTES = 1_000_000
 
@@ -107,7 +107,7 @@ function request(
       })
     })
 
-    req.once('error', error => fail(error))
+    req.once('error', fail)
     req.once('timeout', () => {
       fail(new Error(`no response within ${timeoutMs}ms`))
       req.destroy()

@@ -58,10 +58,8 @@ const TITLE: Record<NotificationReason, string> = {
   'certificate-renewed': '🟢 certificate renewed',
 }
 
-type NotificationPolicy = NotificationDefaults
-
 /** Which toggles apply to a reason. `rss` rides the crash toggle: an out-of-memory restart is the same event to a reader. */
-const COVERS: Record<NotificationReason, (policy: NotificationPolicy) => boolean> = {
+const COVERS: Record<NotificationReason, (policy: NotificationDefaults) => boolean> = {
   'crash': policy => policy.onCrash,
   'rss': policy => policy.onCrash,
   'unhealthy': policy => policy.onUnhealthy,
@@ -165,7 +163,7 @@ export class NotificationService {
     })
   }
 
-  effectivePolicy(target: NotificationTarget): NotificationPolicy {
+  effectivePolicy(target: NotificationTarget): NotificationDefaults {
     if (target.useOwnSettings) {
       return {
         onCrash: target.onCrash,
@@ -327,7 +325,7 @@ export class NotificationService {
 
     const result = target.kind === 'telegram'
       ? await this.testTelegram(id, target.chatId, overrides.chatId, overrides.botToken)
-      : await this.testWebhook(target, id)
+      : await this.testWebhook(target)
     this.remember(id, result.ok ? 'test message sent' : result.error ?? 'test failed')
     return result
   }

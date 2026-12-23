@@ -118,12 +118,6 @@ export function cpuUsedPercent(previous: CpuTimes, next: CpuTimes): number | nul
 let previousCpuTimes: CpuTimes | null = null
 
 /**
- * Memory used, as a percentage. On macOS `os.freemem()` counts only `free_count`, so a healthy Mac
- * reads 90%+ used: read `vm_stat` and count inactive + speculative pages as available, as macOS does.
- * Linux uses `/proc/meminfo`'s `MemAvailable`.
- */
-
-/**
  * `free` against `total` as a percentage clamped into `[0, 100]`; 0 when `total` is meaningless.
  * `MemAvailable` can exceed `MemTotal`, and a negative reading would suppress the `used >= threshold` alert.
  */
@@ -133,7 +127,11 @@ export function usedPercent(free: number, total: number): number {
   return Math.max(0, Math.min(100, ((total - free) / total) * 100))
 }
 
-/** `null` for a reading this platform could not take; the caller fills swap off Linux. */
+/**
+ * Memory and swap used, as percentages; `null` for a reading this platform could not take (the caller
+ * fills swap off Linux). Linux uses `MemAvailable`. On macOS `os.freemem()` counts only `free_count`, so
+ * a healthy Mac would read 90%+ used: `vm_stat`'s reclaimable pages count as available there.
+ */
 export function memoryInfo(vmStat?: string): { memoryUsedPercent: number | null, swapUsedPercent: number | null } {
   try {
     const info = fs.readFileSync('/proc/meminfo', 'utf8')

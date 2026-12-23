@@ -38,8 +38,8 @@ export function spawnJobRun(resolved: SpawnInfo & { env: Record<string, string> 
   const child = spawnManaged({ command: resolved.command, args: resolved.args, cwd: resolved.cwd, env: resolved.env })
 
   // One splitter per stream, so a half-written stdout line cannot absorb stderr's.
-  const stdout = new LineSplitter((stream, text) => options.log(stream, text))
-  const stderr = new LineSplitter((stream, text) => options.log(stream, text))
+  const stdout = new LineSplitter(options.log)
+  const stderr = new LineSplitter(options.log)
   child.stdout?.on('data', chunk => stdout.push('stdout', chunk))
   child.stderr?.on('data', chunk => stderr.push('stderr', chunk))
 

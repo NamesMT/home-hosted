@@ -209,20 +209,7 @@ export class AuthService {
       return null
 
     if (!this.secrets.verifyAccountSecret(id, secret)) {
-      const failures = (attempt?.failures ?? 0) + 1
-      const { maxLoginAttempts, lockoutMs } = this.getConfig()
-      if (failures >= maxLoginAttempts) {
-        const blocks = (attempt?.blocks ?? 0) + 1
-        this.recordAttempt(key, {
-          failures: 0,
-          blockedUntil: Date.now() + Math.min(lockoutMs * 2 ** (blocks - 1), MAX_LOCKOUT_MS),
-          blocks,
-          lastAttemptAt: Date.now(),
-        })
-      }
-      else {
-        this.recordAttempt(key, { failures, blockedUntil: 0, blocks: attempt?.blocks ?? 0, lastAttemptAt: Date.now() })
-      }
+      this.recordFailure(key, attempt)
       return null
     }
 
@@ -233,7 +220,7 @@ export class AuthService {
     return account !== null && account.enabled ? account : null
   }
 
-  /** `credential` is which kind answered; the login route passes `session`, the route above derives it. */
+  /** `credential` names the kind that answered. */
   sessionView(authenticated: boolean, credential?: SessionView['credential']): SessionView {
     return {
       authenticated,
@@ -331,12 +318,8 @@ export class AuthService {
     if (updated === null)
       return null
     // A disabled account must not keep working through a cookie it already holds.
-    if (updated.enabled !== true) {
-      for (const [token, session] of [...this.sessions]) {
-        if (session.accountId === id)
-          this.sessions.delete(token)
-      }
-    }
+    if (updated.enabled !== true)
+      this.endSessionsOf(id)
     this.notifyCredentialsChanged()
     return this.secrets.listAccounts().find(entry => entry.id === id) ?? null
   }
@@ -387,15 +370,7 @@ export class AuthService {
     const verified = this.secrets.verifyAccountSecret(id, secret)
     if (account === null || !verified) {
       this.globalFailures.count += 1
-      const failures = (attempt?.failures ?? 0) + 1
-      if (failures >= config.maxLoginAttempts) {
-        const blocks = (attempt?.blocks ?? 0) + 1
-        const blockedUntil = Date.now() + Math.min(config.lockoutMs * 2 ** (blocks - 1), MAX_LOCKOUT_MS)
-        this.recordAttempt(key, { failures: 0, blockedUntil, blocks, lastAttemptAt: Date.now() })
-      }
-      else {
-        this.recordAttempt(key, { failures, blockedUntil: 0, blocks: attempt?.blocks ?? 0, lastAttemptAt: Date.now() })
-      }
+      this.recordFailure(key, attempt)
       return { ok: false, status: 401, error: 'invalid account id or secret' }
     }
 
@@ -427,6 +402,17 @@ export class AuthService {
     }
 
     return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
+  }
+
+  /** Counts one failed guess; at the limit the address is locked out, twice as long each time. */
+  private recordFailure(key: string, attempt: AttemptRecord | undefined): void {
+    const { maxLoginAttempts, lockoutMs } = this.getConfig()
+    const failures = (attempt?.failures ?? 0) + 1
+    const blocks = attempt?.blocks ?? 0
+    const now = Date.now()
+    this.recordAttempt(key, failures >= maxLoginAttempts
+      ? { failures: 0, blockedUntil: now + Math.min(lockoutMs * 2 ** blocks, MAX_LOCKOUT_MS), blocks: blocks + 1, lastAttemptAt: now }
+      : { failures, blockedUntil: 0, blocks, lastAttemptAt: now })
   }
 
   /**
@@ -465,10 +451,7 @@ export class AuthService {
   setAccountSecret(id: string, secret: string, options: { keepToken?: string | null } = {}): void {
     this.secrets.setAccountSecret(id, secret)
     const keep = options.keepToken ?? null
-    for (const [token, session] of [...this.sessions]) {
-      if (session.accountId === id && token !== keep)
-        this.sessions.delete(token)
-    }
+    this.endSessionsOf(id, keep)
     const session = keep === null ? undefined : this.sessions.get(keep)
     if (session !== undefined)
       session.passwordRevision = this.secrets.account(id)?.updatedAt ?? null
@@ -479,21 +462,14 @@ export class AuthService {
   revokeAccount(id: string): boolean {
     if (!this.secrets.revokeAccount(id))
       return false
-    for (const [token, session] of [...this.sessions]) {
-      if (session.accountId === id)
-        this.sessions.delete(token)
-    }
+    this.endSessionsOf(id)
     this.notifyCredentialsChanged()
     return true
   }
 
-  private logoutOthers(keep: string | null): void {
-    if (keep === null) {
-      this.sessions.clear()
-      return
-    }
-    for (const token of [...this.sessions.keys()]) {
-      if (token !== keep)
+  private endSessionsOf(id: string, keep: string | null = null): void {
+    for (const [token, session] of this.sessions) {
+      if (session.accountId === id && token !== keep)
         this.sessions.delete(token)
     }
   }

@@ -14,7 +14,7 @@ import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
 
 /**
- * The stock SPA, or a user build in `$HHOSTED_HOME/.ui`. Served from `resolveDir()` per request, so
+ * The stock SPA, or a user build in `$HHOSTED_HOME/.hh/.ui`. Served from `resolveDir()` per request, so
  * an install or revert applies on the next refresh.
  */
 
@@ -59,7 +59,7 @@ export class UiService {
 
   constructor(private readonly options: { dataRoot: string, stockDir?: string }) {}
 
-  /** `$HHOSTED_HOME/.ui` — the only place a user UI is ever read from. */
+  /** `$HHOSTED_HOME/.hh/.ui` — the only place a user UI is ever read from. */
   get directory(): string {
     return uiDirectory(this.options.dataRoot)
   }

@@ -74,6 +74,15 @@ export function coversHost(hosts: readonly string[], host: string): boolean {
   })
 }
 
+/** The pair that would serve this hostname: an exact SAN beats a wildcard; an unusable pair is no candidate. */
+function pickCover(views: readonly ProxyCertificateView[], host: string): ProxyCertificateView | null {
+  const usable = views.filter(entry => entry.present && entry.error === null)
+  const name = host.toLowerCase()
+  return usable.find(entry => entry.hosts.includes(name))
+    ?? usable.find(entry => coversHost(entry.hosts, name))
+    ?? null
+}
+
 /** Two thirds of the internal CA's lifetime, floored at a minute: renewing early is cheap, lapsing is not. */
 function retryWindowMinutes(lifetimeMs: number): number {
   return Math.max(1, Math.round((lifetimeMs / 60_000) * (2 / 3)))
@@ -81,7 +90,6 @@ function retryWindowMinutes(lifetimeMs: number): number {
 
 export interface CertificateDeskDeps {
   tlsDir: string
-  stateDir: string
   logDir: string
   engineDir: string
   settings: GlobalSettingsStore
@@ -146,7 +154,7 @@ export class CertificateDesk {
 
   /**
    * Keyed on the config alone, so an edit shows on the next read without touching the disk; a pair
-   * replaced by hand shows when the snapshot expires (one stat per pair per frame was the cost).
+   * replaced by hand shows when the snapshot expires.
    */
   private certKey(): string {
     return [
@@ -178,13 +186,8 @@ export class CertificateDesk {
     return this.certCache
   }
 
-  /** The pair that would serve this hostname: an exact SAN beats a wildcard; an unusable pair is no candidate. */
   bestCover(host: string): ProxyCertificateView | null {
-    const usable = this.certificateViews().filter(entry => entry.present && entry.error === null)
-    const name = host.toLowerCase()
-    return usable.find(entry => entry.hosts.includes(name))
-      ?? usable.find(entry => coversHost(entry.hosts, name))
-      ?? null
+    return pickCover(this.certificateViews(), host)
   }
 
   private readCertificateViews(): ProxyCertificateView[] {
@@ -226,10 +229,8 @@ export class CertificateDesk {
     // Two pairs can cover one name and the engine serves one, so mark which; the rest read as unused.
     const wanted = new Set<string>()
     for (const route of this.config.routes.filter(entry => entry.tls === 'manual')) {
-      const name = route.host.toLowerCase()
-      const usable = views.filter(entry => entry.present && entry.error === null)
-      const best = usable.find(entry => entry.hosts.includes(name)) ?? usable.find(entry => coversHost(entry.hosts, name))
-      if (best !== undefined)
+      const best = pickCover(views, route.host)
+      if (best !== null)
         wanted.add(best.id)
     }
     return views.map(entry => ({ ...entry, used: wanted.has(entry.id) }))
@@ -431,7 +432,7 @@ export class CertificateDesk {
       // Started mid-file: the first line is a fragment.
       if (start > 0)
         text = text.slice(text.indexOf('\n') + 1)
-      const failures = this.parseFailures(text, new Map())
+      const failures = this.parseFailures(text)
       this.failureCache = { stamp, failures }
       return failures
     }
@@ -443,7 +444,8 @@ export class CertificateDesk {
     }
   }
 
-  private parseFailures(text: string, failures: Map<string, string>): Map<string, string> {
+  private parseFailures(text: string): Map<string, string> {
+    const failures = new Map<string, string>()
     for (const line of text.trimEnd().split('\n').slice(-400)) {
       let inner: Record<string, unknown>
       try {

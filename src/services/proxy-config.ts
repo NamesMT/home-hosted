@@ -165,8 +165,8 @@ function matchForWithoutChallenge(route: ProxyUpstreamRoute): Record<string, unk
 }
 
 /** The whole host: certificate readiness belongs to the hostname, not the route's prefix. */
-function noticeMatcher(route: ProxyUpstreamRoute): Record<string, unknown> {
-  return { host: [route.host], not: [{ path: ['/.well-known/acme-challenge/*'] }] }
+function noticeMatcher(host: string): Record<string, unknown> {
+  return { host: [host], not: [{ path: ['/.well-known/acme-challenge/*'] }] }
 }
 
 function prefixLength(route: ProxyUpstreamRoute): number {
@@ -262,7 +262,7 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
           }],
         })),
         ...[...new Set(managed.filter(route => !route.certificateReady).map(route => route.host))].map(host => ({
-          match: [noticeMatcher({ host } as ProxyUpstreamRoute)],
+          match: [noticeMatcher(host)],
           handle: [{
             handler: 'static_response',
             status_code: 503,

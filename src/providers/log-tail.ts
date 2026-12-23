@@ -88,8 +88,8 @@ export class LogTailer {
         const lines = (partialStart ? raw.slice(1) : raw).filter(line => line.trim().length > 0)
 
         // Otherwise the window was too small for lines this long: read more rather than return short.
-        const grew = window < size && window < BACKFILL_MAX_BYTES
-        if (lines.length >= count || !grew) {
+        const canGrow = window < size && window < BACKFILL_MAX_BYTES
+        if (lines.length >= count || !canGrow) {
           return lines.slice(-count)
             .map(parseLogLine)
             .filter((line): line is LogLine => line !== null)
@@ -243,14 +243,7 @@ export class LogTailer {
   }
 
   private consume(text: string, lines: LogLine[]): void {
-    if (this.carry.length === 0) {
-      this.carry = text
-    }
-    else {
-      this.carry += text
-    }
-
-    const parts = this.carry.split('\n')
+    const parts = (this.carry + text).split('\n')
     this.carry = parts.pop() ?? ''
 
     for (const part of parts) {

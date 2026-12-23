@@ -112,7 +112,7 @@ export interface TelegramOutcome {
   error?: string
 }
 
-/** Turns a grammY error into something worth showing in the settings page. */
+/** Turns a Bot API error into something worth showing in the settings page. */
 export function describeTelegramError(error: unknown): string {
   if (typeof error === 'object' && error !== null) {
     const candidate = error as { error_code?: number, description?: string, message?: string, parameters?: { retry_after?: number } }

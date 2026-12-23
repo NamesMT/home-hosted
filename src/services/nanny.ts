@@ -110,8 +110,8 @@ export async function runNanny(spec: NannySpec, statePath: string): Promise<void
   if (pending !== null)
     stopChild(child, pending)
 
-  const stdout = new LineSplitter((stream, text) => emit(stream, text))
-  const stderr = new LineSplitter((stream, text) => emit(stream, text))
+  const stdout = new LineSplitter(emit)
+  const stderr = new LineSplitter(emit)
   child.stdout?.on('data', chunk => stdout.push('stdout', chunk))
   child.stderr?.on('data', chunk => stderr.push('stderr', chunk))
   // 'exit' can fire while the pipes still hold output (a crash's stack trace).

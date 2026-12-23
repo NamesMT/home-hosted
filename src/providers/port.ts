@@ -43,7 +43,7 @@ export async function killPortHolders(port: number, exclude?: ReadonlySet<number
 
 /**
  * Signal 0 asks whether the pid exists. `EPERM` means it exists but is not ours to signal, which is
- * alive — reading it as gone made a live nanny look dead and started a second copy.
+ * alive: read as gone, a live nanny would get a second copy started beside it.
  */
 export function isProcessAlive(pid: number): boolean {
   try {

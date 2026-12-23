@@ -156,7 +156,7 @@ export async function sendWebhook(
     return { ok: false, error: `the URL still holds an unexpanded placeholder: ${configured}` }
 
   // A target's own `Content-Type:` replaces the default case-insensitively, keeping the person's
-  // spelling; spreading both made `Headers` comma-join them into a value no receiver parses.
+  // spelling; with both, `Headers` would comma-join them into a value no receiver parses.
   const sent: Record<string, string> = { 'content-type': asText ? 'text/plain; charset=utf-8' : 'application/json' }
   for (const [name, value] of Object.entries(headers)) {
     const key = name.toLowerCase()

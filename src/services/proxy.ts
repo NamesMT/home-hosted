@@ -15,7 +15,6 @@ import type {
   ProxyRoute,
   ProxyRouteStatus,
   ProxyRouteView,
-  ProxyRunState,
   ProxyStatus,
   ProxyView,
 } from '#src/shared/contracts'
@@ -165,10 +164,14 @@ export interface ProxyServiceOptions {
   onStateChange: () => void
 }
 
-/**
- * The panel-wide reverse proxy, run under a nanny so a panel restart never drops the public socket.
- * Configuration goes through the atomic `POST /load`, so one that fails leaves the running one.
- */
+/** A bare id is the route's own workspace; `<workspace>/<id>` crosses into another one. */
+function parseAccountRef(named: string, workspaceId: string): { owner: string, accountId: string } {
+  if (!named.includes('/'))
+    return { owner: workspaceId, accountId: named }
+  const [owner = '', accountId = ''] = named.split('/', 2)
+  return { owner, accountId }
+}
+
 /** What `status()` and `engineStatus()` read from disk, held for `ENGINE_FACTS_TTL_MS`: the frame asks every second. */
 interface EngineFacts {
   at: number
@@ -183,6 +186,10 @@ interface EngineFacts {
   adminPresent: boolean
 }
 
+/**
+ * The panel-wide reverse proxy, run under a nanny so a panel restart never drops the public socket.
+ * Configuration goes through the atomic `POST /load`, so one that fails leaves the running one.
+ */
 export class ProxyService {
   private nanny: ChildProcess | null = null
   private admin: ProxyAdminTransport | null = null
@@ -199,13 +206,12 @@ export class ProxyService {
   constructor(private readonly options: ProxyServiceOptions) {
     this.certificates = new CertificateDesk({
       tlsDir: options.tlsDir,
-      stateDir: options.stateDir,
       logDir: options.logDir,
       engineDir: options.engineDir,
       settings: options.settings,
       config: () => this.config,
       onChanged: () => {
-        // A pair changed: the next apply is built from a different signature.
+        // A pair can cover a route that had no certificate: the next apply is rebuilt.
         this.certificateSignature = null
         this.options.onStateChange()
       },
@@ -217,17 +223,12 @@ export class ProxyService {
   }
 
   saveCertificate(id: string, label: string, certificate: string, privateKey: string): { ok: boolean, error?: string } {
-    const saved = this.certificates.saveCertificate(id, label, certificate, privateKey)
-    // A saved pair can cover a route that could not get a certificate, so the apply is rebuilt.
-    if (saved.ok)
-      this.certificateSignature = null
-    return saved
+    return this.certificates.saveCertificate(id, label, certificate, privateKey)
   }
 
   /** Removes a pair — refused while a route still serves it. */
   clearCertificate(id: string): void {
     this.certificates.clearCertificate(id)
-    this.certificateSignature = null
   }
 
   certificateViews(): ProxyCertificateView[] {
@@ -249,6 +250,11 @@ export class ProxyService {
     if (engine === null)
       throw new DetailedError(`unknown proxy engine "${this.config.engine}"`, { statusCode: 500, code: 'UNKNOWN_ENGINE' })
     return engine
+  }
+
+  /** The nanny's state file. */
+  private get statePath(): string {
+    return nannyStatePath(this.options.stateDir, PROXY_ID)
   }
 
   get enginePath(): string {
@@ -303,7 +309,6 @@ export class ProxyService {
     return this.options.defaultWorkspaceId?.() ?? ''
   }
 
-  /** A bare id is the route's own workspace; `<workspace>/<id>` crosses into another one. */
   private dnsAccountRef(route: ProxyRoute | undefined): { owner: string, accountId: string, provider: string } | null {
     if (route === undefined)
       return null
@@ -313,11 +318,11 @@ export class ProxyService {
     const workspaceId = this.workspaceOf(route)
     if (workspaceId.length === 0)
       return null
-    const [owner, accountId] = named.includes('/') ? named.split('/', 2) : [workspaceId, named]
-    const resolved = this.options.resolveDnsAccount?.(owner ?? '', accountId ?? '')
+    const { owner, accountId } = parseAccountRef(named, workspaceId)
+    const resolved = this.options.resolveDnsAccount?.(owner, accountId)
     if (resolved === undefined || resolved === null)
       return null
-    return { owner: owner ?? '', accountId: accountId ?? '', provider: resolved.provider }
+    return { owner, accountId, provider: resolved.provider }
   }
 
   private routeForHost(host: string): ProxyRoute | undefined {
@@ -403,9 +408,7 @@ export class ProxyService {
     const named = reference.trim()
     if (named.length === 0)
       return null
-    // Read exactly as the challenge path reads it, so a name is checked where it is used.
-    const owner = named.includes('/') ? named.split('/', 2)[0] ?? '' : workspaceId.length > 0 ? workspaceId : this.options.defaultWorkspaceId?.() ?? ''
-    const accountId = named.includes('/') ? named.split('/', 2)[1] ?? '' : named
+    const { owner, accountId } = parseAccountRef(named, workspaceId.length > 0 ? workspaceId : this.options.defaultWorkspaceId?.() ?? '')
     const found = this.options.resolveDnsAccount?.(owner, accountId)
     if (found === undefined || found === null)
       return null
@@ -495,7 +498,7 @@ export class ProxyService {
   }
 
   private engineState(): ReturnType<typeof readNannyState> {
-    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
+    const state = readNannyState(this.statePath)
     return state !== null && state.serverId === PROXY_ID ? state : null
   }
 
@@ -505,7 +508,7 @@ export class ProxyService {
     const state = this.engineState()
     if (state === null)
       return false
-    const status = await inspectNanny(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
+    const status = await inspectNanny(state, PROXY_ID, { statePath: this.statePath })
     if (state.proof)
       this.verified = status === 'live' ? { key: state.proof.key, at: Date.now() } : null
     if (status === 'unknown' || status === 'orphan')
@@ -530,14 +533,12 @@ export class ProxyService {
     // advertises no URL, since the page links these.
     const facts = this.facts()
     const applied = facts.applied
-    const boundPortsNow = (port: number | null | undefined, configured: number): number | null =>
-      port === undefined ? configured : port
     // 127.0.0.1, not `localhost`: a resolver answering ::1 first makes a working engine look dead.
     const urls: string[] = []
-    const httpPort = boundPortsNow(applied === null ? undefined : applied.httpPort, config.httpPort)
+    const httpPort = applied === null ? config.httpPort : applied.httpPort
     if (httpPort !== null)
       urls.push(`http://127.0.0.1:${httpPort}`)
-    const httpsPort = boundPortsNow(applied === null ? undefined : applied.httpsPort, config.httpsPort)
+    const httpsPort = applied === null ? config.httpsPort : applied.httpsPort
     if (httpsPort !== null)
       urls.push(`https://127.0.0.1:${httpsPort}`)
     // The engine's own CA is excluded: its leaves are always hours from expiry.
@@ -568,7 +569,7 @@ export class ProxyService {
     if (this.admin.kind === 'unix' && !this.facts(this.admin.path).adminPresent)
       return { ...base, state: 'error', urls, ...identity, lastError: this.lastError ?? 'the engine is not answering on its admin endpoint' }
 
-    return { ...base, state: 'running' as ProxyRunState, urls, ...identity, lastError: this.lastError }
+    return { ...base, state: 'running', urls, ...identity, lastError: this.lastError }
   }
 
   // --------------------------------------------------------------------- config
@@ -801,11 +802,16 @@ export class ProxyService {
   private readApplied(): { httpPort: number | null, httpsPort: number | null } | null {
     try {
       const parsed = appliedRecordSchema(JSON.parse(fs.readFileSync(path.join(this.options.stateDir, 'applied.json'), 'utf8')))
-      return parsed instanceof type.errors ? null : { httpPort: parsed.httpPort ?? null, httpsPort: parsed.httpsPort ?? null }
+      return parsed instanceof type.errors ? null : { httpPort: parsed.httpPort, httpsPort: parsed.httpsPort }
     }
     catch {
       return null
     }
+  }
+
+  private appliedPorts(): number[] {
+    const applied = this.readApplied()
+    return applied === null ? [] : [applied.httpPort, applied.httpsPort].filter(port => port !== null)
   }
 
   /**
@@ -1085,11 +1091,8 @@ export class ProxyService {
 
   private readEngineRecord(): EngineRecord | null {
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(path.join(this.options.binDir, 'engine.json'), 'utf8'))
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-        return null
-      const parsedRecord = engineRecordSchema(parsed)
-      return parsedRecord instanceof type.errors ? null : parsedRecord
+      const parsed = engineRecordSchema(JSON.parse(fs.readFileSync(path.join(this.options.binDir, 'engine.json'), 'utf8')))
+      return parsed instanceof type.errors ? null : parsed
     }
     catch {
       return null
@@ -1097,7 +1100,7 @@ export class ProxyService {
   }
 
   engineStatus(): ProxyEngineStatus {
-    const path_ = this.enginePath
+    const enginePath = this.enginePath
     const base: ProxyEngineStatus = {
       id: this.config.engine,
       installed: false,
@@ -1115,7 +1118,7 @@ export class ProxyService {
       installed: binary.isFile,
       version: record?.version ?? null,
       source: record?.source ?? (binary.isFile ? 'custom' : null),
-      path: path_,
+      path: enginePath,
       bytes: record?.bytes ?? binary.size,
     }
   }
@@ -1131,7 +1134,7 @@ export class ProxyService {
       binary = { isFile: stats.isFile(), size: stats.size }
     }
     catch {}
-    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
+    const state = readNannyState(this.statePath)
     const socket = adminPath ?? (this.admin?.kind === 'unix' ? this.admin.path : null)
     this.engineFacts = {
       at: Date.now(),
@@ -1378,7 +1381,7 @@ export class ProxyService {
     writeFileAtomic(this.options.adminPath, `${JSON.stringify(admin)}\n`, { mode: 0o600 })
 
     const specPath = nannySpecPath(this.options.stateDir, PROXY_ID)
-    const statePath = nannyStatePath(this.options.stateDir, PROXY_ID)
+    const statePath = this.statePath
     const env = {
       ...this.engine.env({ configPath: this.options.configPath, engineDir: this.options.engineDir, admin }),
       HHOSTED_SERVER_ID: PROXY_ID,
@@ -1454,13 +1457,13 @@ export class ProxyService {
   }
 
   private async stopNow(): Promise<void> {
-    const statePath = nannyStatePath(this.options.stateDir, PROXY_ID)
+    const statePath = this.statePath
     const state = readNannyState(statePath)
 
     if (state !== null && state.serverId === PROXY_ID) {
       // A state file is not proof: pids are recycled and `PROXY_ID` is constant. A live nanny vouches for
       // its `childPid`; an orphaned child is ours only when it carries the nanny's marker.
-      const status = await inspectNanny(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
+      const status = await inspectNanny(state, PROXY_ID, { statePath })
       const nanny = status === 'live'
       if (status === 'unknown' && usesNannyProof(state))
         throw new DetailedError('Cannot verify the proxy nanny. No signal was sent.', { statusCode: 409, code: 'ENGINE_BUSY' })
@@ -1511,11 +1514,10 @@ export class ProxyService {
    * port. An attributable pid that is not the engine is always foreign.
    */
   private async assertPortsFree(...ports: number[]): Promise<void> {
-    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
-    const live = state !== null && await nannyIsAlive(state, PROXY_ID, { statePath: nannyStatePath(this.options.stateDir, PROXY_ID) })
+    const state = readNannyState(this.statePath)
+    const live = state !== null && await nannyIsAlive(state, PROXY_ID, { statePath: this.statePath })
     // The applied record, not `engineRoutes()`: a stopped upstream would empty that set.
-    const applied = this.readApplied()
-    const binds = new Set([applied?.httpPort ?? null, applied?.httpsPort ?? null].filter((port): port is number => port !== null))
+    const binds = this.appliedPorts()
     const enginePids = state === null ? [] : [state.nannyPid, state.childPid].filter((pid): pid is number => pid !== null)
 
     for (const port of ports) {
@@ -1524,15 +1526,8 @@ export class ProxyService {
       const holders = await listPortHolders(port)
       if (holders.some(pid => enginePids.includes(pid)))
         continue
-      // A pid we can attribute is decisive: the engine is the only listener that may be ours.
-      if (holders.length > 0) {
-        throw new DetailedError(
-          `port ${port} is already in use${this.describeHolders(port, holders)} — stop what holds it, or set another port in the reverse proxy settings`,
-          { statusCode: 409, code: 'PROXY_PORT_IN_USE', detail: { port, holders } },
-        )
-      }
-      // Unattributable: ours only if the engine is live *and* this configuration binds the port.
-      if (live && binds.has(port))
+      // Unattributable: ours only if the engine is live *and* binds the port. A foreign pid never is.
+      if (holders.length === 0 && live && binds.includes(port))
         continue
       throw new DetailedError(
         `port ${port} is already in use${this.describeHolders(port, holders)} — stop what holds it, or set another port in the reverse proxy settings`,
@@ -1545,11 +1540,10 @@ export class ProxyService {
   private describeHolders(port: number, holders: number[]): string {
     if (holders.length > 0)
       return ` (pid ${holders.join(', ')})`
-    const state = readNannyState(nannyStatePath(this.options.stateDir, PROXY_ID))
+    const state = readNannyState(this.statePath)
     // The engine's own ports were accepted earlier, so this is not the engine.
     if (state !== null) {
-      const applied = this.readApplied()
-      const bound = [applied?.httpPort ?? null, applied?.httpsPort ?? null].filter((port): port is number => port !== null)
+      const bound = this.appliedPorts()
       return bound.length === 0
         ? ' — the listener cannot be identified by this user (a process carrying cap_net_bind_service is non-dumpable), and the engine has no applied ports to match it against'
         : ` — the listener cannot be identified by this user (a process carrying cap_net_bind_service is non-dumpable), and the panel's engine binds :${bound.join('/')}, not this port`

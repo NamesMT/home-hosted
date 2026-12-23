@@ -24,12 +24,6 @@ export interface NamecheapRecord {
   ttl: string
 }
 
-interface ApiReply {
-  status: string
-  errors: string[]
-  body: string
-}
-
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' }
 
 /** Values read back must be unescaped, or every rewrite would turn `a&b` into `a&amp;b`. */
@@ -104,7 +98,7 @@ export function errorCodes(body: string): string[] {
 }
 
 /** One XML call. Namecheap answers HTTP 200 whatever happened, so the body decides. */
-async function call(command: string, params: Record<string, string>, context: DdnsContext): Promise<ApiReply | CallFailure> {
+async function call(command: string, params: Record<string, string>, context: DdnsContext): Promise<{ body: string } | CallFailure> {
   const auth = credentials(context.credentials)
   if (auth === null)
     return { message: 'namecheap needs the API user, the API key and the whitelisted client IP', codes: [] }
@@ -126,7 +120,7 @@ async function call(command: string, params: Record<string, string>, context: Dd
     const status = /<ApiResponse[^>]*Status="([^"]*)"/i.exec(body)?.[1] ?? ''
     if (status.toUpperCase() !== 'OK')
       return { message: describeErrors(body), codes: errorCodes(body) }
-    return { status, errors: [], body }
+    return { body }
   }
   catch (error) {
     return { message: errorMessage(error), codes: [] }
@@ -148,13 +142,12 @@ interface CallFailure {
 
 const isFailure = (reply: unknown): reply is CallFailure => typeof reply === 'object' && reply !== null && 'message' in reply
 
-/** A failed call as a challenge result, with Namecheap's error number in the sentence. */
 function refuse(failure: CallFailure): DdnsChallengeResult {
   return { ok: false, message: failure.message }
 }
 
 async function readHosts(zone: string, context: DdnsContext): Promise<{ records: NamecheapRecord[] } | CallFailure> {
-  const reply = await call('namecheap.domains.dns.getHosts', { ...apexParts(zone) }, context)
+  const reply = await call('namecheap.domains.dns.getHosts', apexParts(zone), context)
   if (isFailure(reply))
     return reply
   return { records: parseHosts(reply.body) }

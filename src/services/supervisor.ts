@@ -8,7 +8,7 @@ import type { OpenedOutput } from '#src/services/supervisor/output'
 import type { PersistentContext } from '#src/services/supervisor/persistent'
 import type { PortContext, SupervisedPids } from '#src/services/supervisor/port-preflight'
 import type { OrphanLivenessCache, OrphanStopRefusal } from '#src/services/supervisor/records'
-import type { ActionOrigin, FreePortResult, LogLine, LogStream, NannyExit, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
+import type { ActionOrigin, FreePortResult, LogLine, LogStream, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
 import { missingServer } from '#src/helpers/action-result'
 import { computeBackoff } from '#src/helpers/backoff'
 import { logger } from '#src/helpers/logger'
@@ -44,7 +44,6 @@ import { detectCompose, killBootstrap, killDeployStep, resolveSpawn, runBootstra
 import { buildView } from '#src/services/supervisor/view'
 import { errorMessage } from '#src/shared/error-message'
 
-export { serverTemplateVars } from '#src/providers/server-vars'
 export type { SiblingServer, StartResult, SupervisorOptions } from '#src/services/supervisor/entry'
 
 // The lifecycle state machine for one workspace's entries; each delegated concern lives in `./supervisor/`.
@@ -421,7 +420,6 @@ export class Supervisor {
         cancelled,
         onChild: (child) => {
           entry.deployChild = child
-          return undefined
         },
       }, {
         log: (stream, text) => this.log(entry, stream, text),
@@ -903,9 +901,8 @@ export class Supervisor {
     closeOutput(opened)
 
     // One splitter per stream, so a half-written stdout line cannot absorb stderr's.
-    const stdout = new LineSplitter((stream, text) => this.log(entry, stream, text))
-    const stderr = new LineSplitter((stream, text) => this.log(entry, stream, text))
-    const splitters = { stdout, stderr }
+    const log = (stream: LogStream, text: string): void => this.log(entry, stream, text)
+    const splitters = { stdout: new LineSplitter(log), stderr: new LineSplitter(log) }
 
     const output = new EntryOutput(files, {
       capBytes: () => OUTPUT_CAP_BYTES,
@@ -927,8 +924,8 @@ export class Supervisor {
       output.stop()
       this.outputs.delete(entry.config.id)
       // The files are left alone: a surviving grandchild may still append. The next start empties them.
-      stdout.flush('stdout')
-      stderr.flush('stderr')
+      splitters.stdout.flush('stdout')
+      splitters.stderr.flush('stderr')
     })
     return { ok: true }
   }
@@ -1031,7 +1028,7 @@ export class Supervisor {
       // One formatter for both kinds of exit, so the same event reads the same however it was run.
       : nannyExit !== null
         ? describeNannyExit(nannyExit)
-        : describeNannyExit({ code, signal, runtimeMs: 0, at: Date.now() } as NannyExit)
+        : describeNannyExit({ code, signal, runtimeMs: 0, at: Date.now() })
     const ranForMs = nannyExit?.runtimeMs ?? (entry.startedAt === null ? 0 : Date.now() - entry.startedAt)
 
     // Every exit feeds the rolling window, except a removed entry's: its history was reclaimed.

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { invocation } from '#src/cli/io'
 import { errorMessage } from '#src/shared/error-message'
+
 /**
  * The GitHub-release side of installing a UI (repo, tag, asset, metadata, download), shared by
  * `ui-switch` and `ui-update`.
@@ -154,12 +155,6 @@ export function isGithubHost(url: string): boolean {
 const REQUEST_TIMEOUT_MS = 30_000
 const DOWNLOAD_TIMEOUT_MS = 120_000
 
-function timeoutSignal(ms: number): AbortSignal | undefined {
-  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(ms)
-    : undefined
-}
-
 function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
 }
@@ -171,11 +166,11 @@ export function fallbackUiName(source: string): string {
   return stripped.length > 0 ? stripped : 'custom-ui'
 }
 
-export async function fetchRelease(repo: RepoSlug, tag: string | null, context: UiSourceContext): Promise<{ tag: string, assets: GithubAsset[] }> {
-  const url = releaseApiUrl(repo, tag)
+/** One GitHub API read, parsed; `tag` only words a failure. */
+async function fetchGithub(url: string, repo: RepoSlug, tag: string | null, context: UiSourceContext): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch(url, { headers: apiHeaders(context), signal: timeoutSignal(REQUEST_TIMEOUT_MS) })
+    response = await fetch(url, { headers: apiHeaders(context), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   }
   catch (error) {
     throw new Error(isTimeout(error) ? `GitHub did not answer within ${REQUEST_TIMEOUT_MS / 1000}s` : `could not reach GitHub: ${errorMessage(error)}`)
@@ -184,23 +179,16 @@ export async function fetchRelease(repo: RepoSlug, tag: string | null, context: 
   if (!response.ok)
     throw new Error(describeReleaseFailure(response.status, repo, tag))
 
-  const body = await response.json() as GithubRelease
+  return response.json()
+}
+
+export async function fetchRelease(repo: RepoSlug, tag: string | null, context: UiSourceContext): Promise<{ tag: string, assets: GithubAsset[] }> {
+  const body = await fetchGithub(releaseApiUrl(repo, tag), repo, tag, context) as GithubRelease
   return { tag: body.tag_name ?? tag ?? 'latest', assets: Array.isArray(body.assets) ? body.assets : [] }
 }
 
 export async function fetchReleases(repo: RepoSlug, context: UiSourceContext, perPage = 30): Promise<Array<{ tag: string, assets: GithubAsset[], publishedAt: string | null }>> {
-  let response: Response
-  try {
-    response = await fetch(releasesApiUrl(repo, perPage), { headers: apiHeaders(context), signal: timeoutSignal(REQUEST_TIMEOUT_MS) })
-  }
-  catch (error) {
-    throw new Error(isTimeout(error) ? `GitHub did not answer within ${REQUEST_TIMEOUT_MS / 1000}s` : `could not reach GitHub: ${errorMessage(error)}`)
-  }
-
-  if (!response.ok)
-    throw new Error(describeReleaseFailure(response.status, repo, null))
-
-  const body = await response.json()
+  const body = await fetchGithub(releasesApiUrl(repo, perPage), repo, null, context)
   if (!Array.isArray(body))
     return []
 
@@ -223,7 +211,7 @@ export function assetDownloadUrl(asset: GithubAsset): string {
 export async function downloadToTemp(url: string, headers: Record<string, string>, context: UiSourceContext): Promise<{ dir: string, file: string }> {
   let response: Response
   try {
-    response = await fetch(url, { headers, redirect: 'follow', signal: timeoutSignal(DOWNLOAD_TIMEOUT_MS) })
+    response = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
   }
   catch (error) {
     throw new Error(isTimeout(error) ? `the download stalled for ${DOWNLOAD_TIMEOUT_MS / 1000}s: ${url}` : `could not reach ${url}: ${errorMessage(error)}`)
@@ -285,7 +273,7 @@ export function downloadHeaders(url: string, context: UiSourceContext): Record<s
   return {
     'accept': 'application/octet-stream',
     'user-agent': `home-hosted/${context.version}`,
-    ...(context.token !== null && context.token !== undefined && context.token.length > 0 && isGithubHost(url) ? { authorization: `Bearer ${context.token}` } : {}),
+    ...(context.token !== null && context.token.length > 0 && isGithubHost(url) ? { authorization: `Bearer ${context.token}` } : {}),
   }
 }
 

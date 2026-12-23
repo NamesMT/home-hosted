@@ -422,8 +422,7 @@ export class JobsService {
     const last = this.ledger.latestFinished(id)
     if (last === null)
       return {}
-    // A run the panel never saw end has no end time. It is still the job's last run, and hiding it made
-    // the Jobs page show an older one as if the crash had not happened.
+    // A run the panel never saw end has no end time, but it is still the job's last run.
     const ended = last.endedAt
     return {
       last: {

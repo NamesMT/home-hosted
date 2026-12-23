@@ -1,13 +1,8 @@
 /**
  * Every tool call the panel answers, one JSON object per line, under `.hh/.logs/mcp-calls.ndjson`.
  *
- * It answers what the panel could not: *what did that agent actually do?* A tool call is the only
- * point where the panel sees an agent's intent — a 403 leaves no history event, and a history event
- * does not say which credential caused it. So the record is deliberately thin: who, which tool, what
- * it named, how it ended. Never the arguments, the response, or anything a tool was told.
- *
- * Appended, never rewritten, and it cannot fail a call: a log that turned a successful restart into an
- * error would be worse than a missing line.
+ * It names who called, which tool, what the call named and how it ended. Never the arguments, the
+ * response, or anything a tool was told. Appended, and it cannot fail the call it records.
  */
 import fs from 'node:fs'
 import path from 'node:path'

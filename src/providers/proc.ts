@@ -223,6 +223,16 @@ export function forgetProcessScan(): void {
   lastScan = null
 }
 
+function childrenByParent(rows: ProcRow[]): Map<number, number[]> {
+  const children = new Map<number, number[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid) ?? []
+    siblings.push(row.pid)
+    children.set(row.ppid, siblings)
+  }
+  return children
+}
+
 function collectTree(rootPid: number, children: Map<number, number[]>): number[] {
   const pids: number[] = []
   const stack = [rootPid]
@@ -276,7 +286,7 @@ export function treeCpuUsedSeconds(
 }
 
 /**
- * The same walk, keeping which root each pid belongs to, so a refusal can name the server to stop.
+ * Every pid under `roots` with the root it belongs to, so a refusal can name the server to stop.
  * Ownership means the tree: a nanny or wrapper's descendant holding the port is still the panel's.
  * A backend that cannot run answers with the roots alone. Nested roots: the ancestor keeps the pid.
  */
@@ -291,12 +301,7 @@ export async function processTreeOwners(roots: number[]): Promise<Map<number, nu
 
   try {
     const { rows } = await readProcesses()
-    const children = new Map<number, number[]>()
-    for (const row of rows) {
-      const siblings = children.get(row.ppid) ?? []
-      siblings.push(row.pid)
-      children.set(row.ppid, siblings)
-    }
+    const children = childrenByParent(rows)
     for (const root of roots) {
       for (const pid of collectTree(root, children)) {
         if (!owners.has(pid))
@@ -372,12 +377,7 @@ export class ProcessSampler {
     }
 
     const byPid = new Map(rows.map(row => [row.pid, row]))
-    const children = new Map<number, number[]>()
-    for (const row of rows) {
-      const siblings = children.get(row.ppid) ?? []
-      siblings.push(row.pid)
-      children.set(row.ppid, siblings)
-    }
+    const children = childrenByParent(rows)
 
     // One baseline for the scan, shared by every root. A baseline hours old is none: this scan only
     // re-baselines.

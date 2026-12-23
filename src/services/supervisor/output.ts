@@ -56,8 +56,7 @@ export function openOutput(files: OutputFiles): OpenedOutput {
     catch {
       // Created below; a file that does not exist yet has nothing to empty.
     }
-    const fd = fs.openSync(files[stream], 'a', 0o600)
-    fds[stream] = fd
+    fds[stream] = fs.openSync(files[stream], 'a', 0o600)
   }
   return { files, fds }
 }
@@ -212,7 +211,7 @@ export class EntryOutput {
     // Drained and still over the cap: empty it. Checked after the read, or a steady writer never leaves it
     // drained when checked. Lossless: every byte has been read (see `truncate`).
     if (state.offset >= this.currentSize(state) && state.offset > cap)
-      this.truncate(state)
+      this.truncate(state, file)
   }
 
   /** The file's size now, or the offset when it cannot be read (so the caller does not truncate). */
@@ -250,9 +249,8 @@ export class EntryOutput {
    * splitter's and decoder's partial state is kept so nothing is torn. A byte written between the
    * `fstat` and this truncation is lost — a small window, accepted over an unbounded file.
    */
-  private truncate(state: StreamState): void {
-    const file = state.fd === null ? null : this.fileOf(state)
-    if (file !== null) {
+  private truncate(state: StreamState, file: string): void {
+    if (state.fd !== null) {
       try {
         // By path, not by descriptor: this must act on the file the child appends to.
         fs.truncateSync(file, 0)
@@ -262,10 +260,6 @@ export class EntryOutput {
       }
     }
     state.offset = 0
-  }
-
-  private fileOf(state: StreamState): string {
-    return state === this.state.stdout ? this.files.stdout : this.files.stderr
   }
 
   private openStream(state: StreamState, file: string): boolean {

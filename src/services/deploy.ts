@@ -42,7 +42,9 @@ export async function runDeploy(
   cancel: { cancelled: () => boolean, onChild?: (child: ChildProcess | null) => void },
   context: DeployContext,
 ): Promise<DeployOutcome> {
-  const started = context.now?.() ?? Date.now()
+  const now = context.now ?? Date.now
+  const started = now()
+  const failed = (failedStep: number, error: string): DeployOutcome => ({ ok: false, failedStep, error, durationMs: now() - started })
   const deploy = config.deploy
   if (deploy === undefined || deploy === null || deploy.steps.length === 0)
     return { ok: false, error: 'this entry has no deploy steps', durationMs: 0 }
@@ -54,7 +56,7 @@ export async function runDeploy(
   for (const [index, step] of deploy.steps.entries()) {
     const position = index + 1
     if (cancel.cancelled())
-      return { ok: false, failedStep: position, error: 'the deploy was stopped', durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, 'the deploy was stopped')
 
     // A step's `cwd` resolves against the entry's.
     const cwd = step.cwd === undefined ? baseCwd : path.resolve(baseCwd, step.cwd)
@@ -62,7 +64,7 @@ export async function runDeploy(
     const command = resolveCommand(step.command, cwd, projectDir)
     context.log('system', `deploy ${position}/${deploy.steps.length}: ${step.command} ${args.join(' ')}`.trim())
 
-    const emit = (stream: 'stdout' | 'stderr' | 'system', text: string): void => {
+    const emit: DeployContext['log'] = (stream, text) => {
       if (text.trim().length > 0)
         context.log(stream, `[deploy] ${text}`)
     }
@@ -76,7 +78,7 @@ export async function runDeploy(
     catch (error) {
       const message = (error as Error).message
       context.log('system', `deploy step ${position} could not start: ${message}`)
-      return { ok: false, failedStep: position, error: message, durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, message)
     }
     cancel.onChild?.(child)
     child.stdout?.on('data', chunk => stdout.push('stdout', chunk))
@@ -126,24 +128,24 @@ export async function runDeploy(
 
     if (cancel.cancelled()) {
       context.log('system', 'deploy stopped')
-      return { ok: false, failedStep: position, error: 'the deploy was stopped', durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, 'the deploy was stopped')
     }
     if (timedOut) {
       const message = `step ${position} timed out after ${step.timeoutMs}ms`
       context.log('system', `deploy failed: ${message}`)
-      return { ok: false, failedStep: position, error: message, durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, message)
     }
     if (spawnError !== null && exitCode === null) {
       context.log('system', `deploy step ${position} did not run: ${spawnError}`)
-      return { ok: false, failedStep: position, error: spawnError, durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, spawnError)
     }
     if (exitCode !== 0) {
       const message = `step ${position} exited with code ${exitCode}`
       context.log('system', `deploy failed: ${message}`)
-      return { ok: false, failedStep: position, error: message, durationMs: (context.now?.() ?? Date.now()) - started }
+      return failed(position, message)
     }
     context.log('system', `deploy step ${position}/${deploy.steps.length} finished`)
   }
 
-  return { ok: true, durationMs: (context.now?.() ?? Date.now()) - started }
+  return { ok: true, durationMs: now() - started }
 }

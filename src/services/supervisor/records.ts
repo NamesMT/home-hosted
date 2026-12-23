@@ -18,6 +18,8 @@ export type RecordedChild
     | { kind: 'gone', pid: number, startedAt: number | null, recycled: boolean }
     | { kind: 'blocked', error: string, reason: ActionReason }
 
+type GoneChild = Extract<RecordedChild, { kind: 'gone' }>
+
 /** The decisions that have to survive this panel, and nothing else. */
 export function persistEntryState(nannyDir: string, entry: Entry): void {
   // A removed entry's file was reclaimed; the async stop that follows must not recreate it.
@@ -54,11 +56,7 @@ export async function resolveRecordedChild(ctx: SupervisorContext, entry: Entry)
   // An older file has no birth stamp, and 0 would read as recycled, so liveness is all it can be judged by.
   const liveness = await pidLiveness(recorded.pid, recorded.startedAt)
   if (liveness === 'gone' || liveness === 'recycled') {
-    const pid = recorded.pid
-    const startedAt = recorded.startedAt > 0 ? recorded.startedAt : null
-    entry.lastChild = null
-    ctx.persist(entry)
-    return { kind: 'gone', pid, startedAt, recycled: liveness === 'recycled' }
+    return clearGoneRecord(ctx, entry, recorded, liveness === 'recycled')
   }
 
   if (await processCarriesServerId(recorded.pid, entry.config.id))
@@ -94,7 +92,7 @@ export function forgetRecordedChild(ctx: SupervisorContext, entry: Entry, pid: n
 export function reportRecordedChildGone(
   ctx: SupervisorContext,
   entry: Entry,
-  gone: Extract<RecordedChild, { kind: 'gone' }>,
+  gone: GoneChild,
   options: { reportAway: boolean },
 ): void {
   const why = gone.recycled
@@ -121,7 +119,7 @@ export function reportRecordedChildGone(
  * The boot sweep's narrower `resolveRecordedChild`: a gone record, cleared as it is read so it is not
  * reported twice. Never touches a pid that cannot be proven gone.
  */
-export async function takeGoneRecordedChild(ctx: SupervisorContext, entry: Entry): Promise<Extract<RecordedChild, { kind: 'gone' }> | null> {
+export async function takeGoneRecordedChild(ctx: SupervisorContext, entry: Entry): Promise<GoneChild | null> {
   const recorded = entry.lastChild
   if (recorded === null || entry.config.persistent || !entry.config.enabled || entry.removed)
     return null
@@ -135,10 +133,13 @@ export async function takeGoneRecordedChild(ctx: SupervisorContext, entry: Entry
   if (liveness !== 'gone' && liveness !== 'recycled')
     return null
 
-  const pid = recorded.pid
+  return clearGoneRecord(ctx, entry, recorded, liveness === 'recycled')
+}
+
+function clearGoneRecord(ctx: SupervisorContext, entry: Entry, recorded: { pid: number, startedAt: number }, recycled: boolean): GoneChild {
   entry.lastChild = null
   ctx.persist(entry)
-  return { kind: 'gone', pid, startedAt: recorded.startedAt > 0 ? recorded.startedAt : null, recycled: liveness === 'recycled' }
+  return { kind: 'gone', pid: recorded.pid, startedAt: recorded.startedAt > 0 ? recorded.startedAt : null, recycled }
 }
 
 /**

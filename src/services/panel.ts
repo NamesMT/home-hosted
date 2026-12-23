@@ -706,8 +706,7 @@ export class PanelService {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)
     }
-    // A long-running panel must not grow its own log without bound: `up` rotates once, so a panel
-    // that only ever restarts rarely would never reach that check. Hourly is enough for a 5 MB cap.
+    // `up` rotates only at start, which a long-running panel never reaches again.
     if (now - this.lastLogRotateAt >= LOG_ROTATE_INTERVAL_MS) {
       this.lastLogRotateAt = now
       // The daemon holds this file open for its stdout, so renaming it would move the writer too.

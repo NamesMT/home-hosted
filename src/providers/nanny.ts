@@ -29,7 +29,7 @@ export const SPEC_SUFFIX = '.spec.json'
 
 /**
  * How a nanny is stopped. A trapped signal goes to the nanny's pid alone and the nanny signals its
- * own group once; signalling the group from here as well delivered the stop twice. SIGKILL still
+ * own group once; signalling the group from here as well would deliver the stop twice. SIGKILL still
  * covers the whole group.
  */
 export function nannyStopOptions(stop: StopConfig, platform: NodeJS.Platform = process.platform): TerminateOptions {

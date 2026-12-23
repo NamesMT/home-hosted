@@ -39,8 +39,7 @@ export const namecheapProvider: DdnsProvider = {
     if (password.length === 0)
       return failed('namecheap needs the Dynamic DNS password')
 
-    const { zone, name } = splitHost(record.host, record.zone)
-    const host = name === '@' ? '@' : name
+    const { zone, name: host } = splitHost(record.host, record.zone)
     const url = `${ENDPOINT}?host=${encodeURIComponent(host)}&domain=${encodeURIComponent(zone)}&password=${encodeURIComponent(password)}&ip=${encodeURIComponent(record.ip)}`
 
     try {

@@ -322,7 +322,6 @@ export class DdnsService {
             continue
           }
 
-          const cache = this.persisted.records[key]
           const record: DdnsRecord = {
             host: domain.host,
             type,
@@ -330,7 +329,7 @@ export class DdnsService {
             ttl,
             proxied: domain.proxied,
             ...(domain.zone === undefined ? {} : { zone: domain.zone }),
-            ...(cache === undefined ? {} : { cache: { ...(cache.zoneId === undefined ? {} : { zoneId: cache.zoneId }), ...(cache.recordId === undefined ? {} : { recordId: cache.recordId }) } }),
+            ...(confirmed === undefined ? {} : { cache: { ...(confirmed.zoneId === undefined ? {} : { zoneId: confirmed.zoneId }), ...(confirmed.recordId === undefined ? {} : { recordId: confirmed.recordId }) } }),
           }
 
           const update = provider.update

@@ -290,15 +290,20 @@ export function enforceMemoryLimit(ctx: HealthContext, entry: Entry): boolean {
   return true
 }
 
-/** Unhealthy for longer than `forceRestartAfterMs`; spends one unit of the health budget when it says yes. */
-export function shouldForceRestart(ctx: SupervisorContext, entry: Entry, now: number): boolean {
-  const { port, health, restart } = entry.config
+function unhealthyTooLong(entry: Entry, now: number): boolean {
+  const { port, health } = entry.config
   if (port === null || entry.status !== 'running' || entry.health !== 'unhealthy')
     return false
   // With the probe off nothing measures health, so there is nothing to restart over.
   if (!health.enabled || entry.unhealthySince === null || health.forceRestartAfterMs <= 0)
     return false
-  if (now - entry.unhealthySince < health.forceRestartAfterMs)
+  return now - entry.unhealthySince >= health.forceRestartAfterMs
+}
+
+/** Unhealthy for longer than `forceRestartAfterMs`; spends one unit of the health budget when it says yes. */
+export function shouldForceRestart(ctx: SupervisorContext, entry: Entry, now: number): boolean {
+  const { health, restart } = entry.config
+  if (!unhealthyTooLong(entry, now))
     return false
 
   // Same budget as crashes, separate counter. A spent budget is the tick's `healthBudgetSpent` stop.
@@ -317,12 +322,8 @@ export function shouldForceRestart(ctx: SupervisorContext, entry: Entry, now: nu
 
 /** Whether this entry stayed unhealthy past `forceRestartAfterMs` with its health budget spent, so the tick should stop it. */
 export function healthBudgetSpent(entry: Entry, now: number): boolean {
-  const { port, health, restart } = entry.config
-  if (port === null || entry.status !== 'running' || entry.health !== 'unhealthy')
-    return false
-  if (!health.enabled || entry.unhealthySince === null || health.forceRestartAfterMs <= 0)
-    return false
-  if (now - entry.unhealthySince < health.forceRestartAfterMs)
+  const { restart } = entry.config
+  if (!unhealthyTooLong(entry, now))
     return false
   return !restart.enabled || entry.healthRestarts >= restart.maxRetries
 }

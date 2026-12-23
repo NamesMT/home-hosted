@@ -18,7 +18,7 @@ export function composeArgv(command: string, args: string[]): string[] | null {
       return args.slice(index + 1)
     if (arg.startsWith('-')) {
       // `docker --context box compose up`: the flag's value is not the subcommand.
-      if (DOCKER_VALUE_FLAGS.has(arg) && !arg.includes('='))
+      if (DOCKER_VALUE_FLAGS.has(arg))
         index += 1
       continue
     }

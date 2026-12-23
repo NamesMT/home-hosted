@@ -34,9 +34,7 @@ import { errorMessage } from '#src/shared/error-message'
 import { isGeneratedPath } from '#src/shared/generated'
 import { isRecord } from '#src/shared/shape'
 
-export type { ArchiveAdmission } from '#src/services/backups/archive-safety'
 export { admitArchive, isInsideResolved, isSafeArchiveEntry } from '#src/services/backups/archive-safety'
-export type { BackupPath, BackupVars } from '#src/services/backups/paths'
 export { resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
 
 const serverIdSchema = serverSchema.get('id')
@@ -115,6 +113,9 @@ const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
   jobEnv: { en: 'Job secret environment', key: 'settings.backup.secretJobEnv' },
 }
 
+/** The note on a file, or a secret, this panel does not have. */
+const NOT_SET = { note: 'not set', noteKey: 'settings.backup.noteMissing' } as const
+
 /** Pre-accounts slots: an upgraded file no longer has them, so an absent one is not worth a row. */
 const LEGACY_SECRET_SLOTS = new Set(['password', 'apiToken'])
 
@@ -172,17 +173,6 @@ export interface BackupSources {
   runningServers?: () => RunningEntry[] | Promise<RunningEntry[]>
 }
 
-/** A workspace as the source builder needs it: identity, its file locations, its loaded servers. */
-export interface BackupWorkspaceInput {
-  id: string
-  label: string
-  settingsPath: string
-  serversPath: string
-  jobsPath: string
-  secretsPath: string
-  servers: ServerConfig[]
-}
-
 /**
  * What a backup captures. The one implementation, shared by the panel and the offline CLI so both
  * capture the same thing.
@@ -193,7 +183,7 @@ export function buildBackupSources(input: {
   tlsDir: string
   registryPath: string
   includePaths: string[]
-  workspaces: BackupWorkspaceInput[]
+  workspaces: BackupWorkspaceSource[]
   runningServers?: BackupSources['runningServers']
 }): BackupSources {
   return {
@@ -613,7 +603,6 @@ export class BackupService {
     const selects = selectionOf(options)
     // `wanted` answers which fields were named, for the secrets narrowing below.
     const wanted = options.include === undefined ? null : new Set(options.include)
-    const capturesGlobal = (id: string): boolean => selects(id)
     // A workspace id alone means every leaf of that workspace.
     const capturesWorkspace = (id: string, suffix: string): boolean => selects(`workspace:${id}:${suffix}`)
     /** The secrets of one scope the request asked for; `null` means every one of them. */
@@ -624,12 +613,11 @@ export class BackupService {
       const picked = parts.filter((part) => {
         if (selects.isExcluded(entryId) || selects.isExcluded(`${entryId}:${part.key}`))
           return false
-        const wantedField = wanted === null
+        return wanted === null
           || wanted.has(entryId)
           || (workspaceId !== undefined && wanted.has(`workspace:${workspaceId}`))
           || wanted.has(`${entryId}:${part.key}`)
           || part.fields.some(field => wanted.has(`${entryId}:${field}`))
-        return wantedField
       })
       return picked.length === parts.length ? null : picked.flatMap(part => part.fields)
     }
@@ -678,11 +666,11 @@ export class BackupService {
         || (wanted !== null && [...wanted].some(id => id.startsWith(`${entryId}:`)))
         || (workspaceId !== undefined && selects(`workspace:${workspaceId}:secrets`))
 
-      if (capturesGlobal('global:settings'))
+      if (selects('global:settings'))
         await copy('global/settings.json', sources.globalSettingsPath)
       if (touchesSecrets('global:secrets'))
         await copySecrets('global/secrets.json', sources.globalSecretsPath, 'global:secrets', 'global')
-      if (capturesGlobal('global:tls'))
+      if (selects('global:tls'))
         await copy('global/tls', sources.tlsDir)
       // Always: the registry is how a restore onto a blank host learns a workspace exists. Not counted as
       // a capture, so an empty selection is still refused below.
@@ -1445,14 +1433,10 @@ export class BackupService {
 
   /** Selectable entries: the three global slices, then one per workspace. */
   private entries(sources: BackupSources): BackupEntry[] {
-    const missing = (path: string, key: string): Pick<BackupEntry, 'note' | 'noteKey'> => {
-      const absent = this.missingNote(path)
-      return absent === null ? { note: null } : { note: absent, noteKey: key }
-    }
     const entries: BackupEntry[] = [
-      { id: 'global:settings', label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', ...missing(sources.globalSettingsPath, 'settings.backup.noteMissing'), items: [] },
-      { id: 'global:secrets', label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...missing(sources.globalSecretsPath, 'settings.backup.noteMissing'), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
-      { id: 'global:tls', label: 'TLS certificate', labelKey: 'settings.backup.entryTlsCertificate', kind: 'tls', ...missing(sources.tlsDir, 'settings.backup.noteMissing'), items: [] },
+      { id: 'global:settings', label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', ...this.missingNote(sources.globalSettingsPath), items: [] },
+      { id: 'global:secrets', label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...this.missingNote(sources.globalSecretsPath), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
+      { id: 'global:tls', label: 'TLS certificate', labelKey: 'settings.backup.entryTlsCertificate', kind: 'tls', ...this.missingNote(sources.tlsDir), items: [] },
     ]
 
     for (const workspace of sources.workspaces) {
@@ -1479,42 +1463,29 @@ export class BackupService {
     // Every known slot is listed, set or not; an unknown key in the file is listed as its own name.
     const known = KNOWN_SECRET_KEYS[scope]
     const missing = known.filter(key => !parts.some(part => part.key === key) && !LEGACY_SECRET_SLOTS.has(key))
-    return [
-      ...parts.map(part => ({
-        id: `${entryId}:${part.key}`,
-        label: SECRET_LABELS[part.key]?.en ?? part.key,
-        ...(SECRET_LABELS[part.key]?.key === undefined ? {} : { labelKey: SECRET_LABELS[part.key]!.key }),
-        kind: 'secrets' as const,
-        secret: part.key,
-        included: true,
-        note: null,
-      })),
-      ...missing.map(key => ({
+    const leaf = (key: string, included: boolean): BackupEntry['items'][number] => {
+      const label = SECRET_LABELS[key]
+      return {
         id: `${entryId}:${key}`,
-        label: SECRET_LABELS[key]?.en ?? key,
-        ...(SECRET_LABELS[key]?.key === undefined ? {} : { labelKey: SECRET_LABELS[key]!.key }),
-        kind: 'secrets' as const,
+        label: label?.en ?? key,
+        ...(label?.key === undefined ? {} : { labelKey: label.key }),
+        kind: 'secrets',
         secret: key,
-        included: false,
-        // The same wording and key as a missing file.
-        note: 'not set',
-        noteKey: 'settings.backup.noteMissing',
-      })),
-    ]
+        included,
+        ...(included ? { note: null } : NOT_SET),
+      }
+    }
+    return [...parts.map(part => leaf(part.key, true)), ...missing.map(key => leaf(key, false))]
   }
 
   private workspaceItems(workspace: BackupWorkspaceSource, includePaths: string[]): BackupEntry['items'] {
     const id = workspace.id
-    const note = (path: string): Pick<BackupEntry['items'][number], 'note' | 'noteKey'> => {
-      const absent = this.missingNote(path)
-      return absent === null ? { note: null } : { note: absent, noteKey: 'settings.backup.noteMissing' }
-    }
     const items: BackupEntry['items'] = [
-      { id: `workspace:${id}:settings`, label: 'Settings', labelKey: 'settings.backup.leafSettings', kind: 'settings', included: true, ...note(workspace.settingsPath) },
-      { id: `workspace:${id}:servers`, label: 'Servers', labelKey: 'settings.backup.leafServers', kind: 'servers', included: true, ...note(workspace.serversPath) },
-      { id: `workspace:${id}:jobs`, label: 'Jobs', labelKey: 'settings.backup.leafJobs', kind: 'jobs', included: true, ...note(workspace.jobsPath) },
+      { id: `workspace:${id}:settings`, label: 'Settings', labelKey: 'settings.backup.leafSettings', kind: 'settings', included: true, ...this.missingNote(workspace.settingsPath) },
+      { id: `workspace:${id}:servers`, label: 'Servers', labelKey: 'settings.backup.leafServers', kind: 'servers', included: true, ...this.missingNote(workspace.serversPath) },
+      { id: `workspace:${id}:jobs`, label: 'Jobs', labelKey: 'settings.backup.leafJobs', kind: 'jobs', included: true, ...this.missingNote(workspace.jobsPath) },
       // The whole-file leaf is what older clients send; the per-secret leaves follow it.
-      { id: `workspace:${id}:secrets`, label: 'Secrets', labelKey: 'settings.backup.leafSecrets', kind: 'secrets', included: true, ...note(workspace.secretsPath) },
+      { id: `workspace:${id}:secrets`, label: 'Secrets', labelKey: 'settings.backup.leafSecrets', kind: 'secrets', included: true, ...this.missingNote(workspace.secretsPath) },
       ...this.secretItems('workspace', `workspace:${id}:secrets`, workspace.secretsPath),
     ]
 
@@ -1644,8 +1615,8 @@ export class BackupService {
     }
   }
 
-  private missingNote(target: string): string | null {
-    return fs.existsSync(target) ? null : 'not set'
+  private missingNote(target: string): Pick<BackupEntry, 'note' | 'noteKey'> {
+    return fs.existsSync(target) ? { note: null } : NOT_SET
   }
 
   /** Copies one source into the staging tree; false when there was nothing there. */

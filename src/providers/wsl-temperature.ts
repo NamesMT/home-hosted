@@ -304,7 +304,7 @@ export async function probeWslTemperature(tempCommand: string, timeoutMs: number
   }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    // Every caller reports the error it is handed; logging it here too printed it twice.
+    // Not logged: every caller reports the error it is handed.
     if ((error as { code?: unknown } | null)?.code === 3)
       return { celsius: null, error: PRIVILEGE_HINT }
     return { celsius: null, error: message }

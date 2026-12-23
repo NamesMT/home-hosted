@@ -1496,7 +1496,7 @@ describe.concurrent('the documented field reference', () => {
 
 describe.concurrent('the documented placeholder table', () => {
   it('lists exactly what the code expands', async () => {
-    const { serverTemplateVars } = await import('#src/services/supervisor')
+    const { serverTemplateVars } = await import('#src/providers/server-vars')
     const provided = new Set(Object.keys(serverTemplateVars({
       id: 'web',
       command: 'node',

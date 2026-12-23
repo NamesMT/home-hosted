@@ -18,21 +18,17 @@ const execFileAsync = promisify(execFile)
  * own labels, never "every container on this machine".
  */
 
-const DOCKER_CACHE_MS = 10_000
-
 /**
  * `docker stats --no-stream` samples for about a second, so it never runs inside the 1 s tick:
- * one batched call serves every docker-backed entry and its reading is reused for ten seconds.
+ * one batched call serves every docker-backed entry and its reading is reused this long.
  */
+const DOCKER_CACHE_MS = 10_000
 
 // Docker's own order: compose.yaml, compose.yml, then the legacy pair (yml before yaml).
 const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
 
 /** A compose global option before the subcommand, whose value is the next word. */
 const COMPOSE_VALUE_FLAGS = new Set(['-p', '--project-name', '-f', '--file', '--project-directory', '--env-file', '--profile', '--ansi', '--progress', '--parallel'])
-
-/** A compose global option before the subcommand that takes no value. */
-const COMPOSE_VALUELESS_FLAGS = new Set(['--compatibility', '--dry-run', '--no-ansi', '--verbose', '-h', '--help'])
 
 const PS_FORMAT = '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.project.config_files"}}'
 
@@ -184,13 +180,12 @@ export function parseComposeHead(args: string[]): {
     // `--file=compose.yml` and the short attached `-fcompose.yml` / `-pblog` forms.
     if (arg.startsWith('--') && arg.includes('=')) {
       const [flag, value = ''] = [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
-      if (flag === '--project-name' || flag === '--file' || flag === '--project-directory') {
-        if (flag === '--project-name')
-          result.projectName = value
-        else if (flag === '--file')
-          result.files.push(value)
-        else result.projectDirectory = value
-      }
+      if (flag === '--project-name')
+        result.projectName = value
+      else if (flag === '--file')
+        result.files.push(value)
+      else if (flag === '--project-directory')
+        result.projectDirectory = value
       continue
     }
     if (!arg.startsWith('--') && arg.length > 2 && COMPOSE_VALUE_FLAGS.has(arg.slice(0, 2))) {
@@ -202,8 +197,6 @@ export function parseComposeHead(args: string[]): {
       continue
     }
 
-    if (COMPOSE_VALUELESS_FLAGS.has(arg))
-      continue
     if (!COMPOSE_VALUE_FLAGS.has(arg))
       continue
 
@@ -328,16 +321,21 @@ export function isOwnStack(holder: { project: string | null, composeDir: string 
   return target.configFiles.some(file => samePath(path.dirname(file), holder.composeDir!))
 }
 
+/** The running compose containers: only those can be attributed, so `docker run` ones stay out. */
+async function listComposeContainers(): Promise<ContainerRow[]> {
+  const listing = await execFileAsync('docker', [
+    'ps',
+    '--filter',
+    'label=com.docker.compose.project',
+    '--format',
+    PS_FORMAT,
+  ], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })
+  return parseDockerPs(listing.stdout)
+}
+
 async function composeContainers(target: ComposeTarget): Promise<ContainerRow[] | null> {
   try {
-    const listing = await execFileAsync('docker', [
-      'ps',
-      '--filter',
-      'label=com.docker.compose.project',
-      '--format',
-      PS_FORMAT,
-    ], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })
-    return attributeContainers(target, parseDockerPs(listing.stdout))
+    return attributeContainers(target, await listComposeContainers())
   }
   catch {
     // Docker absent, down or not permissioned. "Cannot ask" is not "nothing is running".
@@ -407,16 +405,7 @@ export class DockerMetrics {
     const byKey = new Map<string, ComposeReading>()
     const covered = new Set(targets.map(target => target.key))
     try {
-      const listing = await execFileAsync('docker', [
-        'ps',
-        // Only compose containers can be attributed; this also keeps `docker run` containers out.
-        '--filter',
-        'label=com.docker.compose.project',
-        '--format',
-        PS_FORMAT,
-      ], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })
-
-      const rows = parseDockerPs(listing.stdout)
+      const rows = await listComposeContainers()
       const perTarget = new Map<string, ContainerRow[]>()
       const ids = new Set<string>()
       for (const target of targets) {
