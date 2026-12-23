@@ -10,7 +10,9 @@ import { fail, invocation } from '#src/cli/io'
 /** For a command that only reads: `<id>` or `<workspace>/<id>`, refused when `--workspace` says otherwise. */
 export function readRef(raw: string, workspace?: string): EntryRef {
   const ref = parseEntryRef(raw, workspace)
-  return 'error' in ref ? fail(ref.error) : ref
+  if ('error' in ref)
+    fail(ref.error)
+  return ref
 }
 
 /** For a command that changes something: a plain id. `rest` is what the pasted form needs after the id. */
@@ -18,7 +20,7 @@ export function plainId(raw: string, command: string, rest = ''): string {
   if (!raw.includes('/'))
     return raw
   const { id, workspace } = readRef(raw)
-  return fail(`${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${id}${rest} -w ${workspace}\``)
+  fail(`${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${id}${rest} -w ${workspace}\``)
 }
 
 /** What an unknown id was asked for, so the answer can name the command that would have worked. */

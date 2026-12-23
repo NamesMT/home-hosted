@@ -155,7 +155,7 @@ const ALREADY: Record<'start' | 'stop', readonly string[]> = {
 }
 
 /** What an action came to: the lines for a person, and what `--json` adds to the common fields. */
-interface Outcome {
+interface ActionOutcome {
   lines: string[]
   view?: LooseServerAnswer
   workspaceId?: string
@@ -166,8 +166,8 @@ interface Outcome {
  * Runs an action and prints what came of it: its lines, or with `--json` one document
  * `{ ok, id, workspaceId, status, health, … }`, which a refusal prints too before exiting 1.
  */
-async function report(id: string, workspace: string | undefined, json: boolean, act: () => Promise<Outcome>): Promise<void> {
-  let outcome: Outcome
+async function report(id: string, workspace: string | undefined, json: boolean, act: () => Promise<ActionOutcome>): Promise<void> {
+  let outcome: ActionOutcome
   try {
     outcome = await act()
   }
@@ -233,7 +233,7 @@ export async function runServerAction(action: ServerAction, id: string, workspac
   })
 }
 
-async function serverAction(action: ServerAction, id: string, workspace?: string): Promise<Outcome> {
+async function serverAction(action: ServerAction, id: string, workspace?: string): Promise<ActionOutcome> {
   // Asked first, so a start of a running entry says so instead of claiming it started it.
   if (action === 'start' || action === 'stop') {
     const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
@@ -388,7 +388,7 @@ async function lastErrorLines(id: string, workspace?: string): Promise<string[]>
  * `free-port` — the report separates pids that left, ones that had to be killed, and ones this panel
  * supervises and deliberately left alone.
  */
-async function freePort(id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<Outcome> {
+async function freePort(id: string, workspace?: string, options: { tolerateFree?: boolean } = {}): Promise<ActionOutcome> {
   const body = await callServerAction('free-port', id, workspace, { tolerateFree: options.tolerateFree }) as ActionBody & {
     port?: number | null
     terminated?: number[]
