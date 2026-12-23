@@ -1,4 +1,6 @@
+import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
+import type { AuthIdentity } from '#src/services/auth'
 import type { WorkspaceRuntime } from '#src/services/panel'
 import type { SettingsPatch } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
@@ -22,6 +24,8 @@ import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { buildControlView } from '#src/services/state'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import {
+  backupPasswordSchema,
+  okResponseSchema,
   settingsPatchSchema,
   settingsSavedSchema,
   settingsViewSchema,
@@ -38,6 +42,21 @@ const MAX_UI_UPLOAD_BYTES = 128 * 1024 * 1024
 function sanitizeName(name: string): string {
   const cleaned = name.replace(/\.zip$/i, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '')
   return cleaned.length > 0 ? cleaned.slice(0, 60) : 'custom-ui'
+}
+
+/**
+ * `PATCH /api/settings` is open to an account limited to some workspaces, but an archive holds all of
+ * them: whoever is refused the archives is refused what protects them or sends them away.
+ */
+function requireWholePanel(c: Context, what: string): void {
+  const identity = (c.get as (key: string) => unknown)('identity') as AuthIdentity | undefined
+  const workspaces = identity?.account?.workspaces
+  if (workspaces !== undefined) {
+    throw new DetailedError(
+      `this account is limited to ${workspaces.join(', ')} — ${what} spans every workspace, and a workspace limit cannot narrow it`,
+      { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces } },
+    )
+  }
 }
 
 /** What a workspace owns and can change on its own — never the panel-wide settings. */
@@ -127,6 +146,11 @@ export function createSettingsRoute(deps: AppDeps) {
         }
       }
 
+      if (patch.backups?.schedule?.encrypt !== undefined)
+        requireWholePanel(c, 'how automatic backups are encrypted')
+      if (patch.backups?.schedule?.encrypt === true && !deps.secrets.backupPasswordSet)
+        throw new DetailedError('store a backup password before switching the encryption of automatic backups on', { statusCode: 400, code: 'INVALID_SETTINGS' })
+
       const previous = { trustProxy: current.auth.trustProxy, tlsEnabled: current.tls.enabled }
       try {
         if (patch.host !== undefined || patch.backups !== undefined || patch.control !== undefined)
@@ -183,6 +207,27 @@ export function createSettingsRoute(deps: AppDeps) {
         rebinding: endpointChanged || proxyChanged || tlsChanged,
         targetUrl,
       })
+    })
+
+    .put('/settings/backup-password', describeRoute({
+      tags: ['backups'],
+      summary: 'Store the password automatic backups are encrypted with (write-only)',
+      responses: { 200: { description: 'Stored', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400] },
+    }), validate('json', backupPasswordSchema), (c) => {
+      deps.secrets.setBackupPassword(c.req.valid('json').password)
+      return c.json({ ok: true })
+    })
+
+    /** Refused while in use: every later automatic backup would fail. */
+    .delete('/settings/backup-password', describeRoute({
+      tags: ['backups'],
+      summary: 'Forget the password automatic backups are encrypted with',
+      responses: { 200: { description: 'Removed', content: jsonBody(okResponseSchema) }, 409: ERROR_RESPONSES[409] },
+    }), (c) => {
+      if (settings.backups.schedule.encrypt === true)
+        throw new DetailedError('automatic backups are encrypted with this password — switch their encryption off first', { statusCode: 409, code: 'BACKUP_PASSWORD_IN_USE' })
+      deps.secrets.setBackupPassword(null)
+      return c.json({ ok: true })
     })
 
   /**

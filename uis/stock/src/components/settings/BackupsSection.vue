@@ -8,6 +8,7 @@ import BackupDialog from '@/components/settings/BackupDialog.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
 import RestoreDialog from '@/components/settings/RestoreDialog.vue'
+import ScheduleEncryption from '@/components/settings/ScheduleEncryption.vue'
 import ScheduleScope from '@/components/settings/ScheduleScope.vue'
 import { numberModel } from '@/components/settings/settingsForm'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -174,6 +175,13 @@ async function removeBackup(name: string): Promise<void> {
         </p>
         <!-- What an automatic archive contains. It used to be the full default scope, always. -->
         <ScheduleScope v-model:scope="form.scheduleScope" :selection="selection.selection.value" />
+        <!-- Absent on an older panel, which would refuse the setting. -->
+        <ScheduleEncryption
+          v-if="props.state?.schedulePasswordSet !== undefined"
+          v-model:encrypt="form.scheduleEncrypt"
+          :password-set="props.state.schedulePasswordSet"
+          @changed="control.refresh()"
+        />
       </template>
       <TextAreaField
         v-model="form.includePaths"

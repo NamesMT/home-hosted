@@ -28,11 +28,17 @@ const KNOWN_SCOPES: Record<string, SecretScope> = {
 const EXTRA_FIELDS: Record<string, string[]> = { ddns: ['ddns', 'ddnsKdf'] }
 
 /**
+ * Never captured and never restored. The key to the encrypted archives must not sit in a plain one, and
+ * inside an encrypted one it is useless: opening it already took the password.
+ */
+const NEVER_ARCHIVED = new Set(['backupPassword'])
+
+/**
  * The parts of one scope: known parts first in a fixed order, then any other key present, sorted.
  * An unknown key belongs to the scope asked about, since its file is the only evidence of where it lives.
  */
 export function secretParts(scope: SecretScope, present: string[]): SecretPart[] {
-  const keys = new Set(present)
+  const keys = new Set(present.filter(key => !NEVER_ARCHIVED.has(key)))
   const known = KNOWN_SECRET_KEYS[scope]
   const parts = known
     .filter(key => keys.has(key))
@@ -51,7 +57,7 @@ const COLLECTION_KEYS = new Set(['accounts', 'apiTokens', 'serverEnv', 'jobEnv']
 export function presentSecretKeys(source: Record<string, unknown>): string[] {
   return Object.entries(source)
     .filter(([key, value]) => {
-      if (value === null || value === undefined)
+      if (value === null || value === undefined || NEVER_ARCHIVED.has(key))
         return false
       if (!COLLECTION_KEYS.has(key))
         return true
@@ -79,8 +85,8 @@ function withoutFirstRunPassword(value: unknown): unknown {
   return rest
 }
 
-/** The same removal over a whole secrets document; `null` when the text is not a JSON object. */
-export function withoutInitialPassword(text: string): string | null {
+/** A whole secrets document as an archive may carry it: neither the first-run password nor a never-archived key. `null` when it is not a JSON object. */
+export function archivableSecrets(text: string): string | null {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -91,7 +97,8 @@ export function withoutInitialPassword(text: string): string | null {
   if (!isRecord(parsed))
     return null
   // Returned normalised even when clean, so a caller never falls back to copying the original bytes.
-  return `${JSON.stringify('password' in parsed ? { ...parsed, password: withoutFirstRunPassword(parsed.password) } : parsed)}\n`
+  const kept = Object.fromEntries(Object.entries(parsed).filter(([key]) => !NEVER_ARCHIVED.has(key)))
+  return `${JSON.stringify('password' in kept ? { ...kept, password: withoutFirstRunPassword(kept.password) } : kept)}\n`
 }
 
 /** Parses a secrets document, tolerating anything: not-an-object, or broken JSON returns {}. */

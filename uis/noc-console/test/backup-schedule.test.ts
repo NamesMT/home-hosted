@@ -52,6 +52,13 @@ describe('the schedule in a settings patch', () => {
     expect(Object.hasOwn(patch, 'scope'), 'the key has to be present').toBe(true)
   })
 
+  it('sends the encryption switch only when it moved', () => {
+    const form = { enabled: true, hours: 1, keep: 7, scope: null }
+    expect(schedulePatch(stored(), { ...form, encrypt: true })).toEqual({ encrypt: true })
+    expect(schedulePatch(stored({ encrypt: true }), { ...form, encrypt: true })).toEqual({})
+    expect(schedulePatch(stored({ encrypt: true }), { ...form, encrypt: false })).toEqual({ encrypt: false })
+  })
+
   it('ignores the order the panel wrote the ids in', () => {
     // The panel chooses the order it writes them in; a different one is not an edit.
     const scope: BackupScope = { mode: 'except', ids: ['a', 'b'] }

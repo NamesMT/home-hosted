@@ -159,12 +159,14 @@ export interface SecretsFile {
   serverEnv: Record<string, Record<string, string>>
   /** Per-job secret env, separate from `serverEnv` because a job and a server may share an id. */
   jobEnv: Record<string, Record<string, string>>
+  /** Encrypts scheduled archives; global file only, absent while unset. Never archived (`secret-parts.ts`). */
+  backupPassword?: string
   /** Top-level keys this release does not know, carried through a write so a newer release keeps them. */
   extra?: Record<string, unknown>
 }
 
 /** Owned by this release; `version` is retired and dropped on the next write. */
-const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'version'])
+const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'backupPassword', 'version'])
 
 function unknownTopLevel(parsed: unknown): Record<string, unknown> {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
@@ -865,6 +867,24 @@ export class SecretsStore {
     this.save({ ...this.load(), accounts, password: null, apiToken: null, apiTokens: [] })
   }
 
+  /** For encrypting a scheduled archive only; every view uses `backupPasswordSet`. */
+  get backupPassword(): string | null {
+    return this.load().backupPassword ?? null
+  }
+
+  get backupPasswordSet(): boolean {
+    return this.backupPassword !== null
+  }
+
+  /** Kept exactly as typed (never trimmed): a restore has to type the same characters. */
+  setBackupPassword(password: string | null): void {
+    return this.exclusive(() => {
+      if (this.scope === 'workspace')
+        throw new Error('the backup password belongs to the panel — a workspace secrets file cannot hold it')
+      this.save({ ...this.load(), backupPassword: password === null || password.length === 0 ? undefined : password })
+    })
+  }
+
   setTelegramToken(id: string, token: string | null): void {
     return this.exclusive(() => {
       const trimmed = token?.trim() ?? ''
@@ -1103,6 +1123,7 @@ export class SecretsStore {
         ddnsKdf: readDdnsKdf((parsed as { ddnsKdf?: unknown })?.ddnsKdf),
         serverEnv: readServerEnv(parsed?.serverEnv),
         jobEnv: readServerEnv(parsed?.jobEnv),
+        ...(typeof parsed?.backupPassword === 'string' && parsed.backupPassword.length > 0 ? { backupPassword: parsed.backupPassword } : {}),
         extra: unknownTopLevel(parsed),
       })
     }
@@ -1116,7 +1137,7 @@ export class SecretsStore {
     if (this.scope === 'global')
       return { ...contents, telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {} }
     if (this.scope === 'workspace')
-      return { ...contents, accounts: [], password: null, apiToken: null, apiTokens: [] }
+      return { ...contents, accounts: [], password: null, apiToken: null, apiTokens: [], backupPassword: undefined }
     return contents
   }
 

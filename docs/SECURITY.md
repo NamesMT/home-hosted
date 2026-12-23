@@ -205,6 +205,7 @@ and each of these is `0600`:
 | What | Where |
 | --- | --- |
 | account hashes (and the first-run secret, until it is changed) | `.hh/.control-secrets.json` |
+| the [automatic-backup password](./BACKUPS.md#encrypted-automatic-backups), never archived | `.hh/.control-secrets.json` |
 | notification tokens, DDNS credentials, server and job secret environment values | `.hh/<workspace>/.secrets.json` |
 | the panel's TLS pair | `.hh/.tls/` |
 | the running panel's local-channel token | `.hh/run.json` |

@@ -105,6 +105,7 @@ export const ERROR_CODES = {
   // ── Backups and restore ──────────────────────────────────────────────────────────────────────────
   BACKUP_FAILED: { status: 400, meaning: 'the archive could not be written' },
   BACKUP_NOT_FOUND: { status: 404, meaning: 'no archive has that name' },
+  BACKUP_PASSWORD_IN_USE: { status: 409, meaning: 'automatic backups are encrypted with that password; switch the encryption off first' },
   MISSING_ARCHIVE: { status: 400, meaning: 'a restore needs a backup name or an uploaded file' },
   INVALID_INCLUDE: { status: 400, meaning: 'an upload\'s `include` field is not a JSON array of item ids' },
   INVALID_EXCLUDE: { status: 400, meaning: 'an upload\'s `exclude` field is not a JSON array of item ids' },

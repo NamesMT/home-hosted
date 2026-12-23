@@ -63,6 +63,25 @@ runs. When the schedule starts failing, and when it works again, your
 | **Only these** | only what you tick | `--include <ids>` |
 | **Everything except** | everything but what you tick, including workspaces added later | `--all --exclude <ids>` |
 
+### Encrypted automatic backups
+
+Store a **backup password** beside the schedule in Global settings → Backups, then switch on **Encrypt
+automatic backups**. Over the API: `PUT /api/settings/backup-password` with `{ "password": "…" }`, then
+`PATCH /api/settings` with `{ "backups": { "schedule": { "encrypt": true } } }`.
+
+> **Keep the password somewhere other than this machine**, such as a password manager. The panel never
+> shows it again, and losing the machine loses its copy too: without yours, the archives stay shut.
+
+- It lives in `.hh/.control-secrets.json` (`0600`), and every view says only whether one is set.
+- **No archive ever carries it**, encrypted or not: a plain archive holding it would open all the
+  others, and inside an encrypted one it is no use. After moving to a new machine, set it again.
+- With encryption on and no password stored, the automatic backup **fails and says so** on the page. It
+  never falls back to a plain archive. Clearing a password that is in use is refused.
+- Changing it affects new archives only. Older ones still open with the password they were written with.
+- An account limited to some workspaces can change none of this, as it cannot reach archives at all.
+
+Manual backups keep asking for their own password.
+
 ## Restoring
 
 Start a **blank** home-hosted anywhere, upload the archive, restore. Workspaces the target has never

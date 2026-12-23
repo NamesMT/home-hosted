@@ -520,6 +520,15 @@ export function clearTelegramToken(id: string, workspace?: string | null): Promi
   return request(scoped(`/api/notifications/destinations/${encodeURIComponent(id)}/token`, workspace), { method: 'DELETE' })
 }
 
+/** The password for automatic archives: write-only, so a page only ever learns whether one is set. */
+export function saveBackupPassword(password: string): Promise<unknown> {
+  return request('/api/settings/backup-password', { method: 'PUT', body: JSON.stringify({ password }) })
+}
+
+export function clearBackupPassword(): Promise<unknown> {
+  return request('/api/settings/backup-password', { method: 'DELETE' })
+}
+
 export function sendTelegramTest(id: string, payload: { chatId?: string }, workspace?: string | null): Promise<{ ok: boolean, error?: string }> {
   return request(scoped(`/api/notifications/destinations/${encodeURIComponent(id)}/test`, workspace), { method: 'POST', body: JSON.stringify(payload) })
 }

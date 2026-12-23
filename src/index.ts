@@ -325,6 +325,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     getConfig: () => settings.backups,
     scheduleReporter: backupAlerts,
     getSources: () => panel!.backupSources(),
+    getSchedulePassword: () => secrets.backupPassword,
     ensureWorkspace: input => panel?.ensureWorkspace(input),
     onRestored: () => panel?.reloadAll(),
     onLoadPending: (workspaceId, serverId, dumpDir) => panel?.stagePendingLoad(workspaceId, serverId, dumpDir),

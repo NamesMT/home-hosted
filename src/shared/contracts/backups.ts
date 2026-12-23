@@ -56,6 +56,8 @@ export const backupsViewSchema = lazy(() => type({
   'keep': 'number',
   /** Optional for an older panel; read as the schema defaults when absent. */
   'schedule?': backupScheduleViewSchema,
+  /** Whether a password for automatic archives is stored — never the value. Absent on an older panel. */
+  'schedulePasswordSet?': 'boolean',
   /** When the last automatic archive was written; null until one has run. */
   'lastAutomaticAt?': 'number | null',
   /** Why the last scheduled pass failed, and when; null once a pass succeeds. */

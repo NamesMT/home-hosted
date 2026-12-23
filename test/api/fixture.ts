@@ -331,6 +331,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     dataRoot: dir,
     getConfig: () => settings.backups,
     getSources: () => panelApi!.backupSources() as never,
+    getSchedulePassword: () => globalSecrets.backupPassword,
   })
 
   const stockDir = path.join(dir, 'stock')

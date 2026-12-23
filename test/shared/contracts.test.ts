@@ -245,6 +245,7 @@ describe('patch surface', () => {
   it('keeps the schedule scope optional, bounded, and free of defaults', () => {
     const schedule = unwrap(backupScheduleSchema({}))
     expect('scope' in schedule, 'an untouched config must not grow a scope').toBe(false)
+    expect('encrypt' in schedule, 'nor an encryption switch').toBe(false)
     expect(schedule).toMatchObject({ intervalMs: 0, keep: 7 })
 
     expect(unwrap(backupScheduleSchema({ scope: { mode: 'only', ids: ['global:settings'] } })).scope)

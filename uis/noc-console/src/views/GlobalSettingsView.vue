@@ -13,6 +13,7 @@ import BackupDialog from '@/components/BackupDialog.vue'
 import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
+import ScheduleEncryption from '@/components/ScheduleEncryption.vue'
 import ScheduleScope from '@/components/ScheduleScope.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useBackupSelection } from '@/composables/useBackupSelection'
@@ -87,6 +88,7 @@ const form = reactive({
     scheduleKeep: 7,
     // `null` is the whole default scope — what an untouched schedule has always captured.
     scheduleScope: null as BackupScope | null,
+    scheduleEncrypt: false,
   },
   auth: {
     enabled: false,
@@ -158,6 +160,7 @@ function fillBackups(): boolean {
     scheduleHours: Math.max(1, Math.round((configured.backups.schedule?.intervalMs ?? 0) / 3_600_000) || 1),
     scheduleKeep: configured.backups.schedule?.keep ?? 7,
     scheduleScope: configured.backups.schedule?.scope ?? null,
+    scheduleEncrypt: configured.backups.schedule?.encrypt === true,
   })
   return true
 }
@@ -1007,6 +1010,13 @@ async function revertUi(): Promise<void> {
                     Leave it alone for everything — which is also what covers a workspace added later.
                   </span>
                 </div>
+                <!-- Absent on an older panel, which would refuse the setting. -->
+                <ScheduleEncryption
+                  v-if="backupsView?.schedulePasswordSet !== undefined"
+                  v-model:encrypt="form.backups.scheduleEncrypt"
+                  :password-set="backupsView.schedulePasswordSet"
+                  @changed="control.refresh()"
+                />
               </template>
               <label class="field grid__full">
                 <span class="field__label">extra paths <small>one per line</small></span>

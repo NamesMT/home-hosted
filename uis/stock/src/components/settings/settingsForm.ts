@@ -94,6 +94,7 @@ export interface BackupsForm {
    * second copy of it here would be a second thing to keep in step with the saved config.
    */
   scheduleScope: BackupScope | null
+  scheduleEncrypt: boolean
 }
 
 export interface GlobalSettingsForm {
@@ -199,7 +200,7 @@ export function createGlobalForm(): GlobalSettingsForm {
       tempCommand: '',
       tempCommandTimeoutMs: 5000,
     },
-    backups: { enabled: true, keep: 5, includePaths: '', scheduleEnabled: false, scheduleHours: 24, scheduleKeep: 7, scheduleScope: null },
+    backups: { enabled: true, keep: 5, includePaths: '', scheduleEnabled: false, scheduleHours: 24, scheduleKeep: 7, scheduleScope: null, scheduleEncrypt: false },
   }
 }
 
@@ -317,6 +318,7 @@ export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | '
     scheduleKeep: schedule.keep,
     // An older panel sends no `scope`, and that means the full default — not "nothing".
     scheduleScope: schedule.scope ?? null,
+    scheduleEncrypt: schedule.encrypt === true,
   }
 }
 
@@ -355,6 +357,8 @@ export function backupsPatch(
   // leaving the key out would mean "keep whatever is stored".
   if (!sameScope(form.scheduleScope, baseline.scheduleScope))
     schedule.scope = form.scheduleScope
+  if (form.scheduleEncrypt !== baseline.scheduleEncrypt)
+    schedule.encrypt = form.scheduleEncrypt
 
   const live = {
     enabled: current.enabled,

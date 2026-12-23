@@ -1,4 +1,5 @@
 import { type } from 'arktype'
+import { passwordValueSchema } from './contracts/accounts'
 import { backupEntrySchema, backupFileSchema, backupsViewSchema } from './contracts/backups'
 import { ddnsStatusSchema } from './contracts/ddns'
 import { proxyViewSchema } from './contracts/proxy'
@@ -605,6 +606,8 @@ export const backupScheduleSchema = lazy(() => type({
   keep: 'number.integer >= 1 = 7',
   /** Absent means the whole default scope; not defaulted, so an untouched file stays distinguishable. */
   scope: backupScopeSchema.optional(),
+  /** Encrypt every automatic archive with the stored backup password; without one the pass fails. */
+  encrypt: 'boolean?',
 }).onUndeclaredKey('reject'))
 export type BackupScheduleConfig = typeof backupScheduleSchema.infer
 
@@ -754,6 +757,7 @@ const backupSchedulePatchSchema = lazy(() => type({
   keep: 'number.integer >= 1?',
   /** `null` clears it back to the full default scope; omitted leaves it as it is. */
   scope: backupScopeSchema.or(type('null')).optional(),
+  encrypt: 'boolean?',
 }).onUndeclaredKey('reject'))
 
 const backupsPatchSchema = lazy(() => type({
@@ -1430,6 +1434,11 @@ export const apiErrorSchema = lazy(() => type({
 export const serverSecretsSchema = lazy(() => type({
   'set?': type({ '[string]': 'string' }),
   'unset?': type('string[]'),
+}).onUndeclaredKey('reject'))
+
+/** `PUT /api/settings/backup-password`. Write-only: no route answers with the value. */
+export const backupPasswordSchema = lazy(() => type({
+  password: passwordValueSchema,
 }).onUndeclaredKey('reject'))
 
 export const tlsUploadSchema = lazy(() => type({

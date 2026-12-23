@@ -85,6 +85,8 @@ export interface BackupScheduleForm {
   hours: number
   keep: number
   scope: BackupScope | null
+  /** Omitted by a caller that does not edit it. */
+  encrypt?: boolean
 }
 
 /** The schema's own default retention, for a panel that predates the schedule and sends none. */
@@ -119,5 +121,7 @@ export function schedulePatch(stored: BackupScheduleConfig | undefined, form: Ba
   // The order the panel wrote the ids in is not part of what a scope means.
   if (!sameScope(form.scope, stored?.scope))
     patch.scope = form.scope
+  if (form.encrypt !== undefined && form.encrypt !== (stored?.encrypt === true))
+    patch.encrypt = form.encrypt
   return patch
 }

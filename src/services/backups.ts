@@ -11,7 +11,7 @@ import { type } from 'arktype'
 import { jobProblems, liftJobsDocument } from '#src/config/jobs'
 import { applyConfigMigrations, CONFIG_SCHEMA, planConfigMigrations } from '#src/config/migrations'
 import { parseGlobalSettings, parseServersFile, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
-import { KNOWN_SECRET_KEYS, mergeSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts, withoutInitialPassword } from '#src/config/secret-parts'
+import { archivableSecrets, KNOWN_SECRET_KEYS, mergeSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts } from '#src/config/secret-parts'
 import { parseWorkspacesFile } from '#src/config/workspaces'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
@@ -494,6 +494,8 @@ export class BackupService {
       onRestored?: () => void
       /** Records a dump this entry still has to load, so its next start runs the hook. */
       onLoadPending?: (workspaceId: string, serverId: string, dumpDir: string) => void
+      /** The stored password for scheduled archives; read only when one is about to be written. */
+      getSchedulePassword?: () => string | null
     },
   ) {}
 
@@ -522,6 +524,7 @@ export class BackupService {
       dir: this.directory,
       keep: config.keep,
       schedule: { ...config.schedule },
+      schedulePasswordSet: (this.options.getSchedulePassword?.() ?? null) !== null,
       lastAutomaticAt: this.lastAutomatic(),
       ...(this.scheduleError === null ? {} : { scheduleError: { ...this.scheduleError } }),
       includePaths: [...sources.includePaths],
@@ -563,7 +566,7 @@ export class BackupService {
   }
 
   /**
-   * `password` encrypts the archive; it is never stored. `automatic` keeps the two retention counts
+   * `password` encrypts the archive; this service never stores it. `automatic` keeps the two retention counts
    * apart, so a scheduled pass never prunes a manual backup.
    */
   async create(options: { password?: string, include?: string[], exclude?: string[], automatic?: boolean } = {}): Promise<{ ok: boolean, file?: BackupFile, error?: string, publicError?: string, warnings?: string[] }> {
@@ -623,7 +626,7 @@ export class BackupService {
         const fields = selectedSecretFields(entryId, source, scope, workspaceId)
         // A whole selection still strips the plaintext first-run password. Never fall back to copying the
         // original bytes: unreadable is not safe to copy verbatim.
-        const chosen = fields === null ? withoutInitialPassword(text) : pickSecrets(parseSecrets(text), fields)
+        const chosen = fields === null ? archivableSecrets(text) : pickSecrets(parseSecrets(text), fields)
         if (chosen === null)
           return
         const target = path.join(staging, relative)
@@ -1708,7 +1711,7 @@ export class BackupService {
     this.lastAttemptAt = now
     // The configured scope; omitted is the full default. A scope that lost everything meets `create`'s
     // "nothing was selected" refusal, so it shows on the page instead of writing empty archives.
-    void this.create({ automatic: true, ...scopeSelection(config.schedule.scope) })
+    void this.createScheduled(config)
       .then((result) => {
         // Remembered for the page: a silent failure looks like a schedule not yet due.
         if (result.ok) {
@@ -1730,6 +1733,15 @@ export class BackupService {
       .finally(() => {
         this.running = false
       })
+  }
+
+  /** One scheduled archive. A missing password fails the pass: it never falls back to a plain archive. */
+  private async createScheduled(config: BackupsConfig): ReturnType<BackupService['create']> {
+    const encrypt = config.schedule.encrypt === true
+    const password = encrypt ? this.options.getSchedulePassword?.() ?? null : null
+    if (encrypt && password === null)
+      return { ok: false, error: 'automatic backups are set to be encrypted, but no backup password is stored on this machine — set it again in Global settings → Backups' }
+    return await this.create({ automatic: true, ...(password === null ? {} : { password }), ...scopeSelection(config.schedule.scope) })
   }
 
   private resolveDir(): string {

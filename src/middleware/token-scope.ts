@@ -100,6 +100,9 @@ const RULES: Record<string, TokenScopeRule> = {
   'POST /api/backups': { scope: 'config', workspaceScoped: 'all' },
   'DELETE /api/backups/:name': { scope: 'config', workspaceScoped: 'all' },
   'POST /api/backups/restore': { scope: 'config', workspaceScoped: 'all' },
+  // The password opens every automatic archive, so it follows the archive routes.
+  'PUT /api/settings/backup-password': { scope: 'config', workspaceScoped: 'all' },
+  'DELETE /api/settings/backup-password': { scope: 'config', workspaceScoped: 'all' },
   'POST /api/host/temperature': { scope: 'config', workspaceScoped: false },
   'DELETE /api/host/temperature': { scope: 'config', workspaceScoped: false },
 

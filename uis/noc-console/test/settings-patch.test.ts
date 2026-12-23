@@ -88,6 +88,7 @@ function formFrom(view: ControlView, backups = backupsView()) {
       scheduleHours: Math.round((backups.schedule?.intervalMs ?? 0) / 3_600_000),
       scheduleKeep: backups.schedule?.keep ?? 7,
       scheduleScope: backups.schedule?.scope ?? null,
+      scheduleEncrypt: backups.schedule?.encrypt === true,
     },
   }
 }

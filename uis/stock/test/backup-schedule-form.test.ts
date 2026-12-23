@@ -53,6 +53,13 @@ describe('the backup schedule form', () => {
     expect(backupsPatch(custom, { ...customBaseline, scheduleScope: null })).toEqual({ schedule: { scope: null } })
   })
 
+  it('sends the encryption switch only when it moved', () => {
+    const plain = view({ intervalMs: 3_600_000, keep: 7 })
+    const baseline = backupsBaseline(plain)
+    expect(baseline.scheduleEncrypt).toBe(false)
+    expect(backupsPatch(plain, { ...baseline, scheduleEncrypt: true })).toEqual({ schedule: { encrypt: true } })
+  })
+
   it('keeps a scope an older panel never sent out of the patch', () => {
     const older = view({ intervalMs: 3_600_000, keep: 7 })
     expect(backupsBaseline(older).scheduleScope).toBeNull()

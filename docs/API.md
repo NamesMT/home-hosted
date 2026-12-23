@@ -176,6 +176,7 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `UNSUPPORTED_PLATFORM` | 400 | the engine has no build for this platform/architecture |
 | `BACKUP_FAILED` | 400 | the archive could not be written |
 | `BACKUP_NOT_FOUND` | 404 | no archive has that name |
+| `BACKUP_PASSWORD_IN_USE` | 409 | automatic backups are encrypted with that password; switch the encryption off first |
 | `MISSING_ARCHIVE` | 400 | a restore needs a backup name or an uploaded file |
 | `INVALID_INCLUDE` | 400 | an upload's `include` field is not a JSON array of item ids |
 | `INVALID_EXCLUDE` | 400 | an upload's `exclude` field is not a JSON array of item ids |

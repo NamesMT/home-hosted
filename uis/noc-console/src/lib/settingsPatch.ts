@@ -61,6 +61,7 @@ export interface BackupsForm {
   scheduleKeep: number
   /** `null` is the whole default scope — what an untouched schedule has always captured. */
   scheduleScope: BackupScope | null
+  scheduleEncrypt: boolean
 }
 
 export interface GlobalSettingsForm {
@@ -207,12 +208,14 @@ export function buildGlobalPatch(input: {
             intervalMs: filledBackups.scheduleEnabled ? filledBackups.scheduleHours * 3_600_000 : 0,
             keep: filledBackups.scheduleKeep,
             ...(filledBackups.scheduleScope === null ? {} : { scope: filledBackups.scheduleScope }),
+            encrypt: filledBackups.scheduleEncrypt,
           },
       {
         enabled: form.backups.scheduleEnabled,
         hours: form.backups.scheduleHours,
         keep: form.backups.scheduleKeep,
         scope: form.backups.scheduleScope,
+        encrypt: form.backups.scheduleEncrypt,
       },
     )
 
