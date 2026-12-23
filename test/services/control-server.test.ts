@@ -7,6 +7,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterResponse } from '#src/helpers/deferred'
 import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { hasOpenssl } from '../support/capabilities'
 import { testPort } from '../support/ports'
@@ -66,6 +67,27 @@ function tracked(server: ControlServer): ControlServer {
 }
 
 describe('control server', () => {
+  it('sends the whole answer to a request that restarts it', async () => {
+    const port = await freePort()
+    const body = 'x'.repeat(200_000)
+    let restarted: Promise<unknown> = Promise.resolve()
+    const server: ControlServer = tracked(new ControlServer({
+      fetch: async () => {
+        afterResponse(async () => {
+          restarted = server.restart()
+        })
+        // What a real middleware chain takes after the handler, and longer than a bare `setImmediate` waits.
+        await new Promise(resolve => setTimeout(resolve, 50))
+        return new Response(body)
+      },
+      trustProxy: () => false,
+      tls: () => null,
+    }, { host: 'local', port }))
+    await server.start()
+    expect((await get(`http://127.0.0.1:${port}`))?.body.length).toBe(body.length)
+    await expect.poll(async () => restarted).toEqual({ ok: true })
+  })
+
   it('binds, serves and reports the endpoint it actually bound', async () => {
     const port = await freePort()
     const server = tracked(new ControlServer({

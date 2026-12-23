@@ -1,3 +1,4 @@
+import type { ControlView, SettingsPatch } from '@shared/contracts'
 import { endpointAnswers, waitForEndpoint } from '@shared/endpoint'
 
 /** What the settings and TLS routes say about the listener. */
@@ -21,9 +22,17 @@ export function moveTarget(move: ListenerMove): string | null {
   return move.rebinding ? new URL(move.targetUrl ?? move.control.url).origin : null
 }
 
+/** Whether the panel listens the way it was asked to: one that cannot goes back, and so do its settings. */
+export function moveKept(asked: SettingsPatch['control'], now: ControlView): boolean {
+  return (asked?.host ?? now.host) === now.host
+    && (asked?.port ?? now.port) === now.port
+    && (asked?.tls?.enabled ?? now.tls.enabled) === now.tls.enabled
+    && (asked?.auth?.trustProxy ?? now.auth.trustProxy) === now.auth.trustProxy
+}
+
 /** Waits for the panel at `target`, and takes this page there when that is another address. */
 export async function followMove(target: string, timeoutMs = 10_000): Promise<MoveOutcome> {
-  const { origin, protocol, pathname } = window.location
+  const { origin, protocol, pathname, search, hash } = window.location
   await pause(SETTLE_MS)
   if (target === origin)
     return await waitForEndpoint(target, timeoutMs) ? 'reconnected' : 'failed'
@@ -38,7 +47,7 @@ export async function followMove(target: string, timeoutMs = 10_000): Promise<Mo
     if (!arrived && blind)
       gone = await endpointAnswers(origin) ? 0 : gone + 1
     if (arrived || gone >= 3) {
-      window.location.replace(`${target}${pathname}`)
+      window.location.replace(`${target}${pathname}${search}${hash}`)
       return 'leaving'
     }
     await pause(POLL_MS)

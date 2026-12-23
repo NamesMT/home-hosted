@@ -1,5 +1,6 @@
+import type { ControlView } from '@shared/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followMove, moveTarget } from '../followMove'
+import { followMove, moveKept, moveTarget } from '../followMove'
 
 const HERE = 'http://127.0.0.1:3999'
 const replace = vi.fn()
@@ -7,7 +8,7 @@ const replace = vi.fn()
 let up: Set<string>
 
 function page(origin: string): void {
-  const location = { origin, protocol: new URL(origin).protocol, pathname: '/global/settings', replace }
+  const location = { origin, protocol: new URL(origin).protocol, pathname: '/global/settings', search: '?section=tls', hash: '', replace }
   vi.stubGlobal('location', location)
   vi.stubGlobal('window', { location })
 }
@@ -46,6 +47,16 @@ describe('moveTarget', () => {
   })
 })
 
+describe('moveKept', () => {
+  it('notices each listener setting that went back', () => {
+    const now = { host: 'local', port: 3999, tls: { enabled: false }, auth: { trustProxy: false } } as unknown as ControlView
+    expect(moveKept(undefined, now)).toBe(true)
+    expect(moveKept({ host: 'local', port: 3999 }, now)).toBe(true)
+    for (const asked of [{ host: 'lan' }, { port: 4000 }, { tls: { enabled: true } }, { auth: { trustProxy: true } }] as const)
+      expect(moveKept(asked, now), JSON.stringify(asked)).toBe(false)
+  })
+})
+
 describe('followMove', () => {
   it('reconnects in place when the address stays', async () => {
     expect(await outcome(HERE, () => up.add(HERE))).toBe('reconnected')
@@ -55,7 +66,7 @@ describe('followMove', () => {
   it('takes the same page to a new address once it answers', async () => {
     up.add(HERE)
     expect(await outcome('http://127.0.0.1:4000', () => up.add('http://127.0.0.1:4000'))).toBe('leaving')
-    expect(replace).toHaveBeenCalledWith('http://127.0.0.1:4000/global/settings')
+    expect(replace).toHaveBeenCalledWith('http://127.0.0.1:4000/global/settings?section=tls')
   })
 
   it('goes to https the browser cannot check, but only once the old address is gone', async () => {
@@ -66,7 +77,7 @@ describe('followMove', () => {
     up.clear()
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await result).toBe('leaving')
-    expect(replace).toHaveBeenCalledWith('https://127.0.0.1:3999/global/settings')
+    expect(replace).toHaveBeenCalledWith('https://127.0.0.1:3999/global/settings?section=tls')
   })
 
   it('stays, and says so, when the panel never moved', async () => {

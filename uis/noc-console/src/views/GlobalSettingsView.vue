@@ -9,7 +9,7 @@ import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
-import { followMove, moveTarget } from '@ui-shared/followMove'
+import { followMove, moveKept, moveTarget } from '@ui-shared/followMove'
 import { useBackupSelection } from '@ui-shared/useBackupSelection'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
@@ -346,6 +346,11 @@ async function saveSettings(): Promise<void> {
 
     if (await followPanel(saved, settingsMessage, settingsError))
       await control.refresh()
+    if (saved.rebinding && settingsError.value === null && controlView.value !== null && !moveKept(globalPatch.control, controlView.value)) {
+      settingsMessage.value = null
+      settingsError.value = 'the control panel could not listen that way, so it went back to its old listener settings'
+      flash(settingsError.value, 'error')
+    }
   }
   finally {
     saving.value = false

@@ -4,6 +4,7 @@ import type { FormSnapshots, GlobalSettingsForm } from '@/components/settings/se
 import type { SettingsView } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
+import { moveKept } from '@ui-shared/followMove'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import AuthenticationSection from '@/components/settings/AuthenticationSection.vue'
@@ -190,8 +191,11 @@ async function save(): Promise<void> {
     saveMessage.value = t('views.globalSettings.saved')
     toasts.success(t('views.globalSettings.savedToast'))
     // What was saved is what live state holds now, so every block may follow it again.
+    settingsConfig.value = result
     files.forget()
     syncFromLive()
+    if (!result.rebinding)
+      return
 
     // Before anything else is asked of a panel that is about to be away.
     const { leaving, failure } = await followRebinding(result)
@@ -203,10 +207,13 @@ async function save(): Promise<void> {
       saveMessage.value = null
       saveError.value = failure
     }
-    if (result.rebinding)
-      await control.refresh()
+    await control.refresh()
     await loadConfig()
     syncFromLive()
+    if (failure === null && controlView.value !== null && !moveKept(pending.control, controlView.value)) {
+      saveMessage.value = null
+      saveError.value = t('settings.rebind.reverted')
+    }
   }
   finally {
     saving.value = false

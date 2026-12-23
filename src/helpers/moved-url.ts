@@ -19,10 +19,10 @@ export function urlAfterMove(origin: string | undefined, live: Readonly<ControlE
     return fallback
   const page = new URL(origin)
   const port = page.port.length > 0 ? Number(page.port) : page.protocol === 'https:' ? 443 : 80
-  // Not the port the panel listens on: a proxy or a tunnel is in between, and its address does not move.
-  if (port !== live.port)
+  // Not what the panel listens on: a proxy or a tunnel is in between, and its address does not move.
+  if (port !== live.port || page.protocol !== `${live.protocol}:`)
     return page.origin
-  return answersAt(page.hostname, bindHost(next.host)) ? `${next.protocol}://${page.hostname}:${next.port}` : fallback
+  return next.host === live.host || answersAt(page.hostname, bindHost(next.host)) ? `${next.protocol}://${page.hostname}:${next.port}` : fallback
 }
 
 function answersAt(hostname: string, bound: string): boolean {

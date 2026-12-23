@@ -690,7 +690,7 @@ export async function followRebinding(result: ListenerMove): Promise<FollowedMov
     tone: 'info',
     title: t('settings.rebind.reconnecting'),
     description: target === window.location.origin ? undefined : t('settings.rebind.moving', { target }),
-  }, 0)
+  }, 15_000)
   const outcome = await followMove(target)
   if (outcome === 'leaving')
     return { leaving: true, failure: null }
