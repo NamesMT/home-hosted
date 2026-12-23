@@ -179,6 +179,11 @@ machine uses the `run.json` channel like the rest of the CLI, so it acts with ev
 `--scope` narrows it. Configure client approval explicitly; the tools that declare
 or change a server or job need `config`, which is command execution.
 
+Anyone who can make a server log a line can put text in front of an agent. The tools therefore mark
+process output as untrusted, between boundary lines a log cannot forge, and remove terminal control
+sequences ([CLI.md](./CLI.md#mcp)). That labels the text; it does not stop a model from following it, so
+keep the scopes narrow for an agent that reads logs.
+
 ## Behind a proxy
 
 `control.auth.trustProxy` decides whose `X-Forwarded-For` names the client:

@@ -442,6 +442,11 @@ expect.
   to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.
+- **Output is marked as untrusted.** What a server or job printed (`server_logs`, `job_log`, and the crash
+  stderr in `get_server` and a failed wait) comes between a `BEGIN` and an `END UNTRUSTED OUTPUT` line that
+  name its source and share a random marker, new in every answer, so a log line cannot end the block.
+  Terminal control sequences are removed. In structured content, `lastStderr` stays a list of strings and
+  the two lines are its first and last items.
 - **Search the logs.** `server_logs` takes `search`, `stream` (`stdout`, `stderr`, `system`) and `after`,
   the cursor an earlier answer ended with, to read only what is new. These read the kept log files. With
   `logs.persist` off they filter the lines still in memory, and the answer says so.

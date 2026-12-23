@@ -20,7 +20,7 @@ contract, and the two UIs in `uis/` are ordinary clients of it. pnpm; user docs 
 | `src/config/*` | settings/workspace stores, parsing, patches, migrations, secrets |
 | `src/helpers/*` | cross-layer utilities: `paths`, `daemon` (run.json + loopback probe), `error`, `validator`, `atomic`, `template`, `env-file`, `config-text`, `logger`, `factory`, `openapi`, … Below `services`/`api`/`cli`; may read `providers`, `config`, `middleware`, `shared`. Look here before writing a utility, and add one only when it is genuinely cross-layer |
 | `src/middleware/*` | `host` (DNS-rebinding guard), `auth` (session/token, CSRF), `loopback` (what counts as "this machine") |
-| `src/mcp/*` | the MCP server: `protocol.ts` (JSON-RPC, both protocol eras, no transport) and `tools.ts` (each tool a call on `/api`). No Node imports: `src/cli/mcp.ts` (the stdio bridge) answers from it while the panel is down. `src/api/mcp.ts` is the HTTP transport |
+| `src/mcp/*` | the MCP server: `protocol.ts` (JSON-RPC, both protocol eras, no transport), `tools.ts` (each tool a call on `/api`) and `output.ts` (the boundary around process output). No Node imports: `src/cli/mcp.ts` (the stdio bridge) answers from it while the panel is down. `src/api/mcp.ts` is the HTTP transport |
 | `src/shared/*` | the only code both the panel and the UIs may import: `contracts.ts` (every ArkType schema), the API client, formatters, form logic. Imports flow into it, never out. Not every member is used by both sides. **No Vue, no `node:`** |
 | `uis/<name>/` | Vite + Vue UIs: `stock` ships in the package, `noc-console` is a release asset |
 
