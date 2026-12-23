@@ -6,6 +6,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { agreed, bold, dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { errorMessage } from '#src/shared/error-message'
@@ -160,10 +161,6 @@ type Scope = { kind: 'all' } | { kind: 'include', ids: string[] }
 
 type RestoreSource = { kind: 'name', name: string } | { kind: 'from', path: string }
 
-function splitIds(raw: string): string[] {
-  return raw.split(',').map(part => part.trim()).filter(part => part.length > 0)
-}
-
 /** `null` means "neither flag"; every other combination is decided here, before any panel lookup. */
 function parseScope(all: boolean, raw: string | undefined): Scope | null {
   if (all && raw !== undefined)
@@ -172,7 +169,7 @@ function parseScope(all: boolean, raw: string | undefined): Scope | null {
     return { kind: 'all' }
   if (raw === undefined)
     return null
-  const ids = splitIds(raw)
+  const ids = commaList(raw)
   if (ids.length === 0)
     fail('--include is empty — name the ids to act on, or pass --all for everything')
   return { kind: 'include', ids }
@@ -216,7 +213,7 @@ function assertKnown(ids: string[] | undefined, entries: PlanItem[], flag: strin
 function parseExclude(raw: string | undefined): string[] | undefined {
   if (raw === undefined)
     return undefined
-  const ids = splitIds(raw)
+  const ids = commaList(raw)
   if (ids.length === 0)
     fail('--exclude is empty — name the ids to leave out, or drop the flag')
   return ids

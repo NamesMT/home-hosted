@@ -205,7 +205,8 @@ home-hosted deploy web --json       # { server, ok, failedStep?, error?, duratio
 ```
 
 With the panel down it runs the same steps, records the deploy in the
-[audit log](SECURITY.md#who-changed-what) and says nothing was restarted.
+[audit log](SECURITY.md#who-changed-what) and says nothing was restarted. A workspace that is no longer
+declared is refused, even with its files still on disk.
 
 ## Jobs
 

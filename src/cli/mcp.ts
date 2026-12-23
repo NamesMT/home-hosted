@@ -19,6 +19,7 @@ import process from 'node:process'
 import readline from 'node:readline'
 import { defineCommand } from 'citty'
 import { fail, portableInvocation } from '#src/cli/io'
+import { scopeList } from '#src/cli/values'
 import { isStandalone } from '#src/helpers/runtime'
 import { shellQuote } from '#src/helpers/shell'
 import { API_TOKEN_SCOPES, MCP_SCOPE_HEADER } from '#src/shared/api-scopes'
@@ -33,13 +34,7 @@ export const mcpArgs = {
 export function mcpScopes(raw: string | undefined): ApiTokenScope[] | null | { error: string } {
   if (raw === undefined)
     return null
-  const asked = [...new Set(raw.split(',').map(scope => scope.trim()).filter(scope => scope.length > 0))]
-  if (asked.length === 0)
-    return { error: '--scope needs at least one scope' }
-  const unknown = asked.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
-  if (unknown.length > 0)
-    return { error: `unknown scope ${unknown.join(', ')} — expected any of ${API_TOKEN_SCOPES.join(', ')}` }
-  return asked as ApiTokenScope[]
+  return scopeList(raw) as ApiTokenScope[] | { error: string }
 }
 
 /**

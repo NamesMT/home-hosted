@@ -1,4 +1,4 @@
-import { invocation } from '#src/cli/io'
+import { openWorkspaceStore } from '#src/cli/offline-store'
 import { addServerEntry } from '#src/helpers/server-create'
 
 /**
@@ -24,29 +24,7 @@ export async function addServerEntryOffline(entry: Record<string, unknown>, work
     return
   }
 
-  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
-  const { WorkspaceRegistry } = await import('#src/config/workspaces')
-  const { WorkspaceStore } = await import('#src/config/store')
-  const { workspaceServersPath, workspaceSettingsPath, workspacesPath } = await import('#src/helpers/paths')
-  const fs = await import('node:fs')
-
-  const id = workspace === undefined || workspace.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspace
-  if (fs.existsSync(workspacesPath)) {
-    const registry = new WorkspaceRegistry(workspacesPath)
-    registry.load({ write: false })
-    if (registry.configError !== null)
-      throw new Error(`cannot read ${workspacesPath}: ${registry.configError}`)
-    if (!registry.all().some(known => known.id === id))
-      throw new Error(`unknown workspace "${id}"`)
-  }
-  else if (id !== 'default') {
-    throw new Error(`unknown workspace "${id}" — this home has only the default workspace`)
-  }
-
-  const store = new WorkspaceStore(id, workspaceSettingsPath(id), workspaceServersPath(id))
-  store.load()
-  if (store.pendingMigrations.length > 0)
-    throw new Error(`the config for workspace "${id}" needs \`${invocation()} migrate\` first`)
+  const { id, store } = await openWorkspaceStore(workspace)
   addServerEntry(store, entry)
   await (await import('#src/cli/audit')).auditCli('import', { workspace: id, id: String(entry.id) })
 }

@@ -46,16 +46,8 @@ export const deployCommand = defineCommand({
       return
     }
 
-    const [{ WorkspaceStore }, { readDefaultWorkspaceId }, { workspaceServersPath, workspaceSettingsPath, workspacesPath }] = await Promise.all([
-      import('#src/config/store'),
-      import('#src/config/workspace-ids'),
-      import('#src/helpers/paths'),
-    ])
-    const workspaceId = workspace === undefined || workspace.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspace
-    const store = new WorkspaceStore(workspaceId, workspaceSettingsPath(workspaceId), workspaceServersPath(workspaceId))
-    store.load({ write: false })
-    if (store.configError !== null)
-      fail(`cannot read the config for workspace "${workspaceId}": ${store.configError}`)
+    const { openOfflineStore } = await import('#src/cli/offline-store')
+    const { id: workspaceId, store } = await openOfflineStore(workspace, { write: false })
     const entry = store.getServer(id)
     if (entry === undefined)
       fail(`unknown server "${id}" in workspace "${workspaceId}"${await declaredElsewhere({ kind: 'server', id, command: 'deploy' })}`)

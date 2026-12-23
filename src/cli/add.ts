@@ -3,6 +3,7 @@ import { defineCommand, parseArgs } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
 import { envSecretNote, patchArgs, patchFlagsFrom } from '#src/cli/server-config'
 import { plainId } from '#src/cli/server-ref'
+import { commaList, decimalPort } from '#src/cli/values'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -57,16 +58,15 @@ export function buildServerEntry(input: AddInput): { entry: Record<string, unkno
     warnings.push(`the command "${command}" contains a space, so it is run as one program of that name, not as a shell line — to run ${program} with arguments, leave them unquoted: \`add ${id} -- ${[program, ...rest, ...args].join(' ')}\``)
   }
 
-  const secretEnv = [...new Set((input.secretEnv ?? []).flatMap(value => value.split(',')).map(name => name.trim()).filter(name => name.length > 0))]
+  const secretEnv = [...new Set((input.secretEnv ?? []).flatMap(commaList))]
   const badName = secretEnv.find(name => !/^[A-Z_]\w*$/i.test(name))
   if (badName !== undefined)
     return { error: `invalid --secret-env name "${badName}": a letter or underscore, then letters, digits or underscores` }
 
   let port: number | undefined
   if (input.port !== undefined) {
-    const raw = input.port.trim()
-    port = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN
-    if (!Number.isInteger(port) || port <= 0 || port > 65535)
+    port = decimalPort(input.port) ?? undefined
+    if (port === undefined)
       return { error: `invalid port: ${input.port}` }
   }
   if (input.cwd !== undefined && input.cwd.trim().length === 0)

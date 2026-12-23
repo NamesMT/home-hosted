@@ -42,7 +42,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
 }
 
 /** `import-plan` is the pure half of `import`: no `#src` value import, only an erased `import type`. */
-const ALWAYS_PURE = new Set(['io', 'nearest', 'args', 'backup-offline', 'import-plan', 'account', 'update-notice'])
+const ALWAYS_PURE = new Set(['io', 'nearest', 'args', 'backup-offline', 'import-plan', 'account', 'update-notice', 'values'])
 
 function cliImports(text: string): Array<{ specifier: string, symbols: string[] }> {
   const found: Array<{ specifier: string, symbols: string[] }> = []

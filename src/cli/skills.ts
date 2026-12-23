@@ -17,6 +17,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { commaList } from '#src/cli/values'
 import { SKILL_TARGET_IDS } from '#src/helpers/agent-skill-install'
 
 export const skillsArgs = {
@@ -49,7 +50,7 @@ export interface ParsedSkillsFlags {
 }
 
 function listOf(value: string | string[] | undefined): string[] {
-  return (value === undefined ? [] : [value].flat()).flatMap(item => item.split(',')).map(item => item.trim()).filter(item => item.length > 0)
+  return (value === undefined ? [] : [value].flat()).flatMap(commaList)
 }
 
 /** The action and what it acts on, or a refusal. */

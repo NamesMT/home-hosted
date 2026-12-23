@@ -2,6 +2,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { createSharedCommand } from '#src/cli/account-shared'
 import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { commaList, scopeList } from '#src/cli/values'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
 import { isProgramAccount, SHARED_ACCOUNT_ID } from '#src/config/shared-account'
 import { errorMessage } from '#src/shared/error-message'
@@ -42,7 +43,7 @@ async function openSettings(write: boolean): Promise<import('#src/config/setting
 function workspacesOf(raw: unknown): string[] | undefined {
   if (typeof raw !== 'string' || raw.trim().length === 0)
     return undefined
-  const ids = raw.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
+  const ids = commaList(raw)
   if (ids.length === 0)
     fail('-w names no workspace')
   return ids
@@ -67,7 +68,7 @@ function serversOf(raw: unknown): { kind: 'absent' } | { kind: 'clear' } | { kin
     return { kind: 'clear' }
   if (text === NO_SERVER)
     return { kind: 'none' }
-  return { kind: 'list', ids: text.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0) }
+  return { kind: 'list', ids: commaList(text) }
 }
 
 function unknownAccount(id: string): never {
@@ -382,11 +383,8 @@ export const accountCommand = defineCommand({
 function parseScopes(raw: unknown): string[] | null {
   if (raw === undefined)
     return null
-  const wanted = typeof raw === 'string' ? raw.split(',').map(scope => scope.trim()).filter(Boolean) : []
-  if (wanted.length === 0)
-    fail('--scope needs at least one scope, for example `--scope read`')
-  const unknown = wanted.filter(scope => !(API_TOKEN_SCOPES as readonly string[]).includes(scope))
-  if (unknown.length > 0)
-    fail(`unknown scope${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')} — expected any of ${API_TOKEN_SCOPES.join(', ')}`)
-  return [...new Set(wanted)]
+  const scopes = scopeList(raw)
+  if ('error' in scopes)
+    fail(scopes.error)
+  return scopes
 }

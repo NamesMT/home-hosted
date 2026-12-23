@@ -13,7 +13,6 @@ import { errorMessage } from '#src/shared/error-message'
 
 interface SecretContext {
   workspace: string
-  store: import('#src/config/store').WorkspaceStore
   secrets: import('#src/config/secrets').SecretsStore
   secretEnv: string[]
   /** Servers and jobs are separate key spaces (`serverEnv`/`jobEnv`); the two maps must never be crossed. */
@@ -25,55 +24,32 @@ interface SecretContext {
  * route is reported as "restart it", not "no such server".
  */
 async function readContext(command: string, id: string, workspaceFlag: string | undefined, online: boolean, runtime: import('#src/helpers/daemon').Runtime): Promise<SecretContext> {
-  const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
-  const { workspacesPath } = await import('#src/helpers/paths')
-  const fs = await import('node:fs')
-  const workspace = workspaceFlag === undefined || workspaceFlag.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspaceFlag
-
   if (online) {
-    const where = workspace === 'default' ? '' : `?workspace=${encodeURIComponent(workspace)}`
+    const { readDefaultWorkspaceId } = await import('#src/config/workspace-ids')
+    const { workspacesPath } = await import('#src/helpers/paths')
+    const workspace = workspaceFlag === undefined || workspaceFlag.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspaceFlag
+    const where = `?workspace=${encodeURIComponent(workspace)}`
     const servers = await controlList(runtime, `/_hh/servers${where}`, 'servers', workspace)
     const found = servers.find(server => server.id === id)
     if (found !== undefined)
-      return { workspace, store: null as never, secrets: null as never, secretEnv: found.config?.secretEnv ?? [], domain: 'server' }
+      return { workspace, secrets: null as never, secretEnv: found.config?.secretEnv ?? [], domain: 'server' }
 
     const jobs = await controlList(runtime, `/_hh/jobs${where}`, 'jobs', workspace)
     const job = jobs.find(entry => entry.id === id)
     if (job !== undefined)
-      return { workspace, store: null as never, secrets: null as never, secretEnv: job.secretEnv ?? [], domain: 'job' }
+      return { workspace, secrets: null as never, secretEnv: job.secretEnv ?? [], domain: 'job' }
 
     return unknownTarget(command, id, workspace)
   }
 
-  const [{ WorkspaceStore }, { SecretsStore }, { workspaceSecretsPath, workspaceServersPath, workspaceSettingsPath, workspaceJobsPath }] = await Promise.all([
-    import('#src/config/store'),
-    import('#src/config/secrets'),
-    import('#src/helpers/paths'),
-  ])
-  // Checked first: an unknown workspace would otherwise be seeded by the store.
-  const { WorkspaceRegistry } = await import('#src/config/workspaces')
-  if (fs.existsSync(workspacesPath)) {
-    const registry = new WorkspaceRegistry(workspacesPath)
-    registry.load({ write: false })
-    if (registry.configError !== null)
-      fail(`cannot read ${workspacesPath}: ${registry.configError}`)
-    if (!registry.all().some(known => known.id === workspace)) {
-      const known = registry.all().map(entry => entry.id).join(', ')
-      fail(`unknown workspace "${workspace}"${known.length === 0 ? '' : ` (known: ${known})`}`)
-    }
-  }
-  else if (workspace !== 'default') {
-    fail(`unknown workspace "${workspace}" — this home has only the default workspace`)
-  }
-
+  const { openOfflineStore } = await import('#src/cli/offline-store')
+  const { id: workspace, store } = await openOfflineStore(workspaceFlag, { write: false })
+  const { SecretsStore } = await import('#src/config/secrets')
+  const { workspaceJobsPath, workspaceSecretsPath } = await import('#src/helpers/paths')
   const secrets = new SecretsStore(workspaceSecretsPath(workspace), undefined, 'workspace')
-  const store = new WorkspaceStore(workspace, workspaceSettingsPath(workspace), workspaceServersPath(workspace))
-  store.load({ write: false })
-  if (store.configError !== null)
-    fail(`cannot read the config for workspace "${workspace}": ${store.configError}`)
   const entry = store.getServer(id)
   if (entry !== undefined)
-    return { workspace, store, secrets, secretEnv: entry.secretEnv, domain: 'server' }
+    return { workspace, secrets, secretEnv: entry.secretEnv, domain: 'server' }
 
   const { JobStore } = await import('#src/config/jobs')
   let job: { secretEnv?: string[] } | null = null
@@ -84,7 +60,7 @@ async function readContext(command: string, id: string, workspaceFlag: string | 
     fail(`cannot read the jobs for workspace "${workspace}": ${errorMessage(error)}`)
   }
   if (job !== null)
-    return { workspace, store, secrets, secretEnv: job.secretEnv ?? [], domain: 'job' }
+    return { workspace, secrets, secretEnv: job.secretEnv ?? [], domain: 'job' }
 
   return unknownTarget(command, id, workspace)
 }
@@ -119,7 +95,7 @@ async function controlList(
 async function apply(id: string, workspace: string, domain: 'server' | 'job', body: { set?: Record<string, string>, unset?: string[] }, runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
   if (runtime !== null) {
     const { requestControl } = await import('#src/helpers/daemon')
-    const where = workspace === 'default' ? '' : `?workspace=${encodeURIComponent(workspace)}`
+    const where = `?workspace=${encodeURIComponent(workspace)}`
     // A job writes through its own route, to `jobEnv`, never the server map of the same name.
     const path = domain === 'job' ? '/_hh/jobs/secrets' : '/_hh/servers/secrets'
     const answer = await requestControl(runtime, `${path}/${encodeURIComponent(id)}${where}`, 15_000, 'POST', body)
@@ -214,7 +190,7 @@ export const secretCommand = defineCommand({
     const context = await readContext(command, id, workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime)
 
     if (command === 'ls') {
-      const where = context.workspace === 'default' ? '' : `?workspace=${encodeURIComponent(context.workspace)}`
+      const where = `?workspace=${encodeURIComponent(context.workspace)}`
       const stored = runtime === null
         ? (context.domain === 'job' ? Object.keys(context.secrets.jobEnv(id)) : context.secrets.serverEnvNames(id)).sort()
         : await (async () => {

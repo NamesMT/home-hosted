@@ -4,6 +4,7 @@ import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, paint, printJson, refusal } from '#src/cli/io'
 import { liveControl } from '#src/cli/panel-api'
 import { isUnhealthy, readPanelState, reasonOf, serverNeedsAttention, STATE_PATH, stateFrom } from '#src/cli/panel-state'
+import { decimalPort } from '#src/cli/values'
 import { shellQuote } from '#src/helpers/shell'
 
 /**
@@ -246,8 +247,8 @@ export function portLine(use: PortUse, live: boolean): string {
 
 /** A whole decimal port, or a refusal. */
 function readPort(raw: string): number {
-  const port = /^\d+$/.test(raw) ? Number(raw) : 0
-  if (port < 1 || port > 65_535)
+  const port = decimalPort(raw)
+  if (port === null)
     fail(`--port takes a whole number from 1 to 65535, not "${raw}"`)
   return port
 }

@@ -7,6 +7,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { buildDaemonArgv } from '#src/cli/args'
 import { bold, delay, dim, fail, firstRunPasswordState, green, invocation, paint, unrecordedFirstRunHint } from '#src/cli/io'
+import { decimalPort } from '#src/cli/values'
 import { rotateLog, tailLog } from '#src/helpers/daemon-log'
 import { cliLaunch } from '#src/helpers/runtime'
 import { versionMismatchNote } from '#src/helpers/version'
@@ -37,10 +38,8 @@ interface RawUpArgs {
 export function toUpFlags(args: RawUpArgs): UpFlags {
   let port: number | undefined
   if (args.port !== undefined) {
-    // The whole argument must be decimal: `parseInt` takes a prefix, so `1e3` would bind port 1.
-    const raw = args.port.trim()
-    port = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN
-    if (!Number.isInteger(port) || port <= 0 || port > 65535)
+    port = decimalPort(args.port) ?? undefined
+    if (port === undefined)
       fail(`invalid port: ${args.port}`)
   }
 
