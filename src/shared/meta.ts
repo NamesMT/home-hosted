@@ -5,7 +5,7 @@ import type { CredentialKind, CredentialView } from './contracts'
 
 /**
  * The moves that would let a stolen API token replace the panel's owner; each is a `SESSION_REQUIRED`
- * refusal in `src/api/`. A token is still **full admin** — never describe this list as less authority.
+ * refusal in `src/api/`, whatever the token's scopes. What else it may do is its scopes and limits.
  */
 const REFUSED_TO_TOKEN: readonly string[] = [
   'password.clear',

@@ -434,7 +434,7 @@ export const serverSchema = lazy(() => type({
   deploy: deployOrNullSchema.optional(),
   /** Run before this entry's data is captured, writing into `{dumpDir}`; a failed dump refuses the backup. */
   dump: backupHookOrNullSchema.optional(),
-  /** Run after this entry's data is restored, reading from `{dumpDir}`. Its server is stopped first. */
+  /** Run after a restore, reading from `{dumpDir}`, once the started entry answers on its port (or after `waitMs` without one). */
   load: backupHookOrNullSchema.optional(),
   port: portSchema.optional(),
   bind: bindSchema.default(() => 'local' as const),

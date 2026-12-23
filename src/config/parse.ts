@@ -31,7 +31,7 @@ export interface ConfigParse<T> {
   unknownKeys: string[]
   /** Real but non-blocking problems: supervision still runs, the file is still used. */
   warnings: string[]
-  /** The shape the file declares; an unstamped file reads as the current one. */
+  /** The shape the file declares; an unstamped file reads as `UNSTAMPED_SCHEMA`, the oldest. */
   schemaVersion: number
   writtenBy: string | null
 }

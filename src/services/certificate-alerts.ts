@@ -51,7 +51,7 @@ function describe(certificate: ServedCertificate, names: string[], now: number):
         hint: 'Check that the name points to this machine and that ports 80 and 443 (or the DNS-01 account) reach it; the Reverse Proxy page shows the engine log.',
       }
     case 'uploaded':
-      return { label: shortList(names), names, detail: reasonLine(start), hint: 'Upload a renewed certificate on the Reverse Proxy page, under Manual certificate.' }
+      return { label: shortList(names), names, detail: reasonLine(start), hint: 'Upload a renewed certificate on the Reverse Proxy page, under Uploaded certificates.' }
     case 'panel':
       return { label: shortList(names), names, detail: reasonLine(start), hint: 'Upload a renewed certificate for the panel under Global settings → TLS.' }
   }

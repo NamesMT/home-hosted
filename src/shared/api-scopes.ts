@@ -8,8 +8,8 @@
  *
  * - `read` — the readings: state, metrics, config and the live feed — every `GET` except an archive;
  * - `logs` — what the servers and jobs print (`GET …/logs`, `…/log`), which carries whatever they log;
- * - `lifecycle` — start, stop, restart, free-port, clear-logs. Start, stop and restart can be
- *   limited to named servers (`servers` on a credential), which is what an agent diagnosing needs;
+ * - `lifecycle` — start, stop, restart, deploy, free-port, clear-logs, and running or stopping jobs.
+ *   Start, stop, restart and deploy can be limited to named servers (`servers` on a credential), which is what an agent diagnosing needs;
  * - `config` — server, workspace and settings writes, and backups;
  * - `proxy` — the reverse proxy: the engine, its routes and its certificates;
  * - `admin` — everything, including tokens, the password, UI install and restoring secrets.
