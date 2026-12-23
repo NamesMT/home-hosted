@@ -1064,7 +1064,7 @@ describe('settings route: listener and UI upload', () => {
     expect(on.status).toBe(200)
   })
 
-  it('refuses a UI upload made with an API token, before reading it', async () => {
+  it('refuses a UI upload made with a bearer credential, before reading it', async () => {
     const created = await fixture()
     const token = generateAccountSecret()
     const bearer = setApiToken(created, token)

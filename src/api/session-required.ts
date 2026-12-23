@@ -20,7 +20,7 @@ import { accessRefusal, guardIdentity, requestIdentity } from '#src/middleware/a
 export function requireSession(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint = `${invocation()} account`): AuthIdentity {
   const identity = guardIdentity(c) ?? requestIdentity(c, deps.auth)
   if (identity.method === 'token')
-    throw new DetailedError(`${what} needs a signed-in session, not an API token — sign in at the panel, or run \`${hint}\` on the machine`, { statusCode: 403, code: 'SESSION_REQUIRED' })
+    throw new DetailedError(`${what} needs a signed-in session, not a bearer credential — sign in at the panel, or run \`${hint}\` on the machine`, { statusCode: 403, code: 'SESSION_REQUIRED' })
   if (!identity.authenticated) {
     const refusal = accessRefusal(c, deps.auth, identity)
     if (refusal !== null)

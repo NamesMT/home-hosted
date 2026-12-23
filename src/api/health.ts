@@ -39,7 +39,7 @@ export function createHealthRoute(deps: AppDeps) {
         // Every workspace's servers, so a crash anywhere degrades the panel.
         const servers = state.workspaces.flatMap(workspace => workspace.servers)
         const broken = servers.filter(needsAttention)
-        // Detail is for a signed-in browser, an API token, or the local channel's token (what `status`
+        // Detail is for a signed-in browser, a bearer credential, or the local channel's token (what `status`
         // holds); the status line stays public.
         const local = localControlRefusal(c, deps.runtimeToken) === null
         const authenticated = local || requestIdentity(c, deps.auth).authenticated

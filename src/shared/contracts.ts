@@ -274,7 +274,7 @@ export type JobOutcome = typeof jobOutcomeSchema.infer
 
 /**
  * Who caused an event: `policy` is the panel itself, `boot` autostart, `user` a person (a session, or the CLI),
- * `agent` an API token, an MCP client, or a CLI caller that named itself.
+ * `agent` an account's bearer credential, an MCP client, or a CLI caller that named itself.
  */
 const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
 export type HistoryActor = typeof historyActorSchema.infer
@@ -960,7 +960,7 @@ const authStatusSchema = lazy(() => type({
   enabled: 'boolean',
   passwordSet: 'boolean',
   passwordUpdatedAt: 'number | null',
-  /** An API token is set (a flag, never the value). Optional for an older panel. */
+  /** Whether any account is enabled (the name is kept for older clients). Optional for an older panel. */
   apiTokenSet: 'boolean?',
   /** Still the boot-time default; the login page says so and exposure stays blocked. */
   usingDefaultPassword: 'boolean',
@@ -1036,11 +1036,11 @@ const notificationViewSchema = lazy(() => type({
 }))
 export type NotificationView = typeof notificationViewSchema.infer
 
-/** What answered a request: the browser's session cookie, an API token, or this machine with auth unarmed. */
+/** What answered a request: the browser's session cookie, a bearer credential, or this machine with auth unarmed. */
 export const credentialKindSchema = lazy(() => type.enumerated('session', 'token', 'local'))
 export type CredentialKind = typeof credentialKindSchema.infer
 
-/** Which credential answered; `name` is an API token's readable head, absent otherwise. */
+/** Which credential answered; `name` is the label of a bearer credential's account, absent otherwise. */
 export const credentialViewSchema = lazy(() => type({
   'kind': credentialKindSchema,
   'name?': 'string',
@@ -1071,7 +1071,7 @@ export const metaViewSchema = lazy(() => type({
   credential: credentialViewSchema,
   /** Who this is, as a history event names them: `user`, `agent` or `policy`. */
   actor: 'string',
-  /** Actions this credential may not take: empty for a session and `local`; an API token is refused the takeover paths. */
+  /** Actions this credential may not take: empty for a session and `local`; a bearer credential is refused the takeover paths. */
   refused: 'string[]',
   features: type({
     proxy: 'boolean',

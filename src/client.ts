@@ -120,7 +120,7 @@ function assertTokenTransport(baseUrl: string, options: ClientOptions): void {
   }
   if (url.protocol === 'https:' || isLoopbackHost(url.hostname))
     return
-  throw new TypeError(`home-hosted/client: refusing to send the API token over plain http to ${url.host} — use https, a loopback address, or pass allowInsecureToken: true`)
+  throw new TypeError(`home-hosted/client: refusing to send the credential over plain http to ${url.host} — use https, a loopback address, or pass allowInsecureToken: true`)
 }
 
 export function createClient(options: ClientOptions) {

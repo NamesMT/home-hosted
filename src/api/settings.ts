@@ -247,7 +247,7 @@ export function createSettingsRoute(deps: AppDeps) {
         required: true,
         content: { 'multipart/form-data': { schema: multipartFileBody } },
       },
-      responses: { 200: { description: 'Installed', content: jsonBody(uiInstallResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'An API token may not install a UI' }, 413: ERROR_RESPONSES[413] },
+      responses: { 200: { description: 'Installed', content: jsonBody(uiInstallResponseSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A bearer credential may not install a UI' }, 413: ERROR_RESPONSES[413] },
     }),
     // A UI is script on the panel's own origin, so installing one needs a session, checked before the upload is read.
     async (c, next) => {

@@ -108,7 +108,7 @@ const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
   telegram: { en: 'Telegram bot token', key: 'settings.backup.secretTelegram' },
   ddns: { en: 'DDNS credentials', key: 'settings.backup.secretDdns' },
   accounts: { en: 'Accounts', key: 'settings.backup.secretAccounts' },
-  apiTokens: { en: 'API tokens', key: 'settings.backup.secretApiTokens' },
+  apiTokens: { en: 'API tokens (before 0.15)', key: 'settings.backup.secretApiTokens' },
   serverEnv: { en: 'Server secret environment', key: 'settings.backup.secretServerEnv' },
   jobEnv: { en: 'Job secret environment', key: 'settings.backup.secretJobEnv' },
 }
@@ -964,11 +964,11 @@ export class BackupService {
     const globalSecrets = readText(path.join(staging, 'global', 'secrets.json'))
     if (globalSecrets !== null) {
       addItem(
-        { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, note: null },
+        { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (accounts)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, note: null },
         secretsApply('global', GLOBAL_RESTORE_ITEMS.credentials.id, sources.globalSecretsPath, globalSecrets),
         [...GLOBAL_RESTORE_ITEMS.credentials.aliases],
       )
-      // One item per secret, so the password can come back without the API token; each merges by field.
+      // One item per secret, so one can come back without the others; each merges by field.
       for (const part of secretParts('global', presentSecretKeys(parseSecrets(globalSecrets)))) {
         const leafId = `${GLOBAL_RESTORE_ITEMS.credentials.id}:${part.key}`
         addItem({
@@ -1435,7 +1435,7 @@ export class BackupService {
   private entries(sources: BackupSources): BackupEntry[] {
     const entries: BackupEntry[] = [
       { id: 'global:settings', label: 'Global settings', labelKey: 'settings.backup.entryGlobalSettings', kind: 'settings', ...this.missingNote(sources.globalSettingsPath), items: [] },
-      { id: 'global:secrets', label: 'Global secrets (accounts, API tokens)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...this.missingNote(sources.globalSecretsPath), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
+      { id: 'global:secrets', label: 'Global secrets (accounts)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', ...this.missingNote(sources.globalSecretsPath), items: this.secretItems('global', 'global:secrets', sources.globalSecretsPath) },
       { id: 'global:tls', label: 'TLS certificate', labelKey: 'settings.backup.entryTlsCertificate', kind: 'tls', ...this.missingNote(sources.tlsDir), items: [] },
     ]
 

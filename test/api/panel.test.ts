@@ -107,7 +107,7 @@ describe('auth guard', () => {
     expect(await response.json()).toMatchObject({ code: 'AUTH_DISABLED_REMOTE' })
   })
 
-  it('with auth off, still lets the API token through from anywhere', async () => {
+  it('with auth off, still lets a bearer credential through from anywhere', async () => {
     const remote = await fixture({ ip: '10.0.0.5' })
     remote.settings.updateControl({ auth: { enabled: false } })
     const token = generateAccountSecret()

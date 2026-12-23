@@ -107,8 +107,8 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
 | `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
 | `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`). Older panels sent `LOGIN_FAILED` with the same 429 |
-| `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not an API token (this machine passes while authentication is off or has no account) |
-| `TOKEN_SCOPE` | 403 | the API token's scopes do not cover this route, or its workspace or server limit excludes it — `detail` names what it needed and what it holds |
+| `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not a bearer credential (this machine passes while authentication is off or has no account) |
+| `TOKEN_SCOPE` | 403 | the account's scopes do not cover this route, or its workspace or server limit excludes it — `detail` names what it needed and what it holds |
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
 | `UNKNOWN_JOB_RUN` | 404 | that job has no run with this id; only its last 50 runs are kept |
 | `JOB_EXISTS` | 409 | a job with that id already exists |

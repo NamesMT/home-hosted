@@ -66,7 +66,7 @@ export function homeFingerprint(root: string = dataRoot): string {
 
 /** Panel-wide settings: listener, auth, TLS policy, host vitals, backups. */
 export const globalSettingsPath = path.join(hhDir, 'settings.json')
-/** Password hash + API token hash; written with mode 0600. */
+/** The accounts and their secret hashes; written with mode 0600. */
 export const globalSecretsPath = path.join(hhDir, '.control-secrets.json')
 /** The shared account's credential (`account shared`), 0600. */
 export const sharedCredentialPath = path.join(hhDir, '.shared-credential')

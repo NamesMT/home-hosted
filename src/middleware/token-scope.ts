@@ -7,7 +7,7 @@ import { tokenAllows } from '#src/shared/api-scopes'
 import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
 
 /**
- * What an API token needs for each route, declared once and never inside a handler. Scopes are
+ * What an account needs for each route, declared once and never inside a handler. Scopes are
  * cumulative: `admin` implies the rest; `config`/`lifecycle` imply `read` and `logs`.
  */
 export interface TokenScopeRule {

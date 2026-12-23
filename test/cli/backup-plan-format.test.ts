@@ -44,7 +44,7 @@ describe('the plan tree', () => {
     expect(out).toMatch(/^ {4}- global:settings {2}Global settings$/m)
     expect(out).toMatch(/^ {4}- workspace:default(?: {2}\S.*)?$/m)
     expect(out).toMatch(/^ {6}- workspace:default:servers {2}Servers$/m)
-    expect(out).toMatch(/^ {4}- global:secrets {2}Global secrets \(accounts, API tokens\)/m)
+    expect(out).toMatch(/^ {4}- global:secrets {2}Global secrets \(accounts\)/m)
     // The pre-0.14 single-credential slots are noise while empty.
     expect(out).not.toMatch(/global:secrets:(?:password|apiToken)/)
   }, 60_000)

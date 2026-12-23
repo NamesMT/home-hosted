@@ -827,7 +827,7 @@ describe('backup service', () => {
     fs.writeFileSync(fixture.globalSecretsPath, `${JSON.stringify({ password: { algo: 'scrypt', hash: 'CHANGEDHASH' }, apiToken: { algo: 'sha256', hash: 'LIVETOKEN' } }, null, 2)}\n`)
 
     const plan = await fixture.service.restore(path.join(fixture.service.directory, created.file!.name), { confirm: true, include: ['global:secrets'] })
-    expect(plan.applied, plan.error).toContain('Global secrets (accounts, API tokens)')
+    expect(plan.applied, plan.error).toContain('Global secrets (accounts)')
 
     const live = JSON.parse(fs.readFileSync(fixture.globalSecretsPath, 'utf8')) as { password?: { hash?: string }, apiToken?: { hash?: string } }
     expect(live.password?.hash, 'the archived field is applied').toBe('ARCHHASH')
@@ -1974,7 +1974,7 @@ describe('secrets as separate slices', () => {
     const global = entries.find(entry => entry.id === 'global:secrets')!
     expect(global.items.map(item => [item.secret, item.label, item.labelKey])).toEqual([
       ['accounts', 'Accounts', 'settings.backup.secretAccounts'],
-      ['apiTokens', 'API tokens', 'settings.backup.secretApiTokens'],
+      ['apiTokens', 'API tokens (before 0.15)', 'settings.backup.secretApiTokens'],
     ])
     const workspace = entries.find(entry => entry.id === 'workspace:default')!
     const secrets = workspace.items.filter(item => item.secret !== undefined)

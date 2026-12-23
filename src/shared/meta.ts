@@ -4,7 +4,7 @@ import type { CredentialKind, CredentialView } from './contracts'
 /** Which credential answered, and what each kind is refused — shared by `/api/session` and `/api/meta`. */
 
 /**
- * The moves that would let a stolen API token replace the panel's owner; each is a `SESSION_REQUIRED`
+ * The moves that would let a stolen bearer credential replace the panel's owner; each is a `SESSION_REQUIRED`
  * refusal in `src/api/`, whatever the token's scopes. What else it may do is its scopes and limits.
  */
 const REFUSED_TO_TOKEN: readonly string[] = [

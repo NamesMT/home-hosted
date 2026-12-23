@@ -20,7 +20,7 @@ export interface CaptureChoice extends CaptureItem {
  */
 const GLOBAL_ITEMS: CaptureItem[] = [
   { id: 'global:settings', label: 'global settings', hint: 'listener, auth, TLS policy, host vitals, backups' },
-  { id: 'global:secrets', label: 'global secrets', hint: 'password hash and API token' },
+  { id: 'global:secrets', label: 'global secrets', hint: 'account secrets, stored as hashes' },
   { id: 'global:tls', label: 'tls/', hint: 'the panel\'s own certificate pair' },
 ]
 
