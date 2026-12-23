@@ -43,7 +43,7 @@ const sections = computed(() => FORM_LAYOUT[props.variant])
  */
 const slotNames = computed(() => {
   const names = new Set<string>()
-  for (const section of sections.value) {
+  for (const section of sections.value.flatMap(outer => [outer, ...outer.sections ?? []])) {
     for (const slot of section.slots ?? [])
       names.add(slot.name)
   }

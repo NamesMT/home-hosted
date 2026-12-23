@@ -27,6 +27,17 @@ vi.mock('@/composables/useWorkspaces', () => ({
     removeServer: async () => ({ ok: true as const, value: undefined }),
   }),
 }))
+const stored: unknown[] = []
+let refuseSecrets = false
+vi.mock('@/lib/api', async original => ({
+  ...await original<object>(),
+  setServerSecrets: async (_id: string, body: unknown) => {
+    if (refuseSecrets)
+      throw new Error('refused')
+    // The route takes only a name the saved config declares.
+    stored.push({ afterSaves: saved.length, body })
+  },
+}))
 vi.mock('@/composables/useUi', () => ({
   flash: () => {},
   selectedId: ref(null),
@@ -53,6 +64,8 @@ function inputFor(wrapper: Awaited<ReturnType<typeof mountView>>, label: string,
 
 beforeEach(() => {
   saved.length = 0
+  stored.length = 0
+  refuseSecrets = false
   live.value = config()
 })
 
@@ -97,6 +110,30 @@ describe('the server config page', () => {
     await flushPromises()
 
     expect(saved).toEqual([{ dump: { command: 'mongodump', args: [], env: {}, timeoutMs: 30_000 } }])
+    wrapper.unmount()
+  })
+
+  it('moves a secret out of env, storing its value once the config declares the name', async () => {
+    live.value = config({ env: { MODE: 'dev', BOT_TOKEN: 'hunter2' } })
+    const wrapper = await mountView()
+    const warning = wrapper.get('[role="status"]')
+    expect(warning.text()).toContain('BOT_TOKEN')
+    expect(warning.text()).not.toContain('hunter2')
+    // Under the box it is about, as the secret values are.
+    expect(warning.element.previousElementSibling?.textContent).toContain('env — KEY=value per line')
+
+    refuseSecrets = true
+    await warning.get('button').trigger('click')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(saved).toEqual([{ env: { MODE: 'dev' }, secretEnv: ['BOT_TOKEN'] }])
+    expect(wrapper.text()).toContain('the moved secret was not')
+    expect((wrapper.get('input[aria-label="BOT_TOKEN"]').element as HTMLInputElement).value).toBe('hunter2')
+
+    refuseSecrets = false
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(stored).toEqual([{ afterSaves: expect.any(Number), body: { set: { BOT_TOKEN: 'hunter2' } } }])
     wrapper.unmount()
   })
 })

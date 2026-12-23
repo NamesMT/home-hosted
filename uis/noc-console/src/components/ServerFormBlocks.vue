@@ -53,6 +53,11 @@ function slotsAfter(section: FormSection, key: FieldKey): string[] {
   return (section.slots ?? []).filter(slot => slot.after === key).map(slot => slot.name)
 }
 
+/** The slots a fold's own blocks anchor, which the recursion has to hand down. */
+function foldedSlots(section: FormSection): string[] {
+  return (section.sections ?? []).flatMap(inner => (inner.slots ?? []).map(slot => slot.name))
+}
+
 /** Everything a drawn control needs: the catalogue entry, plus this form's own state. */
 function drawn(key: FieldKey): FieldPresentation & { disabled: boolean, readout?: string } {
   const spec = fieldSpec(props.variant, key)
@@ -92,6 +97,9 @@ function registerField(key: FieldKey, instance: unknown): void {
       >
         <template #lifecycle>
           <slot name="lifecycle" />
+        </template>
+        <template v-for="name in foldedSlots(section)" :key="name" #[name]>
+          <slot :name="name" />
         </template>
       </ServerFormBlocks>
     </details>

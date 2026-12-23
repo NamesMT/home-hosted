@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import type { ServerConfig } from '@shared/contracts'
 import { serverSchema } from '@shared/contracts'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { type } from 'arktype'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import ServerConfigEditor from '../src/components/server/ServerConfigEditor.vue'
 
 const workspaceId = 'default'
@@ -108,5 +108,55 @@ describe('server config editor', () => {
 
     expect(document.body.textContent).toContain('label')
     wrapper.unmount()
+  })
+})
+
+/** A secret in the environment box: a warning that names it, and a move whose value survives Save. */
+describe('a secret typed into plain env', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function moveAndSave(secretsStatus: number, secretEnvSet: string[] = []) {
+    const calls: Array<{ method: string, path: string, body: any }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url, 'http://x').pathname
+      calls.push({ method: init?.method ?? 'GET', path, body: init?.body === undefined ? undefined : JSON.parse(init.body as string) })
+      const status = path.endsWith('/secrets') ? secretsStatus : 200
+      return new Response(JSON.stringify(status === 200 ? { ok: true, server: {} } : { message: 'refused' }), { status, headers: { 'content-type': 'application/json' } })
+    }))
+    const config = { ...demoConfig(), env: { MODE: 'dev', BOT_TOKEN: 'hunter2' } }
+    const wrapper = mount(ServerConfigEditor, { props: { serverId: 'demo', workspaceId, config, secretEnvSet } })
+    expect(wrapper.get('[role="status"]').text()).toContain('BOT_TOKEN')
+    expect(wrapper.get('[role="status"]').text()).not.toContain('hunter2')
+
+    await wrapper.findAll('button').find(button => button.text() === 'Move BOT_TOKEN to secrets')!.trigger('click')
+    await flushPromises()
+    expect(valueOf(wrapper, 'Environment')).toBe('MODE=dev')
+    expect(valueOf(wrapper, 'Secret environment names')).toBe('BOT_TOKEN')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    return { wrapper, writes: calls.filter(call => call.method !== 'GET') }
+  }
+
+  it('declares the name first, then stores the value, then closes', async () => {
+    const { wrapper, writes } = await moveAndSave(200)
+    expect(writes).toEqual([
+      { method: 'PATCH', path: '/api/servers/demo', body: { env: { MODE: 'dev' }, secretEnv: ['BOT_TOKEN'] } },
+      { method: 'PUT', path: '/api/servers/demo/secrets', body: { set: { BOT_TOKEN: 'hunter2' } } },
+    ])
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('stays open with the value when it could not be stored', async () => {
+    const { wrapper } = await moveAndSave(500)
+    expect(wrapper.emitted('saved')).toBeUndefined()
+    expect(wrapper.text()).toContain('the moved secret was not')
+    expect((wrapper.get('input[aria-label="BOT_TOKEN"]').element as HTMLInputElement).value).toBe('hunter2')
+  })
+
+  it('keeps a value that is already stored, which is the one the server runs with', async () => {
+    const { writes } = await moveAndSave(200, ['BOT_TOKEN'])
+    expect(writes.map(call => call.method)).toEqual(['PATCH'])
   })
 })

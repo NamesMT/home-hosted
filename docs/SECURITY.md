@@ -215,6 +215,8 @@ commit or share `.hh/`.
 secrets file. A config is copied into backups, printed by `home-hosted status`, served by
 `GET /api/state` and pasted into issues, so anything in it should be treated as published.
 
+- A name like `*_TOKEN` or `*_PASSWORD` in plain `env` draws a warning from `add`, `edit`, the MCP tools
+  and both UIs' server forms, never a refusal. The edit form can move it: Save then stores the value here.
 - `PUT /api/servers/:id/secrets` is **write-only**: it answers `ok` and nothing else.
 - The server view reports `secretEnvSet`, the names that have a value; no route returns a value.
 - `home-hosted secret` prints a name and a set marker, never a value.

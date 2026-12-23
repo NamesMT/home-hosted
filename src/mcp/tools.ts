@@ -9,6 +9,7 @@
 import type { ApiTokenScope } from '#src/shared/api-scopes'
 import type { ActionResultBody, ServerHistory, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
+import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 import { lazy } from '#src/shared/lazy'
 
 /** One call on the API. A non-2xx answer is thrown as an `McpApiError` by the caller's `api`. */
@@ -78,6 +79,19 @@ async function withMergedEnv(changes: object, current: () => Promise<Record<stri
       merged[key] = value
   }
   return { ...changes, env: merged }
+}
+
+/** What a tool says when the `env` it was given names something that looks like a secret; empty otherwise. */
+function envWarnings(env: unknown): string[] {
+  const names = env !== null && typeof env === 'object' ? secretLookingEnv(env as Record<string, unknown>) : []
+  return names.length === 0 ? [] : [envSecretWarning(names)]
+}
+
+/** A write's answer with that warning beside whatever the panel itself warned about. */
+function writeAnswer(answer: unknown, env: unknown): ToolResult {
+  const body = answer as Record<string, unknown> & { warnings?: string[] }
+  const warnings = [...body.warnings ?? [], ...envWarnings(env)]
+  return data(warnings.length === 0 ? body : { ...body, warnings })
 }
 
 /** The answer as data plus compact JSON for the model: one line costs fewer tokens than pretty print. */
@@ -503,7 +517,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     }).onUndeclaredKey('reject')),
     run: async (args, api) => {
       const { workspace: target, ...body } = args
-      return data(await api.request('POST', '/api/servers', { query: { workspace: target as string | undefined }, body }) as Record<string, unknown>)
+      return writeAnswer(await api.request('POST', '/api/servers', { query: { workspace: target as string | undefined }, body }), body.env)
     },
   },
   {
@@ -517,11 +531,14 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const path = `/api/servers/${enc(args.id as string)}`
       const query = { workspace: args.workspace as string | undefined }
       const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { server: { config: { env?: Record<string, string> } } }).server.config.env)
-      const written = await api.request('PATCH', path, { query, body }) as { warnings?: unknown }
+      const written = await api.request('PATCH', path, { query, body }) as { warnings?: string[] }
       // PATCH answers the stored entry; the view is what knows whether the running process is stale.
       const { server } = await api.request('GET', path, { query }) as { server: ChangedView }
       const what = `changed (${Object.keys(body).join(', ')})`
-      return changeAnswer(String(args.id), { ...server, warnings: written.warnings }, what)
+      // Only what this change set: a variable that was already there is not this call's news.
+      const secrets = envWarnings((args.changes as { env?: unknown }).env)
+      const answer = changeAnswer(String(args.id), { ...server, warnings: secrets.length === 0 ? written.warnings : [...written.warnings ?? [], ...secrets] }, what)
+      return secrets.length === 0 ? answer : { ...answer, text: `${answer.text}. Warning: ${secrets.join(' ')}` }
     },
   },
   {
@@ -572,7 +589,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     }).onUndeclaredKey('reject')),
     run: async (args, api) => {
       const { workspace: target, ...body } = args
-      return data(await api.request('POST', '/api/jobs', { query: { workspace: target as string | undefined }, body }) as Record<string, unknown>)
+      return writeAnswer(await api.request('POST', '/api/jobs', { query: { workspace: target as string | undefined }, body }), body.env)
     },
   },
   {
@@ -586,7 +603,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const path = `/api/jobs/${enc(args.id as string)}`
       const query = { workspace: args.workspace as string | undefined }
       const body = await withMergedEnv(args.changes as object, async () => ((await api.request('GET', path, { query })) as { job: { env?: Record<string, string> } }).job.env)
-      return data(await api.request('PATCH', path, { query, body }) as Record<string, unknown>)
+      return writeAnswer(await api.request('PATCH', path, { query, body }), (args.changes as { env?: unknown }).env)
     },
   },
   {

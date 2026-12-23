@@ -3,10 +3,12 @@ import type { HealthConfig, RestartConfig, ServerConfig, StopConfig } from '@sha
 import type { Patch } from '@shared/patch-diff'
 import type { ServerEditForm } from '@shared/server-form'
 import { serverPatchSchema } from '@shared/contracts'
+import { moveEnvToSecret } from '@shared/env-secrets'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { fillSnapshot, liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload } from '@shared/server-form'
 import { type } from 'arktype'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import EnvSecretWarning from '@/components/server/EnvSecretWarning.vue'
 import LifecycleFields from '@/components/server/LifecycleFields.vue'
 import SecretEnvBlock from '@/components/server/SecretEnvBlock.vue'
 import { cloneHealth } from '@/components/settings/settingsForm'
@@ -93,6 +95,20 @@ const draftSecretNames = computed(() => {
   return [...seen]
 })
 
+const secretBlock = ref<InstanceType<typeof SecretEnvBlock> | null>(null)
+
+/** Moves one variable to the secret names, with its value waiting in the block for Save. */
+async function moveToSecrets(name: string): Promise<void> {
+  const { env, secretEnv, value } = moveEnvToSecret(form, name)
+  form.env = env
+  form.secretEnv = secretEnv
+  // A stored value already wins over `env` at spawn, so it is the one in use: keep it.
+  if ((props.secretEnvSet ?? []).includes(name))
+    return
+  await nextTick()
+  secretBlock.value?.take(name, value)
+}
+
 /** Exactly what Save would write: the payload minus everything equal to what the form was filled with. */
 const patch = computed(() => serverEditPatch(wholeForm(), filled.value))
 
@@ -142,14 +158,18 @@ async function save(): Promise<void> {
     }
 
     const pending = patch.value
-    if (Object.keys(pending).length === 0) {
-      emit('saved')
-      return
+    if (Object.keys(pending).length > 0) {
+      const outcome = await control.saveConfig(props.workspaceId, props.serverId, pending)
+      if (!outcome.ok) {
+        error.value = outcome.error
+        return
+      }
     }
-
-    const outcome = await control.saveConfig(props.workspaceId, props.serverId, pending)
-    if (!outcome.ok) {
-      error.value = outcome.error
+    // The config is saved by now; staying open keeps a refused value in its box, and Save retries it.
+    if (await secretBlock.value?.storeMoved() === false) {
+      filled.value = fillSnapshot(props.config)
+      changedElsewhere.value = false
+      error.value = t('secretEnv.moveFailed')
       return
     }
 
@@ -221,6 +241,7 @@ async function save(): Promise<void> {
           :hint="t('serverForm.envHint')"
           :placeholder="eg('NODE_ENV=production')"
         />
+        <EnvSecretWarning :env="form.env" movable @move="moveToSecrets" />
         <TextAreaField
           v-model="form.dataEnvs"
           :label="t('serverForm.dataEnvs')"
@@ -247,6 +268,7 @@ async function save(): Promise<void> {
           now driven by the live draft, so a name appears the moment it is typed.
         -->
         <SecretEnvBlock
+          ref="secretBlock"
           class="sm:col-span-2"
           :server-id="props.serverId"
           :declared="draftSecretNames"

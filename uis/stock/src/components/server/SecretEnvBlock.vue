@@ -118,6 +118,35 @@ async function remove(name: string): Promise<void> {
     busy.value = null
   }
 }
+
+/** Values the form moved here out of plain `env`: stored by the form's own Save, not by a button each. */
+const moved = new Set<string>()
+
+defineExpose({
+  /** Puts a moved value in its box. The box itself stays shut until the name is saved. */
+  take(name: string, value: string): void {
+    drafts[name] = value
+    moved.add(name)
+  },
+  /** Stores what was moved, once the saved config declares it. False when the panel refused; the error is shown here. */
+  async storeMoved(): Promise<boolean> {
+    const set = Object.fromEntries([...moved].filter(name => (drafts[name] ?? '').length > 0).map(name => [name, drafts[name]!]))
+    if (Object.keys(set).length === 0)
+      return true
+    error.value = null
+    try {
+      await api.setServerSecrets(props.serverId, { set }, props.workspaceId)
+    }
+    catch (caught) {
+      error.value = caught instanceof Error ? caught.message : String(caught)
+      return false
+    }
+    for (const name of Object.keys(set))
+      drafts[name] = ''
+    moved.clear()
+    return true
+  },
+})
 </script>
 
 <template>

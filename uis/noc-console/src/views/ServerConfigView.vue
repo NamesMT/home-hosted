@@ -2,12 +2,14 @@
 import type { ServerConfig } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
 import { parseBind, serverPatchSchema } from '@shared/contracts'
+import { moveEnvToSecret } from '@shared/env-secrets'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { fillSnapshot, liveConfigUpdate, serverEditPatch, serverEditPayload } from '@shared/server-form'
 import { type } from 'arktype'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import EnvSecretWarning from '@/components/EnvSecretWarning.vue'
 import SecretEnvBlock from '@/components/SecretEnvBlock.vue'
 import ServerFormFields from '@/components/ServerFormFields.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -49,6 +51,20 @@ const draftSecretNames = computed(() => [...new Set(String(form.secretEnv ?? '')
   .split('\n')
   .map(line => line.trim())
   .filter(line => line.length > 0))])
+
+const secretBlock = ref<InstanceType<typeof SecretEnvBlock> | null>(null)
+
+/** Moves one variable to the secret names, with its value waiting in the block for Save. */
+async function moveToSecrets(name: string): Promise<void> {
+  const { env, secretEnv, value } = moveEnvToSecret(form, name)
+  form.env = env
+  form.secretEnv = secretEnv
+  // A stored value already wins over `env` at spawn, so it is the one in use: keep it.
+  if ((server.value?.secretEnvSet ?? []).includes(name))
+    return
+  await nextTick()
+  secretBlock.value?.take(name, value)
+}
 
 /**
  * The config the form was last filled from — detached, so it never moves with the store. A cleared
@@ -176,17 +192,27 @@ async function save(): Promise<void> {
     return
   }
 
-  if (Object.keys(patch.value).length === 0) {
-    flash('nothing changed')
-    back()
-    return
-  }
-
+  const unchanged = Object.keys(patch.value).length === 0
   saving.value = true
   try {
-    const outcome = await workspace.saveConfig(props.id, patch.value)
-    if (!outcome.ok) {
-      error.value = outcome.error
+    if (!unchanged) {
+      const outcome = await workspace.saveConfig(props.id, patch.value)
+      if (!outcome.ok) {
+        error.value = outcome.error
+        return
+      }
+    }
+    // The config is saved by now; staying here keeps a refused value in its box, and Save retries it.
+    if (await secretBlock.value?.storeMoved() === false) {
+      filled.value = fillSnapshot(config.value ?? cfg)
+      changedElsewhere.value = false
+      error.value = 'the config was saved, but the moved secret was not — save it in secret values below'
+      configChangesOpen.value = false
+      return
+    }
+    if (unchanged) {
+      flash('nothing changed')
+      back()
       return
     }
     selectedId.value = props.id
@@ -448,9 +474,14 @@ async function remove(): Promise<void> {
           They still go through their own write-only route (the panel never sends a value back),
           and the boxes are driven by the live draft, so a name appears as it is typed.
         -->
+        <template #env-warning>
+          <EnvSecretWarning :env="form.env" movable @move="moveToSecrets" />
+        </template>
+
         <template #secret-values>
           <SecretEnvBlock
             v-if="server && config"
+            ref="secretBlock"
             class="grid__full"
             :server-id="server.id"
             :declared="draftSecretNames"

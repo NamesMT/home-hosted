@@ -37,6 +37,26 @@ describe.concurrent('server declarations from the CLI, panel down', () => {
     expect((await runCli(['show', 'web'])).stderr).toContain('unknown server "web"')
   })
 
+  it('warns about a secret in plain env without printing it, and prints commands that move it', async ({ runCli }) => {
+    const added = await runCli(['add', 'bot', '--secret-env', 'OTHER', '--set', 'env.BOT_TOKEN=hunter2', '--', 'node', 'bot.js'])
+    expect(added.status, added.output).toBe(0)
+    expect(added.stderr).toContain('BOT_TOKEN looks like a secret')
+    expect(added.stderr).toContain('edit bot --unset env.BOT_TOKEN --set')
+    expect(added.stderr).toContain('secret set bot BOT_TOKEN')
+    expect(added.output).not.toContain('hunter2')
+
+    // An edit speaks about what it changed, and `--json` keeps stdout to its one document.
+    expect((await runCli(['edit', 'bot', '--set', 'env.MODE=dev'])).stderr).not.toContain('BOT_TOKEN')
+    const edited = await runCli(['edit', 'bot', '--set', 'env.API_KEY=hunter3', '--json'])
+    expect(edited.stderr).toMatch(/API_KEY looks like a secret/)
+    expect(edited.stderr).not.toContain('hunter3')
+    expect(JSON.parse(edited.stdout).server.env.API_KEY).toBe('hunter3')
+
+    const moved = await runCli(['edit', 'bot', '--unset', 'env.BOT_TOKEN', '--set', 'secretEnv=["OTHER","BOT_TOKEN"]'])
+    expect(moved.status, moved.output).toBe(0)
+    expect((await runCli(['secret', 'set', 'bot', 'BOT_TOKEN', '--stdin'], 'hunter2\n')).status).toBe(0)
+  })
+
   it('refuses an empty edit, a value the schema rejects, a rename, and a persistent entry it cannot see stopped', async ({ runCli }) => {
     const added = await runCli(['add', 'db', '--persistent', '--', 'node', 'db.js'])
     expect(added.status, added.output).toBe(0)

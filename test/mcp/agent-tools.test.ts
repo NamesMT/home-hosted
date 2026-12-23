@@ -106,6 +106,31 @@ describe('waiting for a start', () => {
   })
 })
 
+describe('a secret in plain env', () => {
+  const request: Request = async (method, path) => method === 'GET' && !path.includes('jobs')
+    ? { server: view({ status: 'stopped', config: { env: { OLD_TOKEN: 'kept' } } }) }
+    : path.includes('jobs') ? { job: { env: {} } } : { server: {}, warnings: ['from the panel'] }
+
+  it.each([
+    ['add_server', { id: 'web', command: 'node', env: { BOT_TOKEN: 'hunter2' } }],
+    ['add_job', { id: 'web', command: 'node', env: { BOT_TOKEN: 'hunter2' } }],
+    ['update_server', { id: 'web', changes: { env: { BOT_TOKEN: 'hunter2' } } }],
+    ['update_job', { id: 'web', changes: { env: { BOT_TOKEN: 'hunter2' } } }],
+  ])('is warned about by %s, which still writes it', async (name, args) => {
+    const result = await tool(name, args, request)
+    expect(result.isError).toBe(false)
+    expect(result.structuredContent.warnings.at(-1)).toMatch(/^BOT_TOKEN looks like a secret.*secretEnv/)
+    expect(result.content[0].text).toContain('BOT_TOKEN looks like a secret')
+    expect(result.content[0].text).not.toContain('OLD_TOKEN')
+    expect(result.content[0].text).not.toContain('hunter2')
+  })
+
+  it('says nothing about an ordinary change', async () => {
+    const result = await tool('update_server', { id: 'web', changes: { env: { MODE: 'dev', OLD_TOKEN: null } } }, request)
+    expect(result.content[0].text).not.toContain('secret')
+  })
+})
+
 describe('server_logs', () => {
   const lines = (count: number, from = 0): Array<Record<string, unknown>> => Array.from({ length: count }, (_, i) => ({ ts: 1000 + from + i, stream: 'stdout', text: `line ${from + i}`, cursor: `${1000 + from + i}:0` }))
 

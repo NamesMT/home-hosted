@@ -173,6 +173,9 @@ home-hosted secret unset app DATABASE_URL
 - `set` refuses an undeclared name **before** it asks for a value, and refuses a blank value (use
   `unset`).
 - **No command prints a value** — not `ls`, not `--json`, not an error.
+- `add` and `edit` warn when a variable set in plain `env` is named like a secret (`*_TOKEN`,
+  `*_PASSWORD`, `*_SECRET`, `*_API_KEY`, `*_PRIVATE_KEY`, …) and print the commands that move it. They
+  never refuse it. The name is all they judge by; a value that is only a `${VAR}` reference is ignored.
 - With the panel down the file is written directly, and the next start reads it.
 
 ## Deploying
@@ -429,6 +432,7 @@ expect.
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
   routine repair. It asks for explicit approval before changing autostart or persistence.
+  The four add and update tools put a warning in `warnings` when an `env` they were given names a secret.
 - **Wait for readiness.** `start_server` and `restart_server` take `waitSeconds` (1 to 50; many clients
   drop a request at 60). The answer says `ready`, `running` (no health check, so nothing confirms it
   serves), `starting`, or what went wrong with the last error. Still starting is not an error.

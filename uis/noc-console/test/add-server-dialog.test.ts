@@ -137,4 +137,14 @@ describe('the add-server dialog', () => {
     })
     wrapper.unmount()
   })
+
+  it('warns about a secret in env inside the fold, with no move to offer before the server exists', async () => {
+    const wrapper = mountDialog()
+    await inputFor(wrapper, 'env — KEY=value per line').setValue('BOT_TOKEN=hunter2')
+    const warning = wrapper.get('[role="status"]')
+    expect(warning.text()).toContain('may be a secret: BOT_TOKEN')
+    expect(warning.text()).not.toContain('hunter2')
+    expect(warning.find('button').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

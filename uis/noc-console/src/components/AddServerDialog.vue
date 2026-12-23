@@ -5,6 +5,7 @@ import { diffFields } from '@shared/patch-diff'
 import { BOOTSTRAP_TIMEOUT_MS, hookTimeoutMs } from '@shared/server-form'
 import { type } from 'arktype'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
+import EnvSecretWarning from '@/components/EnvSecretWarning.vue'
 import LifecycleFields from '@/components/LifecycleFields.vue'
 import ServerFormFields from '@/components/ServerFormFields.vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
@@ -217,6 +218,9 @@ async function submit(): Promise<void> {
                 v-model:health="form.health"
                 v-model:stop="form.stop"
               />
+            </template>
+            <template #env-warning>
+              <EnvSecretWarning :env="form.env" />
             </template>
           </ServerFormFields>
 

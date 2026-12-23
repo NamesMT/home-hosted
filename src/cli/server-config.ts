@@ -8,9 +8,11 @@
 import type { PatchFlags } from '#src/cli/patch-args'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, confirmed, dim, fail, green, invocation, printJson } from '#src/cli/io'
+import { bold, confirmed, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { answered, panelApi } from '#src/cli/panel-api'
 import { buildPatch, flattenFields, hasPatchFlags, repeatedFlag, validatePatch } from '#src/cli/patch-args'
+import { shellQuote } from '#src/helpers/shell'
+import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 
 const idArg = { type: 'positional', required: false, description: 'the server id' } as const
 const workspaceArg = { type: 'string', alias: 'w', description: 'the workspace that owns it (default: the default workspace)' } as const
@@ -39,6 +41,25 @@ function requireId(id: unknown, usage: string): string {
 }
 
 const label = (id: string, workspace?: string): string => workspace === undefined || workspace.length === 0 ? id : `${workspace}/${id}`
+
+/**
+ * The stderr note for secrets typed into plain `env`, or `''`. With `declared` (the entry's `secretEnv`
+ * after the write) it ends with the commands that move them; no value is ever printed.
+ */
+export function envSecretNote(id: string, env: Record<string, unknown>, declared: readonly string[] | null, flag: string): string {
+  const names = secretLookingEnv(env)
+  if (names.length === 0)
+    return ''
+  const lines = [`${paint('33', 'note')} ${envSecretWarning(names)}`]
+  if (declared !== null) {
+    const secretEnv = JSON.stringify([...new Set([...declared, ...names])])
+    lines.push(
+      `  ${invocation()} edit ${id}${flag} ${names.map(name => `--unset env.${name}`).join(' ')} --set ${shellQuote(`secretEnv=${secretEnv}`)}`,
+      ...names.map(name => `  ${invocation()} secret set ${id} ${name}${flag}`),
+    )
+  }
+  return `${lines.join('\n')}\n`
+}
 
 export async function runShow(id: string, options: { workspace?: string, json?: boolean }): Promise<void> {
   const live = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
@@ -112,7 +133,12 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
   if ('error' in checked)
     fail(`invalid change: ${checked.error}`)
   const patch = checked.value as Record<string, unknown>
+  const flag = options.workspace === undefined || options.workspace.length === 0 ? '' : ` -w ${options.workspace}`
+  // `env` is sent whole, so only what this edit changed is worth a word.
+  const before = (current.env ?? {}) as Record<string, unknown>
+  const changedEnv = Object.fromEntries(Object.entries((patch.env ?? {}) as Record<string, unknown>).filter(([name, value]) => before[name] !== value))
   if (options.dryRun === true) {
+    process.stderr.write(envSecretNote(id, changedEnv, null, flag))
     printJson({ id, workspace: options.workspace ?? null, patch })
     return
   }
@@ -133,12 +159,12 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
     }
     await (await import('#src/cli/audit')).auditCli('edit', { workspace: options.workspace, id, fields: Object.keys(patch) })
   }
+  process.stderr.write(envSecretNote(id, changedEnv, (server.secretEnv as string[] | undefined) ?? [], flag))
   if (options.json === true) {
     printJson({ server })
     return
   }
   process.stdout.write(`${green('updated')} ${label(id, options.workspace)}: ${Object.keys(patch).join(', ')}\n`)
-  const flag = options.workspace === undefined || options.workspace.length === 0 ? '' : ` -w ${options.workspace}`
   process.stdout.write(`${dim(live === null
     ? 'written to the config; the panel applies it when it starts'
     : await afterEdit(id, options.workspace, flag))}\n`)

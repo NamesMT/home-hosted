@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { defineCommand, parseArgs } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
-import { patchArgs, patchFlagsFrom } from '#src/cli/server-config'
+import { envSecretNote, patchArgs, patchFlagsFrom } from '#src/cli/server-config'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -162,6 +162,7 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
   const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
   process.stdout.write(`${green('added')} ${label}\n`)
   const secretEnv = (entry.secretEnv as string[] | undefined) ?? []
+  process.stderr.write(envSecretNote(id, (entry.env ?? {}) as Record<string, unknown>, secretEnv, flag))
   if (secretEnv.length > 0)
     process.stdout.write(`${dim(`set ${secretEnv.length === 1 ? 'its secret' : 'each secret'}: ${secretEnv.map(name => `\`${invocation()} secret set ${id} ${name}${flag}\``).join(', ')}`)}\n`)
   if (live)

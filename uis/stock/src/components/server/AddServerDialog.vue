@@ -5,6 +5,7 @@ import { serverCreateSchema } from '@shared/contracts'
 import { type } from 'arktype'
 import { computed, reactive, ref, watch } from 'vue'
 import { addServerPayload, addServerPortError, addServerProblem, blankAddServerForm } from '@/components/server/addServerForm'
+import EnvSecretWarning from '@/components/server/EnvSecretWarning.vue'
 import LifecycleFields from '@/components/server/LifecycleFields.vue'
 import { applyPreset, SERVER_PRESETS } from '@/components/server/serverPresets'
 import Notice from '@/components/settings/Notice.vue'
@@ -292,6 +293,7 @@ async function submit(): Promise<void> {
             :hint="t('serverForm.envHint')"
             :placeholder="eg('NODE_ENV=production')"
           />
+          <EnvSecretWarning :env="form.env" />
           <TextAreaField
             v-model="form.dataEnvs"
             :label="t('serverForm.dataEnvs')"

@@ -388,6 +388,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
         {
           container: 'grid',
           fields: ['enabled', 'onPortConflict', 'logBufferLines', 'maxRssMb', 'envFile', 'dependsOn', 'env', 'dataEnvs', 'secretEnv', 'backupPaths', 'backupIgnoreGenerated'],
+          slots: [{ after: 'env', name: 'env-warning' }],
         },
         { container: 'lifecycle', fields: [] },
         {
@@ -400,7 +401,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
     },
   ],
   page: [
-    { container: 'pane', title: 'process', fields: ['label', 'command', 'cwd', 'envFile', 'args', 'env', 'dataEnvs', 'secretEnv', 'backupPaths', 'backupIgnoreGenerated'], slots: [{ after: 'secretEnv', name: 'secret-values' }] },
+    { container: 'pane', title: 'process', fields: ['label', 'command', 'cwd', 'envFile', 'args', 'env', 'dataEnvs', 'secretEnv', 'backupPaths', 'backupIgnoreGenerated'], slots: [{ after: 'env', name: 'env-warning' }, { after: 'secretEnv', name: 'secret-values' }] },
     {
       container: 'pane',
       title: 'port & binding',
