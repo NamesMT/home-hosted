@@ -1,11 +1,30 @@
 import type { HistoryEvent, ServerHistory } from '#src/shared/contracts'
 import fs from 'node:fs'
 import { writeFileAtomic } from '#src/helpers/atomic'
+import { isRecord } from '#src/shared/shape'
 
 /** The rolling window and the total ceiling. */
 const MAX_EVENTS = 5000
 const SAVE_DEBOUNCE_MS = 2000
 const EVENTS_IN_VIEW = 8
+
+/** 2: a `start` records its arguments as declared. Before it they had `${VAR}` filled in, secrets included. */
+const HISTORY_VERSION = 2
+
+/**
+ * The events of a parsed history file, safe to show: a `start` from any other version loses its detail.
+ * `stale` means the file on disk still holds those details. Pure, for a reader with no panel.
+ */
+export function readableHistory(document: unknown): { events: HistoryEvent[], stale: boolean } {
+  if (!isRecord(document) || !Array.isArray(document.events))
+    return { events: [], stale: false }
+  const stale = document.version !== HISTORY_VERSION
+  // A `job-run` was written here before jobs kept their own run history; it is not a server's event.
+  const events = (document.events as unknown[])
+    .filter((event): event is HistoryEvent & Record<string, unknown> => isRecord(event) && event.type !== 'job-run')
+    .map(event => stale && event.type === 'start' ? { ...event, detail: '' } : event)
+  return { events, stale }
+}
 
 /**
  * Bounded event log per server, persisted as JSON. Uptime is derived from recorded runtimes (each
@@ -29,9 +48,11 @@ export class HistoryStore {
       return
     this.loaded = true
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { events?: HistoryEvent[] }
-      // A `job-run` was written here before jobs kept their own run history; it is not a server's event.
-      this.events = Array.isArray(parsed.events) ? parsed.events.filter(event => (event.type as string) !== 'job-run').slice(-MAX_EVENTS) : []
+      const { events, stale } = readableHistory(JSON.parse(fs.readFileSync(this.file, 'utf8')))
+      this.events = events.slice(-MAX_EVENTS)
+      // At once, not on the next event: an idle server's old start could stay on disk for months.
+      if (stale)
+        this.save()
     }
     catch {
       this.events = []
@@ -133,7 +154,7 @@ export class HistoryStore {
 
   private save(): void {
     try {
-      writeFileAtomic(this.file, `${JSON.stringify({ version: 1, events: this.events })}\n`)
+      writeFileAtomic(this.file, `${JSON.stringify({ version: HISTORY_VERSION, events: this.events })}\n`, { mode: 0o600 })
     }
     catch {
       // History is best-effort; never let it break supervision.

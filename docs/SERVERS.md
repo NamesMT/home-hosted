@@ -92,7 +92,8 @@ in the entry's config page. A name is `^[A-Za-z_][A-Za-z0-9_]*$` and may not rep
 | `{dumpDir}` | in `dump`/`load` only: the directory the backup carries |
 
 An unknown placeholder stays visible rather than becoming empty, and `${VAR}` reads from the panel's
-environment (including `envFile`). Every process also gets `HHOSTED_SERVER_ID` and
+environment (including `envFile`). The log and the event history record arguments as written here, with
+`${VAR}` unfilled. Every process also gets `HHOSTED_SERVER_ID` and
 `HHOSTED_CONTROL_PORT`, so a service knows which entry it is and how to reach the panel.
 
 ### Dumping a database for backups

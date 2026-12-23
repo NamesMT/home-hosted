@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HistoryStore } from '#src/services/history'
+import { HistoryStore, readableHistory } from '#src/services/history'
 
 const dirs: string[] = []
 
@@ -177,5 +178,42 @@ describe('job runs from before 0.20', () => {
       { serverId: 'nightly', ts: 2, type: 'start', detail: 'started' },
     ] }))
     expect(history.all().map(event => event.type)).toEqual(['start'])
+  })
+})
+
+describe('a history file from before version 2', () => {
+  const old = (version?: number) => ({
+    ...(version === undefined ? {} : { version }),
+    events: [
+      { serverId: 'web', ts: 1, type: 'start', detail: 'node server.js --token sk-old', actor: 'user' },
+      { serverId: 'web', ts: 2, type: 'crash', detail: 'code 1', runtimeMs: 5 },
+    ],
+  })
+
+  it('loses every start detail in memory and on disk as soon as it is read', async () => {
+    const { history, file } = await makeHistory()
+    fs.writeFileSync(file, JSON.stringify(old(1)), { mode: 0o644 })
+
+    expect(history.all()).toEqual([
+      { serverId: 'web', ts: 1, type: 'start', detail: '', actor: 'user' },
+      { serverId: 'web', ts: 2, type: 'crash', detail: 'code 1', runtimeMs: 5 },
+    ])
+    const disk = fs.readFileSync(file, 'utf8')
+    expect(disk, 'no event was recorded, and the file is clean already').not.toContain('sk-old')
+    expect(JSON.parse(disk).version).toBe(2)
+    if (process.platform !== 'win32')
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+  })
+
+  it('is stripped for any version but 2, and a version 2 file is left as it is', () => {
+    for (const version of [undefined, 1, 3])
+      expect(readableHistory(old(version))).toMatchObject({ stale: true, events: [{ detail: '' }, { detail: 'code 1' }] })
+    expect(readableHistory(old(2))).toEqual({ stale: false, events: old(2).events })
+  })
+
+  it('reads as empty when it is no history document', () => {
+    for (const document of [null, [], 'x', { version: 1 }, { version: 1, events: {} }])
+      expect(readableHistory(document)).toEqual({ events: [], stale: false })
+    expect(readableHistory({ version: 2, events: [null, 'x'] }).events).toEqual([])
   })
 })

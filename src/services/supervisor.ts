@@ -920,7 +920,8 @@ export class Supervisor {
     this.outputs.set(entry.config.id, output)
     output.start()
 
-    this.attachChild(entry, child, `${command} ${args.join(' ')}`.trim(), cwd, () => {
+    // Unexpanded, like the log line: history is served over the API and outlives the log.
+    this.attachChild(entry, child, `${command} ${loggedArgs.join(' ')}`.trim(), cwd, () => {
       // Drain first, then flush: a child's last words are the lines still in the file when its exit
       // lands, and they belong before the exit's own line, not after it.
       output.stop()

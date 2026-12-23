@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { aroundEach, describe, expect, it } from 'vitest'
-import { makeSupervisor, waitFor, withSupervisorScope } from '../support/supervisor-harness'
+import { aroundEach, beforeAll, describe, expect, it } from 'vitest'
+import { armRealNannySpawn, makeSupervisor, waitFor, withSupervisorScope } from '../support/supervisor-harness'
 
 aroundEach(withSupervisorScope)
+beforeAll(armRealNannySpawn)
 
 describe('a secret environment at spawn', () => {
   it('overrides env and envFile, and a value that was not declared is not passed', async () => {
@@ -87,5 +88,30 @@ describe('a secret environment at spawn', () => {
     const text = harness.supervisor.logLines('web').map(line => line.text).join('\n')
     expect(text, 'the log is served over the API and quoted into chat').not.toContain('sk-do-not-log-this-value')
     expect(text).toContain('start:')
+  })
+
+  it.each([false, true])('records a start with the arguments as declared, not filled in (persistent: %s)', async (persistent) => {
+    const harness = await makeSupervisor([])
+    const envFile = path.join(harness.dir, '.env')
+    fs.writeFileSync(envFile, 'API_TOKEN=sk-do-not-record-this-value\n')
+    harness.store.addServer({
+      id: 'web',
+      command: process.execPath,
+      // eslint-disable-next-line no-template-curly-in-string
+      args: ['-e', 'setInterval(() => {}, 1000)', '${API_TOKEN}'],
+      envFile,
+      persistent,
+      port: null,
+      restart: { enabled: false },
+      health: { enabled: false },
+    } as never)
+
+    await harness.supervisor.start('web')
+    const started = harness.supervisor.views().find(entry => entry.id === 'web')!.history.events.find(event => event.type === 'start')
+    await harness.supervisor.stop('web')
+
+    expect(started?.detail, 'history is served over the API and kept for months').not.toContain('sk-do-not-record')
+    // eslint-disable-next-line no-template-curly-in-string
+    expect(started?.detail).toContain('${API_TOKEN}')
   })
 })

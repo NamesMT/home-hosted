@@ -109,7 +109,7 @@ export class PersistentEntries {
 
     // Outliving this panel is the point, so the loop must not be held open by it.
     child.unref()
-    return { child, detail: `nanny → ${command} ${args.join(' ')}`.trim() }
+    return { child, detail: `nanny → ${command} ${loggedArgs.join(' ')}`.trim() }
   }
 
   /**
