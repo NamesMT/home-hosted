@@ -407,9 +407,9 @@ export class Supervisor {
     const origin = originOf(options, 'user')
     entry.deploying = true
     entry.deployChild = null
-    // The run token the deploy started under, so a stop that bumps it cancels the sequence.
-    const token = entry.runToken
-    const cancelled = (): boolean => this.disposed || entry.stopping || entry.runToken !== token
+    // A stop cancels the sequence; the old process ending on its own does not.
+    const stops = entry.stopCount
+    const cancelled = (): boolean => this.disposed || entry.stopping || entry.stopCount !== stops
     const startedAt = Date.now()
 
     try {
@@ -449,7 +449,7 @@ export class Supervisor {
           return { ok: false, error: 'the deploy was stopped' }
         }
         this.notify(entry, 'deploy', entry.deployLastError ?? 'the deploy failed')
-        this.log(entry, 'system', `deploy failed — the old process is still running`)
+        this.log(entry, 'system', this.statusOf(entry) === 'running' ? 'deploy failed — the old process is still running' : 'deploy failed')
         this.publishServer(entry)
         return { ok: false, error: entry.deployLastError ?? 'the deploy failed' }
       }
@@ -630,6 +630,7 @@ export class Supervisor {
     entry.stopping = true
     // A start in flight is cancelled and waited out, so nothing it was about to do lands after this.
     entry.runToken += 1
+    entry.stopCount += 1
     killBootstrap(entry)
     // A deploy step in flight is ended with its process group, or the stop waits out its whole timeout.
     if (entry.deployChild !== null) {

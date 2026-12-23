@@ -61,6 +61,28 @@ describe('a deploy through the supervisor', () => {
     expect(events[0]!.outcome).toBe('failed')
   }, 45_000)
 
+  it('finishes when the process it will replace crashes on its own', async () => {
+    const harness = await makeSupervisor([])
+    const crash = path.join(harness.dir, 'crash')
+    const marker = path.join(harness.dir, 'deployed.txt')
+    harness.store.addServer({
+      ...deployable(harness.dir, [
+        { command: process.execPath, args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(crash)}, ""); setTimeout(() => {}, 1500)`] },
+        { command: process.execPath, args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "yes")`] },
+      ]),
+      args: ['-e', `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(crash)})) process.exit(3) }, 50)`],
+    } as never)
+    await harness.supervisor.start('app')
+    await waitForStatus(harness.supervisor, 'app', 'running')
+
+    const deploying = harness.supervisor.deploy('app')
+    await waitForStatus(harness.supervisor, 'app', 'crashed')
+    const result = await deploying
+
+    expect(result.ok, result.error).toBe(true)
+    expect(fs.existsSync(marker), 'the later steps ran').toBe(true)
+  }, 45_000)
+
   it('refuses a second deploy while one is running', async () => {
     const harness = await makeSupervisor([])
     harness.store.addServer(deployable(harness.dir, [
@@ -149,6 +171,5 @@ describe('a deploy that a stop interrupts', () => {
     expect(result.ok).toBe(false)
     expect(result.error, 'the sentence says it was stopped').toMatch(/stopped/i)
     expect(result.error).not.toMatch(/timed out|exit code/)
-    void waitForStatus
   }, 45_000)
 })
