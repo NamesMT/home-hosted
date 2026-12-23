@@ -1,6 +1,141 @@
 # Changelog
 
 
+## v0.25.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.9...v0.25.0)
+
+### 🚀 Enhancements
+
+- **cli:** Add `account shared`, one account for every agent on this machine ([357532b3](https://github.com/NamesMT/home-hosted/commit/357532b3))
+- Record who asked for every change ([728e60eb](https://github.com/NamesMT/home-hosted/commit/728e60eb))
+- **ui:** Show who asked, and the recent changes ([aa7c8f97](https://github.com/NamesMT/home-hosted/commit/aa7c8f97))
+- **cli:** Search and filter logs, and name a workspace as <workspace>/<id> ([40c6f8a9](https://github.com/NamesMT/home-hosted/commit/40c6f8a9))
+- **cli:** Print one JSON document from start, stop, restart <id> and free-port ([98011c4d](https://github.com/NamesMT/home-hosted/commit/98011c4d))
+- **mcp:** Wait for readiness on start and restart, and search server logs ([6c8e3c69](https://github.com/NamesMT/home-hosted/commit/6c8e3c69))
+- Warn when plain env holds something named like a secret ([6af7401a](https://github.com/NamesMT/home-hosted/commit/6af7401a))
+- **mcp:** Mark process output as untrusted and strip terminal sequences ([2174d350](https://github.com/NamesMT/home-hosted/commit/2174d350))
+- **panel:** Add an opt-in check for a newer release ([527dbd57](https://github.com/NamesMT/home-hosted/commit/527dbd57))
+- **cli:** Show a newer release in status ([f3f6160b](https://github.com/NamesMT/home-hosted/commit/f3f6160b))
+- **release:** Publish upgrade notes in the npm manifest ([d168d6ef](https://github.com/NamesMT/home-hosted/commit/d168d6ef))
+- **ui:** Offer the update check and show a newer release, in both UIs ([441c507f](https://github.com/NamesMT/home-hosted/commit/441c507f))
+- **notifications:** Alert when the scheduled backup fails, and when it works again ([01a3941c](https://github.com/NamesMT/home-hosted/commit/01a3941c))
+- **notifications:** Alert on a certificate that nears its end unrenewed ([b7074fa1](https://github.com/NamesMT/home-hosted/commit/b7074fa1))
+- **cli:** Say in `status` which servers and jobs need attention, and why ([e778a1fc](https://github.com/NamesMT/home-hosted/commit/e778a1fc))
+- **cli:** List every workspace with `ls --all`, and what is wrong with each server ([963a0362](https://github.com/NamesMT/home-hosted/commit/963a0362))
+- **cli:** Say who declares a port and what listens on it with `ls --port` ([de5ebe97](https://github.com/NamesMT/home-hosted/commit/de5ebe97))
+- **cli:** Read `<workspace>/<id>` in `show` and `job runs`, and say which workspace has an unknown id ([5f09e166](https://github.com/NamesMT/home-hosted/commit/5f09e166))
+- **cli:** Have `status` list the servers that outlived a dead panel ([4be43b6c](https://github.com/NamesMT/home-hosted/commit/4be43b6c))
+- **cli:** Show a server's health, uptime and past events ([3c779a4f](https://github.com/NamesMT/home-hosted/commit/3c779a4f))
+- **backups:** Encrypt scheduled backups with a stored password ([c7ecd8b7](https://github.com/NamesMT/home-hosted/commit/c7ecd8b7))
+- **backups:** Copy each archive off the machine through a command ([ac128f72](https://github.com/NamesMT/home-hosted/commit/ac128f72))
+- **backups:** Check the off-site copy, and show how it went ([59b05446](https://github.com/NamesMT/home-hosted/commit/59b05446))
+- **notifications:** Alert when backups stop reaching the second place ([76e6a71a](https://github.com/NamesMT/home-hosted/commit/76e6a71a))
+- **backups:** Send an archive off the machine again, and set the backup password from the CLI ([dfe30fba](https://github.com/NamesMT/home-hosted/commit/dfe30fba))
+- **cli:** ⚠️  Remove the leftover `token` command: accounts replaced it ([c4f10496](https://github.com/NamesMT/home-hosted/commit/c4f10496))
+
+### 🔥 Performance
+
+- **cli:** Start logs, backup list, skills status and secret ls three to five times faster ([d89f3e13](https://github.com/NamesMT/home-hosted/commit/d89f3e13))
+
+### 🩹 Fixes
+
+- **config:** Keep account changes made by several processes at once ([5497ed32](https://github.com/NamesMT/home-hosted/commit/5497ed32))
+- **cli:** Leave `-v` and `--help` after `--` to the declared command ([5ae0a51c](https://github.com/NamesMT/home-hosted/commit/5ae0a51c))
+- **logs:** Keep a character split across two reads of a log file ([1d483271](https://github.com/NamesMT/home-hosted/commit/1d483271))
+- **cli:** Refuse an id that is a path in logs, and an empty one in restart ([160cac21](https://github.com/NamesMT/home-hosted/commit/160cac21))
+- **cli:** Name the workspace in the hints of job add and job run ([4ff11286](https://github.com/NamesMT/home-hosted/commit/4ff11286))
+- **history:** Record a start with its arguments as declared, not with `${VAR}` filled in ([f0535f11](https://github.com/NamesMT/home-hosted/commit/f0535f11))
+- **notifications:** Judge an automatic route by the uploaded certificate that serves it ([0462110e](https://github.com/NamesMT/home-hosted/commit/0462110e))
+- Spot `*_PWD` and `SECRET_KEY_BASE`, and strip hidden characters from logs shown to agents ([fbf27db2](https://github.com/NamesMT/home-hosted/commit/fbf27db2))
+- **cli:** Answer a refused id with one `--json` document on a server action, and search logs through colour codes ([20362448](https://github.com/NamesMT/home-hosted/commit/20362448))
+- **audit:** Record a refused restore as refused, who ran `down`, and the CLI's other file writes ([2ec300c0](https://github.com/NamesMT/home-hosted/commit/2ec300c0))
+- **backups:** Keep the off-site command to itself, and stop its copy with the process that started it ([18017853](https://github.com/NamesMT/home-hosted/commit/18017853))
+- **mcp:** Strip tag characters and soft hyphens from logs shown to agents ([0015be41](https://github.com/NamesMT/home-hosted/commit/0015be41))
+- **audit:** Record a restore that stopped part way as failed, and never leave out a failure ([9303ff09](https://github.com/NamesMT/home-hosted/commit/9303ff09))
+- **backups:** Stop waiting for an orphaned copy once its time is up ([16f5e354](https://github.com/NamesMT/home-hosted/commit/16f5e354))
+- **logs:** Keep following a log through its rotation without losing lines ([a2f2d8b9](https://github.com/NamesMT/home-hosted/commit/a2f2d8b9))
+- **api:** Keep the temperature command and the backup policy from accounts limited to a workspace ([c74328b8](https://github.com/NamesMT/home-hosted/commit/c74328b8))
+- **proxy:** Recognise ::ffff:127.0.0.1 as this machine when a name resolves to it ([dc3ac31b](https://github.com/NamesMT/home-hosted/commit/dc3ac31b))
+- **auth:** Keep the session that changed its own secret, for every account ([9708ba39](https://github.com/NamesMT/home-hosted/commit/9708ba39))
+- **backups:** Treat a name starting with two dots as an ordinary folder ([c48cbcf9](https://github.com/NamesMT/home-hosted/commit/c48cbcf9))
+- **init:** Print an account command the project can run ([0a7664e0](https://github.com/NamesMT/home-hosted/commit/0a7664e0))
+- **ui:** Drop slow answers for a job, run or workspace no longer shown ([ec14d907](https://github.com/NamesMT/home-hosted/commit/ec14d907))
+- **deploy:** Keep deploying when the process being replaced crashes ([57c35b10](https://github.com/NamesMT/home-hosted/commit/57c35b10))
+- **tls:** Answer the address the listener will really serve after a certificate change ([2f0bffb4](https://github.com/NamesMT/home-hosted/commit/2f0bffb4))
+- **client:** Start the reconnect delay over after a connection that delivered frames ([689b9e79](https://github.com/NamesMT/home-hosted/commit/689b9e79))
+- **api:** Name the route list when a limited account asks for a route that does not exist ([eb53b73a](https://github.com/NamesMT/home-hosted/commit/eb53b73a))
+- **token:** Make `token create` work beside an account, and keep every token on upgrade ([0e1a56cf](https://github.com/NamesMT/home-hosted/commit/0e1a56cf))
+- **build:** Start the build tools without a .cmd shim, which Windows refuses ([9fe4af7c](https://github.com/NamesMT/home-hosted/commit/9fe4af7c))
+- **secret:** Answer --json with one document ([fdf70cc2](https://github.com/NamesMT/home-hosted/commit/fdf70cc2))
+- **deploy:** Record an offline deploy in the audit log ([4b1630f4](https://github.com/NamesMT/home-hosted/commit/4b1630f4))
+- **service:** Ask the system manager about --system, and say when this is a container ([bdeb6bf5](https://github.com/NamesMT/home-hosted/commit/bdeb6bf5))
+- **cli:** Refuse a prompt whose input ended, and keep every field when a job moves ([9047c36e](https://github.com/NamesMT/home-hosted/commit/9047c36e))
+- **cli:** Line up coloured usage columns, and correct three help lines and a file name ([1a4d72c0](https://github.com/NamesMT/home-hosted/commit/1a4d72c0))
+- **deploy:** Start the server again when it crashed during its deploy ([19dc0c4c](https://github.com/NamesMT/home-hosted/commit/19dc0c4c))
+- **cli:** Ask for a password on stderr, never in the output ([876da1a1](https://github.com/NamesMT/home-hosted/commit/876da1a1))
+- **backups:** Send every archive asked for, instead of dropping those still waiting ([3f6d8fc1](https://github.com/NamesMT/home-hosted/commit/3f6d8fc1))
+- **ui:** Keep the runs of the job opened last in the console UI ([3a7bf973](https://github.com/NamesMT/home-hosted/commit/3a7bf973))
+- **proxy:** Keep the panel unpublished while another certificate is retried ([442b6870](https://github.com/NamesMT/home-hosted/commit/442b6870))
+- **backups:** Answer 404 for a folder named as an archive ([a56068a4](https://github.com/NamesMT/home-hosted/commit/a56068a4))
+- **proxy:** Recheck the exposure rule before a start and after a failed retry ([4e2e7e37](https://github.com/NamesMT/home-hosted/commit/4e2e7e37))
+- **backups:** Answer 404 for an archive name the file system refuses ([318a93ad](https://github.com/NamesMT/home-hosted/commit/318a93ad))
+- **ui:** Stop rereading runs on every frame, and drop answers for a closed job ([cd99218d](https://github.com/NamesMT/home-hosted/commit/cd99218d))
+- **ui:** Refresh the run list in stock when a run ends ([eefd9c5f](https://github.com/NamesMT/home-hosted/commit/eefd9c5f))
+- **proxy:** Judge the configuration the engine serves, not only the saved routes ([7ddf0f5f](https://github.com/NamesMT/home-hosted/commit/7ddf0f5f))
+- **proxy:** Send every configuration through one exposure check, and track what may be running ([042175ed](https://github.com/NamesMT/home-hosted/commit/042175ed))
+- **backups:** Leave every first-run secret out, and ask for a session before a restore turns authentication off ([80088ff4](https://github.com/NamesMT/home-hosted/commit/80088ff4))
+- **proxy:** Correct an unguarded engine after a panel restart, a lost nanny or a failed start ([e073ba5d](https://github.com/NamesMT/home-hosted/commit/e073ba5d))
+- **ui:** Follow the panel when a save restarts or moves it ([6ad04199](https://github.com/NamesMT/home-hosted/commit/6ad04199))
+- **proxy:** Reach and correct an engine that outlived its nanny ([0a688d57](https://github.com/NamesMT/home-hosted/commit/0a688d57))
+- **ui:** Say when the panel could not move, and keep the name and page it was opened at ([9ecc585c](https://github.com/NamesMT/home-hosted/commit/9ecc585c))
+
+### 💅 Refactors
+
+- **cli:** Read `<workspace>/<id>` with one parser, and say in `show` who asked ([3963fdf4](https://github.com/NamesMT/home-hosted/commit/3963fdf4))
+- **cli:** Follow the repository's rules for refusals and shared type names ([fcc12a62](https://github.com/NamesMT/home-hosted/commit/fcc12a62))
+- **services:** Merge duplicated helpers and drop dead code and old comments ([f5b51689](https://github.com/NamesMT/home-hosted/commit/f5b51689))
+- **api:** Share identity, settings-write and tool-path helpers, and drop dead code ([dd730dc9](https://github.com/NamesMT/home-hosted/commit/dd730dc9))
+- **cli:** Merge duplicated helpers and drop dead code and old comments ([a1e4493e](https://github.com/NamesMT/home-hosted/commit/a1e4493e))
+- **ui:** Merge duplicated helpers and drop dead code, unused styles and old comments ([b690ac9c](https://github.com/NamesMT/home-hosted/commit/b690ac9c))
+- Say "account" where the texts still said "API token" ([ffc0f83d](https://github.com/NamesMT/home-hosted/commit/ffc0f83d))
+- **api:** Take and restore backups through one function on both channels ([5758ddc6](https://github.com/NamesMT/home-hosted/commit/5758ddc6))
+- **cli:** Open a workspace offline in one way, and refuse to deploy a removed one ([0ca93d8e](https://github.com/NamesMT/home-hosted/commit/0ca93d8e))
+- **services:** Split backups, proxy and supervisor into one module per concern ([2f130346](https://github.com/NamesMT/home-hosted/commit/2f130346))
+- **ui:** Keep the logic both UIs need in one place ([59fd845b](https://github.com/NamesMT/home-hosted/commit/59fd845b))
+- **notifications:** Drop a method only tests used ([3697d289](https://github.com/NamesMT/home-hosted/commit/3697d289))
+
+### 📖 Documentation
+
+- List the shared credential in the state layout ([3f004905](https://github.com/NamesMT/home-hosted/commit/3f004905))
+- **skill:** Lead with status, then searching the log ([cc11a15e](https://github.com/NamesMT/home-hosted/commit/cc11a15e))
+- **upgrading:** Advise changing secrets passed as server arguments ([93812d05](https://github.com/NamesMT/home-hosted/commit/93812d05))
+- **skill:** Point agents at `ls --all`, `ls --port` and `show --events` ([b9d0a471](https://github.com/NamesMT/home-hosted/commit/b9d0a471))
+- **backups:** Copy archives off the machine with rclone, scp or restic ([603d2179](https://github.com/NamesMT/home-hosted/commit/603d2179))
+- **upgrading:** Say how to downgrade with encrypted automatic backups ([f46bb172](https://github.com/NamesMT/home-hosted/commit/f46bb172))
+- Shorten the guides and the contributor rules ([513c6d1c](https://github.com/NamesMT/home-hosted/commit/513c6d1c))
+- Correct comments and one label that contradicted the code ([96067a42](https://github.com/NamesMT/home-hosted/commit/96067a42))
+- Restore the state directory rule and drop a removed file ([068714e9](https://github.com/NamesMT/home-hosted/commit/068714e9))
+- **upgrading:** Name the release 0.25.0, and say to replace first-run secrets ([3c946cd7](https://github.com/NamesMT/home-hosted/commit/3c946cd7))
+
+### 🏡 Chore
+
+- Trim scripts, workflows and lint config ([af581629](https://github.com/NamesMT/home-hosted/commit/af581629))
+
+### ✅ Tests
+
+- Give each run its own ports, and always remove the smoke workspace ([22692fef](https://github.com/NamesMT/home-hosted/commit/22692fef))
+- **ui:** Scan the shared UI code for error texts too ([512f11ac](https://github.com/NamesMT/home-hosted/commit/512f11ac))
+- **config:** Load the store by URL, so the concurrency test runs on Windows ([b3c3fb7f](https://github.com/NamesMT/home-hosted/commit/b3c3fb7f))
+
+#### ⚠️ Breaking Changes
+
+- **cli:** ⚠️  Remove the leftover `token` command: accounts replaced it ([c4f10496](https://github.com/NamesMT/home-hosted/commit/c4f10496))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.24.9
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.8...v0.24.9)

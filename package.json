@@ -1,7 +1,7 @@
 {
   "name": "home-hosted",
   "type": "module",
-  "version": "0.24.9",
+  "version": "0.25.0",
   "packageManager": "pnpm@12.29.0",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
   "mcpName": "io.github.NamesMT/home-hosted",
@@ -171,5 +171,44 @@
   },
   "lint-staged": {
     "*": "eslint --fix"
+  },
+  "upgradeNotes": {
+    "0.20.0": [
+      "Run `home-hosted migrate`.",
+      "Re-check any cron job whose day-of-month or day-of-week field starts with `*`.",
+      "Jobs: `timeoutMs` is now `timeoutSeconds`, and running one no longer waits.",
+      "Replace `set-password` with `home-hosted account secret <id>` and `set-token` with `account create`.",
+      "Replace a hand-written systemd unit with `home-hosted service install`.",
+      "Set `upstreamSkipVerify: true` on a route whose https upstream has an untrusted certificate, and move any upstream path (`https://host/sub`) into the route's own `path`.",
+      "Name the DNS-01 account on a route whose hostname is outside its zones",
+      "Delete `engine.json` if you replaced the Caddy binary by hand.",
+      "Pass `--yes` or `HHOSTED_MIGRATE=allow` to a non-interactive `migrate`.",
+      "Move a script's `backup … --password <text>` to `HHOSTED_BACKUP_PASSWORD`.",
+      "Quote a multi-word `token create --name`, and drop flags a CLI subcommand does not take.",
+      "Keep a new workspace id to 40 characters and not a Windows device name",
+      "Send query flags as `0`, `1`, `true` or `false`, and counts inside their range",
+      "Match a lifecycle refusal on its `code`",
+      "Regenerate a client generated from the OpenAPI document",
+      "Put `index.html` at the root of a hand-copied `.ui`",
+      "Drop the `@types/node` workaround from a browser project using `home-hosted/client`.",
+      "Delete the shared WSL temperature helper yourself after `setup-temp --clear`",
+      "Match a throttled sign-in on `LOGIN_THROTTLED`",
+      "Expect `201` from `POST /api/backups`",
+      "Read `applyError` on a `PATCH /api/proxy` or `POST /api/proxy/engine` answer"
+    ],
+    "0.22.0": [
+      "Use `home-hosted skills uninstall`, not `skills --uninstall`"
+    ],
+    "0.24.0": [
+      "Explicit empty `--scope` is now refused by `mcp`, `account create` and `account edit`."
+    ],
+    "0.25.0": [
+      "Set your own secret for any account that still has its first-run one.",
+      "Switch off \"Scheduled backup failed\" and \"Certificate expiring\" in a workspace whose destinations should not hear about them.",
+      "Change any secret that a server's arguments take from a variable, such as `--token ${TOKEN}`.",
+      "Use an account with no workspace limit for the backup policy and the temperature command.",
+      "Replace `home-hosted token` with `account`: the command is gone.",
+      "After upgrading straight from before 0.15, revoke `default-token` if you do not want that API token."
+    ]
   }
 }
