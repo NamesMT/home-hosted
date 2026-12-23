@@ -30,11 +30,6 @@ async function mountSheet() {
 }
 
 describe('the job sheet keeps what a person typed', () => {
-  /**
-   * The panel publishes a new state frame every second, and each frame carries a fresh object for
-   * every job. Filling the form from `props.job` on every change therefore erased an edit in
-   * progress once a second — a person could never finish typing a schedule.
-   */
   it('survives the same job arriving as a new object', async () => {
     const wrapper = await mountSheet()
 

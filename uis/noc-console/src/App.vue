@@ -33,11 +33,7 @@ const connectionLabel = computed(() => ({
   closed: 'reconnecting',
 }[control.connection.value]))
 
-/**
- * The phone nav's overflow: a page row cannot fit seven labels at 390 px, and a hidden
- * horizontal scroll hid two of them with no signal. Closed on every navigation so the menu is
- * never left covering the page it opened.
- */
+/** The phone nav's overflow. Closed on every navigation, so the menu never covers the page it opened. */
 const navMore = ref(false)
 
 /** The shortcuts the mounted view registered; the registry is reactive, so a mount updates it. */
@@ -122,9 +118,7 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // No shortcut may act on the page behind an open overlay: the list this used to test held only
-  // the shell's own flags, so `x` stopped a server under an open confirmation and `j` moved the
-  // selection it covered.
+  // No shortcut may act on the page behind an open overlay.
   if (modalOpen() || isTyping(event))
     return
   if (event.metaKey || event.ctrlKey || event.altKey)
@@ -272,11 +266,6 @@ onScopeDispose(() => {
       </div>
     </nav>
 
-    <!--
-      A real `<main>`: the console had no main landmark at all, so a screen reader's "jump to
-      content" had nothing to jump to and the nav rail was the only region, on every route.
-      The element is the same box `.main` sized before, so the layout is unchanged.
-    -->
     <main class="main">
       <!-- Panel-wide, so above every page. -->
       <SettingsProblem :problem="control.settingsError.value" />
@@ -307,18 +296,12 @@ onScopeDispose(() => {
         <span class="status__v status__v--warn">{{ keyPrefix }}…</span>
       </span>
       <span class="status__seg status__seg--grow" />
-      <!--
-        The bar names the shortcuts **this page** answers, not a fixed sentence. It used to be
-        one hard-coded list on every route (`j k move · s start · … · / filter · ? keys`), so on
-        the overview, both settings pages, jobs and the proxy page all nine keys it named did
-        nothing, while the logs page answered `/`, `v` and `R` two of which it never mentioned.
-        Views register through `useKeyHints`; every page can still open the overlay with `?`.
-      -->
+      <!-- The bar names the shortcuts **this page** answers: views register theirs through `useKeyHints`. -->
       <span class="status__hint">
         <template v-for="hint in keyHints" :key="hint.label">
           · <kbd v-for="key in hint.keys" :key="key" class="kbd">{{ key }}</kbd> {{ hint.label }}
         </template>
-        <!-- `?` is the shell's own key, so it is always live; see the comment above. -->
+        <!-- `?` is the shell's own key, so it is always live. -->
         <template v-if="keyHints.length > 0">
           ·
         </template>

@@ -21,11 +21,7 @@ import { formatBytesShort, formatDuration } from '@/lib/format'
 import { seriesMax } from '@/lib/telemetry'
 import { workspacePath } from '@/router'
 
-/**
- * The selected workspace's own overview. Host vitals are panel-wide and live on
- * the Global Overview (`/global`) — this page is only about what this workspace
- * supervises.
- */
+/** The selected workspace's own overview. Host vitals are panel-wide and live on the Global Overview. */
 const control = useControlPlane()
 const workspace = useWorkspaces()
 

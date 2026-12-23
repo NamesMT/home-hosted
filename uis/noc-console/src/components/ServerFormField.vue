@@ -3,15 +3,10 @@ import type { FieldValue } from '@/lib/serverForm'
 import { computed, useTemplateRef } from 'vue'
 
 /**
- * One field of the server form, drawn from its catalogue entry.
- *
- * It exists so the catalogue can stay plain data. The value is `string | boolean`
- * because this draws either a text box or a toggle, chosen by the entry — the narrowing
- * happens here once, instead of a `v-if` chain at every call site.
- *
- * Each control binds through `v-model` on a writable computed, so the element keeps its
- * own input-method composition handling; a hand-written `@input` handler would break
- * typing into these boxes with an IME.
+ * One field of the server form, drawn from its catalogue entry. The value is `string | boolean`
+ * because the entry chooses a text box or a toggle.
+ * `v-model` on a writable computed, so the element keeps its own IME composition handling; a
+ * hand-written `@input` would break it.
  */
 const props = defineProps<{
   label: string
@@ -28,10 +23,7 @@ const props = defineProps<{
   disabled?: boolean
   /** The `live bind address` readout, which is not a form value at all. */
   readout?: string
-  /**
-   * Drawn in a section's head beside its title, where the original markup cancelled the
-   * `field--check` top padding rather than aligning the check with the fields below it.
-   */
+  /** Drawn in a section's head beside its title, without the `field--check` top padding. */
   head?: boolean
 }>()
 
@@ -73,14 +65,8 @@ defineExpose({ focus: () => input.value?.focus() })
     <span class="field__label">{{ label }}</span>
 
     <!--
-      A `check` field is the tick and its label, and nothing else.
-
-      Without this branch the chain below fell through to its `v-else`: every checkbox was drawn
-      *beside a text box bound to the same boolean*, so the config page showed `enabled [x] enabled
-      [true]` — and that box accepted edits that went nowhere, because `asText` writes the raw
-      string into a field the schema types as a boolean. The hint was also squeezed into the 41 px
-      left over after the two inputs, which is what wrapped `keeps running when the panel stops…`
-      into thirteen lines in a 1084 px row.
+      A `check` field is the tick and its label: it needs its own branch, or the `v-else` below adds
+      a text box bound to the same boolean.
     -->
     <template v-if="control === 'check'" />
     <template v-else-if="control === 'textarea'">

@@ -31,8 +31,7 @@ const emit = defineEmits<{ reset: [] }>()
 
 const auth = defineModel<AuthForm>('auth', { required: true })
 
-// Seconds, not ms: a session lifetime is days, and `604800000` in a box is unreadable. The floor
-// is 60 s, so nothing sub-second is lost.
+// Seconds, not ms: the floor is 60 s, so nothing sub-second is lost.
 const sessionTtl = secondsModel(() => auth.value.sessionTtlMs, value => (auth.value.sessionTtlMs = value), 604_800_000)
 const maxLoginAttempts = numberModel(() => auth.value.maxLoginAttempts, value => (auth.value.maxLoginAttempts = value), 5)
 const lockout = secondsModel(() => auth.value.lockoutMs, value => (auth.value.lockoutMs = value), 60_000)
@@ -43,9 +42,7 @@ const exposed = computed(() => props.view?.auth.exposed === true)
 const usingDefault = computed(() => props.view?.auth.usingDefaultPassword === true)
 const enabledWithoutPassword = computed(() => auth.value.enabled && !passwordSet.value)
 
-// The password is a secret with its own endpoints (`POST`/`DELETE /api/auth/password`)
-// rather than part of the settings patch, but it belongs to this section: the
-// policy and the credential are one decision.
+// The password is a secret with its own endpoints rather than part of the settings patch.
 const { session, setMySecret, disableAuth } = useSession()
 const currentPassword = ref('')
 const newPassword = ref('')

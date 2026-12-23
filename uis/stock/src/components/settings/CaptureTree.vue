@@ -9,12 +9,9 @@ import { t, tc } from '@/i18n'
 import { kindLabel } from '@/lib/panel-text'
 
 /**
- * The two-level capture tree, edited in place.
- *
- * One component for the create dialog and the schedule's scope editor: a second copy of "a
- * workspace can be taken whole or by leaf" is how the two would come to offer different choices
- * for the same archive. The `choices` array is mutated by design — it is the caller's local draft,
- * never the panel's live view.
+ * The two-level capture tree, edited in place, for the create dialog and the schedule's scope
+ * editor. The `choices` array is mutated by design: it is the caller's local draft, never the
+ * panel's live view.
  */
 const props = withDefaults(defineProps<{
   choices: EntryChoice[]

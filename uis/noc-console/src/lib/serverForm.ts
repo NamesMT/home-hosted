@@ -4,28 +4,16 @@ import { healthSchema, restartSchema, serverSchema, stopSchema } from '@shared/c
 import { serverEditForm } from '@shared/server-form'
 
 /**
- * The server form's shared half.
- *
- * `AddServerDialog.vue` and `ServerConfigView.vue` are the same form twice — a dialog
- * around it and a page around it. What lives here is the part that must not be written
- * twice: the defaults a form starts from, and the definition of every field both entry
- * points render. The entry points keep their shells (the sheet folds its advanced half
- * away, the page splits its halves into panes) and the parts only one of them has — the
- * sheet's `id` and its bootstrap group, the page's flat restart/health/stop panes. The
- * page's lifecycle panes are left alone on purpose: they edit 22 flat string boxes while
- * the sheet binds typed nested groups through `LifecycleFields.vue`, so that is one
- * policy in two representations rather than a copy of anything, and folding them
- * together would change how a value is entered.
+ * The server form's shared half: the defaults a form starts from, and the definition of every field
+ * `AddServerDialog.vue` and `ServerConfigView.vue` render. The entry points keep their shells and
+ * the parts only one of them has.
+ * The page's lifecycle panes are left alone on purpose: they edit flat string boxes while the sheet
+ * binds typed nested groups, so folding them together would change how a value is entered.
  */
 
 /**
- * The contract's own defaults, not a second hand-written literal.
- *
- * The dialog spelled these out, so a default that moved in `src/shared/contracts.ts`
- * left the form diffing against a value the panel no longer had — and the diff then
- * writes that stale default into `servers.config.json`. Asking the schema is the one
- * implementation of "what is the default"; `test/server-form.test.ts` pins the values it
- * produces against the literals it replaced.
+ * The contract's own defaults, asked of the schema: a stale copy would be diffed against and then
+ * written into `servers.config.json`.
  */
 export const SCHEMA_RESTART: RestartConfig = restartSchema.assert({})
 export const SCHEMA_HEALTH: HealthConfig = healthSchema.assert({})
@@ -37,12 +25,8 @@ export function cloneHealth(health: HealthConfig): HealthConfig {
 }
 
 /**
- * What an entry would inherit if the body said nothing about it: the schema's own
- * defaults, with the panel's `Settings → Server defaults` on top.
- *
- * One definition, because the dialog's create-diff and the page's edit both reason about
- * "unchanged" in these terms; two copies is how one of them starts freezing values the
- * other still inherits.
+ * What an entry would inherit if the body said nothing about it: the schema's own defaults, with
+ * the panel's `Settings → Server defaults` on top. Both entry points read "unchanged" from this.
  */
 export function inheritBaseline(defaults: ServerDefaults | null): Record<string, unknown> {
   return {
@@ -67,10 +51,9 @@ export function inheritBaseline(defaults: ServerDefaults | null): Record<string,
 export type FormVariant = 'sheet' | 'page'
 
 /**
- * Every field either entry point renders, under the name its own form object already
- * carries. Numeric fields are text on purpose: a cleared box has to be distinguishable
- * from a zero, and `repairNumbers` turns it back into the live value. `liveBind` is a
- * readout rather than a value, and `customBind` belongs to the page's bind select.
+ * Every field either entry point renders. Numeric fields are text on purpose: a cleared box has to
+ * be distinguishable from a zero, and `repairNumbers` turns it back into the live value. `liveBind`
+ * is a readout rather than a value, and `customBind` belongs to the page's bind select.
  */
 export type FieldKey
   = | 'id' | 'label' | 'command' | 'args' | 'cwd' | 'port' | 'bind' | 'customBind'
@@ -90,12 +73,9 @@ export type FormModel = Partial<Record<FieldKey, FieldValue>>
 
 /**
  * The fields both entry points carry, as a form object.
- *
- * The two disagree in exactly three of them, and each disagreement is deliberate: the
- * sheet writes `cwd`, `logBufferLines` and `bootstrapTimeoutSeconds` blank so its placeholder
- * can say what will be inherited, while the page shows the value it is actually editing
- * and must start from the panel default. Everything else is one value, so it is written
- * once; `test/server-form.test.ts` pins all three per variant.
+ * They disagree in exactly three, deliberately: the sheet leaves `cwd`, `logBufferLines` and
+ * `bootstrapTimeoutSeconds` blank so its placeholder can say what will be inherited, while the page
+ * starts from the panel default.
  */
 export function blankSharedForm(variant: FormVariant, defaults?: ServerDefaults | null): Omit<ServerFormShape, 'customBind'> {
   const sheet = variant === 'sheet'
@@ -172,11 +152,6 @@ export function rssBytesFromForm(value: string): number {
   return megabytes === '' ? 0 : Math.round(Number(megabytes) * 1024 * 1024)
 }
 
-/** Stored bytes back into the MiB box; 0 is blank, not "0". */
-export function rssMegabytesFromConfig(bytes: number): string {
-  return bytes > 0 ? String(Math.round(bytes / 1024 / 1024)) : ''
-}
-
 export interface FieldSpec {
   label: string
   control: 'text' | 'textarea' | 'select' | 'check' | 'readonly'
@@ -201,17 +176,9 @@ const CONFLICT_OPTIONS = ['block', 'warn', 'follow', 'reclaim', 'kill']
   .map(value => ({ value, label: value }))
 
 /**
- * A field is defined **once**, wherever the two entry points agree. Most of them agree
- * completely, so they appear only here; the rest carry an override below with just what
- * differs.
- */
-/**
  * The fields the two entry points render identically, spelled once each.
- *
- * A field they word differently is deliberately absent here and declared in `SHEET`/`PAGE`
- * below — a common entry both variants then override is dead weight that still reads as
- * authoritative. `satisfies Partial<…>` keeps the keys literal, so the two variant maps can
- * be checked for completeness against them; a field landing in none of the three is a
+ * A field they word differently is declared in `SHEET`/`PAGE` below and must be absent here.
+ * `satisfies Partial<…>` keeps the keys literal, so a field landing in none of the three is a
  * compile error rather than a blank label.
  */
 const COMMON = {
@@ -259,14 +226,11 @@ const COMMON = {
   deployRestart: { label: 'restart after a successful deploy', control: 'check' },
 } satisfies Partial<Record<FieldKey, FieldSpec>>
 /**
- * What the sheet spells differently. A key here **replaces** its common entry outright,
- * so each override reads as the whole field rather than a diff against a definition two
- * screens up. The differences are wording, the odd control kind, and which hint each side
- * chose to show — never what the field means.
+ * What the sheet words differently, and the fields only it places. A key here **replaces** its
+ * common entry outright, so each override reads as the whole field.
  */
 type DifferingKey = Exclude<FieldKey, keyof typeof COMMON>
 
-/** What the sheet words differently, and the fields only it places. */
 const SHEET: Record<DifferingKey, FieldSpec> = {
   command: { label: 'command', control: 'text', placeholder: 'e.g. node', hint: 'the program to run; it runs directly, not through a shell, so pipes and && do not work', required: true, full: true },
   args: {
@@ -286,7 +250,6 @@ const SHEET: Record<DifferingKey, FieldSpec> = {
   bootstrapCommand: { label: 'command', control: 'text', placeholder: 'e.g. ./scripts/install.sh', enabledBy: 'bootstrapEnabled' },
   bootstrapTimeoutSeconds: { label: 'timeout (s)', control: 'text', numeric: true, placeholder: '120', enabledBy: 'bootstrapEnabled' },
 }
-/** What the page spells differently from the sheet, field by field. */
 /** What the page words differently, and the fields only it places. */
 const PAGE: Record<DifferingKey, FieldSpec> = {
   command: { label: 'command', control: 'text', required: true },
@@ -319,34 +282,24 @@ const PAGE: Record<DifferingKey, FieldSpec> = {
   bootstrapCommand: { label: 'command', control: 'text', enabledBy: 'bootstrapEnabled' },
   bootstrapTimeoutSeconds: { label: 'timeout (s)', control: 'text', numeric: true, enabledBy: 'bootstrapEnabled' },
 }
-/**
- * The fields, resolved: the common definition under whatever that variant overrides.
- *
- * Built by spreading, so a field the two entry points agree on is written once and a
- * field they do not is written once per variant.
- */
+/** The fields, resolved: the common definition under whatever that variant overrides. */
 export const FIELD_SPECS: Record<FormVariant, Record<FieldKey, FieldSpec>> = {
   sheet: { ...COMMON, ...SHEET },
   page: { ...COMMON, ...PAGE },
 }
 
 /**
- * The catalogue's three parts, exposed so a test can check the split itself.
- *
- * The types already prove the split is *total* — `Record<DifferingKey, FieldSpec>` fails to
- * compile if a field is missing from a variant. They cannot prove it is *disjoint*, and a
- * field left in `COMMON` that both variants also declare is the dangerous half: it never
- * renders, yet it reads as that field's definition and is what a future edit would change.
+ * The catalogue's three parts, exposed so a test can check the split is *disjoint*, which the types
+ * cannot: a field left in `COMMON` that both variants also declare never renders, yet reads as that
+ * field's definition.
  */
 export const FIELD_CATALOG_PARTS = { common: COMMON, sheet: SHEET, page: PAGE }
 
 /**
- * One block of the form, as the shared renderer draws it.
- *
- * `grid` is a bare field grid, `group` and `pane` add the titled shell each product already
- * uses, `fold` is the sheet's `<details>` around the blocks in `sections`, and `lifecycle`
- * is a marker where the entry point puts its own restart/health/stop markup. `toggle` is
- * the block's own on/off switch, drawn in its head rather than among its fields.
+ * One block of the form, as the shared renderer draws it. `grid` is a bare field grid, `group` and
+ * `pane` add a titled shell, `fold` is the sheet's `<details>` around the blocks in `sections`, and
+ * `lifecycle` marks where the entry point puts its own restart/health/stop markup. `toggle` is the
+ * block's own on/off switch, drawn in its head.
  */
 export interface FormSection {
   container: 'grid' | 'group' | 'pane' | 'fold' | 'lifecycle'
@@ -358,25 +311,14 @@ export interface FormSection {
   /** The sentence above a `fold`'s blocks. */
   note?: string
   /**
-   * Entry-point markup drawn **directly after** one of this block's fields, inside the same grid.
-   *
-   * The secret-values block needs this and a plain sibling could not do it: it belongs under the
-   * names that declare it, in the pane those names live in, and a section appended to the layout
-   * renders after the whole pane — measured 1897 px below the field it explains, which is the
-   * defect this exists to prevent. The layout names the anchor, so the ordering stays in the one
-   * place that already owns field order.
+   * Entry-point markup drawn **directly after** one of this block's fields, inside the same grid. A
+   * section appended to the layout would render after the whole pane, far from the field it
+   * explains.
    */
   slots?: Array<{ after: FieldKey, name: string }>
 }
 
-/**
- * Which fields each entry point shows, in what order, and in which shell — the layout both
- * now read instead of each re-typing.
- *
- * It is shared because it is the same form: the sheet puts the policy fields behind one
- * fold, the page spreads them over panes, and neither is free to forget a field the other
- * offers, which is what happened when the `dependsOn` hint drifted between them.
- */
+/** Which fields each entry point shows, in what order, and in which shell. */
 export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
   sheet: [
     { container: 'grid', fields: ['id', 'label', 'command', 'args', 'cwd', 'port', 'bind', 'customBind', 'autostart', 'persistent'] },
@@ -431,10 +373,8 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
 }
 
 /**
- * The one place a renderer reaches a field's definition, rather than rebuilding it.
- *
- * This is the whole entry, layout flags included: a renderer decides where a field goes
- * and when it is inert from these.
+ * A field's whole entry, layout flags included: a renderer decides where a field goes and when it
+ * is inert from these.
  */
 export function fieldSpec(variant: FormVariant, key: FieldKey): FieldSpec {
   return FIELD_SPECS[variant][key]
@@ -454,11 +394,8 @@ export interface FieldPresentation {
 }
 
 /**
- * A field as a prop bag for the field component.
- *
- * Returning the drawn properties rather than the whole spec keeps `v-bind` honest: the
- * layout flags would otherwise fall through onto the rendered element as stray
- * attributes, and this is also what lets the component's props stay a closed list.
+ * A field as a prop bag for the field component: only the drawn properties, because `v-bind` would
+ * put the layout flags onto the rendered element as stray attributes.
  */
 export function fieldPresentation(variant: FormVariant, key: FieldKey): FieldPresentation {
   const spec = FIELD_SPECS[variant][key]
@@ -482,10 +419,8 @@ export function placeholderConfig(): ServerConfig {
 
 /**
  * The page's form: the shared fields as the strings its boxes hold, the dump/load hooks, and the
- * typed lifecycle groups its own panes bind (their boxes write strings into them).
- *
- * The round trip itself — what a cleared box means, seconds, the diff — is
- * `@shared/server-form`, the one `uis/stock`'s editor reads; this only translates the shape.
+ * typed lifecycle groups its own panes bind. The round trip itself is `@shared/server-form`; this
+ * only translates the shape.
  */
 export type PageForm = ServerFormShape & {
   dumpEnabled: boolean

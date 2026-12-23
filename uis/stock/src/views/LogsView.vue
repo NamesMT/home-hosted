@@ -62,9 +62,8 @@ const version = computed(() => (mode.value === 'live' ? liveVersion.value : disk
 const tailOptions = [200, 500, 2000, 5000].map(value => ({ value: String(value), label: tc('logs.lines', value, { count: value }) }))
 
 /**
- * The narrow page's server picker. The rail is the same list and is hidden below `md`, so this is
- * the only way to change which server's logs are shown there; it stays mounted above `md` (just
- * `md:hidden`) so the two never disagree about the selection.
+ * The narrow page's server picker. The rail is hidden below `md`, so this is the only way to change
+ * the server there.
  */
 const serverOptions = computed(() => servers.value.map(server => ({ value: server.serverId, label: server.label })))
 
@@ -100,11 +99,7 @@ async function loadServers(): Promise<void> {
   }
 }
 
-/**
- * Bumped per request, so a slow answer cannot overwrite a newer one. Picking server B
- * while A's tail is still in flight used to leave the header on B and the viewer showing
- * A's lines — whichever request landed last won, whatever the user asked for.
- */
+/** Bumped per request, so a slow answer for the previous server cannot overwrite a newer one. */
 let tailRequest = 0
 
 async function loadTail(): Promise<void> {
@@ -167,18 +162,12 @@ watch([selected, tail, stream, mode], () => {
     void loadTail()
   }
   else {
-    // `searched` describes the last *disk* search, and live mode has no search box. Clearing it
-    // rather than only hiding the label keeps the state honest for any other reader — the same
-    // choice `noc-console` makes for the same count.
+    // `searched` describes the last *disk* search, and live mode has none.
     searched.value = null
   }
 }, { immediate: false })
 
-/**
- * The search box is debounced, not watched directly: typing is a keystroke-by-keystroke event and
- * each request reads and parses up to 5000 lines server-side, so a request per character would be
- * one per keystroke for no benefit. 300 ms is one request per pause in typing.
- */
+/** Debounced: each request reads and parses up to 5000 lines server-side. */
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 watch(search, () => {
   if (searchTimer !== null)
@@ -272,12 +261,7 @@ onMounted(async () => {
 
     <div class="flex min-w-0 flex-1 flex-col">
       <header class="flex flex-wrap items-center gap-2 border-b border-line bg-panel/40 px-3 py-2.5">
-        <!--
-          The heading and the narrow picker say the same thing, so below `md` only one of them is
-          drawn: the picker names the server *and* changes it, and a second copy of the name beside it
-          is a label the person cannot use. Above `md` the rail does the changing, so the static
-          heading is what is left for the header.
-        -->
+        <!-- Below `md` the picker names the server, so the static heading is drawn only above it. -->
         <div :class="cn('min-w-0', servers.length > 0 && 'max-md:sr-only')">
           <h1 class="truncate text-sm font-semibold text-ink">
             {{ current?.label ?? t('nav.logs') }}
@@ -285,13 +269,7 @@ onMounted(async () => {
           </h1>
         </div>
 
-        <!--
-          The rail below carries every server, and it is hidden under `md` so the log pane keeps its
-          width on a phone. Without this control the narrow page has no way to pick a server at all:
-          it silently shows whichever one the list put first, and the header names it as though that
-          were the choice. Measured at 767 px: the rail is `display: none` and no other control in
-          the page changes `selected`.
-        -->
+        <!-- The rail is hidden under `md`, so this is the only way to pick a server on a phone. -->
         <SelectField
           v-if="servers.length > 0"
           :model-value="selected ?? ''"
@@ -354,9 +332,7 @@ onMounted(async () => {
         <span v-if="mode === 'disk' && diskLines.length > 0" class="ml-auto font-mono text-2xs text-faint">
           {{ t('views.logs.loadedLines', { count: diskLines.length }) }}
         </span>
-        <!-- The window the search read, not the one it asked for: on a log shorter than the
-             5000-line window the two differ, and this number is read by a person. No mode guard
-             needed — leaving disk mode clears the value. -->
+        <!-- The window the search read, not the one it asked for: a log can be shorter than 5000 lines. -->
         <span v-if="searched !== null" class="font-mono text-2xs text-faint">
           · {{ t('views.logs.searchedLines', { count: searched }) }}
         </span>

@@ -9,16 +9,11 @@ import { useModalLayer } from '@/composables/useModalLayer'
 import { blankJobForm, JOB_FIELDS, JOB_FORM_LAYOUT, jobFormComplete, jobFormFrom, jobIdProblem, jobSecretNames, SCHEDULE_PRESETS, schedulePreview } from '@/lib/jobForm'
 
 /**
- * The console's job sheet: create one, or edit one.
- *
- * One sheet for both, chosen by `job`: the fields are the same ones, and a second form is how the two
- * drift apart. What it does *not* offer is a changed id — the id names the run's log file, its history
- * and its stored secret values — so an edit shows it as a read-only line with that reason, and the
- * way to a different id is to remove the job and declare it again.
- *
- * The sheet is a shell only: the fields and their grouping come from `@/lib/jobForm`, and its
- * `secret-values` slot is drawn by the block the layout anchors, so the value boxes land directly
- * under the names that declare them.
+ * The console's job sheet: create one, or edit one, chosen by `job`.
+ * The id cannot be changed: it names the run's log file, its history and its stored secret values,
+ * so an edit shows it read-only with that reason.
+ * The fields and their grouping come from `@/lib/jobForm`, which also anchors the `secret-values`
+ * slot under the names that declare the values.
  */
 const props = defineProps<{
   open: boolean
@@ -44,10 +39,7 @@ const idField = ref<HTMLInputElement | null>(null)
 /** The declared names, as the live draft — what the value block offers a box for. */
 const declaredNames = computed(() => jobSecretNames(form.value.secretEnv))
 
-/**
- * What the **stored** job declares. A name in the draft but not here is typed-not-saved, and the
- * value route refuses it, so the block says so rather than answering a 400.
- */
+/** What the **stored** job declares: the value route refuses any other name. */
 const savedNames = computed<string[]>(() => props.job?.secretEnv ?? [])
 
 /** The expression as typed: why it does not parse, or what it means and its next three runs. */
@@ -58,23 +50,18 @@ const canSubmit = computed(() => jobFormComplete(form.value, mode.value, id.valu
 useModalLayer(() => props.open, () => emit('close'))
 
 /**
- * Fill the form whenever the sheet opens **or its subject changes** — and on mount, because `open`
- * may already be true.
- *
- * Without `immediate` a sheet mounted open rendered a blank form: a watch only fires on a *change*,
- * and the flow that matters (a row's `edit` button) changes it. Without `job` in the source, a sheet
- * already open on one job kept that job's fields when it was pointed at another (or at nothing, to
- * create one) — which is how a save can land on the wrong job.
+ * Fill the form whenever the sheet opens **or its subject changes**, and on mount, because `open`
+ * may already be true. Without the subject, a sheet pointed at another job would save this one's
+ * fields onto it.
  */
-// Keyed on the id, not the object: a state frame rebuilds every job entry each second, and filling
-// from a new identity for the same job erased an edit in progress. `open` still refills on reopen.
-// Two getters, not one returning an array: a fresh array always compares as changed, so the watch
-// fired on every state frame and filled the form again, erasing an edit in progress.
+// Keyed on the id, not the object: a state frame rebuilds every job entry each second, and
+// refilling would erase an edit in progress. Two getters, not one returning an array, because a
+// fresh array always compares as changed.
 watch([() => props.open, () => props.job?.id ?? null], async ([open]) => {
   if (!open)
     return
-  // Filled from the stored entry, never from the blank form: a sheet that opened on the defaults
-  // would reset the cwd, the timeout and `enabled` on the first save.
+  // Filled from the stored entry, never from the blank form, whose defaults would overwrite it on
+  // save.
   form.value = props.job === null ? blankJobForm() : jobFormFrom(props.job)
   id.value = props.job?.id ?? ''
   localError.value = null
@@ -103,8 +90,7 @@ function submit(): void {
     localError.value = 'a command is required'
     return
   }
-  // The id travels with the form: this is the one place it is known, and the caller keys the
-  // create/patch on it. An edit never sends it to the panel, only uses it to address the route.
+  // The id travels with the form: the caller keys the create or patch on it.
   emit('submit', { id: id.value.trim(), form: form.value, mode: mode.value })
 }
 </script>
@@ -127,11 +113,7 @@ function submit(): void {
 
       <form class="sheet__form" @submit.prevent="submit">
         <div class="overlay__body stack">
-          <!--
-            The id, in both modes. Creating asks for it; editing shows it inert with the reason —
-            it names this job's log, its history and its stored secret values, and a change would
-            orphan all three under a name nothing points at.
-          -->
+          <!-- Creating asks for the id; editing shows it inert, with the reason. -->
           <label class="field grid__full">
             <span class="field__label">id</span>
             <input

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { HistoryEvent, ServerView } from '@shared/contracts'
 import type { HistoryType } from '@/lib/status'
-import { CircleAlert, CircleCheck, Download, Play, RotateCw, Square, TriangleAlert } from '@lucide/vue'
 import { originLabel } from '@shared/origin-label'
 import { computed } from 'vue'
+import { EVENT_ICONS } from '@/components/server/eventIcons'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import { t } from '@/i18n'
@@ -18,12 +18,8 @@ const props = withDefaults(defineProps<{
   limit?: number
   serverId?: string
   /**
-   * Prefix each row with its workspace, for a feed that spans several.
-   *
-   * The label alone does not identify a server: ids and labels repeat across workspaces, so the
-   * Global Overview rendered two identical `crashy` rows — one per workspace — and a person reading
-   * the feed could not tell which entry had crashed, or which page a row would open. A feed scoped
-   * to one workspace (the Overview, a detail page) leaves this off: there, the prefix is noise.
+   * Prefix each row with its workspace, for a feed that spans several: ids and labels repeat across
+   * workspaces, so the label alone does not identify a server.
    */
   qualify?: boolean
 }>(), {
@@ -31,16 +27,6 @@ const props = withDefaults(defineProps<{
   serverId: undefined,
   qualify: false,
 })
-
-const ICONS = {
-  'start': Play,
-  'exit': Square,
-  'crash': CircleAlert,
-  'forced-restart': RotateCw,
-  'unhealthy': TriangleAlert,
-  'recovered': CircleCheck,
-  'deploy': Download,
-} as const
 
 interface Row extends HistoryEvent {
   label: string
@@ -87,7 +73,7 @@ const rows = computed<Row[]>(() => {
       :class="index > 0 && 'border-t'"
     >
       <component
-        :is="ICONS[row.type as HistoryType]"
+        :is="EVENT_ICONS[row.type as HistoryType]"
         :class="cn('mt-0.5 size-3.5 shrink-0', TONE_TEXT[HISTORY_TYPE_TONE[row.type as HistoryType]])"
       />
       <div class="min-w-0 flex-1">

@@ -210,13 +210,8 @@ export function useControlPlane() {
   }
 
   /**
-   * An action, then a fresh frame, resolving to **this call's** outcome.
-   *
-   * There used to be one shared `lastError` that every action overwrote, so a failed Start elsewhere
-   * showed in an open config editor and kept it open after its own save had succeeded. And the
-   * re-read sat in the same `try` as the action, so a refresh that failed after a successful save
-   * reported the save as failed. Now each caller reads its own result, and a failed refresh is its
-   * own toast.
+   * An action, then a fresh frame, resolving to **this call's** outcome. A refresh that fails after
+   * a successful action is its own toast, never the action's failure.
    */
   async function run<T>(
     action: () => Promise<T>,
@@ -284,19 +279,15 @@ export function useControlPlane() {
     stop: (workspaceId: string, id: string) => run(() => api.serverAction(id, 'stop', workspaceId), { title: t('toast.stopFailed', { id }) }),
     restart: (workspaceId: string, id: string) => run(() => api.serverAction(id, 'restart', workspaceId), { title: t('toast.restartFailed', { id }) }),
     /**
-     * Runs the deploy steps and waits. The refusal carries its own sentence (`NO_DEPLOY`,
-     * `DEPLOY_RUNNING`, `DEPLOY_FAILED` naming the step), so it is thrown rather than toasted: the
-     * card shows it where the button is.
+     * Runs the deploy steps and waits. The refusal carries its own sentence, so it is thrown rather
+     * than toasted: the card shows it where the button is.
      */
     deploy: async (workspaceId: string, id: string): Promise<void> => {
       await api.deployServer(id, workspaceId)
       await refresh()
     },
     startAll: (workspaceId: string) => run(() => api.startAll(workspaceId), { title: t('toast.startAllFailed'), success: t('toast.startAllStarted') }),
-    /**
-     * Stops a process the panel started that no entry owns any more. The workspace view reports
-     * them; this is the action that makes the report fixable without a shell.
-     */
+    /** Stops a process the panel started that no entry owns any more. */
     stopOrphan: (workspaceId: string, id: string) => run(() => api.stopOrphan(workspaceId, id), { title: t('toast.stopOrphanFailed', { id }), success: t('toast.stopOrphanDone') }),
     stopAll: (workspaceId: string, options: { withPersistent?: boolean } = {}) => run(() => api.stopAll(workspaceId, options), {
       title: t('toast.stopAllFailed'),
@@ -324,11 +315,8 @@ export function useControlPlane() {
       return run(() => api.patchServer(id, { bind: parsed }, workspaceId), { title: t('toast.bindFailed', { id }) })
     },
     /**
-     * A saved config, and whether the running process now needs the restart it implies.
-     *
-     * The success text is computed from the frame the run re-read, not from what was sent: the
-     * panel decides `restartRequired` by comparing the running config with the new one, and a UI
-     * that guessed from the patch would disagree the moment the panel changed what it compares.
+     * A saved config, and whether the running process now needs the restart it implies. Read from
+     * the frame the run re-read, because the panel decides `restartRequired`.
      */
     saveConfig: (workspaceId: string, id: string, patch: Record<string, unknown>) => run(() => api.patchServer(id, patch, workspaceId), {
       title: t('toast.saveServerFailed', { id }),

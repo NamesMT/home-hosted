@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HealthState, ServerStatus, ServerView } from '@shared/contracts'
+import type { HealthState, ServerView } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
@@ -9,7 +9,7 @@ import StatusChip from '@/components/StatusChip.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useUi } from '@/composables/useUi'
 import { briefBytes, formatRatio, formatUptime } from '@/lib/format'
-import { CPU_STROKE, PROBE_CELL_CLASS } from '@/lib/tones'
+import { CPU_STROKE, ledClass, PROBE_CELL_CLASS } from '@/lib/tones'
 
 const props = defineProps<{
   servers: ServerView[]
@@ -22,15 +22,13 @@ const emit = defineEmits<{
   select: [id: string]
   edit: [id: string]
   act: [id: string, action: 'start' | 'stop' | 'restart']
-  clear: [id: string]
 }>()
 
 const control = useControlPlane()
 const { selectedId, filter } = useUi()
 
-// The probe latency and the CPU/RSS sample are one process's numbers, so a stopped entry has none
-// — not a stale one from the process that just ended. Read through the shared predicate: a newer
-// UI can meet an older panel that kept them across an adopted entry's stop.
+// One process's numbers, so a stopped entry has none. Read through the shared predicate, because an
+// older panel can keep them across an adopted entry's stop.
 function cpuText(server: ServerView): string {
   const value = liveReadings(server).cpuPercent
   return value === null ? '—' : `${value.toFixed(0)}%`
@@ -45,18 +43,6 @@ function uptimeText(server: ServerView): string {
   if (server.startedAt === null || server.status !== 'running')
     return '—'
   return formatUptime(control.now.value - server.startedAt)
-}
-
-function ledFor(status: ServerStatus): string {
-  return {
-    running: 'led--running',
-    starting: 'led--starting',
-    stopping: 'led--stopped',
-    stopped: 'led--stopped',
-    backoff: 'led--starting',
-    crashed: 'led--crashed',
-    conflict: 'led--crashed',
-  }[status] ?? 'led--stopped'
 }
 
 /** The same gate as the detail pane: Start is for an entry that is enabled and not already up. */
@@ -74,9 +60,8 @@ function healthLed(health: HealthState): string {
 }
 
 /**
- * CPU is summed over the entry's process tree, so it counts *cores*: 400% is four cores busy, not
- * an error. The band is a share of this machine, read from `@shared/cpu-scale` — at a fixed 80/40 a
- * busy worker on a 24-core host was painted red for using a sixth of the box.
+ * CPU is summed over the entry's process tree, so it counts *cores*: 400% is four cores busy. The
+ * band is a share of this machine.
  */
 function cpuColor(server: ServerView): string {
   return CPU_STROKE[cpuBand(liveReadings(server).cpuPercent, control.host.value?.cpus)]
@@ -129,7 +114,7 @@ function cpuColor(server: ServerView): string {
             @dblclick="emit('select', server.id); emit('edit', server.id)"
           >
             <td class="tbl__gutter">
-              <span class="led" :class="ledFor(server.status)" />
+              <span class="led" :class="ledClass(server.status)" />
             </td>
             <td class="tbl__keep tbl__keep--after-gutter">
               <span class="id">{{ server.id }}</span>

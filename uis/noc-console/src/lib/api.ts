@@ -1,34 +1,23 @@
 /** This UI's API barrel and resolver callback; `selection.ts` owns the workspace ref to avoid a circular import. */
-import type { SettingsSaved, WorkspaceSettingsView } from '@shared/contracts'
 import { useWorkspaceResolver } from '@shared/api-client'
 import { selectedWorkspaceId } from '@/lib/selection'
 
 export * from '@shared/api-client'
-// Named rather than left to the star export: these are the two helpers a settings page reaches for,
-// and the scan that keeps them shared (`test/shared/ui-parity.test.ts`) reads this file by name.
+// Named rather than left to the star export: `test/shared/ui-parity.test.ts` reads this file by
+// name.
 export { restoreStoredBackup, restoreUploadedBackup, uploadUi } from '@shared/api-client'
 export type { RestoreOptions } from '@shared/api-client'
 
 useWorkspaceResolver(() => selectedWorkspaceId.value)
 
-// The contract types a view names through this barrel rather than reaching for `@shared/contracts`.
 export type {
-  BackupEntry,
   BackupFile,
   BackupsView,
   RestorePlan,
   SettingsSaved,
   SettingsView,
-  UiMeta,
-  WorkspaceSettingsView,
   WorkspaceView,
 } from '@shared/contracts'
-
-/** The shared saved answer, under the name this UI's views already import. */
-export type SettingsSaveResult = SettingsSaved
-
-/** `GET /api/settings/workspace`: what the pinned workspace owns on its own. */
-export type WorkspaceSettings = WorkspaceSettingsView
 
 /** A data path a backup would capture, flattened out of the entry tree. */
 export interface BackupPathEntry {

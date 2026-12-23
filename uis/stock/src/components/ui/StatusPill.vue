@@ -7,17 +7,14 @@ import { healthLabel, healthMeta as healthMetaOf, statusLabel, statusMeta, TONE_
 const props = withDefaults(defineProps<{
   status: ServerStatus
   health?: HealthState | null
-  showHealth?: boolean
 }>(), {
   health: null,
-  showHealth: true,
 })
 
 const meta = computed(() => statusMeta(props.status))
 /** Health only earns its own chip when it disagrees with the lifecycle state. */
 const healthMeta = computed(() => (props.health ? healthMetaOf(props.health) : null))
-const showHealthChip = computed(() => props.showHealth
-  && healthMeta.value !== null
+const showHealthChip = computed(() => healthMeta.value !== null
   && props.health !== 'disabled'
   && props.health !== 'unknown'
   && (healthMeta.value.tone === 'danger' || healthMeta.value.tone === 'warn'))

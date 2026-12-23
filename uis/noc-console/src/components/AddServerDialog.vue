@@ -26,10 +26,8 @@ const busy = ref(false)
 const fields = ref<InstanceType<typeof ServerFormFields> | null>(null)
 
 /**
- * The dialog's own form: the shared fields plus the three it alone carries. `id` is new
- * here — the page edits an entry that already has one — and `restart`, `health` and `stop`
- * are the typed nested groups this form binds to `LifecycleFields`, where the page's
- * lifecycle boxes are flat strings.
+ * The dialog's own form: the shared fields plus the three it alone carries. `restart`, `health` and
+ * `stop` are the typed nested groups this form binds to `LifecycleFields`.
  */
 function blank(defaults: ServerDefaults | null = workspace.defaults.value) {
   return {
@@ -63,9 +61,8 @@ watch(() => props.open, async (open) => {
 })
 
 /**
- * What the person decided, and nothing else: a value equal to what the entry
- * would inherit stays out, so it keeps following `Settings → Server defaults`
- * instead of freezing today's values into `servers.config.json`.
+ * What the person decided, and nothing else: a value equal to what the entry would inherit stays
+ * out, so it keeps following `Settings → Server defaults`.
  */
 function buildPayload(): Record<string, unknown> {
   const bufferLines = form.logBufferLines.trim()
@@ -93,8 +90,8 @@ function buildPayload(): Record<string, unknown> {
   })
 
   /**
-   * An emptied number box reports `''`, which the create/patch schema rejects for the whole
-   * body. Put the inherited value back first, so the field drops out of the diff instead.
+   * An emptied number box reports `''`, which the schema rejects for the whole body. Put the
+   * inherited value back first, so the field drops out of the diff instead.
    */
   const inherited = {
     restart: defaults?.restart ?? SCHEMA_RESTART,
@@ -158,8 +155,7 @@ async function submit(): Promise<void> {
     return
   }
 
-  // The schema is the single validator: a bad number reads like a real message
-  // instead of coming back as a 400 from the panel.
+  // The schema is the single validator, so a bad number reads as its message instead of a 400.
   const parsed = serverCreateSchema(buildPayload())
   if (parsed instanceof type.errors) {
     error.value = parsed.summary
@@ -175,8 +171,7 @@ async function submit(): Promise<void> {
     }
 
     selectedId.value = parsed.id
-    // A warning is not a refusal: the entry exists and will fail the first time it starts. Show it
-    // here rather than closing on a success the next minute contradicts.
+    // A warning is not a refusal: the entry exists. Show what will go wrong rather than closing.
     const warnings = outcome.value?.warnings ?? []
     if (warnings.length > 0) {
       warningsShown.value = warnings

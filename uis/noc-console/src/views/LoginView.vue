@@ -27,11 +27,8 @@ async function submit(): Promise<void> {
       password.value = ''
       await control.refresh()
       /*
-       * The guard sends an unauthenticated visitor here with `?next=<page>`, and every workspace
-       * page needs a `:workspaceId` — pushing `{ name: 'servers' }` made vue-router throw
-       * "Missing required param workspaceId", so the sign-in succeeded and left the person on
-       * the login screen. `/` is the panel-wide overview and the guard rewrites it to the
-       * workspace the frame names, so it is the only destination that needs no id.
+       * The guard sends an unauthenticated visitor here with `?next=<page>`. Without one, `/` is
+       * the only destination that needs no `:workspaceId`; the guard rewrites it.
        */
       const next = typeof route.query.next === 'string' ? route.query.next : '/'
       await router.push(next)
@@ -78,8 +75,8 @@ async function submit(): Promise<void> {
         </p>
 
         <!--
-          The id and the secret are two halves of one credential, like a username and a password.
-          Asked together, because the panel refuses a wrong id and a wrong secret identically.
+          The id and the secret are two halves of one credential, asked for together: the panel
+          refuses a wrong id and a wrong secret identically.
         -->
         <label class="field">
           <span class="field__label">account id</span>

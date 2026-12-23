@@ -29,9 +29,8 @@ export const HEALTH_META: Record<HealthState, { labelKey: string, tone: Tone }> 
 }
 
 /**
- * The lookups every surface goes through. The client accepts a status or health value a newer panel
- * added (see `@shared/live-frames`), and indexing the table with one threw inside a render: it gets
- * a neutral tone and its own text instead.
+ * The lookups every surface goes through. A newer panel may send a status or health value this
+ * build does not know: it gets a neutral tone and its own text.
  */
 export function statusMeta(status: string): StatusMeta {
   return (STATUS_META as Partial<Record<string, StatusMeta>>)[status] ?? { labelKey: `status.${status}`, tone: 'neutral', transitional: false }
@@ -108,7 +107,7 @@ export const HISTORY_TYPE_TONE: Record<HistoryType, Tone> = {
   'forced-restart': 'warn',
   'unhealthy': 'warn',
   'recovered': 'info',
-  // A deploy's tone comes from its outcome, not the type; `ok` is the neutral case and the card's
-  // own failure line colours the other. Keeping it a plain record means the maps stay exhaustive.
+  // A deploy's tone comes from its outcome, not the type; the card's own failure line colours a
+  // failure.
   'deploy': 'neutral',
 }

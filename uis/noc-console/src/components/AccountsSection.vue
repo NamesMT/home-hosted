@@ -9,14 +9,10 @@ import * as api from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
 /**
- * The panel's accounts: one credential signs in to the panel and authenticates the API.
- *
- * This replaced the password block and the token table. A row is one account — id, scopes, whether
- * it is disabled, where it may act — and creating one shows its secret exactly once, because only a
- * hash is stored.
- *
- * Two refusals make the page safe, and both come back as a sentence: you cannot revoke the account
- * you are signed in as, and you cannot revoke the last one that can sign in.
+ * The panel's accounts: one credential signs in to the panel and authenticates the API. A secret is
+ * shown exactly once, because only a hash is stored.
+ * The panel refuses to revoke the account you are signed in as and the last one that can sign in;
+ * each refusal is shown as the sentence it answers with.
  */
 const props = withDefaults(defineProps<{
   /** The workspaces an account may be limited to. */
@@ -55,12 +51,8 @@ const SCOPE_HINTS: Record<string, string> = {
 }
 
 /**
- * The scopes a workspace limit cannot narrow, from the panel's own answer.
- *
- * `proxy` and `admin` act on the whole panel, so granting either grants everything — a person who
- * typed a workspace limit and ticked `admin` has been told something untrue until now. The panel
- * publishes which scopes those are (`scopes` on the accounts answer) so both UIs mark them the same
- * way rather than each keeping its own list.
+ * The scopes a workspace limit cannot narrow, from the panel's own answer, so both UIs mark the
+ * same ones.
  */
 const panelWide = ref<Set<string>>(new Set())
 
@@ -141,7 +133,7 @@ function closeForm(): void {
 const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
-/** The ids a grant may cover, grouped the way the guard compares them: one per id, all its workspaces. */
+/** The ids a grant may cover, one per id with all its workspaces. */
 const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
 const canSave = computed(() => scopes.value.length > 0 && limitValid.value && serverValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
@@ -234,7 +226,6 @@ async function toggleEnabled(account: AccountRow): Promise<void> {
   }
 }
 
-/** The shared spelling: `YYYY-MM-DD HH:MM:SS`, like every other timestamp in the panel. */
 function when(ms: number | undefined): string {
   if (ms === undefined)
     return 'never used'
@@ -272,11 +263,7 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
     <p v-if="loading" class="faint" style="font-size: 11px">
       loading…
     </p>
-    <!--
-      Wrapped in `.tblwrap` like every other table in this UI. Without it the table is 605 px wide in a
-      296 px box at a phone viewport and the page scrolls sideways, with the action buttons off-screen —
-      measured at 390 px and 320 px. `.tblwrap` is what gives the scroller its edge hint.
-    -->
+    <!-- `.tblwrap` scrolls the table in its own box and shows its edge hint. -->
     <div v-else-if="accounts.length" class="tblwrap">
       <table class="tbl">
         <thead>

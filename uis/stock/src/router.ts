@@ -19,14 +19,10 @@ const SettingsViewPage = () => import('@/views/SettingsView.vue')
 const GlobalSettingsView = () => import('@/views/GlobalSettingsView.vue')
 const ProxyViewPage = () => import('@/views/ProxyView.vue')
 
-/** Pages that read the workspace in the URL. */
 /**
  * The pages that belong to a workspace, so the guard may serve a deep link to one as it stands.
- *
- * **`jobs` missing from this set is not a cosmetic omission**: the guard falls through to the
- * "replace the workspace" branch for a name it does not know, and a route that is already canonical
- * (`/w/default/jobs`) is redirected to itself — an infinite navigation loop that locks the renderer.
- * Measured: the page never fired `load`, and Chrome stopped answering CDP reads.
+ * **Every workspace page must be listed**: a name missing here makes the guard redirect a canonical
+ * URL to itself, an infinite loop that locks the renderer.
  */
 const WORKSPACE_ROUTES = new Set(['overview', 'servers', 'server-detail', 'jobs', 'logs', 'settings'])
 
@@ -53,10 +49,7 @@ export const router = createRouter({
   ],
 })
 
-/**
- * Where a workspace page lives. One helper, so a link can never point at a
- * version of the page that is not the one the URL says.
- */
+/** Where a workspace page lives, so every link carries the workspace. */
 export function workspacePath(workspaceId: string, page: 'overview' | 'servers' | 'jobs' | 'logs' | 'settings' = 'overview', serverId?: string): string {
   const base = `/w/${encodeURIComponent(workspaceId)}`
   if (page === 'overview')
@@ -105,9 +98,8 @@ router.beforeEach(async (to) => {
   }
 
   const id = workspace.activeId.value || list[0]!.id
-  // Only a canonical `/w/:workspaceId/…` page can reach this point — `home` and `not-found`
-  // returned above — so the name is kept and only the workspace is replaced. Nothing else strips
-  // or matches on a name here any more: the `legacy-` entries are gone from the table.
+  // Only a canonical `/w/:workspaceId/…` page can reach this point (`home` and `not-found` returned
+  // above), so the name is kept and only the workspace is replaced.
   const name = String(to.name ?? '')
   const params: Record<string, string> = { ...(to.params as Record<string, string>), workspaceId: id }
   if (name === 'server-detail' && params.id === undefined)

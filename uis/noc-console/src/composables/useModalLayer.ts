@@ -2,17 +2,8 @@ import { onScopeDispose, ref, watch } from 'vue'
 
 /**
  * One place that knows a modal overlay is open, and which one is on top.
- *
- * The console's overlays are markup — an `.overlay` div with `role="dialog"` — so each one used to
- * be its own island. Four of them drew an `esc` keycap and did nothing when it was pressed, and the
- * shell's single-key shortcuts kept firing *through* every one of them: the shell decided from a
- * hand-maintained list of its own flags (`helpOpen`, `addOpen`, …), which cannot see a dialog whose
- * open state lives in the component. With the "stop all" sheet open, `x` stopped the selected
- * server behind it and `j` moved that selection.
- *
- * The shell owns the window listener, so registration is only a list: Escape asks for the topmost
- * layer (`closeTopModal`) and every other shortcut is refused while one is up (`modalOpen`).
- * Two listeners would be two chances to close the wrong dialog.
+ * The shell owns the one window listener: Escape asks for the topmost layer (`closeTopModal`) and
+ * every other shortcut is refused while one is up (`modalOpen`).
  */
 
 interface Layer {
@@ -48,8 +39,7 @@ export function closeTopModal(): boolean {
 
 /**
  * What Escape does: close one layer per press. The topmost modal goes first; only with none open
- * does `fallback` run (the drawer). Closing both at once threw away the drawer a person had open
- * just to dismiss a confirmation over it.
+ * does `fallback` run (the drawer).
  */
 export function closeTopLayer(fallback: () => void): void {
   if (!closeTopModal())
@@ -58,8 +48,8 @@ export function closeTopLayer(fallback: () => void): void {
 
 /**
  * Registers `close` for as long as `isOpen` is true. Call it once in setup: the layer follows the
- * state itself, so a dialog closed by a save, a backdrop click or a navigation unregisters the same
- * way, and `onScopeDispose` covers the component going away while still open.
+ * state itself, so any way of closing the dialog unregisters it, and `onScopeDispose` covers the
+ * component going away while still open.
  */
 export function useModalLayer(isOpen: () => boolean, close: () => void): void {
   const layer: Layer = { close }

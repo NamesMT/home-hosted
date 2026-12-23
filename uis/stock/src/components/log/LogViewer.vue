@@ -57,9 +57,7 @@ const showTime = ref(true)
 const currentMatch = ref(0)
 
 const filtered = computed<LogLine[]>(() => {
-  // `version` re-runs this when the buffer changed; the composable hands out a new
-  // array per batch, so everything derived below (the count, the matches, the
-  // visible window) is notified as well.
+  // `version` re-runs this when the buffer changed: everything derived below follows it.
   void props.version
   const needle = query.value.trim().toLowerCase()
   const streamFilter = stream.value
@@ -131,21 +129,15 @@ function stepMatch(delta: number): void {
 }
 
 /**
- * Follow the tail on every batch, keyed on `version` rather than the visible line count.
- *
- * The buffer is capped at MAX_CLIENT_LINES, so once it is full the count never changes
- * again — and a watcher on it stops firing, silently ending auto-follow while the footer
- * still said "streaming". `version` changes on every batch, cap or not.
+ * Follow the tail on every batch, keyed on `version` rather than the line count: the buffer is
+ * capped at MAX_CLIENT_LINES, so once it is full the count never changes again.
  */
 watch(() => [props.version, total.value], () => {
   if (follow.value)
     requestAnimationFrame(scrollToBottom)
 })
 
-/**
- * A new search starts at its first match; a new batch does not. `matches` is rebuilt on every
- * batch, and resetting on that sent the reader back to the top match each time a line arrived.
- */
+/** A new search starts at its first match; a new batch does not, though it rebuilds `matches` too. */
 watch([query, stream], () => {
   currentMatch.value = 0
   if (matches.value.length > 0 && query.value.trim().length > 0)
@@ -265,7 +257,7 @@ const streamOptions = computed(() => [
           </AppButton>
         </Tip>
 
-        <!-- The link itself is the control: a button inside it was a second, nameless tab stop. -->
+        <!-- The link itself is the control: a button inside it would be a second, nameless tab stop. -->
         <Tip v-if="props.downloadUrl" :label="t('logs.downloadHint')">
           <a
             :href="props.downloadUrl"

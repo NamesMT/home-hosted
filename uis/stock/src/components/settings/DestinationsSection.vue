@@ -19,15 +19,10 @@ import * as api from '@/lib/api'
 import { formatAgo } from '@/lib/format'
 
 /**
- * Every destination, as one list.
- *
- * Telegram and a webhook differ in three fields and in nothing else that matters here: both are
- * something events go to, both have an `enabled` switch, both may follow the general block or
- * carry their own policy. Two sections made the shared policy look like a Telegram property, which
- * is the confusion this replaces.
- *
+ * Every destination, as one list: Telegram and a webhook differ in three fields, and both may
+ * follow the general policy or carry their own.
  * A Telegram destination's bot token is a secret, so it is saved through its own endpoint keyed by
- * the destination id — never as part of the settings patch.
+ * the destination id, never as part of the settings patch.
  */
 const props = defineProps<{
   statuses: DestinationStatusView[]
@@ -66,7 +61,7 @@ function blank(kind: DestinationForm['kind']): DestinationForm {
     id: uniqueId(kind, kind),
     kind,
     enabled: true,
-    // A destination created here opts **into** inheritance: that is the point of the general block.
+    // A destination created here opts **into** inheritance.
     useOwnSettings: false,
     chatId: '',
     tokenSet: false,
@@ -360,8 +355,8 @@ function tokenPlaceholder(form: DestinationForm): string {
       </template>
 
       <!--
-        One switch, then this destination's own policy only when it carries one. Off shows nothing:
-        the general block is the section directly above, so echoing its values per row is noise.
+        The destination's own policy, only when it carries one; otherwise the general block above
+        applies.
       -->
       <ToggleSwitch
         v-model="form.useOwnSettings"

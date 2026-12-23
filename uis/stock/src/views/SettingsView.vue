@@ -56,9 +56,8 @@ const saveError = ref<string | null>(null)
 const saveMessage = ref<string | null>(null)
 
 /**
- * The DDNS section owns its own draft (its accounts and hostnames are lists). Its
- * policy is written through `/api/ddns`, so this page saves it alongside the rest —
- * which is also why the count below reads its **diff**, not the whole block.
+ * The DDNS section owns its own draft, and its policy is written through `/api/ddns`, so this page
+ * saves it alongside the rest and counts its **diff**, not the whole block.
  */
 const ddnsPatch = ref<DdnsConfig | null>(null)
 const ddnsBaseline = ref<DraftConfig | null>(null)
@@ -97,8 +96,8 @@ const patch = computed<WorkspaceSettingsPatch>(() => {
     if (diff !== null)
       Object.assign(notifications, diff)
   }
-  // The destination list is **replaced**, so what decides "send it" is what this block was
-  // filled with — never live state, which moves whenever another client saves.
+  // Merged against what this block was **filled with**, never live state, which moves whenever
+  // another client saves.
   const list = destinationsPatch(destinationStatuses.value, form.destinations, filledDestinations(snapshots.notifications))
   if (list !== null)
     Object.assign(notifications, list)
@@ -108,9 +107,8 @@ const patch = computed<WorkspaceSettingsPatch>(() => {
 })
 
 /**
- * The DDNS block is **replaced** by its route, so its pending value is the whole config — but only
- * the fields that moved are news for the count and the list. Counting the block itself listed all
- * nine of its leaves for a single IPv6 toggle, untouched ones included.
+ * The DDNS block is **replaced** by its route, so its pending value is the whole config, but only
+ * the fields that moved are news for the count and the list.
  */
 const ddnsChanges = computed(() => (ddnsPatch.value === null || ddnsBaseline.value === null
   ? null
@@ -172,8 +170,6 @@ function syncFromLive(): void {
   if (policy !== null) {
     fill('notifications', () => {
       Object.assign(form.policy, policyBaseline(policy))
-      // The list belongs to the same block: one guard, so one half cannot save while the other
-      // stays stale.
       form.destinations = destinationStatuses.value.map(destinationBaseline)
     })
   }
@@ -195,8 +191,8 @@ async function save(): Promise<void> {
   if ((!hasWorkspacePatch && ddns === null) || saving.value || workspace.activeId.value.length === 0)
     return
 
-  // A replaced list cannot carry both sides of a same-entry edit, and choosing silently loses one.
-  // Refusing is the honest answer, and the merge has the three values needed to tell.
+  // A replaced list cannot carry both sides of a same-entry edit, so refuse rather than silently
+  // lose one.
   const clashes = destinationConflicts(destinationStatuses.value, form.destinations, filledDestinations(snapshots.notifications))
   if (clashes.length > 0) {
     saveMessage.value = null

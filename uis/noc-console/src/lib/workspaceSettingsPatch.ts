@@ -4,13 +4,8 @@ import { repairNumbers } from '@shared/form-repair'
 import { diffFields, mergeReplacedList, patchSinceFilled } from '@shared/patch-diff'
 
 /**
- * The workspace-scoped settings patch, out of the view that used to own it.
- *
- * `SettingsView.vue` carried this as `buildWorkspacePatch`, next to the page's own fill/snapshot
- * machinery — so the rule that decides what a workspace save writes could only be exercised by
- * mounting a 1000-line route. It lives here for the same reason its global sibling does: a rule
- * about a config is not a rule about a layout. Everything below is pure; the view hands in its form
- * and its snapshots.
+ * The workspace-scoped settings patch. Everything here is pure, so what a save writes is testable
+ * without mounting the page: the view hands in its form and its snapshots.
  */
 
 /** The general notification block as the page edits it. */
@@ -83,12 +78,9 @@ export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup' | '
 }
 
 /**
- * One destination in the shape the API *stores* — the only shape a diff may compare.
- *
- * `tokenSet` is derived and never written, so it must not appear on either side of the diff; the
- * policy columns are written only for a destination that carries its own. Comparing the form's
- * richer shape against the wire shape made every untouched row look edited, so the change dialog
- * always claimed an edit and a save rewrote the list in its reduced form.
+ * One destination in the shape the API *stores*, the only shape a diff may compare: `tokenSet` is
+ * derived and never written, and the policy columns are written only for a destination that carries
+ * its own. Otherwise every untouched row looks edited.
  */
 export function destinationWire(entry: DestinationDraft): Record<string, unknown> {
   return {
@@ -124,10 +116,8 @@ export function destinationConfig(row: DestinationStatusView): DestinationDraft 
 }
 
 /**
- * The destination list this block was filled with, or `undefined` when it never was.
- *
- * A replaced list is all-or-nothing on the wire, so what decides "send it" is this baseline — the
- * only record of which entries the form has seen, and so of which absences are its deletions.
+ * The destination list this block was filled with, or `undefined` when it never was. The merge
+ * needs it to tell this form's deletions from another client's additions.
  */
 export function filledDestinations(snapshot: unknown): DestinationDraft[] | undefined {
   if (snapshot === null || typeof snapshot !== 'object')
@@ -161,9 +151,7 @@ export interface WorkspacePatchInput {
 
 /**
  * What a workspace save writes: the form minus everything equal to what it was **filled** with.
- *
- * Diffing against live state instead would treat another client's change as this form's own and
- * write the old value back over it.
+ * Diffing against live state instead would write the old value back over another client's change.
  */
 export function buildWorkspacePatch(input: WorkspacePatchInput): WorkspaceSettingsPatch {
   const { form, defaults, live, snapshots } = input
@@ -183,17 +171,15 @@ export function buildWorkspacePatch(input: WorkspacePatchInput): WorkspaceSettin
     if (Object.keys(logsPatch).length > 0)
       patch.logs = logsPatch as WorkspaceSettingsPatch['logs']
 
-    // The general block merges; the list is **replaced** — a merge cannot express removing one.
-    // An inheriting destination sends no policy columns: they would be ignored anyway, and writing
-    // them would make the config say something the page does not mean.
+    // The general block merges; the list is **replaced**, because a merge cannot express removing
+    // one. An inheriting destination sends no policy columns: they would be ignored.
     const notificationsPatch = diffFields(
       { defaults: policyConfig(live.notifications.defaults ?? form.notifications.policy) } as unknown as Patch,
       { defaults: { ...form.notifications.policy } } as unknown as Patch,
       ['defaults'],
     )
-    // The list is all-or-nothing on the wire, so it travels only when *this form* changed it, and
-    // merged against what it was filled with — sending the draft alone deletes a destination another
-    // client added while the page was open.
+    // The list travels only when *this form* changed it, merged against what it was filled with, or
+    // a save would delete a destination another client added while the page was open.
     const filled = filledDestinations(snapshots.notifications)
     const destinations = mergeReplacedList({
       filled,

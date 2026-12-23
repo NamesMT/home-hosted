@@ -9,14 +9,7 @@ const props = withDefaults(defineProps<{
   label: string
   display?: string
   size?: number
-  /**
-   * The fill's colour, which every caller supplies.
-   *
-   * There used to be a `warnAt`/`dangerAt` pair here as a fallback, and it went unreachable the
-   * moment each host surface was moved onto its own band — a default nobody could hit, reading like
-   * the authority on where a dial changes colour. It is also how the disk bar drifted: the alert was
-   * 80 while this default said 75/90. A verdict belongs to the surface that has the reading.
-   */
+  /** The fill's colour. Every caller supplies it: a verdict belongs to the surface that has the reading. */
   tone: Tone
 }>(), {
   display: undefined,

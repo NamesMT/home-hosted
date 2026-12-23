@@ -61,7 +61,6 @@ const busy = ref<ProxyAction | null>(null)
 const form = ref<ListenerDraft>({ enabled: false, httpPort: 80, httpsPort: 443, email: '', staging: false, dns01: false, resolvers: '' })
 const routes = ref<RouteDraft[]>([])
 
-/** `keepPort` owns the rule; this reads the input and writes the draft. */
 function setPort(value: unknown, key: 'httpPort' | 'httpsPort'): void {
   form.value[key] = keepPort(value, form.value[key])
 }
@@ -118,11 +117,9 @@ const blocked = computed(() => {
 
 const snapshots: { listener?: unknown, routes?: unknown } = {}
 /**
- * The route table this page was **filled with**.
- *
- * `routes` is a list a patch replaces, so the patch is a three-way merge against this: otherwise
- * saving a listener field sends the drafts alone and deletes a route another client added while
- * this page was open.
+ * The route table this page was **filled with**. The patch is a three-way merge against it: the
+ * list is replaced on the wire, so without it a save deletes a route another client added
+ * meanwhile.
  */
 let filledRouteTable: ProxyRoute[] | undefined
 

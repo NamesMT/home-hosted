@@ -2,11 +2,8 @@ import type { Directive } from 'vue'
 
 /**
  * `v-focus-trap` on a modal panel: focus moves into it when it opens, Tab and Shift+Tab cycle
- * inside it, and focus returns to whatever had it when the panel closes.
- *
- * Every overlay here is a `v-if`, so mount and unmount are open and close. Without this, focus
- * stayed on the button behind the overlay, Tab walked the page underneath, and closing left focus
- * on `<body>` — a keyboard user lost their place twice per dialog.
+ * inside it, and focus returns to whatever had it when the panel closes. Every overlay here is a
+ * `v-if`, so mount and unmount are open and close.
  */
 
 const FOCUSABLE = [

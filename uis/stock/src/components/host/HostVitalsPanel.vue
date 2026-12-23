@@ -23,10 +23,8 @@ const props = defineProps<{
 const readings = computed(() => hostReadings(props.host))
 
 /**
- * Load is a **count of runnable tasks**, not a percentage, so it is shown as a number and never
- * as a dial: `1.00` means "one core's worth of work waiting", and on 24 cores that is 4% busy.
- * Rendering it in a dial next to the memory percentage read as "0% CPU" while the machine was
- * actually working — which is the confusion this panel used to cause.
+ * Load is a **count of runnable tasks**, not a percentage, so it is shown as a number and never as
+ * a dial: `1.00` is one core's worth of work, which on 24 cores is 4% busy.
  */
 const loadLoads = computed(() => {
   const { load1m, load5m, load15m } = readings.value
@@ -36,36 +34,25 @@ const loadLoads = computed(() => {
 })
 
 /**
- * Why a reading is absent, when the reason is the **platform** rather than "not sampled yet".
- *
- * An unsampled frame and a reading Windows cannot take both render as `—`, and they mean different
- * things: one resolves on the next sample, the other never will on this machine. The key names the
- * platform limit; anything else (not sampled, stale) is the panel's shared "no reading" wording.
+ * Why a reading is absent, when the reason is the **platform** rather than "not sampled yet": both
+ * render as `—`, but one resolves on the next sample and the other never will on this machine.
  */
 const platformLimited = computed(() => new Set(readings.value.unmeasured))
 
 /** `—` with the platform's reason behind it, or a bare dash when it simply has not been sampled. */
 function unavailable(name: 'load' | 'memory' | 'swap'): string | null {
-  // One sentence for all three: the wording is identical, and three copies of it across nine
-  // languages is how a translation drifts. `host.unavailableReading` is the only one.
+  // One sentence for all three readings, so its translations cannot drift apart.
   return platformLimited.value.has(name) ? t('host.unavailableReading') : null
 }
 
 /** The real percentage: share of the machine's total CPU capacity used since the last sample. */
 const cpuUsed = computed(() => readings.value.cpuUsedPercent)
-/** No configurable cpu alert exists, so the band is a shared constant — not this file's pair. */
+/** No configurable cpu alert exists, so the band is a shared constant. */
 const cpuTone = computed(() => hostCpuBand(cpuUsed.value) ?? 'ok')
 
 /**
- * Every dial's colour is the panel's own verdict, never a literal pair.
- *
- * This panel used to hand `Gauge` its own `:warn-at="50"` for swap and scale the temperature dial by
- * `85`. Those are `hostSchema`'s *defaults*, so the copy was invisible on a fresh config and wrong on
- * any other: with `host.tempCelsius` at 95 a 90 °C box stayed `danger`, and 92% memory against a
- * threshold raised to 95 was painted `danger` for a notification that could never arrive.
- * `hostReadings` decides each band against the threshold the frame carries, so the dial reads it —
- * and `Gauge` no longer accepts a `warnAt`/`dangerAt` pair at all, because that fallback was how the
- * copy could be written in the first place.
+ * Every dial's colour is the panel's own verdict: `hostReadings` decides each band against the
+ * threshold the frame carries, never against a literal or a schema default.
  */
 function toneClass(band: HostBand): Tone {
   // An absent reading is dim, not green: `0%` on an unsampled frame is not a healthy zero.
@@ -73,12 +60,8 @@ function toneClass(band: HostBand): Tone {
 }
 
 /**
- * The temperature dial's fill: a share of the threshold the panel notifies on.
- *
- * It used to be `(tempCelsius / 85) * 100` in the template — `hostSchema`'s *default*, so the copy
- * was invisible on a fresh config and wrong on any other. The neighbouring `InstrumentCluster`
- * scaled by `tempCelsiusAlert`, so with the threshold raised to 95 the two surfaces drew one
- * 60 °C reading at different arc lengths. `tempDialPercent` decides it once, for both.
+ * The temperature dial's fill: a share of the threshold the panel notifies on, on the scale
+ * `InstrumentCluster` draws too.
  */
 const tempDial = computed(() => tempDialPercent(readings.value.tempCelsius, props.host?.tempCelsiusAlert))
 
@@ -97,7 +80,6 @@ const tempTone = computed(() => toneClass(readings.value.tempBand))
 
   <div v-else class="space-y-4">
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <!-- The band is shared: `hostCpuBand` decides it, so both UIs agree on the same reading. -->
       <Gauge :value="cpuUsed" :label="t('host.cpuUsage')" :size="72" :tone="cpuTone" />
       <Gauge :value="readings.memoryUsedPercent" :label="t('common.memory')" :size="72" :tone="memoryTone" />
       <Gauge :value="readings.swapUsedPercent" :label="t('host.swap')" :size="72" :tone="swapTone" />

@@ -13,11 +13,8 @@ import { pluralRules } from './plural'
 type Catalog = Record<string, unknown>
 
 /**
- * The catalogs, generated from the sheets in `i18n/sheets/` by `scripts/build-locales.mjs`.
- *
- * English is eager because it is the fallback; the rest are lazy, which is what code-splits them.
- * The directory is git-ignored, so it may be absent on a fresh clone — `pnpm install` builds it,
- * and `initLocale` mounts on English if it is still missing.
+ * The catalogs, generated from the sheets in `i18n/sheets/` by `scripts/build-locales.mjs`. The
+ * directory is git-ignored; `initLocale` mounts on English if it is still missing.
  */
 const englishCatalog = import.meta.glob<{ default: Catalog }>('../../i18n/generated/en.json', { eager: true })
 const catalogLoaders = import.meta.glob<{ default: Catalog }>(['../../i18n/generated/*.json', '!../../i18n/generated/en.json'])

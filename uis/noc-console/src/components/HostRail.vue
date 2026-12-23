@@ -9,11 +9,7 @@ const control = useControlPlane()
 const view = computed(() => control.host.value)
 const enabled = computed(() => view.value?.enabled === true)
 const alerts = computed(() => view.value?.alerts ?? [])
-/**
- * The rail is on every page, so it is the first place a person meets an unsampled host: the same
- * rule as the vitals page, from the same module. It printed `mem 0% swap 0%` on a panel that had
- * measured nothing — the frame `/api/metrics` already refuses to publish.
- */
+/** The same absence rule as the vitals page: an unsampled host has no readings, never zeros. */
 const readings = computed(() => hostReadings(view.value))
 const disks = computed(() => readings.value.disks)
 const controlUrl = computed(() => control.control.value?.url ?? '')
@@ -25,36 +21,21 @@ function barClass(tone: 'ok' | 'warn' | 'danger'): string {
 
 const loadRatio = computed(() => readings.value.loadPerCpu)
 /**
- * Load is a count of runnable tasks, not a percentage: `1.00` is one core's worth. The rail used to
- * turn red at `1`, which on a 24-core box is 4% and completely normal — and then at a hardcoded `2`
- * whatever the configured threshold was, which painted a box a person had raised to 4 bright red
- * for an alert that could not fire. It reads the shared band, the same verdict as the vitals page.
+ * Load is a count of runnable tasks, not a percentage: `1.00` is one core's worth. The colour is
+ * the shared band, against the threshold the panel notifies on.
  */
 const loadTone = computed(() => readings.value.loadBand ?? 'ok')
 /** The CPU bar shows the real utilisation, so the rail's numbers share one unit. */
 const cpuUsed = computed(() => readings.value.cpuUsedPercent)
-/**
- * The cpu share's band comes from the shared predicate. It has no configurable alert, so the band
- * is a fixed decision — and one it has to share: this surface painted 70/90 while every stock dial
- * used 80/95, so one 75% reading was `warn` here and `ok` there.
- */
+/** The cpu share has no configurable alert, so its band is a shared constant. */
 const cpuTone = computed(() => hostCpuBand(cpuUsed.value) ?? 'ok')
-/**
- * The three percentage bars read the shared band, measured against the threshold the panel
- * **notifies** on — the same rule the load bar follows. They used to carry literals, and the
- * literals disagreed with the alerts: swap fired at 50 while this bar called that `warn`, and a
- * `tempCelsius` raised to 95 left a normal 90 °C box painted `danger`.
- */
+/** The three percentage bars read the shared band, against the threshold the panel **notifies** on. */
 const memTone = computed(() => readings.value.memoryBand ?? 'ok')
 const swapTone = computed(() => readings.value.swapBand ?? 'ok')
 const tempTone = computed(() => readings.value.tempBand ?? 'ok')
 /**
- * The temperature bar's fill, as a share of the alert the panel notifies on.
- *
- * It used to size the bar by the °C value itself (`clamp(tempCelsius, 0, 100)`) — a 0–100 °C scale
- * that is a share of nothing, so the bar sat near full on a cool box and could never reach the end
- * of the hottest one. A temperature has no natural percentage; `tempDialPercent` gives it the only
- * one a person configured, the same scale both stock surfaces draw.
+ * The temperature bar's fill, as a share of the alert the panel notifies on: a temperature has no
+ * natural percentage, and stock draws the same scale.
  */
 const tempFill = computed(() => tempDialPercent(readings.value.tempCelsius, view.value?.tempCelsiusAlert))
 

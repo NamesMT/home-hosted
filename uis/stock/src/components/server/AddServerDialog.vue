@@ -25,8 +25,6 @@ import { t } from '@/i18n'
 
 const props = defineProps<{ workspaceId: string }>()
 
-const emit = defineEmits<{ created: [] }>()
-
 const open = defineModel<boolean>('open', { default: false })
 
 const control = useControlPlane()
@@ -38,12 +36,7 @@ const formError = ref<string | null>(null)
 /** Which input the error is about, so it can be flagged and scrolled to instead of only printed. */
 const errorField = ref<AddServerField | null>(null)
 const formEl = ref<HTMLFormElement | null>(null)
-/**
- * The gallery is shown until a preset is chosen or the person declines it.
- *
- * A brand-new user has a line someone gave them, not a command/args/port trio. Filling the form
- * from a preset is the whole of "onboarding" that does not need a second screen.
- */
+/** The gallery is shown until a preset is chosen or the person declines it. */
 const showPresets = ref(true)
 
 /** Placeholders the supervisor substitutes in `args` (and in paths). */
@@ -92,10 +85,8 @@ function reset(): void {
 }
 
 /**
- * Puts the failure where the person is looking.
- *
- * The message used to render only at the very bottom of a long form — off screen on a laptop —
- * with the offending input unmarked and unfocused, so an empty Id read as "the button is broken".
+ * Puts the failure where the person is looking: the form is long, so the offending input is
+ * flagged, scrolled to and focused.
  */
 function showError(message: string, field: AddServerField | null): void {
   formError.value = message
@@ -123,7 +114,6 @@ async function submit(): Promise<void> {
 
   const parsed = serverCreateSchema(addServerPayload(form, panelDefaults.value))
   if (parsed instanceof type.errors) {
-    // A schema error names a path; point at the field it names when there is one.
     showError(parsed.summary, null)
     return
   }
@@ -132,21 +122,18 @@ async function submit(): Promise<void> {
   try {
     const outcome = await control.create(props.workspaceId, parsed)
     if (!outcome.ok) {
-      // `SERVER_EXISTS` is the one refusal a person fixes by typing a different id, so it says so
-      // rather than leaving them to read "server … already exists" against a form with no id field
-      // in sight.
+      // `SERVER_EXISTS` is the one refusal a person fixes by typing a different id, so it points at
+      // that field.
       showError(outcome.error, null)
       return
     }
-    // A warning is not a refusal: the entry was created. Keep the dialog open showing what will
-    // go wrong, rather than closing on a success the next minute contradicts.
+    // A warning is not a refusal: the entry was created. Keep the dialog open showing what will go
+    // wrong.
     const warnings = outcome.value?.warnings ?? []
     if (warnings.length > 0) {
       warningsShown.value = warnings
-      emit('created')
       return
     }
-    emit('created')
     open.value = false
     reset()
   }
@@ -163,11 +150,7 @@ async function submit(): Promise<void> {
     :description="t('addServer.description', { workspace: workspaceLabel })"
     width="w-[min(94vw,40rem)]"
   >
-    <!--
-      Sticky, above the fields: the error belongs where the eye lands on submit, not after ten
-      placeholders at the bottom of a scrollable form.
-    -->
-    <!-- The entry was created, and will fail the first time it starts: say so while it is in view. -->
+    <!-- Sticky, above the fields: the form scrolls, and the error belongs where the eye lands on submit. -->
     <div v-if="warningsShown.length > 0" class="mb-3 space-y-2">
       <Notice
         v-for="warning in warningsShown"
@@ -189,15 +172,8 @@ async function submit(): Promise<void> {
       {{ formError }}
     </p>
 
-    <!--
-      The gallery a new user lands on: "what do you want to run?" instead of a command/args/port
-      form whose first sentence names a config file. Picking one fills the form below, which stays
-      fully editable.
-    -->
-    <!--
-      "Start from scratch" sits beside the question, not under the cards: on a phone the gallery is
-      seven cards tall, and the way out of it was below all of them.
-    -->
+    <!-- The gallery fills the form below, which stays fully editable. -->
+    <!-- "Start from scratch" sits beside the question: on a phone the gallery is seven cards tall. -->
     <div v-if="showPresets" class="flex flex-col gap-3">
       <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div class="min-w-0 basis-60 flex-1">

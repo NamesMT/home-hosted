@@ -1,10 +1,7 @@
 /**
- * Presets for the add-server gallery: the program, its arguments, its usual port, one line of
- * guidance.
- *
- * Only the starting point — it fills the form and the person edits it. Data rather than
- * components, because the failure mode is a field that silently never reaches
- * `servers.config.json`, and that is only testable outside a template.
+ * Presets for the add-server gallery. Data rather than components, because the failure mode is a
+ * field that silently never reaches `servers.config.json`, and that is only testable outside a
+ * template.
  */
 
 import type { AddServerForm } from '@/components/server/addServerForm'
@@ -12,13 +9,9 @@ import { blankAddServerForm } from '@/components/server/addServerForm'
 
 /** A starting point for the add-server form. */
 export interface ServerPreset {
-  /** Stable id, used as the React-style key and in tests. */
+  /** Stable id, used as the list key and in tests. */
   id: string
-  /**
-   * A catalog key for the preset's name. A preset is a product word ("Minecraft"), not a
-   * translated sentence, so most names are the same in every language — but they still travel
-   * through the catalog so a translator can localise one that is not.
-   */
+  /** A catalog key for the preset's name. */
   nameKey: string
   /** A catalog key for the one line that says what this is and what to check. */
   descriptionKey: string
@@ -42,8 +35,8 @@ export interface ServerPreset {
 }
 
 /**
- * The gallery. Deliberately small and boring: each one is a thing a home user plausibly runs,
- * chosen because getting its command line wrong is the common failure.
+ * The gallery. Deliberately small: each one is a thing a home user plausibly runs, chosen because
+ * getting its command line wrong is the common failure.
  */
 export const SERVER_PRESETS: ServerPreset[] = [
   {
@@ -75,8 +68,7 @@ export const SERVER_PRESETS: ServerPreset[] = [
     nameKey: 'presets.node',
     descriptionKey: 'presets.nodeHint',
     command: 'node',
-    // The app reads `PORT`, which is the convention every Node server follows; `{port}` is what
-    // makes the form's port field actually mean something to the process.
+    // `PORT` is the convention Node servers follow; `{port}` ties it to the form's port field.
     args: ['server.js'],
     port: 3000,
     autostart: true,
@@ -104,9 +96,7 @@ export const SERVER_PRESETS: ServerPreset[] = [
     port: 3000,
     autostart: true,
     label: 'Gitea (rootless)',
-    // The web port follows the form (`{port}`); templates are plain substitution with no
-    // arithmetic, so the SSH port stays a fixed 2222 — a second Gitea on another web port would
-    // still collide there, and the form cannot express "web + 1".
+    // Templates have no arithmetic, so the SSH port is a fixed 2222: a second Gitea collides there.
     env: ['GITEA_WORK_DIR=./data', 'GITEA__server__HTTP_PORT={port}', 'GITEA__server__SSH_PORT=2222', 'GITEA__server__START_SSH_SERVER=true'],
   },
   {
@@ -143,10 +133,8 @@ export const SERVER_PRESETS: ServerPreset[] = [
 
 /**
  * The form a preset fills in, keeping the id and label the person may already have typed.
- *
- * Everything the preset does not name comes from `blankAddServerForm`, so a preset inherits the
- * workspace defaults exactly as a hand-filled entry would — the preset is a starting point, never
- * a second source of policy.
+ * Everything the preset does not name comes from `blankAddServerForm`, so it inherits the workspace
+ * defaults.
  */
 export function applyPreset(
   preset: ServerPreset,

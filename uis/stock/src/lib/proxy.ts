@@ -83,15 +83,13 @@ export function dnsAccountOptions(accounts: readonly ProxyDnsAccountView[]): Arr
     const marks = [
       !account.writesTxt ? t('proxy.account.noTxt') : null,
       account.writesTxt && !account.hasCredentials ? t('proxy.account.noCredentials') : null,
-      // The zones matter in the picker because "Automatic" only uses this account for names inside
-      // them — an account with none answers for nothing automatic, which the mark says here rather
-      // than letting a person pick it and wonder why HTTP-01 was used.
+      // "Automatic" only uses an account for names inside its zones, so one with none is marked
+      // here.
       account.zones !== undefined && account.zones.length === 0 && account.writesTxt && account.hasCredentials
         ? t('proxy.account.noZones')
         : null,
     ].filter((mark): mark is string => mark !== null)
-    // The zones themselves, when there are few enough to read; a long list would be noise here and
-    // the full set is what a challenge decision actually uses.
+    // The zones themselves, when there are few enough to read.
     const zones = account.zones ?? []
     const zoneNote = zones.length === 0 || zones.length > 3 ? '' : ` — ${zones.join(', ')}`
     options.push({
@@ -112,10 +110,8 @@ export function tlsSummary(route: ProxyRoute): string {
 }
 
 /**
- * The words the shared form returns for a target or a retry delay, in the reader's language.
- *
- * The rules stay in `@shared/proxy-form` so both UIs refuse the same input for the same reason;
- * only the wording is this UI's, which is what the seams exist for.
+ * The words the shared form returns for a target or a retry delay, in the reader's language. The
+ * rules stay in `@shared/proxy-form`.
  */
 const SUMMARY_LABELS: RouteSummaryLabels = {
   controlPanel: () => t('proxy.target.controlPanel'),

@@ -17,6 +17,7 @@ import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
 import { configChangesOpen, flash, selectedId } from '@/composables/useUi'
 import { useWorkspaces } from '@/composables/useWorkspaces'
+import { formatChangeValue } from '@/lib/format'
 import { editFormFromPage, pageFormFrom, placeholderConfig } from '@/lib/serverForm'
 import { workspacePath } from '@/router'
 
@@ -34,18 +35,14 @@ const config = computed<ServerConfig | null>(() => server.value?.config ?? null)
 
 /**
  * The page's own form: the shared fields as strings, plus the restart/health/stop groups its own
- * panes bind. What every box *means* — a cleared one, the hook timeouts in seconds, the diff — is
- * `@shared/server-form`, the same round trip `uis/stock`'s editor uses.
+ * panes bind. What every box *means* is `@shared/server-form`.
  */
 const form = reactive(pageFormFrom(config.value ?? placeholderConfig()))
 
 /**
- * The secret names as the form lists them **right now**, which is what feeds the value boxes.
- *
- * It has to be the draft rather than the saved entry: the saved one only changes when the panel sends
- * a fresh view, i.e. after a save and a reopen — so a name typed into the textarea did not get a box
- * until then. Blank lines are dropped and duplicates collapsed, the same normalisation the patch
- * applies, so what is shown is what will be stored.
+ * The secret names as the form lists them **right now**: the draft, not the saved entry, so a name
+ * gets its value box before it is saved. Blank and duplicate lines drop out, as they do in the
+ * patch.
  */
 const draftSecretNames = computed(() => [...new Set(String(form.secretEnv ?? '')
   .split('\n')
@@ -67,9 +64,9 @@ async function moveToSecrets(name: string): Promise<void> {
 }
 
 /**
- * The config the form was last filled from — detached, so it never moves with the store. A cleared
- * box falls back to it, and Save diffs against it: diffing against live state would write back the
- * old value of anything another client changed meanwhile.
+ * The config the form was last filled from, detached so it never moves with the store. A cleared
+ * box falls back to it, and Save diffs against it: diffing against live state would write the old
+ * value back over another client's change.
  */
 const filled = ref<ServerConfig | null>(null)
 
@@ -154,12 +151,6 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
-function formatChangeValue(value: unknown): string {
-  if (value === undefined)
-    return 'unset'
-  return typeof value === 'string' ? value : JSON.stringify(value)
-}
-
 function openChanges(): void {
   configChangesOpen.value = true
 }
@@ -218,7 +209,7 @@ async function save(): Promise<void> {
     selectedId.value = props.id
     leaveAllowed = true
     // Read from the frame the save re-read, not from the patch: the panel decides
-    // `restartRequired` by comparing the running config with the new one.
+    // `restartRequired`.
     flash(server.value?.restartRequired === true
       ? `saved ${props.id} — restart to apply`
       : `saved ${props.id}`)
@@ -345,14 +336,7 @@ async function remove(): Promise<void> {
                 <input v-model="form.health.enabled" type="checkbox">
                 <span class="field__label">enabled</span>
               </label>
-              <!--
-                This dropdown is a bare `<select>` in a compact header row, so it had no
-                accessible name at all: every sibling select on the page sits inside its
-                `label.field`, and this one announced only "combobox, tcp port". Measured in
-                Chromium on this route: 4 visible selects, all named by a wrapping label except
-                this one, whose computed name was the empty string. `aria-label` keeps the
-                header row's one-line layout.
-              -->
+              <!-- A bare `<select>` in a compact header row, with no wrapping `label.field` to name it. -->
               <select v-if="form.health.enabled" v-model="form.health.mode" aria-label="check">
                 <option value="port">
                   tcp port
@@ -425,9 +409,8 @@ async function remove(): Promise<void> {
                   <span class="field__label">body must contain</span>
                   <input v-model="form.health.http.expectBody" placeholder="optional substring">
                   <!--
-                    A HEAD carries no response body, so the panel's probe skips this check and the server
-                    warns at load (`config/parse.ts`). Said here, where the mistake is made, rather than
-                    only on the workspace settings page.
+                    A HEAD carries no response body, so the panel's probe skips this check. Said
+                    here, where the mistake is made.
                   -->
                   <span v-if="form.health.http.method === 'HEAD' && form.health.http.expectBody.length > 0" class="field__hint" style="color: var(--warn)">
                     HEAD has no body, so this is ignored — use GET to check it, or clear it.
@@ -468,12 +451,7 @@ async function remove(): Promise<void> {
           </div>
         </template>
 
-        <!--
-          The values, **directly under the names that declare them** — the layout anchors this slot
-          after `secretEnv`, so it lands inside the process pane rather than at the page's end.
-          They still go through their own write-only route (the panel never sends a value back),
-          and the boxes are driven by the live draft, so a name appears as it is typed.
-        -->
+        <!-- The values go through their own write-only route; the panel never sends one back. -->
         <template #env-warning>
           <EnvSecretWarning :env="form.env" movable @move="moveToSecrets" />
         </template>

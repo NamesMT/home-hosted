@@ -4,15 +4,10 @@ import { computed } from 'vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 
 /**
- * One field of the job form, drawn from its catalogue entry.
- *
- * The console's server form splits this in two (`ServerFormField` + `ServerFormBlocks`); a job has
- * eight fields in two blocks, so one component carries both and the sheet keeps the grouping. The
- * value is `string | boolean` because the entry chooses a text box or a switch, and the narrowing
- * happens here once rather than in a `v-if` chain at the call site.
- *
- * `v-model` on a writable computed, so the element keeps its own IME composition handling — a
- * hand-written `@input` would break typing into these boxes with an input method.
+ * One field of the job form, drawn from its catalogue entry. The value is `string | boolean`
+ * because the entry chooses a text box or a switch.
+ * `v-model` on a writable computed, so the element keeps its own IME composition handling; a
+ * hand-written `@input` would break it.
  */
 const props = defineProps<{
   spec: JobFieldSpec
@@ -34,7 +29,6 @@ const asChecked = computed<boolean>({
 </script>
 
 <template>
-  <!-- A single on/off setting is a switch, per the UI rules; its hint sits under it. -->
   <ToggleSwitch
     v-if="props.spec.control === 'check'"
     v-model="asChecked"

@@ -3,7 +3,6 @@ import type { ServerView } from '@shared/contracts'
 import type { ServerSeries } from '@/lib/telemetry'
 import {
   CircleAlert,
-  CircleCheck,
   Download,
   ExternalLink,
   MoreHorizontal,
@@ -13,7 +12,6 @@ import {
   ScrollText,
   Square,
   Trash2,
-  TriangleAlert,
 } from '@lucide/vue'
 import { cpuCapacity } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
@@ -22,6 +20,7 @@ import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
 import { computed, ref } from 'vue'
+import { EVENT_ICONS } from '@/components/server/eventIcons'
 import KillPortButton from '@/components/server/KillPortButton.vue'
 import MetricSpark from '@/components/telemetry/MetricSpark.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -48,24 +47,12 @@ const props = withDefaults(defineProps<{
   variant: 'default',
 })
 
-const EVENT_ICONS = {
-  'start': Play,
-  'exit': Square,
-  'crash': CircleAlert,
-  'forced-restart': RotateCw,
-  'unhealthy': TriangleAlert,
-  'recovered': CircleCheck,
-  // A deploy's icon matches the button that triggers it, so a person scanning history sees the
-  // same shape they pressed.
-  'deploy': Download,
-} as const
-
 const control = useControlPlane()
 const workspace = useWorkspaces()
 const busy = ref(false)
 /** A deploy's refusal, shown beside the button that produced it. */
 const deployError = ref<string | null>(null)
-/** A run's refusal, for the same reason and in the same place. */
+/** A run's refusal, shown the same way. */
 const jobError = ref<string | null>(null)
 const confirmRemove = ref(false)
 
@@ -91,11 +78,8 @@ const uptime = computed(() => (props.server.startedAt === null || !isRunning.val
 const retryIn = computed(() => (props.server.nextRetryAt === null ? null : relativeFrom(props.server.nextRetryAt, props.now)))
 
 /**
- * The duration only means something while the probe is failing.
- *
- * A newer UI is served against an older panel (the upgrade rule), and a panel before this release
- * left the timestamp behind when a process exited — so the card would print "Unhealthy for 3m 17s"
- * beside its own `Health probe not probed`. The verdict is the gate; the timestamp is the duration.
+ * The duration only means something while the probe is failing: an older panel leaves the timestamp
+ * behind when a process exits, so the verdict is the gate.
  */
 const unhealthyFor = computed(() => (props.server.health !== 'unhealthy' || props.server.unhealthySince === null
   ? null
@@ -106,19 +90,14 @@ const rssValues = computed(() => props.series?.rss ?? [])
 const probeValues = computed(() => props.series?.probe ?? [])
 
 /**
- * The chart's ceiling: the whole machine, not one core.
- *
- * `cpuPercent` sums the entry's process tree, so four busy cores is `400` — a real reading, not an
- * error. With a fixed `100` those points were clipped to the top edge and every multi-core server
- * looked pinned at 100%. The scale answers the question a person actually has — how much of *this
- * box* is that one server using — and `@shared/cpu-scale` is the one place that decides it.
+ * The chart's ceiling: the whole machine, not one core. `cpuPercent` sums the entry's process tree,
+ * so four busy cores is `400`.
  */
 const cpuCeiling = computed(() => cpuCapacity(control.host.value?.cpus))
 
 /** The three most recent events, newest first. */
 const recentEvents = computed(() => [...props.server.history.events].slice(-3).reverse())
 
-/** The port reading renders as a word; `unknown` is the Lead's shared one, the rest are this card's. */
 const PORT_STATE_LABEL_KEY: Record<string, string> = {
   'unknown': 'common.unknown',
   'none': 'serverCard.portNone',
@@ -129,10 +108,8 @@ const PORT_STATE_LABEL_KEY: Record<string, string> = {
 
 const meta = computed(() => {
   const server = props.server
-  // The probe latency and the CPU/RSS sample are one process's numbers. They are read through the
-  // shared predicate because a newer UI is served against an older panel, and a panel before this
-  // release kept them across an adopted entry's stop — so the card would print `Probe 2 Ms`,
-  // `RSS 64.2 MB`, `Procs 1` beside its own `Stopped` pill.
+  // The probe latency and the CPU/RSS sample describe one process. Read through the shared
+  // predicate, because an older panel can keep them across an adopted entry's stop.
   const live = liveReadings(server)
   const rows: Array<{ key: string, label: string, value: string, title?: string }> = [
     { key: 'pid', label: t('serverCard.pid'), value: server.pid === null ? '—' : String(server.pid) },
@@ -167,8 +144,7 @@ async function runDeploy(): Promise<void> {
     await control.deploy(props.workspaceId, props.server.id)
   }
   catch (caught) {
-    // The refusal is already a sentence a person can act on (`NO_DEPLOY`, `DEPLOY_RUNNING`,
-    // `DEPLOY_FAILED` naming the step), so it is shown as it is.
+    // The refusal is already a sentence that names the step, so it is shown as it is.
     deployError.value = caught instanceof Error ? caught.message : String(caught)
   }
   finally {
@@ -210,14 +186,7 @@ async function remove(): Promise<void> {
   await control.remove(props.workspaceId, props.server.id)
 }
 
-/**
- * A detail page is workspace-scoped, so this is the only shape the route matches.
- *
- * These links used to be the pre-workspace `/servers/<id>`, which no route has had since the
- * routes moved under `/w/:workspaceId` — so clicking a card fell through to the catch-all and the
- * guard rewrote it to the global overview. The click handler selecting the workspace first did not
- * help: the `to` was still a path nothing matched.
- */
+/** A detail page is workspace-scoped: a bare `/servers/<id>` matches no route. */
 const detailPath = computed(() => workspacePath(props.workspaceId, 'servers', props.server.id))
 
 function openDetail(): void {
@@ -255,10 +224,8 @@ function openDetail(): void {
             {{ label }}
           </RouterLink>
           <!--
-            A 14 px glyph is a 14 px target, and it sits 8 px from the title link that
-            opens the detail page: on a phone the two are one thumb-width apart, so the
-            tap that misses "open the page" lands on "leave the panel". The icon keeps
-            its size; the box around it grows to the 24 px the other icon controls use.
+            The box around the glyph is a 24 px target: it sits 8 px from the title link, so a near
+            miss would leave the panel.
           -->
           <a
             v-if="serverUrl"
@@ -289,9 +256,8 @@ function openDetail(): void {
       </div>
       <StatusPill :status="server.status" :health="server.health" />
       <!--
-        The config on disk is not what this process is running: a `PUT`/`PATCH` writes config only.
-        Without this the card read "saved" and nothing else while the old program kept serving.
-        Only ever present while something runs — a stopped entry has nothing to restart.
+        The config on disk is not what this process is running: a save writes config only. Only ever
+        present while something runs.
       -->
       <RouterLink
         v-if="server.restartRequired"
@@ -321,10 +287,7 @@ function openDetail(): void {
 
     <div v-if="props.variant !== 'compact'" class="space-y-2.5 border-y border-line-soft px-4 py-3">
       <div class="grid grid-cols-2 gap-x-4 gap-y-2">
-        <!--
-          "collecting…" is a promise that data is on its way. On a stopped entry nothing is
-          coming, so the label read as a spinner that never finished; say the honest thing.
-        -->
+        <!-- "collecting…" promises data is on its way; on a stopped entry nothing is coming. -->
         <MetricSpark
           :label="t('common.cpu')"
           :values="cpuValues"
@@ -402,9 +365,7 @@ function openDetail(): void {
       </div>
     </dl>
 
-    <!-- Four labelled buttons plus the overflow menu do not fit a 320 px phone on one
-         row: unwrapped they held the card open wider than the screen and pushed the `…`
-         menu off the right edge. Wrapping keeps every action reachable. -->
+    <!-- Wraps, so every action stays reachable on a 320 px phone. -->
     <div class="mt-auto flex flex-wrap items-center gap-1.5 border-t border-line-soft px-4 py-2.5">
       <AppButton
         variant="primary"
@@ -420,10 +381,7 @@ function openDetail(): void {
       <AppButton size="xs" :disabled="busy || !config.enabled" @click="act('restart')">
         <RotateCw class="size-3" />{{ t('serverCard.restart') }}
       </AppButton>
-      <!--
-        Only for an entry that declares deploy steps: a button that always refused would be a
-        permanent error sitting next to the two that work.
-      -->
+      <!-- Only for an entry that declares deploy steps: otherwise the button would always refuse. -->
       <Tip v-if="deploy !== undefined" :label="t('serverCard.deployHint')">
         <AppButton size="xs" :disabled="busy || deploy.running === true" @click="runDeploy">
           <Download class="size-3" />{{ deploy.running === true ? t('serverCard.deploying') : t('serverCard.deploy') }}
@@ -484,8 +442,6 @@ function openDetail(): void {
       </DropdownMenuRoot>
     </div>
 
-    <!-- A deploy refusal, under the buttons that produced it. The sentence names the step, so it is
-         shown as the panel wrote it rather than re-worded here. -->
     <p v-if="jobError" class="mt-2 flex items-start gap-1.5 text-2xs leading-4 text-danger">
       <CircleAlert class="mt-0.5 size-3 shrink-0" />
       <span class="min-w-0 break-words">{{ jobError }}</span>

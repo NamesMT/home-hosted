@@ -19,11 +19,9 @@ const health = defineModel<HealthConfig>('health', { required: true })
 const stop = defineModel<StopConfig>('stop', { required: true })
 
 /**
- * NumberField speaks `number | null`; stored config never carries null here.
- *
- * A cleared field reads as `NaN`, not `null` (`readNumber`), so the payload would fail
- * validation. Keep the value the field held rather than substituting a floor: a zero grace
- * period would kill the process outright, which is not what clearing a box means.
+ * NumberField speaks `number | null`, and reports a cleared box as `NaN`, which the payload's
+ * schema refuses. Keep the value the field held rather than a floor: a zero grace period would kill
+ * the process outright.
  */
 function required(get: () => number, set: (value: number) => void) {
   return computed<number | null>({

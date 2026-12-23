@@ -46,15 +46,7 @@ function workspaceRows(workspace: WorkspaceView): PathRow[] {
   <div class="space-y-3">
     <FieldGroup :title="t('settings.paths.whereThingsLive')" :description="t('settings.paths.whereThingsLiveDescription')">
       <ul class="divide-y divide-line-soft sm:col-span-2">
-        <!--
-          Stacked below `sm`, side by side above it — and the **stack** is the fix, not a taste
-          choice. The value half was `flex-1`, i.e. `flex-basis: 0`, beside a label half with the
-          default `flex: 0 1 auto`, so the label took the whole row and the value was squeezed to
-          a **0 px** box: the path was not ellipsized, it was unrendered, while its copy button
-          stayed. Measured at 320 px: Data root 0 px (252 px of text), Global settings 0 px
-          (350 px), and the workspace rows the same. A row on a 320 px phone cannot hold a label,
-          a hint and a path, so the path gets its own line there.
-        -->
+        <!-- Stacked below `sm`: beside its label, the `flex-1` path is squeezed to nothing on a phone. -->
         <li
           v-for="row in rows"
           :key="row.key"

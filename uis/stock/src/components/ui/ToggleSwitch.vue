@@ -8,8 +8,6 @@ const props = withDefaults(defineProps<{
   label: string
   hint?: string
   disabled?: boolean
-  /** Put the switch after the text instead of before it. */
-  trailing?: boolean
   /** Span both columns of a `FieldGroup` grid, for a longer hint. */
   wide?: boolean
   /** Keep the label for assistive tech only, for a switch inside a table row. */
@@ -17,16 +15,13 @@ const props = withDefaults(defineProps<{
 }>(), {
   hint: undefined,
   disabled: false,
-  trailing: false,
   wide: false,
   srOnly: false,
 })
 
 /**
- * The text lives in a sibling `<label>`, which names nothing: a label only names a
- * control by wrapping it or by `for`, and `SwitchRoot` renders a `<button>`. So the
- * switch had no accessible name at all — a screen reader read every one of these as
- * just "switch". Point the button at the text with `aria-labelledby`.
+ * `SwitchRoot` renders a `<button>`, which a sibling `<label>` does not name, so point it at the
+ * text with `aria-labelledby`.
  */
 const labelId = useId()
 
@@ -34,7 +29,7 @@ const model = defineModel<boolean>({ default: false })
 </script>
 
 <template>
-  <div :class="cn('flex items-center gap-2.5', props.trailing && 'flex-row-reverse justify-end', props.wide && 'sm:col-span-2')">
+  <div :class="cn('flex items-center gap-2.5', props.wide && 'sm:col-span-2')">
     <SwitchRoot
       v-model="model"
       :disabled="props.disabled"

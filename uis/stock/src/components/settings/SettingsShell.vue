@@ -10,13 +10,9 @@ import { cn } from '@/lib/cn'
 import { formatChangeValue } from '@/lib/format'
 
 /**
- * The body both settings pages share: the section rail with its scroll-spy, the
- * save/discard footer and the unsaved-changes list.
- *
- * The two pages are otherwise different documents — one writes the panel-wide
- * `settings.json`, the other the selected workspace's — so only the chrome lives
- * here. `save`/`discard` are emitted rather than implemented, because each page
- * owns its own endpoint, patch and per-block snapshots.
+ * The body both settings pages share: the section rail with its scroll-spy, the save/discard footer
+ * and the unsaved-changes list. `save`/`discard` are emitted, because each page owns its own
+ * endpoint, patch and per-block snapshots.
  */
 export interface SettingsSectionMeta {
   id: string
@@ -47,17 +43,8 @@ const active = ref(props.sections[0]?.id ?? '')
 const showChanges = ref(false)
 
 /**
- * The page is still growing when a deep link resolves, so one scroll is not enough.
- *
- * `?section=` is read in `setup`, which runs before the late `/api/settings` fills the host and
- * backups blocks; those blocks add real height *above* the target. A single `scrollIntoView`
- * therefore picks its position against the shorter document, the page then grows underneath it, and
- * the section ends up far below the fold. Measured at 1280x900 on
- * `/global/settings?section=tls`: the scroll ran at `scrollHeight` 5227, the page grew to 6227, and
- * the target that should sit at top 72 sat at **1072** — so a reload, a bookmark, and the command
- * palette's "Global setting: TLS" all landed on unrelated content, while clicking the rail (which
- * runs after the fill) was correct. Re-placing the target while the height keeps changing makes the
- * two agree.
+ * One scroll is not enough for a deep link: `/api/settings` lands late and fills blocks *above* the
+ * target, which pushes it below the fold. So the target is re-placed while the page keeps growing.
  */
 const shell = ref<HTMLElement | null>(null)
 /** The section the URL asked for, until the page stops growing under it. */
@@ -67,7 +54,6 @@ const SETTLE_MS = 300
 /** How often the height is re-read while following. */
 const FOLLOW_INTERVAL_MS = 100
 let followTimer: ReturnType<typeof setInterval> | null = null
-/** The last height seen, so a growth is distinguishable from a settled page. */
 let followHeight = -1
 let settleTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -94,10 +80,8 @@ function stopFollowing(): void {
 }
 
 /**
- * Place the target, then keep re-placing it while the document under it grows.
- *
- * A person who starts scrolling is done being placed, so the first wheel or touch drops the
- * follow — a late block can never drag the viewport back.
+ * Place the target, then keep re-placing it while the document under it grows. The first wheel or
+ * touch drops the follow, so a late block can never drag the viewport back.
  */
 function followSectionIntoView(id: string): void {
   stopFollowing()
@@ -199,18 +183,11 @@ function leaveWithoutSaving(): void {
 
 <template>
   <!--
-    `min-h-full` on a wrapper whose parent is the `<main>` **scroller** made the page exactly one
-    viewport tall: measured, `scrollHeight === clientHeight === 950`, so the content below the fold
-    could not be scrolled to at all and the sticky footer sat on top of it. A flex column that grows
-    past `100%` is what lets the page scroll, and `pb-24` is then what clears the footer.
+    A flex column that grows past `100%`: `min-h-full` would pin it to one viewport and stop the
+    page scrolling.
   -->
   <div ref="shell" class="flex min-h-full flex-col">
-    <!--
-      `pb-24` clears the **sticky footer** below. It was `pb-6`, so the last row of a page ran under
-      the bar: measured on Global settings → Accounts, the create form's own Create/Cancel buttons sat
-      behind it and could not be clicked. The padding is the height of the footer plus its margin, not
-      a round number. `grow` is what makes this column fill the scroller.
-    -->
+    <!-- `pb-24` clears the **sticky footer** below, and `grow` makes this column fill the scroller. -->
     <div class="mx-auto w-full max-w-5xl grow px-4 pb-24 pt-5 sm:px-6">
       <slot name="header" />
 

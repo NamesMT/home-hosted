@@ -1,15 +1,9 @@
 /**
- * The login guard's decision, as a pure function.
- *
- * Kept out of `router.ts` so it is testable without a DOM: importing that module runs
- * `createWebHistory()`, which needs a `window`.
+ * The login guard's decision, kept out of `router.ts` so it is testable without a DOM: importing
+ * that module runs `createWebHistory()`, which needs a `window`.
  */
 
-/**
- * Whether the guard should turn this navigation away, and to where.
- *
- * Pure, so the rule is testable without a router: the session shape is the whole input.
- */
+/** Whether the guard should turn this navigation away, and to where. */
 export function loginRedirect(
   to: { name?: unknown, fullPath: string },
   session: { authRequired?: boolean, authenticated?: boolean, passwordSet?: boolean } | null,

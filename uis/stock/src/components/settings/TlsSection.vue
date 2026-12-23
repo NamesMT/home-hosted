@@ -15,7 +15,7 @@ import { useControlPlane } from '@/composables/useControlPlane'
 import { t } from '@/i18n'
 import * as api from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { inputClass, labelClass } from '@/lib/ui'
+import { fileInputClass, labelClass } from '@/lib/ui'
 
 const props = defineProps<{
   view: ControlView | null
@@ -37,12 +37,6 @@ const busy = ref(false)
 const tls = computed(() => props.view?.tls ?? null)
 const liveAddress = computed(() => (props.view ? `${props.view.protocol}://${props.view.bindHost}:${props.view.port}` : '—'))
 const canSave = computed(() => certInput.value.trim().length > 0 && keyInput.value.trim().length > 0 && !busy.value)
-
-const fileInput = cn(
-  inputClass,
-  'cursor-pointer text-xs',
-  'file:mr-2 file:cursor-pointer file:rounded-control file:border-0 file:bg-panel-2 file:px-2 file:py-1 file:text-xs file:text-ink',
-)
 
 async function readFileInto(event: Event, target: 'cert' | 'key'): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]
@@ -188,11 +182,11 @@ async function removeCertificate(): Promise<void> {
 
     <div class="flex min-w-0 flex-col gap-1">
       <label :class="labelClass" for="tls-cert-file">{{ t('settings.tls.certFile') }}</label>
-      <input id="tls-cert-file" type="file" accept=".pem,.crt,.cer,text/plain" :class="fileInput" @change="readFileInto($event, 'cert')">
+      <input id="tls-cert-file" type="file" accept=".pem,.crt,.cer,text/plain" :class="fileInputClass" @change="readFileInto($event, 'cert')">
     </div>
     <div class="flex min-w-0 flex-col gap-1">
       <label :class="labelClass" for="tls-key-file">{{ t('settings.tls.keyFile') }}</label>
-      <input id="tls-key-file" type="file" accept=".pem,.key,text/plain" :class="fileInput" @change="readFileInto($event, 'key')">
+      <input id="tls-key-file" type="file" accept=".pem,.key,text/plain" :class="fileInputClass" @change="readFileInto($event, 'key')">
     </div>
     <TextAreaField v-model="certInput" :label="t('settings.tls.pasteCertificate')" :rows="4" placeholder="-----BEGIN CERTIFICATE-----" />
     <TextAreaField v-model="keyInput" :label="t('settings.tls.pasteKey')" :rows="4" placeholder="-----BEGIN PRIVATE KEY-----" />

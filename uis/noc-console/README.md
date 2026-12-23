@@ -7,9 +7,8 @@ Actions are single keys, the shell keeps a help overlay behind `?`, and navigati
 chords. Two groups sit in the rail: **global** (`g o` global overview, `g g` global settings) and the
 selected **workspace** (`g s` servers, `g l` logs, `g t` workspace settings), with a workspace
 switcher that creates, renames and deletes workspaces. Routes mirror the stock UI —
-`/global/overview`, `/global/settings`, and `/w/<workspaceId>/servers|logs|settings` — and the
-pre-workspace paths (`/servers`, `/logs`, `/settings`, `/vitals`) redirect to the canonical URL under
-the selected workspace.
+`/global/overview`, `/global/settings`, `/proxy` and `/w/<workspaceId>/servers|jobs|logs|settings` —
+and any other path opens the global overview.
 
 It ships as a release asset, not inside the npm package. `public/ui.json` names it `noc-console`
 with the version Settings shows once installed, and declares `repo`/`asset` so the panel can
@@ -21,12 +20,8 @@ stamps both into the built copy, and a hand-maintained one is stale the moment t
 
 ## One language, on purpose
 
-This UI is **English only**. It has no `i18n/` sheets and no language picker, so a browser that chose
-German in the stock UI gets English here — measured: `hh.locale=de` leaves `document.documentElement.lang`
-at `en` and every nav row in English. That is the same scope call the mobile-layout decision made
-(`.agents/ralph/DECISIONS_NEEDED.md` item 5: leave this UI's own visual language alone, and say so
-here): the console is a deliberately dense, shortcut-first alternative, and translating ~420 text
-nodes plus a second catalog is a port, not a fix. The stock UI carries the translations.
+This UI is **English only**: it has no `i18n/` sheets and no language picker, and ignores the
+language chosen in the stock UI. The stock UI carries the translations.
 
 ## On a phone
 
@@ -68,8 +63,6 @@ pnpm run start                                           # panel, on the port .d
 pnpm exec vite --config uis/noc-console/vite.config.ts   # this UI
 ```
 
-- The Vite dev server listens on `http://127.0.0.1:6001` (`strictPort: true`), the port from
-  `uis/vite.shared.ts`; the stock UI shares it, so run one dev server at a time.
 - `/api`, `/healthz` and `/openapi` are proxied to `http://127.0.0.1:6000`; a hand-started panel on
   3999 needs `HHOSTED_DEV_PANEL=http://127.0.0.1:3999` (and `HHOSTED_HOME=./.dev-state` for dev
   state).
@@ -86,7 +79,7 @@ pnpm exec vite --config uis/noc-console/vite.config.ts   # this UI
 ## Install it into a running panel
 
 - **Global settings → Interface**, pick the zip, then Install UI and refresh.
-- Or drop the build into `$HHOSTED_HOME/.ui` yourself (`index.html` at the root).
+- Or drop the build into `$HHOSTED_HOME/.hh/.ui` yourself (`index.html` at the root).
 - Or `home-hosted ui-switch --asset home-hosted-ui-noc-console.zip` (or `--asset noc-console`).
 - `home-hosted ui-update` re-installs the build for the running panel, since this UI declares
   `repo: NamesMT/home-hosted`.

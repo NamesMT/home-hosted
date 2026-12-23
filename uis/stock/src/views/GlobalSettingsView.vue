@@ -76,10 +76,7 @@ const dataRoot = computed(() => control.dataRoot.value)
 const projectDir = computed(() => control.projectDir.value)
 const settingsPath = computed(() => control.settingsPath.value)
 
-/**
- * What each block held when it was last filled. Reactive, because the patch is decided against it:
- * forgetting or replacing a snapshot must recompute what Save would send.
- */
+/** What each block held when it was last filled. Reactive, because the patch is decided against it. */
 const snapshots = shallowReactive<FormSnapshots>({})
 
 /** Only fields this form changed since it was filled, and that differ from what the panel holds. */
@@ -113,9 +110,8 @@ const currentSnapshot = computed<Record<string, unknown>>(() => {
   const host = hostConfig.value
   const backups = backupsPolicy.value
   return {
-    // `controlBaseline` is the live shape the *patch* writes, which is what the changes list looks
-    // each leaf up by path: the form's flat `tlsEnabled` had no `control.tls.enabled` counterpart, so
-    // the HTTPS toggle read as "unset → true" instead of "false → true".
+    // `controlBaseline` is the shape the *patch* writes, which is what the changes list looks each
+    // leaf up by.
     control: view === null ? {} : controlBaseline(view),
     host: host ?? {},
     backups: backups === null
@@ -145,10 +141,8 @@ function syncFromLive(): void {
 
   const view = controlView.value
   if (view !== null) {
-    // The three control groups are guarded separately, and `syncControlPart` is the fill *and* its
-    // guard: one shared snapshot meant a Reset in any of them re-baselined the others, so a pending
-    // edit elsewhere was discarded by the next frame — and filling a group with a baseline that
-    // carried another group's field reverted the HTTPS toggle while it was being edited.
+    // The three control groups are guarded separately: `syncControlPart` is the fill *and* its
+    // guard.
     for (const part of ['listener', 'auth', 'tls'] as const)
       syncControlPart(form, snapshots, view, part)
   }
@@ -312,7 +306,6 @@ function resetTls(): void {
     <SettingsSection id="host" :title="t('views.globalSettings.sectionHost')" :description="t('views.globalSettings.hostDescription')">
       <HostSection
         v-model:host="form.host"
-        :config="hostConfig"
         :alerts="hostAlerts"
         :dirty="hostDirty"
         @reset="resetHost"

@@ -51,8 +51,8 @@ const control = useControlPlane()
 /** The capture tree and the archives on disk; not in the state frame, so fetched here. */
 const selection = useBackupSelection()
 
-// The archive list is page content, not dialog content — the page must show what is on disk without
-// anyone opening a dialog first. (The capture *tree* is dialog-gated; one fetch serves both.)
+// Page content, not dialog content: what is on disk shows without opening a dialog. One fetch
+// serves the archive list and the capture tree.
 onMounted(() => { void selection.load() })
 
 // A copy ends long after its archive appeared, so the list's copy status is fetched again when it does.
@@ -68,7 +68,7 @@ const lastAutomatic = computed(() => {
   return at === null ? null : formatDateTime(at)
 })
 
-/** Why the last scheduled pass failed, if it did: the page had no way to show this before. */
+/** Why the last scheduled pass failed, if it did. */
 const scheduleError = computed(() => props.state?.scheduleError ?? null)
 
 const busy = ref(false)
@@ -79,7 +79,6 @@ const restoreOpen = ref(false)
 /** Which archive the restore dialog starts on; `null` lets it pick. */
 const restoreSource = ref<{ kind: 'stored', name: string } | null>(null)
 
-/** The archives on disk. Part of the selection model now, so loaded with the dialog's tree. */
 const files = computed(() => selection.selection.value?.files ?? [])
 /** What a backup would capture, for the read-only summary above the archive list. */
 const entries = computed(() => selection.selection.value?.entries ?? [])
@@ -102,7 +101,6 @@ function onCreated(result: string, notes: string[] = []): void {
   error.value = null
   message.value = result
   warnings.value = notes
-  // The new archive changes `files`, which is the selection model's, not the frame's.
   selection.invalidate()
   void control.refresh()
 }
@@ -174,14 +172,11 @@ const copyBackup = (name: string): Promise<void> => changeArchive(() => api.copy
         <p v-if="lastAutomatic !== null" class="text-2xs text-muted sm:col-span-2">
           {{ t('settings.backups.scheduleLast', { when: lastAutomatic }) }}
         </p>
-        <!--
-          A failing schedule used to reach only the panel console. On the page it was
-          indistinguishable from one that had not come due yet — "enabled, no archives".
-        -->
+        <!-- Without this, a failing schedule looks the same as one that has not come due yet. -->
         <p v-if="scheduleError !== null" class="text-2xs text-danger sm:col-span-2" role="status">
           {{ t('settings.backups.scheduleFailed', { when: formatDateTime(scheduleError.at), message: scheduleError.message }) }}
         </p>
-        <!-- What an automatic archive contains. It used to be the full default scope, always. -->
+        <!-- What an automatic archive contains. -->
         <ScheduleScope v-model:scope="form.scheduleScope" :selection="selection.selection.value" />
         <!-- Absent on an older panel, which would refuse the setting. -->
         <ScheduleEncryption
@@ -253,9 +248,8 @@ const copyBackup = (name: string): Promise<void> => changeArchive(() => api.copy
                   {{ item.path ?? panelText(item) }}
                 </p>
                 <!--
-                  The badge on the right already says included/skipped, so this line carries only what
-                  the badge cannot: where an item came from, or why it is not captured. Printing the
-                  state again here made every ordinary row read "included … included".
+                  The badge already says included/skipped, so this line carries only what it cannot:
+                  where an item came from, or why it is not captured.
                 -->
                 <p v-if="captureItemDetail(item)" class="mt-0.5 text-2xs leading-4 text-faint">
                   {{ captureItemDetail(item) }}
@@ -312,20 +306,8 @@ const copyBackup = (name: string): Promise<void> => changeArchive(() => api.copy
         </EmptyState>
       </div>
       <!--
-        The archive line gets a floor, so it wraps below the buttons instead of beside them.
-
-        The row is `flex-wrap`, and `flex-1` is `flex-basis: 0` — so the text block never asked for
-        room and the pair always fitted on one line; the name (the only item that can give way) then
-        absorbed the whole deficit. Measured in Chromium with two ordinary archives: at 320 px the
-        name sat in a **34 px** box holding 238 px of text, so both archives painted the same
-        `bac…`, and the `3 KiB · <date>` line beneath it spilled to **112 px tall at 34 px wide**
-        (7 lines). At 390 the name got 104 px and the metadata 3 lines, at 480 two. Fine from 560 up,
-        which is why it hid.
-
-        `basis-60` is 15rem, just over the 238 px a full archive name measures: the row wraps
-        exactly when the name can no longer sit beside the buttons, so 320–520 stack (name 238 px,
-        metadata one line) and 560/768/1280 are unchanged (text block 274/466/514 px, one-line row,
-        45 px high). A 14rem floor looked equivalent but truncated the name by 4 px at 520.
+        `basis-60` fits a full archive name, so on a phone the buttons wrap below it. With `flex-1`
+        (a zero basis) the row never wraps and the name is crushed instead.
       -->
       <ul v-else class="divide-y divide-line-soft sm:col-span-2">
         <li v-for="file in files" :key="file.name" class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 first:pt-0 last:pb-0">

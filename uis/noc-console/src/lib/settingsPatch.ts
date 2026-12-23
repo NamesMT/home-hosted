@@ -8,14 +8,8 @@ import { diffFields, patchSinceFilled } from '@shared/patch-diff'
 import { schedulePatch } from '@/lib/backupSelection'
 
 /**
- * The panel-wide settings patch, out of the view that used to own it.
- *
- * `GlobalSettingsView.vue` carried this as `buildGlobalPatch`, 111 lines inside a 1496-line
- * component — so the one piece of the page that decides *what a save writes* could only be
- * exercised by mounting the whole page, and nothing mounted it. It lives here for the same reason
- * `describeScope`/`schedulePatch` already do: a rule about a config is not a rule about a layout.
- *
- * Everything here is pure. The view keeps its `reactive` form and its snapshots and hands them in.
+ * The panel-wide settings patch. Everything here is pure, so what a save writes is testable without
+ * mounting the page: the view keeps its `reactive` form and its snapshots and hands them in.
  */
 
 /** The listener block as the page edits it. */
@@ -75,23 +69,18 @@ export interface GlobalSettingsForm {
 }
 
 /**
- * What each block held when the page last filled it from live state.
- *
- * Absent means "never filled": a block that was never filled is always free to refill, because the
- * form's own starting values differ from a real config (`auth.enabled`, `backups.enabled`) and would
- * otherwise read as a pending edit that blocks its own first fill.
+ * What each block held when the page last filled it from live state. Absent means "never filled":
+ * such a block is always free to refill, because the form's own starting values differ from a real
+ * config and would otherwise read as a pending edit.
  */
 export type GlobalFormSnapshots = Partial<Record<keyof GlobalSettingsForm, unknown>>
 
-/** A comma list as the stored string array. */
 /** One per line in the form; commas still separate, as the older boxes did. */
 const splitList = listToArray
 
 /**
- * The wire value of the three-way proxy choice, from either side.
- *
- * One definition, so a diff cannot compare a form's `'any'` against a wire `true` and report a
- * change nobody made.
+ * The wire value of the three-way proxy choice, from either side, so a diff never compares a form's
+ * `'any'` against a wire `true`.
  */
 export function toWireTrustProxy(value: AuthForm['trustProxy']): boolean | 'loopback' {
   if (value === 'loopback')
@@ -128,9 +117,8 @@ function controlWire(control: ControlForm, auth: AuthForm): Patch {
 }
 
 /**
- * An emptied number box reports `''`, which the patch schema rejects for the whole body — taking
- * every other pending edit with it. Writing the live value back first means the field simply drops
- * out of the diff. This is the same repair the server form does, from `@shared/form-repair`.
+ * An emptied number box reports `''`, which the patch schema rejects for the whole body. Writing
+ * the live value back first means the field drops out of the diff.
  */
 export function repairGlobalForm(form: GlobalSettingsForm, view: ControlView, host: HostConfig, backups: BackupsView): void {
   repairNumbers(form.control as unknown as Record<string, unknown>, view as unknown as Record<string, unknown>)
@@ -140,11 +128,8 @@ export function repairGlobalForm(form: GlobalSettingsForm, view: ControlView, ho
 }
 
 /**
- * What a save writes: the form minus everything equal to what it was **filled** with.
- *
- * Diffing against live state instead would treat another client's change as this form's own and
- * write the old value back over it — a hostname added to `allowedHosts` in another tab was removed
- * by a save made here.
+ * What a save writes: the form minus everything equal to what it was **filled** with. Diffing
+ * against live state instead would write the old value back over another client's change.
  */
 export function buildGlobalPatch(input: {
   form: GlobalSettingsForm
@@ -200,9 +185,8 @@ export function buildGlobalPatch(input: {
     if (Object.keys(hostPatch).length > 0)
       patch.host = hostPatch as SettingsPatch['host']
 
-    // Only the members that actually changed: the hours box is a rounded view of `intervalMs`, and a
-    // scope the dialog did not touch must not be re-sent. Both rules live beside the capture ones,
-    // in `backupSelection.ts`, where they are tested without mounting a view.
+    // Only the members that actually changed: the hours box is a rounded view of `intervalMs`, and
+    // an untouched scope must not be re-sent.
     const filledBackups = snapshots.backups as BackupsForm | undefined
     const ownSchedule = schedulePatch(
       filledBackups === undefined

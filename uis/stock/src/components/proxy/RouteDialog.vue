@@ -52,13 +52,8 @@ const tlsHint = computed(() => {
 })
 
 /**
- * The upstream opt-out, as a switch.
- *
- * `upstreamSkipVerify` is absent on a route that verifies (the wire omits it), so the switch reads
- * `=== true` and writes **absent** for false rather than `false` — the schema accepts either, but
- * the wire form and `docs/API.md` say absent, and an older panel has no such key.
- *
- * Only an https upstream has a certificate to verify, so the control is shown for those.
+ * The upstream opt-out, as a switch. It writes **absent** for false: a verifying route carries no
+ * key on the wire, and an older panel does not know it.
  */
 const skipVerify = computed({
   get: () => form.value.upstreamSkipVerify === true,

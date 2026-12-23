@@ -51,10 +51,9 @@ function useStandard(): void {
 }
 
 /**
- * The ports are required numbers, and a cleared `NumberField` reports `NaN`. Written
- * through, that made the client's own `proxyPatchSchema` throw "httpPort must be a number
- * (was NaN)" before any request — no hint, and every pending proxy edit lost with it.
- * Keep the last valid value while the box is empty.
+ * The ports are required numbers, and a cleared `NumberField` reports `NaN`, which
+ * `proxyPatchSchema` refuses along with every other pending proxy edit. Keep the last valid value
+ * while the box is empty.
  */
 function keepPort(value: number | null, key: 'httpPort' | 'httpsPort'): void {
   if (value === null || Number.isNaN(value))
@@ -120,8 +119,10 @@ function keepPort(value: number | null, key: 'httpPort' | 'httpsPort'): void {
           k="proxy.listener.privilegedBody"
           :params="{ http: UNPRIVILEGED_HTTP_PORT, https: UNPRIVILEGED_HTTPS_PORT }"
         >
-          <!-- Both the command and its copy button stay inside the sentence: the button is a
-               control, not a word, and moving it past the full stop changes the line. -->
+          <!--
+            Both the command and its copy button stay inside the sentence: the button is a control,
+            not a word.
+          -->
           <template #how>
             <template v-if="setcap">
               <code class="rounded bg-black/10 px-1 py-0.5 font-mono dark:bg-white/10">{{ setcap }}</code>

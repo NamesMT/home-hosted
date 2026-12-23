@@ -37,13 +37,8 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 const current = computed(() => servers.value.find(server => server.serverId === selectedId.value) ?? null)
 
 /**
- * The file the header's download names, or `null` when there is nothing to download.
- *
- * The link was gated on `enabled` — the workspace's `logs.persist` setting — and named
- * `<id>.log` by convention. With persistence on and no file written yet, that rendered
- * "download python.log" for a URL the panel answers `404 UNKNOWN_LOG_FILE`; measured on the dev
- * panel at 1280 px, the same page reported `files: []` and listed no row on disk. Gate on the list,
- * which the panel builds from the files that are actually there.
+ * The file the header's download names, or `null` when the panel holds none. Gated on the panel's
+ * file list, because with persistence on `<id>.log` may still not exist.
  */
 const currentFile = computed(() => {
   const server = current.value
@@ -53,10 +48,7 @@ const currentFile = computed(() => {
   return file === null ? null : { file, href: api.logDownloadUrl(server.serverId, file, activeId.value) }
 })
 
-/**
- * The rotations, each with its link. Built here rather than in the template so the URL is computed
- * once per render and the component never reaches into the API namespace from markup.
- */
+/** The rotations, each with its link. Built here, so the template never reaches into the API namespace. */
 const fileLinks = computed(() => (current.value?.files ?? []).map(file => ({
   name: file.name,
   sizeBytes: file.sizeBytes,
@@ -101,11 +93,7 @@ async function loadServers(): Promise<void> {
   }
 }
 
-/**
- * Bumped per request, so a slow answer cannot overwrite a newer one. Picking another server
- * while a tail is still in flight used to leave the header on the new one and the viewer
- * showing the old one's lines — whichever request landed last won.
- */
+/** Bumped per request, so a slow answer for the previous server cannot overwrite a newer one. */
 let tailRequest = 0
 
 async function loadTail(): Promise<void> {
@@ -179,9 +167,7 @@ watch(search, () => {
 })
 
 watch(mode, (next) => {
-  // The tail, stream and search controls are all disk-only, and so is the "searched n lines"
-  // label that describes the last search. Clearing it on the way out means returning to disk
-  // cannot show a count from a request that is no longer the current one.
+  // "searched n lines" describes the last disk search, and live mode has none.
   if (next === 'disk') {
     void loadTail()
   }

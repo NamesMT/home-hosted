@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { clonePlain } from '@shared/clone'
 import { ddnsConfigSchema, settingsPatchSchema, workspaceSettingsPatchSchema } from '@shared/contracts'
 import { cloneDdnsConfig, ddnsConfigPatch, newDraftDomainKey } from '@shared/ddns-form'
+import { isLiveConfigChange } from '@shared/server-form'
 import { describe, expect, it } from 'vitest'
-import { isLiveConfigChange, repairNumbers, secondsOf } from '../src/lib/forms'
+import { repairNumbers, secondsOf } from '../src/lib/forms'
 
 /**
  * `v-model.number` writes `''` when a number input is cleared, and the patch schema refuses the whole save.

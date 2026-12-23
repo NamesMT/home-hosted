@@ -9,17 +9,12 @@ import { useModalLayer } from '@/composables/useModalLayer'
 import { captureItems } from '@/lib/backupSelection'
 
 /**
- * What an automatic backup captures.
- *
- * The schedule took the full default scope and nothing could change that. This offers the same
- * capture list the create dialog does and stores the result in the CLI's own two modes: "only
- * these" is `--include`, "everything except" is `--all --exclude`.
- *
- * `null` is the whole default scope — every workspace plus `paths` — which is what an untouched
- * config has always meant, and what a workspace declared tomorrow will be captured by.
- *
- * The ticks are a draft inside the panel, applied on "apply": binding them to the stored scope
- * directly would re-seed the list from the value the list just produced.
+ * What an automatic backup captures: "only these" is the CLI's `--include`, "everything except" is
+ * `--all --exclude`.
+ * `null` is the whole default scope (every workspace plus `paths`), which also covers a workspace
+ * declared tomorrow.
+ * The ticks are a draft, written on "apply": a live binding would re-seed the list from the value
+ * it just produced.
  */
 const props = defineProps<{ open: boolean, selection: BackupSelection | null }>()
 const emit = defineEmits<{ close: [] }>()
@@ -47,12 +42,7 @@ watch(() => props.open, (isOpen) => {
   mode.value = scope.value?.mode ?? 'only'
 }, { immediate: true })
 
-/**
- * The ticks as the shared scope rule reads them.
- *
- * noc-console's capture list is flat — one row per leaf id — so every row carries no sub-leaves and
- * the shared rule sees a list of individually selectable ids, which is exactly what it is.
- */
+/** The ticks as the shared scope rule reads them. This capture list is flat, so no row carries sub-leaves. */
 const flat = computed<ScopeChoice[]>(() => draft.value.map(item => ({ id: item.id, selected: item.selected, leaves: [] })))
 const outcome = computed(() => scopeOf(flat.value, mode.value))
 const nothingPicked = computed(() => outcome.value.kind === 'nothing')
@@ -65,8 +55,7 @@ function selectAll(selected: boolean): void {
 function apply(): void {
   if (nothingPicked.value)
     return
-  // Nothing left out stores as no scope at all: the two capture the same thing today, and only the
-  // empty setting also covers a workspace declared tomorrow.
+  // Nothing left out stores as no scope at all, which also covers a workspace declared tomorrow.
   scope.value = outcome.value.kind === 'scope' ? outcome.value.scope : null
   emit('close')
 }

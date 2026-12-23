@@ -129,8 +129,8 @@ const filterOptions = computed(() => FILTERS.map(option => ({
     </div>
 
     <!--
-      A process the panel started that no entry owns any more. Without this it runs with no card,
-      no /healthz line and no CLI action, and the only recovery was `ps` + `kill`.
+      A process the panel started that no entry owns any more: it has no card, no health line and no
+      CLI action.
     -->
     <Notice v-if="orphans.length > 0" tone="warn" :title="t('views.servers.orphansTitle')">
       <p class="mt-0.5">

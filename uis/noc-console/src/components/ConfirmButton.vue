@@ -5,11 +5,8 @@ import { useModalLayer } from '@/composables/useModalLayer'
 
 /**
  * A destructive action behind an explicit confirmation step.
- *
- * Deliberately *not* an armed two-press button. Arming reuses the same spot, so a second
- * click lands on the same pixels and an impatient double click fires it — the reason the
- * stock UI's port kill became a popover. Here the second click only opens the sheet again;
- * the destructive button is a separate target inside it, with cancel first in tab order.
+ * Deliberately *not* an armed two-press button: an impatient double click would fire that. Here the
+ * destructive button is a separate target inside the sheet, with cancel first in tab order.
  */
 const props = withDefaults(defineProps<{
   label: string
@@ -20,11 +17,9 @@ const props = withDefaults(defineProps<{
   /** One line saying what the action does, for an irreversible one. */
   hint?: string
   /**
-   * An offered alternative, for an action that has two honest answers rather than one.
-   *
-   * "Stop every server" is the case: persistent entries keep running by default, and ending
-   * them is a separate, narrower choice. Two labelled buttons say which is which, where one
-   * confirm would have to either hide the choice or make it by surprise.
+   * An offered alternative, for an action that has two honest answers rather than one: "Stop every
+   * server" keeps persistent entries running by default, and ending them is a separate, wider
+   * choice.
    */
   alternativeLabel?: string
 }>(), { confirmLabel: 'confirm?', tone: 'ghost', title: undefined, hint: undefined, alternativeLabel: undefined })
@@ -78,7 +73,7 @@ function alternative(): void {
 
       <div class="group sheet__foot">
         <div class="actions">
-          <!-- The safe choice first in tab order; the wider one is the deliberate second. -->
+          <!-- The safe choice comes first in tab order; the wider one is the deliberate second. -->
           <button type="button" class="btn btn--sm" @click="cancel">
             cancel
           </button>

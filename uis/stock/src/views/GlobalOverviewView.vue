@@ -20,10 +20,7 @@ import { t, tc } from '@/i18n'
 import { formatDuration } from '@/lib/format'
 import { workspacePath } from '@/router'
 
-/**
- * Panel-wide overview: host vitals and every server the panel supervises, with
- * each workspace as its own labelled group. The per-workspace page is `/`.
- */
+/** Panel-wide overview: host vitals and every server the panel supervises, grouped by workspace. */
 const control = useControlPlane()
 const workspace = useWorkspaces()
 const panel = usePanelHealth()
@@ -69,8 +66,8 @@ onMounted(async () => {
     />
 
     <!--
-      A first run is one call to action, not a wall of host vitals. The statistics describe
-      nothing yet, so they move below the empty state instead of in front of it.
+      A first run is one call to action: the statistics describe nothing yet, so they move below the
+      empty state.
     -->
     <EmptyState
       v-if="!loading && all.length === 0"

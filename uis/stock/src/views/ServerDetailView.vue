@@ -104,7 +104,6 @@ const uptime = computed(() => {
 
 const isRunning = computed(() => server.value?.status === 'running')
 
-/** The reading renders as a word; `unknown` is the Lead's shared one, the rest are this view's. */
 const PORT_STATE_LABEL_KEY: Record<string, string> = {
   'unknown': 'common.unknown',
   'none': 'views.serverDetail.portNone',
@@ -117,9 +116,8 @@ const stats = computed(() => {
   const value = server.value
   if (!value)
     return []
-  // The same gate the card uses: a probe latency and a CPU/RSS sample describe one process, and a
-  // newer UI can meet an older panel that kept them across an adopted entry's stop. Read through
-  // the shared predicate so the two surfaces cannot drift.
+  // The same gate the card uses: a probe latency and a CPU/RSS sample describe one process, and an
+  // older panel can keep them across an adopted entry's stop.
   const live = liveReadings(value)
   const rows = [
     { key: 'pid', label: t('views.serverDetail.pid'), value: value.pid === null ? '—' : String(value.pid) },
@@ -145,9 +143,8 @@ const stats = computed(() => {
   }
   if (value.nextRetryAt !== null)
     rows.push({ key: 'retry', label: t('views.serverDetail.nextAttempt'), value: relativeFrom(value.nextRetryAt, now.value) })
-  // Gated on the verdict, not just the timestamp: an older panel left the timestamp behind when a
-  // process exited, and a duration beside `Health: Not Probed` is the contradiction this row exists
-  // to avoid. A newer UI is served against an older panel, so the UI cannot assume the fix.
+  // Gated on the verdict, not just the timestamp: an older panel leaves the timestamp behind when a
+  // process exits.
   if (value.health === 'unhealthy' && value.unhealthySince !== null)
     rows.push({ key: 'unhealthy', label: t('views.serverDetail.unhealthyFor'), value: formatDuration(now.value - value.unhealthySince) })
   return rows
@@ -158,7 +155,6 @@ const crashLines = computed(() => crashExcerpt(server.value?.lastStderr))
 
 const outputPanel = ref<HTMLElement | null>(null)
 
-/** The banner quotes a line or three; the rest of the story is in the output, so take the reader there. */
 async function jumpToOutput(): Promise<void> {
   if (!await leaveEditor())
     return
@@ -291,14 +287,9 @@ async function killPortHolder(): Promise<void> {
 }
 
 /**
- * The file this page may offer for download, or `null` when the panel holds none.
- *
- * The link used to be gated on `config.logBufferLines > 0`, which describes the in-memory buffer and
- * says nothing about disk, so an entry that had never written a line still offered "Download the
- * persisted file". `GET /api/logs/:id/download` refuses an unknown name with `404 UNKNOWN_LOG_FILE` —
- * measured on the dev panel, the 32×32 link on `/w/default/servers/python` pointed at a URL that
- * answered **404** while the API reported `files: []`. The file list is the only signal that the
- * panel can serve the name.
+ * The file this page may offer for download, or `null` when the panel holds none. The file list is
+ * the only signal that the panel can serve the name: `logBufferLines` describes the in-memory
+ * buffer.
  */
 const downloads = ref<string[]>([])
 watch(
@@ -324,10 +315,8 @@ watch(
 )
 
 /**
- * The name and link to offer, or `null` when the panel holds no file for this entry.
- *
- * Built in script rather than in the template: the URL is one derivation of the same facts, and
- * computing it in markup reaches into the API namespace on every render.
+ * The name and link to offer, or `null` when the panel holds no file for this entry. Built in
+ * script, so the template never reaches into the API namespace.
  */
 const download = computed(() => {
   const file = existingLogFile(downloads.value.map(name => ({ name })), `${serverId.value}.log`)
@@ -468,9 +457,8 @@ const SECTIONS = [
 
     <div class="space-y-2">
       <!--
-        A disabled entry greys out Start and Restart with no on-screen reason: the one control that
-        would explain it (Enable) is inside the `⋯` menu. `noc-console` already answered this in a
-        note; stock's detail page did not.
+        A disabled entry greys out Start and Restart, and Enable is inside the `⋯` menu, so say why
+        here.
       -->
       <div
         v-if="config && !config.enabled"
@@ -503,11 +491,7 @@ const SECTIONS = [
           @confirm="killPortHolder"
         />
       </div>
-      <!--
-        The running process predates a config change. The button restarts it in place, because the
-        badge's whole job is to be actionable — a "Restart to apply" note with no restart beside it
-        sends the person looking for one.
-      -->
+      <!-- The running process predates a config change; the button restarts it in place. -->
       <div
         v-if="server.restartRequired"
         class="flex items-center justify-between gap-3 rounded-control border border-warn/25 bg-warn-soft px-3 py-2 text-2xs leading-4 text-warn"
@@ -552,11 +536,7 @@ const SECTIONS = [
           {{ t('views.serverDetail.telemetryNote') }}
         </p>
       </template>
-      <!--
-        The same rule the card states: "collecting…" is a promise that data is on its way, and on a
-        stopped or disabled entry nothing is. The detail page read that default for every metric, so
-        the one page a person opens to ask *why* it is down answered "collecting…" forever.
-      -->
+      <!-- "collecting…" promises data is on its way; on a stopped or disabled entry nothing is. -->
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <MetricSpark
           :label="t('common.cpu')"
@@ -646,12 +626,7 @@ const SECTIONS = [
           </AppButton>
         </template>
 
-        <!--
-          `scroll-hint-x`: `white-space: pre` (the computed value — nothing here sets a wrap) means a long
-          JSON line scrolls sideways. Measured at 390 px on a server with a long label: scrollWidth 640
-          against clientWidth 322, with no hint, so the box scrolls and says nothing. It fits at desktop
-          width, which is exactly why this one went unnoticed while the four table scrollers got the hint.
-        -->
+        <!-- `scroll-hint-x`: a long JSON line scrolls sideways, and nothing else says so on a phone. -->
         <pre
           v-if="showRaw"
           class="scroll-hint-x scroll-hint-page max-h-96 overflow-auto rounded-control border border-line bg-page/60 p-3 font-mono text-2xs leading-5 text-muted"

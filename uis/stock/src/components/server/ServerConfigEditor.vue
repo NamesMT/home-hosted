@@ -75,15 +75,9 @@ function wholeForm(): ServerEditForm {
 }
 
 /**
- * The secret names as they stand **in the form right now**, in the order typed.
- *
- * This is what feeds the value boxes. It has to be the draft rather than `props.config`: the config
- * only changes when the panel sends a fresh view, i.e. after a save and a reopen, so a name typed
- * into the textarea above did not reach its own value box until then.
- *
- * Blank lines are dropped and duplicates collapsed — the same normalisation `linesToArray` +
- * the schema's own validation apply when the patch is built, so what is shown here is what will be
- * stored.
+ * The secret names as they stand **in the form right now**, in the order typed: the draft, not
+ * `props.config`, so a name gets its value box before it is saved. Blank and duplicate lines drop
+ * out, as they do when the patch is built.
  */
 const draftSecretNames = computed(() => {
   const seen = new Set<string>()
@@ -249,12 +243,7 @@ async function save(): Promise<void> {
           :hint="t('serverForm.dataEnvsHint')"
           :placeholder="eg('DATA_DIR={home}/.app')"
         />
-        <!--
-          The declared secret **names**, right below Data envs and directly above the boxes that store
-          their values. It used to sit above `args`, with the values in a separate panel at the bottom
-          of the page: setting one secret meant typing a name in one place and a value in another, far
-          apart, and the value boxes only appeared after a save and a reopen.
-        -->
+        <!-- The declared secret **names**, directly above the boxes that store their values. -->
         <TextAreaField
           v-model="form.secretEnv"
           :label="t('secretEnv.env')"
@@ -262,11 +251,7 @@ async function save(): Promise<void> {
           :hint="t('secretEnv.envHint')"
           class="font-mono text-xs"
         />
-        <!--
-          The values, **beside the names that declare them** — the whole point of the move. They still
-          go through their own write-only route (the panel never sends a value back), but the boxes are
-          now driven by the live draft, so a name appears the moment it is typed.
-        -->
+        <!-- The values go through their own write-only route; the panel never sends one back. -->
         <SecretEnvBlock
           ref="secretBlock"
           class="sm:col-span-2"
@@ -437,11 +422,7 @@ async function save(): Promise<void> {
         :description="t('serverDeploy.description')"
         :columns="2"
       >
-        <!--
-          One step per line, `command arg arg` — the shape a person writes by hand, and the same one
-          the log prints. A structured editor for a two-field list would be more UI than the list is
-          worth; the panel parses it back into `{ command, args }` on save.
-        -->
+        <!-- One step per line, `command arg arg`; it is parsed back into `{ command, args }` on save. -->
         <TextAreaField
           v-model="form.deploySteps"
           :label="t('serverDeploy.steps')"

@@ -6,12 +6,11 @@ const props = withDefaults(defineProps<{
   value: number | null
   max?: number
   tone?: 'accent' | 'ok' | 'warn' | 'danger'
-  text?: string
   digits?: number
 }>(), { max: 100, tone: 'accent', digits: 0 })
 
 const width = computed(() => (props.value === null ? 0 : clamp((props.value / props.max) * 100, 0, 100)))
-const label = computed(() => props.text ?? (props.value === null ? '—' : `${props.value.toFixed(props.digits)}%`))
+const label = computed(() => props.value === null ? '—' : `${props.value.toFixed(props.digits)}%`)
 </script>
 
 <template>

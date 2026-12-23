@@ -4,12 +4,8 @@ import ServerFormField from '@/components/ServerFormField.vue'
 import { fieldPresentation, fieldSpec } from '@/lib/serverForm'
 
 /**
- * The blocks of the server form, one level at a time.
- *
- * `AddServerDialog.vue` and `ServerConfigView.vue` each carried this markup in full. It is a
- * separate component from `ServerFormFields.vue` so that the sheet's fold can draw its own
- * contents through **the same** renderer: recursing is what keeps the grid/group markup in
- * one place instead of a second copy inside the fold.
+ * The blocks of the server form, one level at a time. Separate from `ServerFormFields.vue` so that
+ * the sheet's fold can draw its own contents through **the same** renderer.
  */
 const props = defineProps<{
   variant: FormVariant
@@ -23,11 +19,8 @@ const props = defineProps<{
 }>()
 
 /**
- * The entry point's own form object, mutated in place.
- *
- * A `defineModel` rather than a prop: these fields *are* the entry point's live state, and
- * writing through a prop is exactly the mutation Vue forbids. The model hands back the same
- * object, so an edit lands where the entry point reads it.
+ * The entry point's own form object, mutated in place: a `defineModel`, because Vue forbids writing
+ * through a prop.
  */
 const form = defineModel<FormModel>('form', { required: true })
 
@@ -43,11 +36,8 @@ function visible(section: FormSection): FieldKey[] {
 }
 
 /**
- * The slot names a block draws right after `key`, if any.
- *
- * The layout decides *where* a field is, so it decides where the entry point's own markup goes
- * too: a section-level slot could only render after the whole block, which put the secret value
- * boxes below every other field in the pane instead of under the names that declare them.
+ * The slot names a block draws right after `key`, if any: the layout decides where the entry
+ * point's own markup goes.
  */
 function slotsAfter(section: FormSection, key: FieldKey): string[] {
   return (section.slots ?? []).filter(slot => slot.after === key).map(slot => slot.name)

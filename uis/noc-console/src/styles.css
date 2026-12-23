@@ -96,20 +96,9 @@
   --text: #cfd8e3;
   --text-hi: #eef3f9;
   /*
-   * The three quiet tones, and the floor they owe a reader.
-   *
-   * `--faint` carries real content, not decoration: a job's label (`Edited from browser`), a log
-   * pane's `0 ln`, a row's `· exit 0`, the `ws` / `sel` keys on the status line, the nav's `g s`
-   * chords. At its old `#55616f` it measured **2.42–3.10 : 1** against the surfaces it actually
-   * sits on — `--ink` 3.10, `--ink-2` 3.00, `--panel` 2.85, `--panel-2` 2.66, `--panel-3` 2.42 —
-   * against the 4.5:1 AA floor for body text. It reads as barely-there grey on a dark monitor,
-   * which is exactly how a column of secondary values turns into an unreadable smear.
-   *
-   * `--dim` moved with it: raising `--faint` alone would have left the two 0.33 apart on `--ink`
-   * (5.32 vs 5.65), collapsing a deliberate three-step hierarchy into two shades of one. The pair
-   * below keeps the steps: faint 5.83 / dim 7.72 / text 13.61 on `--ink`, and both clear AA on
-   * every surface above. (`--panel-3` is the lightest chip and the binding case: `--faint` is 4.54
-   * there now, where it was 2.42.)
+   * `--faint` carries real content (labels, counters, key chords), so it must clear the 4.5:1 AA
+   * floor on every surface; `--panel-3`, the lightest, is the binding case at 4.54. `--dim` stays
+   * clearly above it, to keep the three-step hierarchy.
    */
   --dim: #96a4b5;
   --faint: #7c8ea2;
@@ -120,7 +109,6 @@
   --ok: #55d08c;
   --warn: #e4ac4f;
   --danger: #ec6257;
-  --info: #74a8f0;
 
   --r: 3px;
   --r-lg: 5px;
@@ -324,10 +312,6 @@ textarea {
   color: var(--warn);
 }
 
-.rail__value--danger {
-  color: var(--danger);
-}
-
 .rail__bar {
   height: 2px;
   margin-top: 2px;
@@ -491,8 +475,10 @@ textarea {
   top: 0;
   z-index: 5;
   display: flex;
-  /* A header is chrome, not content: as a shrinkable flex child of `.view` it kept its 38 px
-     floor while its wrapped lines painted over the table below it. */
+  /*
+   * A header is chrome, not content: a shrinkable one keeps its 38 px floor while its wrapped lines
+   * paint over the table below it.
+   */
   flex: none;
   align-items: center;
   gap: 0.6rem;
@@ -503,9 +489,7 @@ textarea {
 }
 
 .view__title {
-  /* The `<h1>` of the page: `.view__title` is where it is styled, and the element is a heading so
-     the outline exists at all (every route had zero headings except one stray h4). The resets that
-     keep a `span`'s metrics are repeated here because a `h1` arrives with its own size and margin. */
+  /* The `<h1>` of the page. The resets are here because an `h1` arrives with its own size and margin. */
   margin: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -538,19 +522,8 @@ textarea {
 }
 
 /*
- * A pane that is a direct child of the scrolling `.view`.
- *
- * `.view` is a `flex-direction: column` **scroller**, so every child is a flex item and the
- * default `flex-shrink: 1` lets a pane be squeezed below the height of its own content — and
- * `.pane` has no `overflow`, so the rest of the pane is painted over by whichever sibling comes
- * next instead of being scrollable. Measured in Chromium on `/global/overview`: host vitals is
- * 445 px of content in a 205 px box at 320×568, and at 320×700 the filesystems row (`path`,
- * `total`, `free`, `used`, `usage` and every value) sits **behind** the workspace pane's header
- * — 4 of its labels at 320×568, 11 at 360×640 — and scrolling `.view` to the very bottom does
- * not reveal them, because the box itself is what shrank.
- *
- * The servers split already states this for its own halves (`.split__half--detail > .pane`
- * is `flex: 0 0 auto`); the page-level column was the case nobody wrote down.
+ * A pane that is a direct child of the scrolling `.view`. `.view` is a flex column, so the default
+ * `flex-shrink: 1` would squeeze a pane below its content, which the next sibling then paints over.
  */
 .view > .pane {
   flex: none;
@@ -778,10 +751,6 @@ textarea {
   color: var(--text);
 }
 
-.status__v--ok {
-  color: var(--ok);
-}
-
 .status__v--warn {
   color: var(--warn);
 }
@@ -795,10 +764,11 @@ textarea {
 }
 
 .status__hint {
-  /* The shortcut hint is for a keyboard, and a phone has none: `j k` / `s` / `x` take 588 px
-     of a 390 px status line and push the live segments — connection, workspace, running count,
-     selection — past the right edge. Gated on a hovering pointer rather than a width, because a
-     narrow desktop window still has a keyboard and a wide tablet still does not. */
+  /*
+   * The shortcut hint is for a keyboard, and on a phone it pushes the live segments off screen.
+   * Gated on a hovering pointer rather than a width: a narrow desktop window still has a keyboard
+   * and a wide tablet does not.
+   */
   display: none;
   color: var(--faint);
 }
@@ -846,7 +816,6 @@ textarea {
 }
 
 .led--starting,
-.led--backoff,
 .led--connecting,
 .led--unhealthy {
   background: var(--warn);
@@ -854,15 +823,12 @@ textarea {
 }
 
 .led--crashed,
-.led--conflict,
 .led--closed {
   background: var(--danger);
   box-shadow: 0 0 6px rgb(236 98 87 / 70%);
 }
 
-.led--stopped,
-.led--stopping,
-.led--disabled {
+.led--stopped {
   background: var(--faint);
 }
 
@@ -980,13 +946,6 @@ textarea {
   background: rgb(236 98 87 / 16%);
 }
 
-.btn--armed {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #1b0705;
-  font-weight: 600;
-}
-
 .btn--xs {
   padding: 0.05rem 0.35rem;
   font-size: var(--fs-xs);
@@ -997,7 +956,7 @@ textarea {
   font-size: var(--fs-sm);
 }
 
-/* The 24 px / 44 px floor is `uis/tap-targets.css`; this class used to pin 22 px itself. */
+/* The 24 px / 44 px floor is `uis/tap-targets.css`. */
 .btn--icon {
   padding: 0.05rem 0.35rem;
   font-family: var(--mono);
@@ -1158,16 +1117,8 @@ input[type='file'] {
 }
 
 /*
- * The word after a row's identity, set off from it.
- *
- * A space typed into the template at a tag boundary does not survive compilation — the compiler
- * trims it — so `<span>{{ id }}</span><span> {{ label }}</span>` rendered `pythonPython server`,
- * measured at a 0.00 px gap. A margin is the gap, and it is a layout fact rather than copy, which
- * is also why the i18n guard reads the label correctly (the same reason `SystemNotices` in the
- * stock UI uses `ml-1`).
- *
- * `.label` is the utility the four table cells that carry a secondary word share; the stock UI
- * spells the same thing `ml-1.5` / `gap-2` at its call sites.
+ * The word after a row's identity, set off from it. A margin, because the template compiler trims a
+ * space typed at a tag boundary.
  */
 .label:not(.chip) {
   margin-left: 0.4rem;
@@ -1189,25 +1140,16 @@ input[type='file'] {
 }
 
 /*
- * A table wider than the viewport is scrollable, not broken — but a scroll with no signal is a
- * clipped table to anyone who does not drag it, and dragging it loses the one column that says
- * *which* row you are looking at. So at a narrow width:
- *
- *  - the identity cell (`.tbl__keep`) and the action cell (`.tbl__actions`) pin to the edges, so
- *    the row's name and its start/stop/edit stay on screen however far the middle scrolls;
- *  - a shadow appears at whichever edge still has content behind it (`background-attachment:
- *    local` is what makes it appear and disappear with the scroll position, with no script).
- *
- * The pinned cells need an opaque background of their own: the row's hover/selected tint would
- * otherwise show through from underneath, and content scrolling beneath them would print on top.
+ * A table wider than the viewport scrolls, and says so: the identity cell (`.tbl__keep`) and the
+ * action cell (`.tbl__actions`) pin to the edges, and a shadow marks whichever edge still has
+ * content behind it (`background-attachment: local` makes it follow the scroll with no script).
+ * The pinned cells need an opaque background of their own, or content scrolling beneath them prints
+ * on top.
  */
 /*
  * The two `local` layers are **covers**: they hide the shadow once the table is scrolled to its
- * end, which only works if they are the colour of the ground behind the table. They were
- * hardcoded to `--ink`; every `.tblwrap` happens to sit on ink today, so nothing was visibly
- * wrong, but a table moved onto a panel would get a band down its edge that covers its last
- * column — the exact defect stock's `.scroll-hint-x` shipped. `--scroll-cover` makes the ground
- * a thing a scroller declares instead of a thing it assumes.
+ * end, so they must be the colour of the ground behind it. Set `--scroll-cover` for a table not
+ * drawn on `--ink`.
  */
 .tblwrap {
   --scroll-cover: var(--ink);
@@ -1268,24 +1210,10 @@ input[type='file'] {
   }
 }
 
-.tbl--sub th {
-  position: static;
-  background: transparent;
-}
-
 /*
- * The jobs table's identity column is a three-line block — id, label, and the command with its
- * arguments — and none of the three is bounded. On a phone it sized itself to the command line:
- * measured in Chromium at 320 px, the pinned identity cell was **235 px of a 320 px viewport**
- * and the pinned action cell another 82, leaving a **3 px** window between them. SCHEDULE, NEXT
- * and LAST were each readable only 3 px at a time, however far the table was dragged, and the
- * one number the page exists to show — when it next runs — was effectively gone. At 390 px the
- * window was 73 px against an 80 px schedule cell; at 430 px the `last` cell still lost 10 px.
- *
- * A cap on the cell is what makes the rest readable: at 45vw the 320 px window becomes 95 px
- * (schedule and next fully visible), 133 px at 390, 164 px at 430. The three lines ellipsize
- * rather than wrap, so the row stays three lines tall. The servers table is deliberately not
- * capped — its identity is one short line, and 45vw there would clip a server name for nothing.
+ * The jobs table's identity column holds the command line, which is unbounded: uncapped, the pinned
+ * cell covers the schedule and next-run columns on a phone. The lines ellipsize, so the row stays
+ * three lines tall. The servers table is not capped, because its identity is one short line.
  */
 @media (width <= 860px) {
   .tbl--jobs .tbl__keep {
@@ -1416,10 +1344,6 @@ input[type='file'] {
 
 .metric__v--dim {
   color: var(--dim);
-}
-
-.metric__v--ok {
-  color: var(--ok);
 }
 
 .metric__v--warn {
@@ -1637,9 +1561,8 @@ input[type='file'] {
 }
 
 /*
- * A `group` nested inside a field grid — the secret-values block, anchored under the names that
- * declare it — is a continuation of that pane, not a page section. The pane already supplies the
- * padding and the divider, so it would otherwise double both and read as a separate page block.
+ * A `group` nested inside a field grid (the secret-values block) continues that pane, which already
+ * supplies the padding and the divider.
  */
 .grid > .group {
   border-bottom: none;
@@ -1670,15 +1593,8 @@ input[type='file'] {
 }
 
 /*
- * `minmax(280px, 1fr)` cannot shrink below 280 px, so in a narrower container the track stays 280
- * and overflows the box instead of collapsing to one column. The `min(280px, 100%)` floor keeps the
- * preferred width when there is room and yields to the container when there is not.
- *
- * Measured in the add-server dialog at 320 px: `.grid--wide` was 238 px wide with a single **280 px**
- * track, and its five health-HTTP fields (HTTP path, method, statuses, body) ran to x=321 inside a
- * dialog ending at x=304 — 17 px past the panel edge, with the dialog body showing an 18 px
- * horizontal overflow that nothing signalled. At 360 px it was 278 px wide and still 2 px out; at
- * 390 px it fit.
+ * `minmax(280px, 1fr)` cannot shrink below 280 px, so a narrower container would overflow. The
+ * `min(280px, 100%)` floor yields to the container when there is no room.
  */
 .grid {
   display: grid;
@@ -1848,10 +1764,7 @@ input[type='file'] {
   overflow: visible;
 }
 
-/*
- * Nothing measured: a dashed baseline says "no line here" rather than the flat line at the floor a
- * zero vertex used to draw, which read as a measured idle process.
- */
+/* Nothing measured: a dashed baseline, not the flat line a measured idle process draws. */
 .spark__empty {
   color: var(--line);
 }
@@ -1989,10 +1902,6 @@ input[type='file'] {
 .log__hit {
   background: rgb(56 199 214 / 22%);
   color: var(--text-hi);
-}
-
-.log__mark {
-  color: var(--accent);
 }
 
 /* ---- logs page layout ---------------------------------------------------- */
@@ -2193,7 +2102,7 @@ input[type='file'] {
 }
 
 .overlay__title {
-  /* Also the login page's `<h1>`, so the metrics a `span` did not need are stated explicitly. */
+  /* Also the login page's `<h1>`, so an `h1`'s own metrics are reset explicitly. */
   margin: 0;
   font-weight: 600;
   line-height: inherit;
@@ -2424,17 +2333,6 @@ input[type='file'] {
   flex-wrap: wrap;
 }
 
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .toast {
   position: fixed;
   right: 0.75rem;
@@ -2604,10 +2502,9 @@ button.nav__item {
 /* ---- responsive ---------------------------------------------------------- */
 
 /*
- * The nav's own tier: below 640 px the page labels plus the workspace trigger no longer fit one
- * row, so the settings pages and the proxy go behind `more`. Split from the 860 px layout
- * breakpoint because a 700 px window still fits them, and a nav that hides a page it has room
- * for is a needless extra tap. Above this tier they are ordinary rows of the wrapping nav.
+ * The nav's own tier: below 640 px the page labels plus the workspace trigger do not fit one row,
+ * so the settings pages and the proxy go behind `more`. Split from the 860 px layout breakpoint
+ * because a 700 px window still fits them.
  */
 @media (width <= 640px) {
   .nav__item.nav__more {
@@ -2615,8 +2512,7 @@ button.nav__item {
   }
 
   .nav__item--secondary,
-  /* Sign out sits with them: it is a rare action, and a second nav row for one 57 px button
-     costs a phone more than one tap costs it. */
+  /* Sign out sits with them: it is a rare action, not worth a second nav row on a phone. */
   .nav__foot .row {
     display: none;
   }
@@ -2644,11 +2540,8 @@ button.nav__item {
   }
 
   /*
-   * The nav becomes a wrapping row of primary pages plus a `more` toggle, so nothing can sit
-   * past the right edge: when a row of labels does not fit, the last one wraps onto a second
-   * row instead of disappearing behind a scroll with no signal. The secondary pages are behind
-   * the toggle because `workspace settings` and `reverse proxy` are not what a phone is for —
-   * and because a hidden horizontal scroll was exactly the defect being fixed.
+   * The nav becomes a wrapping row of primary pages plus a `more` toggle, so nothing sits past the
+   * right edge behind a scroll with no signal.
    */
   .nav {
     flex-direction: row;
@@ -2666,11 +2559,9 @@ button.nav__item {
   }
 
   /*
-   * The footer holds sign out and the state path, and it was simply hidden at this width — so a
-   * phone had no way to sign out. It joins the wrapping row instead of becoming a second line:
-   * `display: contents` promotes its two children to nav items. The path is dropped because the
-   * rail already prints the panel's own URL a few pixels below it, so the only thing worth a
-   * tap is `sign out`.
+   * The footer joins the wrapping row: `display: contents` promotes its two children to nav items,
+   * so a phone can sign out. The path is dropped, because the rail already prints the panel's own
+   * URL.
    */
   .nav__foot {
     order: 5;
@@ -2681,15 +2572,16 @@ button.nav__item {
     display: none;
   }
 
-  /* `display: contents` promotes these children into the nav's flex row, so they need the
-     nav's `order` values too — otherwise sign out lands first, in the brand's place. */
+  /* Promoted into the nav's flex row, so they need its `order` values too, or sign out lands first. */
   .nav__foot .row {
     order: 5;
     flex-wrap: nowrap;
   }
 
-  /* `button.nav__item` sets `width: 100%` for the desktop column (`0,1,1`), so the row's
-     `width: auto` has to match that specificity or the keyboard button alone takes a line. */
+  /*
+   * `button.nav__item` sets `width: 100%` for the desktop column, so the row's `width: auto` has to
+   * match that specificity.
+   */
   .nav__item,
   button.nav__item {
     order: 1;
@@ -2717,8 +2609,7 @@ button.nav__item {
     max-width: 9rem;
   }
 
-  /* `button.nav__item` gives every nav button `width: 100%` for the desktop column; this one is
-     a chip. */
+  /* A chip, not the full-width button `button.nav__item` makes for the desktop column. */
   .nav__item.nav__more {
     order: 2;
     width: auto;
@@ -2729,8 +2620,10 @@ button.nav__item {
     cursor: pointer;
   }
 
-  /* Order only: whether these are shown is the 640 px tier's decision. Hiding them here as well
-     would make 641–860 px a range where the pages exist nowhere. */
+  /*
+   * Order only: whether these are shown is the 640 px tier's decision, or 641–860 px would hide
+   * pages that exist nowhere else.
+   */
   .nav__item--secondary {
     order: 3;
     width: auto;
@@ -2763,10 +2656,8 @@ button.nav__item {
   }
 
   /*
-   * The rail already wraps at this width; what it did not do is let its own items be narrower
-   * than their text. The panel URL is the one with no natural bound — an entry named after a
-   * hostname is wider than a phone — so it ellipsizes inside the row instead of pushing the
-   * row past the viewport.
+   * The panel URL has no natural bound, so it ellipsizes inside the row instead of pushing it past
+   * the viewport.
    */
   .rail {
     height: auto;
@@ -2791,7 +2682,7 @@ button.nav__item {
     max-width: 100%;
   }
 
-  /* A 120 px chart in a ~100 px cell drew past both its cell and the page at 360 px. */
+  /* A 120 px chart would draw past its ~100 px cell at 360 px. */
   .metric .spark {
     max-width: 100%;
   }
@@ -2816,10 +2707,8 @@ button.nav__item {
   }
 
   /*
-   * Stacked, the list is a block in a scrolling page, so it must not nest a second vertical
-   * scroll of its own: two nested scrollers is how a 2-row window inside a 654 px page showed
-   * the list. The table keeps its horizontal scroll (that is the wide table) and the page owns
-   * the vertical one.
+   * Stacked, the list is a block in a scrolling page, so the page owns the vertical scroll and the
+   * table keeps only its horizontal one.
    */
   .split--stacked .split__half--list .tblwrap {
     flex: none;
@@ -2827,11 +2716,8 @@ button.nav__item {
   }
 
   /*
-   * The row's `s x r e` mnemonic buttons are the same four actions the detail pane below renders
-   * at full size — one tap away, because tapping the row selects it. Four 44 px targets is a
-   * 205 px pinned column, half a phone, and it squeezed the state column to 43 px of visible
-   * table. So the stacked layout drops the duplicate: the rule is about *this* layout, not about
-   * the servers table, which keeps the buttons in the split view and on a wide screen.
+   * The row's `s x r e` buttons duplicate the detail pane below, which is one tap away, and pin
+   * half a phone's width. Only the stacked layout drops them.
    */
   .split--stacked .tbl__actions {
     display: none;

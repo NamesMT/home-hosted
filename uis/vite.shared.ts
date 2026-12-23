@@ -11,13 +11,8 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
 /**
- * Serves the brand's favicon from the one place it lives — `docs/branding/` — in dev and
- * in the build, instead of each UI carrying its own copy of the files.
- *
- * A copy was committed into every UI's `public/` before, which is two files to keep in
- * step with the brand by hand. A symlink is not the alternative: npm drops symlinks from
- * the tarball entirely, and a Windows checkout with `core.symlinks=false` writes a text
- * file holding the link target instead of the image.
+ * Serves the brand's favicon from the one place it lives, `docs/branding/`, in dev and in the build.
+ * Not a symlink: npm drops those from the tarball, and a Windows checkout may write a text file instead.
  */
 function brandFavicons(): Plugin {
   const brand = path.join(repoRoot, 'docs', 'branding')
@@ -47,12 +42,11 @@ function brandFavicons(): Plugin {
  * range by default, so a dev instance never fights an installed panel's 3999.
  * Override with `HHOSTED_DEV_UI_PORT` / `HHOSTED_DEV_PANEL`.
  */
-const devUiPort = Number(process.env.HHOSTED_DEV_UI_PORT ?? 6001)
-const devPanel = process.env.HHOSTED_DEV_PANEL ?? 'http://127.0.0.1:6000'
+const devUiPort = Number(process.env.HHOSTED_DEV_UI_PORT ?? 6601)
+const devPanel = process.env.HHOSTED_DEV_PANEL ?? 'http://127.0.0.1:6600'
 
 /**
- * Every UI under `uis/` is a Vite app rooted at its own directory; they share the
- * plugin set, the aliases and the dev proxy, and differ only in their source.
+ * Every UI under `uis/` is a Vite app rooted at its own directory.
  * `@server` is types-only (the typed RPC client) — never import runtime server code.
  */
 export function createUiConfig(uiDir: string) {
@@ -84,14 +78,8 @@ export function createUiConfig(uiDir: string) {
       fs: { allow: [repoRoot] },
       proxy: {
         '/api': { target: devPanel, changeOrigin: false },
-        /*
-         * `/healthz` and `/openapi` are the panel's two unauthenticated reads
-         * (`docs/UI_CREATION.md`), and a UI reaches them same-origin. Proxying only `/api` meant
-         * Vite answered `index.html` for both — so the stock UI's own panel-uptime tile read
-         * `—` on every dev machine, and a UI author following the contract got an HTML page
-         * where JSON was promised. Neither is visible from the panel's side, which is why it
-         * survived: the defect only exists in the dev server.
-         */
+        // The panel's two unauthenticated reads (`docs/UI_CREATION.md`). Unproxied, Vite answers
+        // `index.html` for them.
         '/healthz': { target: devPanel, changeOrigin: false },
         '/openapi': { target: devPanel, changeOrigin: false },
       },

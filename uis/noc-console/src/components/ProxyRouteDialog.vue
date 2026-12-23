@@ -72,10 +72,8 @@ watch(() => form.value.workspace, () => {
 })
 
 /**
- * The upstream opt-out, as a checkbox.
- *
- * Absent is what a verifying route carries, so false **deletes** the key rather than storing
- * `false` — the wire form and `docs/API.md` say absent, and an older panel has no such key.
+ * The upstream opt-out, as a checkbox. False **deletes** the key: a verifying route carries none on
+ * the wire, and an older panel does not know it.
  */
 const skipVerify = computed({
   get: () => form.value.upstreamSkipVerify === true,

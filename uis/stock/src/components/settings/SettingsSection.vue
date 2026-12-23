@@ -1,8 +1,5 @@
 <script setup lang="ts">
-/**
- * One field group's frame on a settings page: the anchor the rail scrolls to and
- * the heading above it. Both settings pages repeated this seven (resp. four) times.
- */
+/** One field group's frame on a settings page: the anchor the rail scrolls to and the heading above it. */
 defineProps<{
   /** Must match the rail entry and the `route.query.section` value. */
   id: string
@@ -21,8 +18,7 @@ defineProps<{
         {{ description }}
       </p>
     </header>
-    <!-- A section may hold more than one group (Notifications holds the general policy, Telegram
-         and Webhooks); without this they sit flush against each other. -->
+    <!-- A section may hold more than one group; without this they sit flush against each other. -->
     <div class="space-y-3">
       <slot />
     </div>

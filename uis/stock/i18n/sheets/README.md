@@ -18,11 +18,8 @@ A sheet is named after the key's own prefix, so a key's home is decided by the k
 `settings.*`, `proxy.*` and `views.*` are large enough to shard one level deeper; every other prefix
 keeps all its keys in the file named after it.
 
-`secretEnv.*` is its own prefix for a different reason: those strings all belong to one panel (the
-secret environment block), and keeping them inside `serverForm.csv` put that sheet at its size budget
-— so the budget started dictating how short a translation had to be. A prefix of its own keeps the
-prefix rule and the size rule from fighting. `test/i18n-catalog.test.ts` fails if a row sits in the
-wrong sheet, so this stays true without anyone remembering it.
+`test/i18n-catalog.test.ts` fails if a row sits in the wrong sheet or a sheet outgrows its size
+budget; give a group of strings its own prefix (as `secretEnv.*` has) when that happens.
 
 ## A row
 

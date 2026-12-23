@@ -11,15 +11,12 @@ import * as api from '@/lib/api'
 import { outcomeChip } from '@/lib/jobForm'
 
 /**
- * One job's runs: the recent ones on the left, and the output of the one chosen on the right.
- *
- * Each run's lines are its own (the panel cuts them out of the job's log by the run's time window),
- * so a failed run reads without the noise of the ones around it. The list re-reads when the live row
- * says a run started or ended; the run in flight is re-read every two seconds while it is shown.
+ * One job's runs: the recent ones on the left, and the output of the one chosen on the right. The
+ * list re-reads when the live row says a run started or ended.
  */
 const props = defineProps<{
   open: boolean
-  /** The workspace that owns the job: every call names it, a job id is unique only inside one. */
+  /** The workspace that owns the job: a job id is unique only inside one. */
   workspaceId: string
   /** The live row from the state frame; its `current`/`last` say when the list is stale. */
   job: JobRow | null

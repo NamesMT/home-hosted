@@ -188,8 +188,8 @@ watch(() => workspace.activeId.value, (id, previous) => {
 // A draft edit is news for the page: it owns the Save that will write it.
 watch(draft, syncPatch, { deep: true })
 
-// Watching the ids, not the array: pushing onto `draft.accounts` mutates the same
-// array the computed hands back, which Vue would not see as a change.
+// Watching the ids, not the array: pushing onto `draft.accounts` mutates the same array the
+// computed hands back, which Vue would not see as a change.
 watch(accountIds, () => {
   if (!accounts.value.some(account => account.id === newDomain.account))
     newDomain.account = accounts.value[0]?.id ?? ''

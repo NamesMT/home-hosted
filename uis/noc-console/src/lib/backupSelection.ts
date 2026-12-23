@@ -25,9 +25,9 @@ const GLOBAL_ITEMS: CaptureItem[] = [
 ]
 
 /**
- * What a backup would capture, flattened from the view's two levels: the global
- * slices first, then every workspace's own leaves and data paths. A data path
- * the panel reports as not included is left out, exactly as before.
+ * What a backup would capture, flattened from the view's two levels: the global slices first, then
+ * every workspace's own leaves and data paths. A path the panel reports as not included is left
+ * out.
  */
 export function captureItems(view: BackupSelection | null): CaptureItem[] {
   if (view === null)
@@ -58,20 +58,14 @@ export function captureItems(view: BackupSelection | null): CaptureItem[] {
 
 /** `undefined` when everything is selected, so the request stays unqualified. */
 export function includeIds(choices: CaptureChoice[]): string[] | undefined {
-  // noc-console's list is flat, so every choice carries no sub-leaves; the shared rule then reduces
-  // to "all ticked means unqualified, otherwise the ticked ids".
+  // Every row is flat, so none carries sub-leaves.
   const outcome = scopeOf(choices.map(choice => ({ id: choice.id, selected: choice.selected, leaves: [] })), 'only')
   if (outcome.kind === 'everything')
     return undefined
   return outcome.kind === 'nothing' ? [] : outcome.scope.ids
 }
 
-/**
- * What a saved scope is, in one line, before the scope dialog is opened.
- *
- * The one place the choice is visible on the page — a blank or wrong line hides that a scheduled
- * backup is narrower than "everything", and the next Save keeps it that way.
- */
+/** What a saved scope is, in one line, so the page shows when a schedule is narrower than "everything". */
 export function describeScope(scope: BackupScope | null): string {
   if (scope === null)
     return 'everything (the default scope)'
@@ -109,26 +103,16 @@ const DEFAULT_KEEP = 7
 
 /**
  * The `schedule` group of an automatic-backup patch: only the members that actually changed.
- *
- * `stored` and `form` are different types on purpose — swapping them does not compile, and both are
- * plain data, so the rule is testable without mounting the view.
- *
- * Three failures this rules out, all silent on screen:
- *  - the rounded hours field riding along on an unrelated save, turning a 90-minute interval the
- *    API set into 2 hours;
- *  - an untouched dialog re-sending the scope, because the patch merges by key and a rebuilt object
- *    is how a page starts rewriting a config nobody edited;
- *  - a cleared scope travelling as an absent key, which the panel reads as "keep whatever is
- *    stored" — `null` is the only spelling for "back to everything".
+ * The patch merges by key, so a cleared scope travels as `null`: an absent key reads as "keep what
+ * is stored".
  */
 export function schedulePatch(stored: BackupScheduleConfig | undefined, form: BackupScheduleForm): Record<string, unknown> {
   const intervalMs = stored?.intervalMs ?? 0
   const hoursOnScreen = Math.max(1, Math.round(intervalMs / 3_600_000) || 1)
   const patch: Record<string, unknown> = {}
   // Compared as the *form* sees it, never the rounded hours against the real milliseconds: a
-  // 90-minute interval displays as "2 h", so comparing the two rewrote it to 2 hours on a save that
-  // only changed the retention. `0` is the file's spelling for "off", and the switch and the hour
-  // count are one field — which is why the enabled flag is compared too.
+  // 90-minute interval displays as "2 h" and must survive an unrelated save. `0` is the file's
+  // spelling for "off", so the switch and the hours are one field.
   if (form.enabled !== (intervalMs > 0) || form.hours !== hoursOnScreen)
     patch.intervalMs = form.enabled ? form.hours * 3_600_000 : 0
   if (form.keep !== (stored?.keep ?? DEFAULT_KEEP))

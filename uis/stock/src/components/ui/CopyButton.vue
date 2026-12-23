@@ -40,8 +40,7 @@ async function copy(): Promise<void> {
     flash()
     return
   }
-  // A copy that did not happen has to say so. It used to swallow the error and keep
-  // the resting icon, which on a phone reads as a click that missed the target.
+  // A copy that did not happen has to say so, or it reads as a click that missed the target.
   copied.value = false
   failed.value = true
   flash()

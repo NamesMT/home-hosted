@@ -12,9 +12,8 @@ import TextField from '@/components/ui/TextField.vue'
 import TransText from '@/components/ui/TransText.vue'
 import { t } from '@/i18n'
 import * as api from '@/lib/api'
-import { cn } from '@/lib/cn'
 import { kindLabel, panelNote, panelText } from '@/lib/panel-text'
-import { inputClass, labelClass } from '@/lib/ui'
+import { fileInputClass, labelClass } from '@/lib/ui'
 
 interface RestoreSource {
   kind: 'stored'
@@ -47,10 +46,8 @@ const selectedCount = computed(() => plan.value?.items.filter(item => item.selec
 
 /**
  * What the plan will write, and what it will skip, in the reader's language.
- *
- * Both lists are the panel's own English sentences. `appliedIds`/`skippedItems` are the same facts
- * in parts, so each is resolved through `items` (which carries the label keys) and rendered here —
- * while a panel that predates those fields still reads correctly from `applied`/`skipped`.
+ * `appliedIds`/`skippedItems` resolve through `items`, which carries the label keys; a panel that
+ * predates them sends only its own English sentences in `applied`/`skipped`.
  */
 const appliedLabels = computed(() => {
   const view = plan.value
@@ -82,16 +79,6 @@ const sourceOptions = computed(() => [
   { value: UPLOAD, label: t('settings.restore.uploadOption') },
 ])
 
-const fileInput = cn(
-  inputClass,
-  'cursor-pointer text-xs',
-  'file:mr-2 file:cursor-pointer file:rounded-control file:border-0 file:bg-panel-2 file:px-2 file:py-1 file:text-xs file:text-ink',
-)
-
-function describe(caught: unknown): string {
-  return errorMessage(caught)
-}
-
 function restoreOptions(): api.RestoreOptions {
   return password.value.length > 0 ? { password: password.value } : {}
 }
@@ -112,7 +99,7 @@ async function planCurrent(): Promise<void> {
       : await api.restoreUploadedBackup(file.value!, false, restoreOptions())
   }
   catch (caught) {
-    error.value = describe(caught)
+    error.value = errorMessage(caught)
   }
   finally {
     busy.value = false
@@ -166,12 +153,11 @@ async function apply(): Promise<void> {
       notes.push(t('settings.restore.noteReloaded'))
     if (result.restartRequired)
       notes.push(t('settings.restore.noteRestart'))
-    // A workspace the target did not have is created by the restore; say so, because it is
-    // the difference between "my setup came back" and "only some of it did".
+    // A workspace the target did not have is created by the restore; say so.
     if (result.createdWorkspaces !== undefined && result.createdWorkspaces.length > 0)
       notes.push(t('settings.restore.createdWorkspaces', { items: result.createdWorkspaces.join(', ') }))
-    // A data path copied over while its server kept running: the process holds handles to files
-    // that were just replaced, so it must be cycled for the restore to take effect.
+    // A data path copied over while its server kept running needs a restart: the process holds
+    // handles to files that were just replaced.
     if (result.replacedUnderRunning !== undefined && result.replacedUnderRunning.length > 0) {
       const owners = [...new Set(result.replacedUnderRunning.map(entry => `${entry.workspaceId}/${entry.serverId}`))]
       notes.push(t('settings.restore.replacedUnderRunning', { items: owners.join(', ') }))
@@ -182,7 +168,7 @@ async function apply(): Promise<void> {
       : t('settings.restore.restoredWithNotes', { count, notes: notes.join('; ') }))
   }
   catch (caught) {
-    error.value = describe(caught)
+    error.value = errorMessage(caught)
   }
   finally {
     busy.value = false
@@ -225,7 +211,7 @@ watch(open, (isOpen) => {
 
       <div v-if="target.kind === 'upload'" class="flex min-w-0 flex-col gap-1">
         <label :class="labelClass" for="restore-upload">{{ t('settings.restore.archiveFile') }}</label>
-        <input id="restore-upload" type="file" accept=".zip,application/zip" :class="fileInput" :disabled="busy" @change="pickFile">
+        <input id="restore-upload" type="file" accept=".zip,application/zip" :class="fileInputClass" :disabled="busy" @change="pickFile">
         <p v-if="file" class="font-mono text-2xs text-muted">
           {{ file.name }}
         </p>

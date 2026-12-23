@@ -2,7 +2,7 @@ import type { ProxyCertificateState, ProxyConfig, ProxyDnsAccountView, ProxyRout
 import type { ListenerDraft, RouteDraft } from '@shared/proxy-form'
 import { isPublicHost, proxyPatch } from '@shared/proxy-form'
 
-export { applyRouteDraft, certificateTitle, cloneListenerDraft, cloneRoutes, firstPublicHost, formatBytes, isPrivilegedPort, isPublicHost, listenerPatch, newRouteDraft, parseResolvers, parseUpstream, proxyPatch, requiresEmail, retryInLabel, ROUTE_ID_PATTERN, routeConflicts, routesEqual, routesPatch, routeUrl, slugifyCertificateId, slugifyRouteId, targetSummary, toProxyRoutes, uniqueCertificateId, uniqueRouteId, UNPRIVILEGED_HTTP_PORT, UNPRIVILEGED_HTTPS_PORT, usesFallbackPorts, validateRouteDraft } from '@shared/proxy-form'
+export { applyRouteDraft, certificateTitle, cloneListenerDraft, cloneRoutes, firstPublicHost, formatBytes, isPrivilegedPort, isPublicHost, newRouteDraft, proxyPatch, requiresEmail, retryInLabel, ROUTE_ID_PATTERN, routeConflicts, routesPatch, routeUrl, slugifyCertificateId, slugifyRouteId, targetSummary, toProxyRoutes, uniqueCertificateId, uniqueRouteId, UNPRIVILEGED_HTTP_PORT, UNPRIVILEGED_HTTPS_PORT, usesFallbackPorts, validateRouteDraft } from '@shared/proxy-form'
 export type { CertificateErrors, ListenerDraft, ProxyWorkspace, RouteDraft, RouteErrors } from '@shared/proxy-form'
 
 /**
@@ -57,7 +57,6 @@ export const CERTIFICATE_STATE_META: Record<ProxyCertificateState, ChipMeta | nu
   fallback: { label: 'Fell back to Local CA', chip: 'chip--warn' },
 }
 
-/** How long until the engine tries the CA again, for the retry confirmation. */
 /** The certificate line for one route, or `null` when there is nothing to say. */
 export function routeCertificate(view: ProxyRouteView): { label: string, chip: string, danger: boolean, warn: boolean, message: string | null, retryInMinutes: number | null } | null {
   const certificate = view.certificate
@@ -79,13 +78,9 @@ export function routeCertificate(view: ProxyRouteView): { label: string, chip: s
 }
 
 /**
- * Which port a listener field should actually hold, given what its input reported.
- *
- * `v-model.number` writes an empty **string** when the box is cleared — not a number and not
- * null — and that string reached `patchProxy`'s own `proxyPatchSchema`, which rejects the
- * whole patch with "httpPort must be a number (was a string)" before sending anything, taking
- * every other pending proxy edit with it. Clearing a box to retype a value is ordinary, so
- * keep the last valid port while it is empty.
+ * Which port a listener field should hold, given what its input reported. `v-model.number` writes
+ * an empty **string** when the box is cleared, which `proxyPatchSchema` refuses along with every
+ * other pending proxy edit, so keep the last valid port while it is empty.
  */
 export function keepPort(value: unknown, current: number): number {
   const parsed = typeof value === 'number' ? value : Number(value)
@@ -104,9 +99,8 @@ export function dnsAccountOptions(accounts: readonly ProxyDnsAccountView[]): Arr
     const marks = [
       !account.writesTxt ? 'no TXT support' : null,
       account.writesTxt && !account.hasCredentials ? 'no credentials' : null,
-      // "Automatic" uses this account only for names inside its zones, so an account with none
-      // answers for nothing automatic — say so here rather than letting someone pick it and wonder
-      // why the challenge went to HTTP-01.
+      // "Automatic" uses this account only for names inside its zones, so one with none is marked
+      // here.
       account.zones !== undefined && account.zones.length === 0 && account.writesTxt && account.hasCredentials
         ? 'no zones'
         : null,

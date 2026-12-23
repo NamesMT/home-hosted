@@ -30,15 +30,7 @@ const exposed = computed(() => control.control.value?.auth.exposed === true)
 // Before sign-in the panel's own view is not readable, but the browser knows where it is.
 const panelUrl = computed(() => control.control.value?.url ?? window.location.origin)
 
-/**
- * How long a sign-in survives an idle gap, as a person reads it.
- *
- * It was `Math.round(ttl / 86_400_000)` rendered into "{days} days", so any lifetime under
- * 12 hours showed **"0 days"** and exactly one day showed "1 days" — on the login page, which
- * is the one screen a person reads before deciding whether the panel is safe to leave open.
- * `formatDuration` is the localised formatter the rest of the UI already uses for spans, and it
- * carries the unit itself, so the sentence needs no plural handling.
- */
+/** How long a sign-in survives an idle gap, as a person reads it. `formatDuration` carries the unit. */
 const sessionDuration = computed(() => formatDuration(session.value?.sessionTtlMs ?? 0))
 
 const headline = computed(() => {
@@ -129,9 +121,8 @@ onMounted(async () => {
 
         <form v-if="!authOff" class="mt-5 space-y-3" @submit.prevent="submit">
           <!--
-            The id and the secret are two halves of one credential, like a username and a password.
-            They are asked for together: the panel refuses a wrong id and a wrong secret identically,
-            so there is nothing to be gained by trying one without the other.
+            The id and the secret are two halves of one credential, asked for together: the panel
+            refuses a wrong id and a wrong secret identically.
           -->
           <div class="flex flex-col gap-1.5">
             <label for="hh-account" :class="labelClass">{{ t('login.accountId') }}</label>

@@ -6,12 +6,8 @@ import { t } from '@/i18n'
 
 /**
  * A destructive action behind an explicit confirmation popover.
- *
- * Deliberately *not* an armed two-press button. Arming reuses the same spot, so a second
- * click lands on the same pixels — an impatient double click fires it, which is why the
- * port kill was moved to this pattern. Here the second click only reaches the trigger
- * again and closes the popover; the destructive button sits in the panel below, and the
- * safe choice comes first in tab order.
+ * Deliberately *not* an armed two-press button: an impatient double click would fire that. Here the
+ * second click only closes the popover, and the safe choice comes first in tab order.
  */
 const props = withDefaults(defineProps<{
   label: string
@@ -26,11 +22,9 @@ const props = withDefaults(defineProps<{
   /** One line saying what the action does, for an irreversible one. */
   hint?: string
   /**
-   * An offered alternative, when the action has two honest answers rather than one.
-   *
-   * "Stop every server" is the case: leaving persistent entries running is the default, and
-   * ending them is a separate, narrower choice. Two labelled buttons say which is which, where
-   * a single confirm would have to either hide the choice or make it by surprise.
+   * An offered alternative, when the action has two honest answers rather than one: "Stop every
+   * server" leaves persistent entries running by default, and ending them is a separate, wider
+   * choice.
    */
   alternativeLabel?: string
 }>(), {
@@ -49,9 +43,8 @@ const emit = defineEmits<{ confirm: [], alternative: [] }>()
 
 const open = ref(false)
 
-/** The prop wins; the translated word is the default, so a bare `ConfirmButton` still reads English. */
+/** The prop wins; the translated word is the default. */
 const confirmLabel = computed(() => props.confirmLabel ?? t('common.confirm'))
-/** What the popover asks; falls back to the confirm label. */
 const confirmTitle = computed(() => props.title ?? t('common.confirmQuestion', { label: confirmLabel.value }))
 
 function confirm(): void {

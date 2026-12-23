@@ -11,19 +11,11 @@ const props = withDefaults(defineProps<{
   height?: number
   /** Fixed ceiling (e.g. 100 for CPU). Auto-scales otherwise. */
   max?: number | null
-  min?: number | null
-  fill?: boolean
-  strokeWidth?: number
-  color?: string
   class?: string
   interactive?: boolean
 }>(), {
   height: 34,
   max: null,
-  min: null,
-  fill: true,
-  strokeWidth: 1.5,
-  color: undefined,
   class: undefined,
   interactive: false,
 })
@@ -34,12 +26,10 @@ const VIEW_W = 100
 const gradientId = useId()
 const track = ref<HTMLElement | null>(null)
 
-const domain = computed(() => {
+const ceiling = computed(() => {
   const present = props.values.filter((value): value is number => value !== null && Number.isFinite(value))
   const top = props.max ?? (present.length > 0 ? Math.max(...present) : 1)
-  const bottom = props.min ?? 0
-  const ceiling = top === bottom ? bottom + 1 : top
-  return { bottom, ceiling }
+  return top === 0 ? 1 : top
 })
 
 interface Segment {
@@ -49,10 +39,8 @@ interface Segment {
 
 const segments = computed<Segment[]>(() => {
   const values = props.values
-  const { bottom, ceiling } = domain.value
-  const span = ceiling - bottom
   const step = values.length > 1 ? VIEW_W / (values.length - 1) : VIEW_W
-  const y = (value: number): number => props.height - ((value - bottom) / span) * props.height
+  const y = (value: number): number => props.height - (value / ceiling.value) * props.height
 
   const out: Segment[] = []
   let points: Array<{ x: number, y: number }> = []
@@ -93,8 +81,7 @@ const hoverY = computed(() => {
   const value = props.values[index]
   if (value === null || value === undefined || !Number.isFinite(value))
     return null
-  const { bottom, ceiling } = domain.value
-  return props.height - ((value - bottom) / (ceiling - bottom)) * props.height
+  return props.height - (value / ceiling.value) * props.height
 })
 
 function onMove(event: MouseEvent): void {
@@ -129,17 +116,17 @@ function onLeave(): void {
     >
       <defs>
         <linearGradient :id="gradientId" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" :stop-color="props.color ?? 'currentColor'" stop-opacity="0.26" />
-          <stop offset="100%" :stop-color="props.color ?? 'currentColor'" stop-opacity="0" />
+          <stop offset="0%" stop-color="currentColor" stop-opacity="0.26" />
+          <stop offset="100%" stop-color="currentColor" stop-opacity="0" />
         </linearGradient>
       </defs>
       <template v-for="(segment, index) in segments" :key="index">
-        <path v-if="props.fill" :d="segment.area" :fill="`url(#${gradientId})`" stroke="none" />
+        <path :d="segment.area" :fill="`url(#${gradientId})`" stroke="none" />
         <path
           :d="segment.line"
           fill="none"
-          :stroke="props.color ?? 'currentColor'"
-          :stroke-width="props.strokeWidth"
+          stroke="currentColor"
+          stroke-width="1.5"
           stroke-linecap="round"
           stroke-linejoin="round"
           vector-effect="non-scaling-stroke"
@@ -151,7 +138,7 @@ function onLeave(): void {
         :x2="hoverX"
         y1="0"
         :y2="props.height"
-        :stroke="props.color ?? 'currentColor'"
+        stroke="currentColor"
         stroke-width="1"
         stroke-dasharray="2 2"
         vector-effect="non-scaling-stroke"
@@ -162,7 +149,7 @@ function onLeave(): void {
         :cx="hoverX"
         :cy="hoverY"
         r="2"
-        :fill="props.color ?? 'currentColor'"
+        fill="currentColor"
         vector-effect="non-scaling-stroke"
       />
     </svg>

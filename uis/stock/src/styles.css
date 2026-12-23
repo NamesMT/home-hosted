@@ -88,16 +88,8 @@
   --ink: #0f1722;
   --muted: #596a81;
   /*
-   * ≥4.5:1 on every light surface, not only `--panel`.
-   *
-   * It was `#64748b`, which cleared `--panel` (4.76) and quietly failed where this text actually
-   * lands: 11 px `--faint` labels sit on the page background, so `/global/overview`'s
-   * `home-hosted · v0.13.0` and `Host vitals`, and a job row's `Edited from browser`, measured
-   * **4.13 : 1** against `--page` and 4.20 on `--hover` — under AA, on a real page, while the token
-   * looked compliant against the one surface the comment named.
-   *
-   * `#5d6c81` clears all five (page 4.64, panel 5.35, panel-2 5.07, hover 4.72, line-soft 4.55) and
-   * stays quieter than `--muted` (5.35 vs 5.52 on `--panel`), so the two tones are still ordered.
+   * ≥4.5:1 on every light surface, not only `--panel`: these labels also sit on the page
+   * background. Still quieter than `--muted`, so the two tones stay ordered.
    */
   --faint: #5d6c81;
 
@@ -106,27 +98,10 @@
   --accent-soft: rgb(47 90 211 / 0.1);
 
   /*
-   * Measured against the two surfaces status text actually lands on — `--page` #eceff4 (a `· exit 0`
-   * inside a row, a chip on the page) and `--panel` (the same inside a card). All three were a shade
-   * under AA on the page: ok 4.41, warn 4.14, danger 4.46. Each is darkened along its own hue to
-   * clear 4.5 there (ok 4.52, warn 4.52, danger 4.53) while improving on `--panel` too.
-   *
-   * That was still one surface short. The same tones paint their own **tint** — `SystemNotices`
-   * and the proxy's notices are `bg-warn-soft text-warn` in one box — and a tone that clears the
-   * page by a hair does not clear the 10 % layer of itself laid over the page: measured across
-   * page/panel/panel-2/raise/hover the worst case was accent **4.17**, ok 3.99, warn 3.94,
-   * danger 3.92, info 4.36 — a notice whose title is the one line that has to be read. Each tone is
-   * darkened again, keeping its hue, until it clears 4.5 on its own tint **and** on every plain
-   * surface at once (worst tint / worst plain: accent 4.51/5.17, ok 4.52/5.16, warn 4.52/5.24,
-   * danger 4.53/5.25, info 4.54/5.20). White on each only improved (5.48→5.96, 5.21→5.95,
-   * 5.21→6.04, 5.22→6.06, 5.75→5.99), so `--accent-ink` and a filled button stay as they were.
-   * `--series-*` follows the tone it draws, or the chart and the chip beside it disagree.
-   *
-   * `--faint` on the *accent* tint is a separate case and is left alone: it measures 4.07 there,
-   * but the row carrying it is the **selected** one, where `--muted` sets the neighbouring text and
-   * the label is already quieter by design; raising `--faint` to clear the tint collapsed it onto
-   * `--muted` (5.94 vs 5.52 — the ordering this file's comment above exists to protect). The
-   * selection tint is decoration on a row you have already chosen, not a status box you must read.
+   * Each status tone clears 4.5:1 on its own tint **and** on every plain surface, because a notice
+   * paints the tone on its own `-soft` layer. `--series-*` follows the tone it draws.
+   * `--faint` on the *accent* tint is left alone at 4.07: that is a **selected** row, and raising
+   * it would collapse it onto `--muted`.
    */
   --ok: #157332;
   --warn: #915409;
@@ -342,32 +317,14 @@
     background-size: 28px 28px;
   }
 
-  .no-scrollbar::-webkit-scrollbar {
-    display: none;
-  }
-
   /*
-   * Edge shadows that say "there is more table to the right".
-   *
-   * Every overflow in this UI is `overflow-x-auto` and every one of them is silent: the scrollbar
-   * is invisible on a touch device, so a table 197 px wider than its box reads as a table that
-   * simply ends. The jobs table is the worst case — on a 320 px viewport its action cell alone is
-   * 240 px of a 288 px scroller, so `Run now` sat 14 px past the right edge at rest, and the
-   * schedule above it wrapped `0 3 * * *` across two lines into `0 3` / `* * *`. There was no
-   * signal that either was a scroll away.
-   *
-   * `background-attachment: local` is what makes the shadows appear and disappear with the scroll
-   * position, with no script: the two `local` layers travel with the content, the two `scroll`
-   * layers stay with the box, and the difference paints only where content continues. A scroller
-   * that fits shows no shadow at all. Same technique as noc-console's `.tblwrap`.
-   *
-   * **A scroller declares its own surface.** The two `local` layers are *covers*: they hide the
-   * shadow once the content has been scrolled to its end, which only works if they are the colour
-   * of the ground behind the table. They were hardcoded to `--panel` (white), so a table sitting
-   * directly on the page's grey ground got a white 24 px band down its right edge instead — the
-   * Jobs table's `disable`/`remove` buttons appeared to sit on a stray white block, and reading it
-   * as "there is more to the right" is exactly backwards. Set `--scroll-cover` to the surface a
-   * scroller is drawn on; it defaults to `--panel` because most of them are inside a panel.
+   * Edge shadows that say "there is more table to the right": the scrollbar is invisible on a touch
+   * device.
+   * `background-attachment: local` makes them follow the scroll position with no script: the
+   * `local` layers travel with the content and cover the `scroll` layers' shadows once an end is
+   * reached.
+   * **A scroller declares its own surface.** The covers must be the colour of the ground behind the
+   * table, so set `--scroll-cover` for a scroller that is not drawn on `--panel`.
    */
   .scroll-hint-x {
     --scroll-cover: var(--panel);
@@ -430,17 +387,6 @@
   }
 }
 
-@keyframes hh-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @keyframes hh-pulse-ring {
   0% {
     box-shadow: 0 0 0 0 currentColor;
@@ -450,12 +396,6 @@
   100% {
     box-shadow: 0 0 0 5px currentColor;
     opacity: 0;
-  }
-}
-
-@keyframes hh-shimmer {
-  100% {
-    transform: translateX(100%);
   }
 }
 

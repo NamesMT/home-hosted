@@ -19,6 +19,7 @@ import { changesOpen, flash } from '@/composables/useUi'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import * as api from '@/lib/api'
+import { formatChangeValue } from '@/lib/format'
 import { secondsOf } from '@/lib/forms'
 import {
   buildWorkspacePatch,
@@ -93,12 +94,8 @@ const form = reactive({
 })
 
 /**
- * One webhook draft as the route's `target`, with the view's nullable columns resolved.
- *
- * A `DestinationStatusView` is one row shape for both kinds, so `url`/`method`/`format`/`headers`
- * are null on a Telegram row and the policy columns are optional. The test route validates its body
- * strictly, so sending the form object straight through meant a null reached `target.url` and the
- * whole request was refused with a schema summary instead of "the test message failed".
+ * One webhook draft as the route's `target`, with the view's nullable columns resolved: the route
+ * validates its body strictly, and a null refuses the whole request.
  */
 function webhookTargetOf(entry: DestinationDraft): api.WebhookTestTarget {
   return {
@@ -136,12 +133,9 @@ const hookResults = ref<Record<string, string>>({})
 const hookError = ref<string | null>(null)
 
 /**
- * The throttle, edited in seconds and stored in milliseconds.
- *
- * One helper for the general block and for a destination's own copy, because they are the same
- * field twice: a fix in one binding is how the two drifted into different units. `0` is the "off"
- * sentinel and survives the round trip; a cleared box reports `''`, whose `Number()` is `0` — a
- * silent *disable* of the throttle — so it keeps the value that was there.
+ * The throttle, edited in seconds and stored in milliseconds. `0` is the "off" sentinel; a cleared
+ * box reports `''`, whose `Number()` is also `0`, so it keeps the value that was there instead of
+ * silently disabling the throttle.
  */
 function setCooldown(target: { cooldownMs: number }, event: Event): void {
   const seconds = secondsOf(event)
@@ -165,7 +159,7 @@ function addDestination(kind: DestinationDraft['kind']): void {
     id: uniqueId(kind),
     kind,
     enabled: true,
-    // A destination created here opts into inheritance: that is what the general block is for.
+    // A destination created here opts into inheritance.
     useOwnSettings: false,
     chatId: '',
     tokenSet: false,
@@ -182,16 +176,15 @@ function removeDestination(id: string): void {
   form.notifications.destinations = form.notifications.destinations.filter(entry => entry.id !== id)
 }
 
-/** Tests the destination as the form holds it, so an unsaved URL and header block are what is tried. */
+/** Tests the destination as the form holds it, so an unsaved URL and headers are what is tried. */
 async function testDestination(entry: DestinationDraft): Promise<void> {
   hookError.value = null
   try {
     if (entry.kind === 'telegram')
       await api.sendTelegramTest(entry.id, { chatId: entry.chatId || undefined }, activeId.value)
     else
-      // The view's own fields are nullable (`url`/`method`/`format`/`headers` are null on a Telegram
-      // row), while the route's target requires them. `destinationConfig` is the one normalizer that
-      // already resolves those defaults, so the test sends exactly what a save would store.
+      // `destinationConfig` resolves the view's nullable fields, so the test sends exactly what a
+      // save would store.
       await api.testWebhook(activeId.value, { target: webhookTargetOf(entry), id: entry.id })
     hookResults.value[entry.id] = 'test sent'
   }
@@ -256,9 +249,8 @@ function blockSnapshot(block: FormBlock): unknown {
       stop: { ...form.defaults.stop },
     }
     case 'logs': return { ...form.logs }
-    // The block holds the Telegram policy **and** the webhook list; both, or a state frame
-    // re-fills the list over an edit (the stock UI had the same defect).
-    // The block owns the general policy *and* the list: both, or a state frame re-fills an edit.
+    // The block owns the general policy **and** the destination list: with only one, a state frame
+    // re-fills the other over an edit.
     case 'notifications': return {
       policy: { ...form.notifications.policy },
       destinations: form.notifications.destinations.map(entry => ({ ...entry })),
@@ -317,16 +309,14 @@ const pendingPatch = computed(() => {
   const live = selected.value
   if (!defaults || activeId.value.length === 0)
     return null
-  // The policy itself is `@/lib/workspaceSettingsPatch`: a rule about what a save writes, tested
-  // there without mounting this page. This view owns the form and its snapshots.
   if (live !== null)
     repairWorkspaceForm(form, defaults, live)
   return buildWorkspacePatch({ form, defaults, live, snapshots })
 })
 
 /**
- * The DDNS block is **replaced** by its route, so only the fields that moved are news for the
- * count and the list — counting the block itself listed all nine of its leaves for one toggle.
+ * The DDNS block is **replaced** by its route, so only the fields that moved are news for the count
+ * and the list.
  */
 const ddnsChanges = computed(() => (ddnsPatch.value === null || ddnsBaseline.value === null
   ? null
@@ -352,12 +342,6 @@ const changes = computed(() => {
   const pending = { ...(pendingPatch.value ?? {}), ...(ddnsChanges.value === null ? {} : { ddns: ddnsChanges.value }) }
   return Object.keys(pending).length === 0 ? [] : describeChanges(pending as Patch, currentSnapshot.value)
 })
-
-function formatChangeValue(value: unknown): string {
-  if (value === undefined)
-    return 'unset'
-  return typeof value === 'string' ? value : JSON.stringify(value)
-}
 
 function saveFromDialog(): void {
   changesOpen.value = false
@@ -393,8 +377,8 @@ function leaveWithoutSaving(): void {
 }
 
 async function saveSettings(): Promise<void> {
-  // A destination both clients edited cannot carry both values through a replaced list; refusing
-  // beats choosing silently. Same rule as the stock page, over the same three values.
+  // A replaced list cannot carry both sides of a same-entry edit, so refuse rather than silently
+  // lose one.
   const clashes = replacedListConflicts({
     filled: filledDestinations(snapshots.notifications),
     draft: form.notifications.destinations,
@@ -422,10 +406,7 @@ async function saveSettings(): Promise<void> {
       repairWorkspaceForm(form, defaults, selected.value)
     const patch = buildWorkspacePatch({ form, defaults, live: selected.value, snapshots })
     if (Object.keys(patch).length === 0 && ddnsPatch.value === null) {
-      // The page is a long scroll body, and this note sits at its end — 1561 px below the Save
-      // button and outside the viewport, measured at 1280x900, so the only way to learn the
-      // outcome was to scroll to the bottom. The console already has a fixed toast for exactly
-      // this, and the server config editor uses it for the same message.
+      // The inline note sits at the end of a long scrolling body, so flash the outcome as well.
       flash('nothing changed')
       settingsMessage.value = 'nothing changed'
       return
@@ -443,8 +424,7 @@ async function saveSettings(): Promise<void> {
     if (ddnsPatch.value !== null)
       await api.saveDdns(ddnsPatch.value, activeId.value)
 
-    // What was saved is what live state holds now, so every block may follow it
-    // again — including the ones this save just brought back in sync.
+    // What was saved is what live state holds now, so every block may follow it again.
     forgetSnapshots()
     applySettings()
     await ddnsSection.value?.reload()
@@ -461,11 +441,8 @@ async function saveSettings(): Promise<void> {
 }
 
 /**
- * The Telegram destination the token controls act on.
- *
- * The page shows one token box (a secret is typed rarely), so it points at the first Telegram
- * destination. Adding a second chat is the case the old singleton could not express at all; each
- * one's token is saved under its own id, so this pick is a UI convenience, never a limit.
+ * The Telegram destination the token controls act on: the first one. Each destination's token is
+ * saved under its own id, so this pick is a convenience, never a limit.
  */
 const tokenTarget = computed<DestinationDraft | null>(() =>
   form.notifications.destinations.find(entry => entry.kind === 'telegram') ?? null)
@@ -663,11 +640,7 @@ async function sendTest(): Promise<void> {
           <span class="faint">{{ form.notifications.destinations.length }} destination{{ form.notifications.destinations.length === 1 ? '' : 's' }}</span>
         </div>
         <div class="pane__body">
-          <!--
-            The general block: the toggles and throttle, set once. A destination that does not carry
-            its own settings follows this, which is what stops the same policy being repeated per
-            transport and again per chat.
-          -->
+          <!-- The general block: a destination that does not carry its own settings follows this. -->
           <div class="group">
             <div class="group__title">
               general
@@ -680,8 +653,7 @@ async function sendTest(): Promise<void> {
                 {{ toggle.label }}
               </ToggleSwitch>
               <label class="field">
-                <!-- Seconds, stored as ms: the floor is 0 (off), and every other value a person
-                     means is a whole second. A cleared box keeps the live value. -->
+                <!-- Seconds, stored as ms. A cleared box keeps the live value. -->
                 <span class="field__label">cooldown (s)</span>
                 <input :value="msToSeconds(form.notifications.policy.cooldownMs)" inputmode="numeric" @input="setCooldown(form.notifications.policy, $event)">
                 <span class="field__hint">per destination, server and reason</span>

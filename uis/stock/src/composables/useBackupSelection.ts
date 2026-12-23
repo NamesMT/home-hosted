@@ -4,15 +4,11 @@ import { onScopeDispose, ref } from 'vue'
 import * as api from '@/lib/api'
 
 /**
- * The backup selection model — every entry a capture could include, and every archive on disk.
- *
- * It is not part of the state frame any more: building it reads every workspace's `.secrets.json`
- * and stats every archive, and the frame is rebuilt about thirteen times a second. So it is fetched
- * when a dialog opens and refetched after anything that changes it.
- *
- * `entries === null` means "not asked yet"; the tree renders a loading state rather than an empty
- * one, because an empty capture tree reads as "there is nothing to back up" — a claim this hook is
- * in no position to make before the answer arrives.
+ * The backup selection model: every entry a capture could include, and every archive on disk.
+ * Not part of the state frame, because building it reads every workspace's `.secrets.json` and
+ * stats every archive. Fetched when needed and refetched after anything that changes it.
+ * `entries === null` means "not asked yet"; the tree renders a loading state then, because an empty
+ * one would read as "there is nothing to back up".
  */
 export function useBackupSelection() {
   const selection = ref<BackupSelection | null>(null)
@@ -20,12 +16,7 @@ export function useBackupSelection() {
   const loading = ref(false)
   let inFlight: Promise<void> | null = null
 
-  /**
-   * Fetch, or join the fetch already running.
-   *
-   * Two dialogs can open from one page and both ask; the second should not queue a second read of
-   * every secrets file.
-   */
+  /** Fetch, or join the fetch already running. */
   function load(): Promise<void> {
     inFlight ??= (async () => {
       loading.value = true

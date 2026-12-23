@@ -46,9 +46,9 @@ const panelVersion = computed(() => control.version.value)
 const workspaceLabel = computed(() => workspace.selected.value?.label ?? 'none')
 const workspaceId = computed(() => workspace.activeId.value)
 
-// A dropped session (or a 401 from any call) must land on the login view, and the
-// event stream follows the session arriving — see `streamDecision` for why this
-// watches a decision and not the two flags.
+// A dropped session (or a 401 from any call) must land on the login view, and the event stream
+// follows the session arriving: `streamDecision` says why this watches a decision and not the two
+// flags.
 const stream = computed(() => streamDecision(session.value))
 
 watch(stream, (decision) => {
@@ -135,9 +135,10 @@ onScopeDispose(() => disconnect())
           @sign-out="logout()"
         />
 
-        <!-- Gated on the login view, not on a session: a panel with authentication
-             off has no session, and those are exactly the panels whose notices
-             (a broken config, a default password) used to be invisible. -->
+        <!--
+          Gated on the login view, not on a session: a panel with authentication off has no session,
+          and still has notices to show.
+        -->
         <SystemNotices
           v-if="!isLogin"
           :control="control.control.value"
@@ -147,9 +148,10 @@ onScopeDispose(() => disconnect())
         />
         <UpdateNotice :update="control.update.value" />
 
-        <!-- `relative` contains absolutely-positioned descendants (an `sr-only` label, for
-             one): a static scroller lets them resolve against the page, which puts a
-             second, empty scrollbar on the document. -->
+        <!--
+          `relative` contains absolutely-positioned descendants (an `sr-only` label, for one);
+          otherwise they put a second, empty scrollbar on the document.
+        -->
         <main ref="mainEl" :class="cn('relative min-h-0 flex-1', isLogs ? 'overflow-hidden' : 'overflow-y-auto')">
           <RouterView />
         </main>

@@ -137,10 +137,9 @@ export function useControlPlane() {
 
   /**
    * One frame is enough for a guarded deep link; concurrent callers share it.
-   *
-   * It never throws: a router guard that rethrew left a blank page on a deep link opened while the
-   * panel restarted. A lapsed session goes to the login view; anything else lets the route render,
-   * and the stream fills the frame in once the panel answers.
+   * It never throws, because a router guard that rethrows leaves a blank page: a lapsed session
+   * goes to the login view, and anything else lets the route render until the stream fills the
+   * frame in.
    */
   async function ensureState(): Promise<void> {
     if (appState.value !== null)
@@ -163,7 +162,6 @@ export function useControlPlane() {
    */
   async function run<T>(action: () => Promise<T>): Promise<Outcome<T>> {
     const { outcome, actionError, refetchError } = await runThenRefetch(action, readState)
-    // A 401 means the session died; send the UI back to the login view.
     if (actionError instanceof api.AuthRequiredError || refetchError instanceof api.AuthRequiredError)
       void useSession().refresh()
     else if (refetchError !== undefined)
@@ -258,9 +256,8 @@ export function useControlPlane() {
     },
 
     /**
-     * Runs an entry's deploy steps and waits. The refusal (`NO_DEPLOY`, `DEPLOY_RUNNING`,
-     * `DEPLOY_FAILED` naming the step) is **thrown**, not flashed: the detail view shows it beside the
-     * button, which is where the person is looking.
+     * Runs an entry's deploy steps and waits. The refusal names the step and is **thrown**, not
+     * flashed: the detail view shows it beside the button.
      */
     async deploy(workspaceId: string, id: string): Promise<void> {
       const key = serverKey(workspaceId, id)

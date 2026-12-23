@@ -27,11 +27,7 @@ import { formatDateTime, formatDuration, relativeFrom } from '@/lib/format'
 
 /**
  * The workspace's **jobs**: short-lived commands on cron schedules. Rows come live from the state
- * frame's `jobs` slice, so a run starting, ending or coming due shows without a reload; a panel too
- * old to send the slice is read once through `GET /api/jobs`.
- *
- * One sheet creates and edits. The id is the one field it cannot change: it names the job's log, its
- * run history and its stored secrets.
+ * frame's `jobs` slice; a panel too old to send it is read once through `GET /api/jobs`.
  */
 const route = useRoute()
 // The shell's tick, never `Date.now()` in render.

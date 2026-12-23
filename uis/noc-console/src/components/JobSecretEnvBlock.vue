@@ -5,17 +5,11 @@ import * as api from '@/lib/api'
 
 /**
  * A **job's** secret values: the names that have one, and a masked box to set or clear each.
- *
- * The same block `@/components/SecretEnvBlock.vue` draws for a server, against the job's own
- * write-only route. It is a second component rather than a prop on the first because the two write
- * through different clients (`setJobSecrets` takes a job id on `/api/jobs/:id/secrets`) and because a
- * server block with a job-shaped prop would be one component with two identities — but the behaviour
- * is deliberately identical: never show a value, never receive one, and treat declaration as consent.
- *
- * The names come from the **live draft**: a name typed into "secret env names" gets a box as it is
- * typed, and disappears when it is removed. `saved` is what the stored job declares, so a name that
- * is typed but not yet saved is marked and its box disabled — the route refuses a value for a name
- * the stored entry does not declare, and saying why once beats a `400` to decode.
+ * The job half of `SecretEnvBlock.vue`, against the job's own write-only route: a value is never
+ * shown and never received.
+ * The names come from the **live draft**, so a box appears as its name is typed. The route refuses
+ * a name the stored job does not declare, so a typed-but-unsaved name is marked and its box
+ * disabled.
  */
 const props = defineProps<{
   /** The workspace that owns the job: a job id is unique only inside its workspace. */
@@ -24,7 +18,7 @@ const props = defineProps<{
   jobId: string
   /** The names as the **form draft** lists them. */
   declared: string[]
-  /** What the **stored** job declares. A name in `declared` but not here is typed-not-saved. */
+  /** What the **stored** job declares. */
   savedDeclared: string[]
   /** From the view: the declared names whose values are stored. Names only, never values. */
   setNames: string[]
@@ -37,7 +31,6 @@ const saved = computed(() => new Set(props.savedDeclared))
 /** A name typed in the form but not yet in the stored job: the route would refuse its value. */
 const unsaved = (name: string): boolean => !saved.value.has(name)
 const isSet = computed(() => new Set(props.setNames))
-/** Nothing can be written before the job exists: the route keys on its id. */
 const noJob = computed(() => props.jobId.trim().length === 0)
 /** A name that cannot take a value right now, and why. */
 const inert = (name: string): boolean => noJob.value || unsaved(name)
@@ -61,11 +54,10 @@ watch(declared, (names) => {
 
 async function save(name: string): Promise<void> {
   const value = drafts[name] ?? ''
-  // Blank is "do not touch": an empty variable reads as unset, so Remove is how a name is cleared.
+  // Blank is "do not touch"; Remove is how a name is cleared.
   if (value.length === 0)
     return
-  // A name that is typed but not saved is not declared in the stored job, so the route would answer
-  // 400. The box is disabled, and this is the same rule for a keyboard submit.
+  // The route would answer 400: the disabled box's rule, for a keyboard submit.
   if (inert(name))
     return
   busy.value = name
@@ -118,10 +110,6 @@ async function remove(name: string): Promise<void> {
     <p v-else-if="noJob" class="note note--warn" style="font-size: 11px">
       a value can be set once the job exists — the panel keys its values by the job id
     </p>
-    <!--
-      One line for the whole group rather than only the per-name badge: a name typed but not saved
-      cannot take a value, and saying why once beats repeating it on every row.
-    -->
     <p v-else-if="declared.some(name => unsaved(name))" class="note note--warn" style="font-size: 11px">
       a new name can take a value once the job is saved — the panel refuses a value for a name the
       stored job does not declare
@@ -147,11 +135,7 @@ async function remove(name: string): Promise<void> {
         <button type="button" class="btn btn--sm" :disabled="inert(name) || busy === name || (drafts[name] ?? '').length === 0" @click="save(name)">
           save
         </button>
-        <!--
-          Removing a stored value is destructive and irreversible — the panel never shows it back, so
-          it cannot be recovered. It confirms in a popover, per the UI rules, and `cancel` is the
-          first target in the sheet's tab order.
-        -->
+        <!-- Irreversible: the panel never shows a stored value back. -->
         <ConfirmButton
           v-if="isSet.has(name)"
           label="remove"

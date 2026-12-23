@@ -9,15 +9,12 @@ import { t } from '@/i18n'
 const props = defineProps<{ host: HostView | null }>()
 
 /**
- * A dial only tells the truth for a share of something. Load is a *count* of runnable tasks —
- * `1.00` means "one core's worth" — so it stays a number, and the dial is the real CPU percentage
- * instead. The old load dial sat near empty on a busy 24-core box, which read as "the panel says
- * 0% while my server says 400%".
+ * A dial only tells the truth for a share of something. Load is a *count* of runnable tasks (`1.00`
+ * is one core's worth), so it stays a number, and the dial is the real CPU percentage.
  */
-/** The cluster is on the sidebar of every page, so the absence rule is the same one both UIs use. */
 const readings = computed(() => hostReadings(props.host))
 const cpuUsed = computed(() => readings.value.cpuUsedPercent)
-/** No configurable cpu alert exists, so the band is a shared constant — not this file's pair. */
+/** No configurable cpu alert exists, so the band is a shared constant. */
 const cpuTone = computed(() => hostCpuBand(cpuUsed.value) ?? 'ok')
 
 const loadDisplay = computed(() => (readings.value.loadPerCpu === null ? '—' : readings.value.loadPerCpu.toFixed(2)))
@@ -30,11 +27,8 @@ const diskUsed = computed(() => {
 })
 
 /**
- * The worst band among the configured filesystems.
- *
- * The dial shows the fullest disk, so its colour is the band of that same disk — not a `75`/`90`
- * pair restated here. `Gauge`'s defaults were the schema's *default*, so a person who lowered
- * `host.diskUsedPercent` to 80 got a notification at 82% beside a dial still painted `warn`.
+ * The worst band among the configured filesystems. The dial shows the fullest disk, so its colour
+ * is the band of that same disk.
  */
 const diskTone = computed<Tone>(() => {
   const bands = readings.value.disks.map(disk => disk.band)
@@ -49,11 +43,8 @@ const memoryTone = computed<Tone>(() => readings.value.memoryBand ?? 'neutral')
 const tempTone = computed<Tone>(() => readings.value.tempBand ?? 'neutral')
 
 /**
- * The temperature dial's fill: a share of the threshold the panel notifies on.
- *
- * `tempDialPercent` decides the scale for both stock surfaces — this one used to carry its own
- * `TEMP_FULL = 85`, which `HostVitalsPanel` restated as `(tempCelsius / 85) * 100`, so the two
- * disagreed the moment a person changed the alert.
+ * The temperature dial's fill: a share of the threshold the panel notifies on, on the scale
+ * `HostVitalsPanel` draws too.
  */
 const tempDial = computed(() => tempDialPercent(readings.value.tempCelsius, props.host?.tempCelsiusAlert))
 
@@ -71,14 +62,12 @@ const tempDisplay = computed(() => {
     </div>
 
     <div v-if="props.host?.enabled" class="grid grid-cols-2 gap-x-1 gap-y-2">
-      <!-- The band is shared: `hostCpuBand` decides it, so both UIs agree on the same reading. -->
       <Gauge :value="cpuUsed" :label="t('host.cpuUsage')" :size="58" :tone="cpuTone" />
       <Gauge :value="readings.memoryUsedPercent" :label="t('common.memory')" :size="58" :tone="memoryTone" />
       <Gauge :value="diskUsed" :label="t('common.disk')" :size="58" :tone="diskTone" />
       <Gauge :value="tempDial" :label="t('host.cpuTemp')" :display="tempDisplay" :size="58" :tone="tempTone" />
     </div>
 
-    <!-- Load is a count, so it is a number: `1.00` is one core's worth of runnable work. -->
     <p v-if="props.host?.enabled" class="mt-2 flex items-baseline justify-between border-t border-line-soft pt-2 text-2xs">
       <span class="text-faint" :title="t('host.loadHint')">{{ t('host.loadPerCpu') }}</span>
       <span class="font-mono tabular-nums text-ink">{{ loadDisplay }}</span>

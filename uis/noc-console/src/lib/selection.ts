@@ -1,9 +1,8 @@
 import { ref } from 'vue'
 
 /**
- * The workspace every scoped API call defaults to. It lives here rather than in
- * `useWorkspaces` so `lib/api.ts` can read it without importing the composable
- * that itself imports the api.
+ * The workspace every scoped API call defaults to. It lives here rather than in `useWorkspaces` so
+ * `lib/api.ts` can read it without a circular import.
  */
 const STORAGE_KEY = 'noc.workspace'
 

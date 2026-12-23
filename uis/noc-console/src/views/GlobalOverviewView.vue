@@ -13,11 +13,7 @@ import { useWorkspaces } from '@/composables/useWorkspaces'
 import { briefBytes, formatRatio, formatUptime, pct } from '@/lib/format'
 import { workspacePath } from '@/router'
 
-/**
- * Panel-wide overview: host vitals and every server the panel supervises, with
- * each workspace as its own labelled group. The workspace pages live under
- * `/w/<id>/…`.
- */
+/** Panel-wide overview: host vitals and every server the panel supervises, grouped by workspace. */
 const control = useControlPlane()
 const workspace = useWorkspaces()
 const router = useRouter()

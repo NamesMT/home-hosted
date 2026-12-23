@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HostConfig, WslTemperatureStatus } from '@shared/contracts'
+import type { WslTemperatureStatus } from '@shared/contracts'
 import type { HostForm } from '@/components/settings/settingsForm'
 import { errorMessage } from '@shared/error-message'
 import { computed, onMounted, ref } from 'vue'
@@ -17,8 +17,6 @@ import { t } from '@/i18n'
 import * as api from '@/lib/api'
 
 const props = defineProps<{
-  /** The saved block, for the JSON preview and the dirty check. */
-  config: HostConfig | null
   alerts: string[]
   dirty: boolean
 }>()
@@ -27,9 +25,8 @@ const emit = defineEmits<{ reset: [] }>()
 
 const host = defineModel<HostForm>('host', { required: true })
 
-// Seconds: the floor is 5 s, so a sub-second sample interval does not exist. Shown as `15`, not
-// `15000`. The command's own timeout stays in ms — its floor is 100 ms, where seconds would round
-// away values the schema accepts.
+// Seconds: the floor is 5 s, so a sub-second interval does not exist. The command's own timeout
+// stays in ms, because its floor is 100 ms.
 const intervalSeconds = secondsModel(() => host.value.intervalMs, value => (host.value.intervalMs = value), 15_000)
 const diskUsedPercent = numberModel(() => host.value.diskUsedPercent, value => (host.value.diskUsedPercent = value), 90)
 const memoryUsedPercent = numberModel(() => host.value.memoryUsedPercent, value => (host.value.memoryUsedPercent = value), 90)
@@ -39,11 +36,8 @@ const tempCelsius = numberModel(() => host.value.tempCelsius, value => (host.val
 const tempCommandTimeout = numberModel(() => host.value.tempCommandTimeoutMs, value => (host.value.tempCommandTimeoutMs = value), 5000)
 
 /**
- * The WSL2 bridge.
- *
- * A WSL2 guest cannot read a temperature, so the panel offers to install a Windows-side helper and
- * fill the command in. Only fetched on WSL — everywhere else the block is absent, because a button
- * that cannot work is worse than no button.
+ * The WSL2 bridge. A WSL2 guest cannot read a temperature, so the panel offers to install a
+ * Windows-side helper and fill the command in. Absent everywhere else.
  */
 const bridge = ref<WslTemperatureStatus | null>(null)
 const bridgeBusy = ref(false)
@@ -68,8 +62,7 @@ async function setupBridge(): Promise<void> {
   try {
     const status = await api.installWslTemperature()
     bridge.value = status
-    // The panel only writes the command when the helper answered — a setup that cannot work must not
-    // look configured, so mirror whatever it actually did rather than assuming it succeeded.
+    // The panel only writes the command when the helper answered, so mirror what it actually did.
     if (status.configured && status.tempCommand !== null && status.tempCommand !== undefined)
       host.value.tempCommand = status.tempCommand
   }
@@ -140,8 +133,8 @@ async function removeBridge(): Promise<void> {
     <NumberField v-model="loadPerCpu" :label="t('settings.host.loadPerCpu')" :min="0" :hint="t('settings.host.loadPerCpuHint')" />
     <NumberField v-model="tempCelsius" :label="t('settings.host.tempCelsius')" :min="0" :hint="t('settings.host.tempCelsiusHint')" />
     <!--
-      Where the platform exposes no sensor (a WSL2 guest above all) the tile reads "n/a", and this is
-      how a person supplies the reading themselves. `docs/SERVERS.md` carries the WSL2 one-liner.
+      Where the platform exposes no sensor (a WSL2 guest above all), this is how a person supplies
+      the reading. `docs/SERVERS.md` carries the WSL2 one-liner.
     -->
     <TextField
       v-model="host.tempCommand"
@@ -160,10 +153,6 @@ async function removeBridge(): Promise<void> {
     />
   </FieldGroup>
 
-  <!--
-    The WSL2 bridge. A guest has no sensor the kernel can read, so the tile is honest but useless
-    until someone bridges to the Windows host; this is that, behind one button.
-  -->
   <FieldGroup
     v-if="showBridge"
     :title="t('settings.host.wslTitle')"
@@ -171,9 +160,8 @@ async function removeBridge(): Promise<void> {
   >
     <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
       <!--
-        The library is a ~6 MB third-party binary, so the click that installs it names it first. One
-        press writes the helper and answers "needs the library"; the second is the question, and only
-        its confirm downloads.
+        The library is a ~6 MB third-party binary, so nothing downloads until this second press
+        confirms it.
       -->
       <ConfirmButton
         v-if="!bridge?.configured && bridge?.needsDownload"

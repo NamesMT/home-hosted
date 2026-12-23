@@ -5,12 +5,8 @@ import AppButton from '@/components/ui/AppButton.vue'
 import { t } from '@/i18n'
 
 /**
- * Frees the port a blocked entry wants, behind an explicit confirmation.
- *
- * A confirmation *popover* rather than an armed button: arming reuses the same
- * spot, so an impatient double click would fire the kill. Here the second click
- * only lands on the trigger again (toggling the popover shut) — the destructive
- * button sits in the panel below, and the safe choice comes first in tab order.
+ * Frees the port a blocked entry wants, behind a confirmation popover. Not an armed button: an
+ * impatient double click would fire that, while here the second click only closes the popover.
  */
 const props = withDefaults(defineProps<{
   port: number

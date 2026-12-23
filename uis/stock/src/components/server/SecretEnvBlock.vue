@@ -9,55 +9,35 @@ import * as api from '@/lib/api'
 
 /**
  * A server's secret environment: the **names**, which have a value, and a way to set or clear one.
- *
- * Never shows a value, and never receives one: this is the one screen whose whole job is to prove
- * the values are not here. `secretEnvSet` on the view says which declared names have a value; a
- * masked box writes one through the write-only route.
- *
- * The panel's rule is that declaration is consent — a name the entry does not declare is refused by
- * the route — so this only offers the names the config already declares.
+ * Never shows a value and never receives one: `secretEnvSet` on the view says which declared names
+ * have a value, and a masked box writes one through the write-only route. The route refuses a name
+ * the entry does not declare, so only declared names are offered.
  */
 const props = defineProps<{
   serverId: string
-  /**
-   * The names to offer a box for — the **live form draft**, not the saved config.
-   *
-   * This was `config` (the saved `ServerConfig`), and that was the reactivity bug: a name typed into
-   * "Secret environment names" did not appear here until the config was saved and the page reopened,
-   * because `props.config` only changes when the panel sends a fresh view. Passing the draft means a
-   * name appears as it is typed, and disappears as it is removed.
-   */
+  /** The names to offer a box for: the **live form draft**, so a box appears as its name is typed. */
   declared: string[]
   /** The names that have a value, from the view. Empty on a panel that predates the field. */
   setNames: string[]
   workspaceId: string
   /**
-   * Whether a value can be written yet.
-   *
-   * The route refuses a name the **stored** entry does not declare, and this block lives inside the
-   * config form, so a name typed but not yet saved cannot be given a value. Saying so beats a
-   * `400 INVALID_INPUT` the person has to decode.
+   * What the **stored** entry declares. The route refuses any other name, so a typed-but-unsaved
+   * one cannot be given a value yet.
    */
   savedDeclared: string[]
 }>()
 
 const emit = defineEmits<{ changed: [] }>()
 
-/**
- * The names the entry declares, in the order the draft lists them.
- *
- * `declared` is the live draft; `savedDeclared` is what the stored config has. A name in the first
- * but not the second has been typed and not saved, and its box is disabled with a reason.
- */
+/** The names the entry declares, in the order the draft lists them. */
 const declared = computed(() => props.declared)
 const saved = computed(() => new Set(props.savedDeclared))
 /** Which of them have a value. Always a subset of `declared`; a name absent here has none. */
 const isSet = computed(() => new Set(props.setNames))
 
-/** One box per declared name, blank — a blank box is "leave it alone", never "clear it". */
 const drafts = reactive<Record<string, string>>({})
 const busy = ref<string | null>(null)
-/** A name that is typed in the form but not in the saved config: no box until it is saved. */
+/** Typed in the form but not in the saved config: its box is inert until it is saved. */
 const unsaved = (name: string): boolean => !saved.value.has(name)
 const error = ref<string | null>(null)
 const message = ref<string | null>(null)
@@ -76,12 +56,10 @@ watch(declared, (names) => {
 
 async function save(name: string): Promise<void> {
   const value = drafts[name] ?? ''
-  // A blank box means "do not touch it": sending an empty value would store one, and an empty
-  // variable reads as unset anyway — the Remove button is the way to clear a name.
+  // Blank means "do not touch it"; Remove is the way to clear a name.
   if (value.length === 0)
     return
-  // A name that is typed but not saved is not declared in the stored entry, so the route would
-  // answer 400. The box is disabled, and this is the same rule for a keyboard submit.
+  // The route would answer 400: the disabled box's rule, for a keyboard submit.
   if (unsaved(name))
     return
   busy.value = name
@@ -158,10 +136,6 @@ defineExpose({
     <p v-if="declared.length === 0" class="text-2xs leading-4 text-faint sm:col-span-2">
       {{ t('secretEnv.valuesEmpty') }}
     </p>
-    <!--
-      One line for the whole group rather than only the per-name badge: a name typed but not saved
-      cannot take a value, and saying why once beats repeating it on every row.
-    -->
     <p v-else-if="declared.some(name => unsaved(name))" class="text-2xs leading-4 text-warn sm:col-span-2">
       {{ t('secretEnv.saveFirstHint') }}
     </p>
@@ -181,8 +155,8 @@ defineExpose({
       </div>
       <div class="flex items-center gap-2">
         <!--
-          `type="password"` and no `autocomplete`, so a browser never offers to save it and a
-          shoulder-surfer sees dots. The panel never sends a value back, so this box is always empty.
+          `new-password`, so a browser never fills in a saved one. The panel never sends a value back,
+          so this box is always empty.
         -->
         <input
           v-model="drafts[name]"
@@ -198,10 +172,7 @@ defineExpose({
         <AppButton size="sm" :disabled="unsaved(name) || busy === name || (drafts[name] ?? '').length === 0" @click="save(name)">
           {{ t('secretEnv.save') }}
         </AppButton>
-        <!--
-          Removing a stored value is destructive and irreversible — the panel never shows it back, so
-          it cannot be recovered. It confirms in a popover, and `cancel` comes first in tab order.
-        -->
+        <!-- Irreversible: the panel never shows a stored value back. -->
         <ConfirmButton
           v-if="isSet.has(name)"
           size="sm"

@@ -5,15 +5,10 @@ import { cloneHealth, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '@/compo
 import { commaList, linesToArray, textToEnv } from '@/lib/fields'
 
 /**
- * The add-server dialog's form, as data.
- *
- * It lives outside the component so the dialog → payload mapping is testable on
- * its own: every option the advanced fold offers has to reach
- * `servers.config.json`, and forgetting one there is silent.
- *
- * Restart, health, stop and bootstrap start out *equal to the panel defaults*
- * and only travel when the person changed them, so an entry that leaves them
- * alone keeps inheriting the defaults instead of freezing today's values.
+ * The add-server dialog's form, as data, so the form → payload mapping is testable on its own.
+ * Restart, health, stop and bootstrap start out *equal to the panel defaults* and only travel when
+ * the person changed them, so an untouched entry keeps inheriting the defaults instead of freezing
+ * today's values.
  */
 
 export interface AddServerForm {
@@ -84,11 +79,8 @@ export function blankAddServerForm(defaults?: ServerDefaults): AddServerForm {
 }
 
 /**
- * The catalog keys a validation failure resolves to.
- *
- * The checks live here, outside any component, so a module-scope `t()` would freeze
- * whichever language was active at import. They return a key instead, and the dialog
- * reads it through `t()` at render time.
+ * The catalog keys a validation failure resolves to. Keys, not text: a module-scope `t()` would
+ * freeze whichever language was active at import.
  */
 export const VALIDATION_KEYS = {
   port: 'validation.port',
@@ -136,20 +128,16 @@ export function addServerPortError(port: number | null): string | null {
 }
 
 /**
- * The request body: what the person decided, and nothing else.
- *
- * A value equal to what the entry would inherit is left out, so it stays
- * inherited — changing `Settings → Server defaults` later still reaches this
- * entry. That is the rule the editor already applies to an edit, and it keeps a
- * new entry down to the fields someone actually touched.
+ * The request body: what the person decided, and nothing else. A value equal to what the entry
+ * would inherit is left out, so changing `Settings → Server defaults` later still reaches this
+ * entry.
  */
 export function addServerPayload(form: AddServerForm, defaults?: ServerDefaults): ServerCreate {
   const rssMb = finite(form.maxRssMb)
   const bootstrapMs = hookTimeoutMs(form.bootstrapTimeoutSeconds, undefined, BOOTSTRAP_TIMEOUT_MS)
   const baseline = inheritBaseline(defaults)
 
-  // A policy group is compared as a whole, against the same baseline: untouched,
-  // it is left out and the entry keeps inheriting the panel's restart/health/stop.
+  // A policy group is compared as a whole, against the same baseline.
   const groups = diffFields(
     {
       restart: defaults?.restart ?? SCHEMA_RESTART,
@@ -209,12 +197,8 @@ export interface AddServerProblem {
 }
 
 /**
- * The first thing that stops this form from being created, and which field it is.
- *
- * The field matters: the message used to render only at the bottom of the form, below the ten
- * argument placeholders, so on a laptop window pressing the submit button looked like nothing
- * happened — the red text was off screen and the offending input was not marked. A dialog that
- * knows *which* field can focus it, flag it, and put the message where the person is looking.
+ * The first thing that stops this form from being created, and which field it is, so the dialog can
+ * focus and flag it.
  */
 export function addServerProblem(form: AddServerForm): AddServerProblem | null {
   if (form.id.trim().length === 0)

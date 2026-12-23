@@ -94,11 +94,8 @@ async function install(): Promise<void> {
 }
 
 /**
- * Back to the stock panel.
- *
- * The confirmation is `ConfirmButton`'s popover, not a second press on this button: `revert()`
- * deletes `$HHOSTED_HOME/.hh/.ui` with no archive, so an impatient double click would destroy a
- * build the person may have no other copy of.
+ * Back to the stock panel. Behind `ConfirmButton`, because it deletes `$HHOSTED_HOME/.hh/.ui` with
+ * no archive, and that may be the only copy of the build.
  */
 async function revert(): Promise<void> {
   busy.value = true

@@ -30,11 +30,8 @@ const props = withDefaults(defineProps<{
 const model = defineModel<number | null>({ default: null })
 const id = useId()
 /**
- * Points the input at its own message, the way `TextField` already does.
- *
- * `aria-invalid` alone tells a screen reader *that* the field is wrong; the sentence saying why sat in a
- * sibling `<p>` with no id, so it was announced as unrelated content after it. Measured on
- * `/global/settings`: the two components rendered the same markup except for this association.
+ * Points the input at its own message: `aria-invalid` alone tells a screen reader *that* the field
+ * is wrong, not why.
  */
 const describedBy = computed(() => (props.hint || props.error ? `${id}-hint` : undefined))
 

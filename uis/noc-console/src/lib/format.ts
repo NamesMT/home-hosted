@@ -1,20 +1,13 @@
-// The subset both UIs share, plus the panel's one date spelling; see that module for what belongs there.
 import { formatClockIso, formatDateTimeIso } from '@shared/ui-format'
 
-export { formatAgo, formatClock, formatDateIso, formatDateTimeIso, formatDuration, formatRatio, relativeFrom } from '@shared/ui-format'
+export { formatAgo, formatDateTimeIso, formatDuration, formatRatio, relativeFrom } from '@shared/ui-format'
 
 /** `HH:MM:SS` — a log line's clock, from the shared formatter so both UIs agree. */
 export function formatStamp(ts: number): string {
   return formatClockIso(ts).slice(0, 8)
 }
 
-/**
- * The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone.
- *
- * It used to be `toLocaleString(undefined, { hour12: false })`, which follows the **browser** and
- * renders `11/17/2026, 10:11:43` — a third spelling, beside stock's `Nov 17, 2026, 10:11:43` and the
- * accounts table's `11/17/26, 10:11 AM`. A date is now ISO everywhere, in both UIs and the CLI.
- */
+/** The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone. */
 export function formatDateTime(ts: number): string {
   return formatDateTimeIso(ts)
 }
@@ -69,18 +62,10 @@ export interface SparkSegment {
 
 /**
  * SVG `points` geometry for a sparkline in a `width` x `height` box, split at every absent reading.
- *
- * A `null` is a sample where nothing was measured — a stopped entry, or a gap inside a run — so
- * it must not become a vertex. Drawing one made a stopped entry's CPU chart a **flat line on the
- * floor**: the same picture as a server honestly measuring 0%, which is the value `AGENTS.md`
- * forbids a surface to invent. A break also keeps each vertex on its own sample's `x`, so a gap
- * reads as time that passed rather than as the surviving points squeezed together.
- *
- * The scale comes from the **present** values only: an absence can neither raise a ceiling nor
- * pin one, and `Math.max(...[])` on an all-absent series would be `-Infinity`.
- *
- * The stock UI's `Sparkline` has drawn its nulls this way since it was written; this is that
- * rule, in the one function the line and its fill are both built from.
+ * A `null` is a sample where nothing was measured, so it must not become a vertex: that would draw
+ * an honest-looking 0%. Each vertex keeps its own sample's `x`, so a gap reads as time that passed.
+ * The scale comes from the **present** values only: `Math.max(...[])` on an all-absent series is
+ * `-Infinity`.
  */
 export function sparkSegments(values: (number | null)[], width: number, height: number, max?: number): SparkSegment[] {
   const present = values.filter((value): value is number => value !== null && Number.isFinite(value))
@@ -100,7 +85,7 @@ export function sparkSegments(values: (number | null)[], width: number, height: 
     if (run.length === 0)
       return
     const line = run.map(point => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ')
-    // The fill stays under its own run: closing it at the box edges painted over the gap.
+    // The fill stays under its own run: closing it at the box edges would paint over the gap.
     const first = run[0]!
     const last = run[run.length - 1]!
     segments.push({
@@ -140,4 +125,11 @@ export function pct(value: number | null, digits = 0): string {
   if (value === null || !Number.isFinite(value))
     return '—'
   return `${value.toFixed(digits)}%`
+}
+
+/** One value in a change review: a missing snapshot entry reads as "unset". */
+export function formatChangeValue(value: unknown): string {
+  if (value === undefined)
+    return 'unset'
+  return typeof value === 'string' ? value : JSON.stringify(value)
 }

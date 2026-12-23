@@ -3,7 +3,7 @@ import type { FieldKey } from '../src/lib/serverForm'
 import { serverPatchSchema } from '@shared/contracts'
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
-import { blankSharedForm, FIELD_CATALOG_PARTS, FIELD_SPECS, fieldSpec, FORM_LAYOUT, inheritBaseline, rssBytesFromForm, rssMegabytesFromConfig, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '../src/lib/serverForm'
+import { blankSharedForm, FIELD_CATALOG_PARTS, FIELD_SPECS, fieldSpec, FORM_LAYOUT, inheritBaseline, rssBytesFromForm, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '../src/lib/serverForm'
 
 /** Both entry points render this catalogue, so it is pinned as data: a mount of one would miss the other. */
 
@@ -200,13 +200,10 @@ describe('the field catalogue', () => {
 })
 
 describe('the MiB round-trip', () => {
-  it('writes a blank box as no guard and reads 0 back as blank', () => {
+  it('writes a blank box as no guard', () => {
     expect(rssBytesFromForm('')).toBe(0)
     expect(rssBytesFromForm('   ')).toBe(0)
     expect(rssBytesFromForm('64')).toBe(64 * 1024 * 1024)
-    expect(rssMegabytesFromConfig(0)).toBe('')
-    expect(rssMegabytesFromConfig(64 * 1024 * 1024)).toBe('64')
-    expect(rssMegabytesFromConfig(1500 * 1024)).toBe('1')
   })
 
   it('produces a resource group the server patch schema accepts', () => {

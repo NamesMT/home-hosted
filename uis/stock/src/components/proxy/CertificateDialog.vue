@@ -7,9 +7,8 @@ import Modal from '@/components/ui/Modal.vue'
 import TextAreaField from '@/components/ui/TextAreaField.vue'
 import TextField from '@/components/ui/TextField.vue'
 import { t } from '@/i18n'
-import { cn } from '@/lib/cn'
 import { ROUTE_ID_PATTERN, slugifyCertificateId, uniqueCertificateId } from '@/lib/proxy'
-import { inputClass, labelClass } from '@/lib/ui'
+import { fileInputClass, labelClass } from '@/lib/ui'
 
 /** One pair, added to the list. The upload is the page's call, not this form's. */
 const props = defineProps<{
@@ -32,12 +31,6 @@ const privateKey = ref('')
 const errors = ref<CertificateErrors>({})
 /** The id follows the label until somebody types one of their own. */
 const idTouched = ref(false)
-
-const fileInput = cn(
-  inputClass,
-  'cursor-pointer text-xs',
-  'file:mr-2 file:cursor-pointer file:rounded-control file:border-0 file:bg-panel-2 file:px-2 file:py-1 file:text-xs file:text-ink',
-)
 
 const suggestedId = computed(() => uniqueCertificateId(slugifyCertificateId(label.value), props.taken))
 const canSubmit = computed(() => !props.busy && label.value.trim().length > 0 && certificate.value.trim().length > 0 && privateKey.value.trim().length > 0)
@@ -112,11 +105,11 @@ function submit(): void {
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div class="flex min-w-0 flex-col gap-1">
           <label :class="labelClass" for="proxy-cert-file">{{ t('proxy.certificateDialog.certFile') }}</label>
-          <input id="proxy-cert-file" type="file" accept=".pem,.crt,.cer,text/plain" :class="fileInput" @change="readFileInto($event, 'cert')">
+          <input id="proxy-cert-file" type="file" accept=".pem,.crt,.cer,text/plain" :class="fileInputClass" @change="readFileInto($event, 'cert')">
         </div>
         <div class="flex min-w-0 flex-col gap-1">
           <label :class="labelClass" for="proxy-cert-key">{{ t('proxy.certificateDialog.keyFile') }}</label>
-          <input id="proxy-cert-key" type="file" accept=".pem,.key,text/plain" :class="fileInput" @change="readFileInto($event, 'key')">
+          <input id="proxy-cert-key" type="file" accept=".pem,.key,text/plain" :class="fileInputClass" @change="readFileInto($event, 'key')">
         </div>
       </div>
 

@@ -12,13 +12,10 @@ import ServerConfigView from '@/views/ServerConfigView.vue'
 import ServersView from '@/views/ServersView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 
-/** Pages that read the workspace in the URL. */
 /**
  * The pages that belong to a workspace, so the guard may serve a deep link to one as it stands.
- *
- * **`jobs` missing from this set locks the renderer**: the guard falls through to its
- * "replace the workspace" branch for a name it does not know, and a canonical URL is then redirected
- * to itself — an infinite navigation loop. The stock UI had the same bug, found the same way.
+ * **Every workspace page must be listed**: a name missing here makes the guard redirect a canonical
+ * URL to itself, an infinite loop that locks the renderer.
  */
 const WORKSPACE_ROUTES = new Set(['servers', 'server-config', 'jobs', 'logs', 'settings'])
 
@@ -45,10 +42,7 @@ export const router = createRouter({
   ],
 })
 
-/**
- * Where a workspace page lives. One helper, so a link can never point at a
- * version of the page that is not the one the URL says.
- */
+/** Where a workspace page lives, so every link carries the workspace. */
 export function workspacePath(workspaceId: string, page: WorkspacePage = 'servers', serverId?: string): string {
   const base = `/w/${encodeURIComponent(workspaceId)}`
   if (page === 'servers')
@@ -104,9 +98,8 @@ router.beforeEach(async (to) => {
   }
 
   const id = workspace.activeId.value || list[0]!.id
-  // Only a canonical `/w/:workspaceId/…` page can reach this point — `home` and `not-found`
-  // returned above — so the name is kept and only the workspace is replaced. The `legacy-`
-  // entries are gone from the table, so nothing strips that prefix any more.
+  // Only a canonical `/w/:workspaceId/…` page can reach this point (`home` and `not-found` returned
+  // above), so the name is kept and only the workspace is replaced.
   const name = String(to.name ?? '')
   const params: Record<string, string> = { ...(to.params as Record<string, string>), workspaceId: id }
   return { name, params, query: to.query, replace: true }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Bind, LogLine, ServerStatus, ServerView } from '@shared/contracts'
+import type { Bind, LogLine, ServerView } from '@shared/contracts'
 import type { Outcome } from '@/composables/useControlPlane'
 import { parseBind } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
@@ -27,7 +27,7 @@ import {
   formatUptime,
   relativeFrom,
 } from '@/lib/format'
-import { CPU_STROKE, CPU_VALUE_CLASS, PROBE_STROKE, PROBE_VALUE_CLASS } from '@/lib/tones'
+import { CPU_STROKE, CPU_VALUE_CLASS, ledClass, PROBE_STROKE, PROBE_VALUE_CLASS } from '@/lib/tones'
 import { workspacePath } from '@/router'
 
 const props = defineProps<{ server: ServerView, workspaceId: string, now: number }>()
@@ -65,7 +65,7 @@ const retryIn = computed(() => (props.server.nextRetryAt === null ? null : relat
 
 const history = computed(() => [...props.server.history.events].reverse().slice(0, 24))
 
-/** Start is refused for a running entry; offering it there only produced a refusal flash. */
+/** Start is refused for a running entry. */
 const canStart = computed(() => config.value.enabled && !['running', 'starting', 'stopping'].includes(props.server.status))
 
 /** `none` and `listening` are this UI's words for an entry without a port and for its own listener. */
@@ -116,30 +116,20 @@ const bindOptions = computed(() => {
 })
 
 /**
- * The readings of the process that is running *now*.
- *
- * A probe latency and a CPU/RSS sample describe one run, so a stopped entry has none. Read through
- * the shared predicate rather than the fields directly: a newer UI can meet an older panel that
- * kept them across an adopted entry's stop, which showed a live-looking CPU beside `Stopped`.
+ * The readings of the process that is running *now*. Read through the shared predicate, because an
+ * older panel can keep them across an adopted entry's stop.
  */
 const readings = computed(() => liveReadings(props.server))
 const cpuPercent = computed(() => readings.value.cpuPercent)
 const rssBytes = computed(() => readings.value.rssBytes)
 const responseMs = computed(() => readings.value.responseMs)
 
-/**
- * CPU counts cores, so the colour is a share of this machine — the same rule as `ServerList`, read
- * from `@shared/cpu-scale` so the number and the sparkline in this tile cannot disagree.
- */
+/** CPU counts cores, so the colour is a share of this machine, as in `ServerList`. */
 function cpuColor(): string {
   return CPU_STROKE[cpuBand(cpuPercent.value, control.host.value?.cpus)]
 }
 
-/**
- * The probe's number and its sparkline are one reading, so both read `probeBand` — the same verdict
- * `ServerList` paints its row with. A second copy of `300`/`1000` here made the tile disagree with
- * the row, and `?? 0` painted a probe that never ran as a healthy one.
- */
+/** The probe's number and its sparkline are one reading, so both read `probeBand`, as `ServerList` does. */
 const probeVerdict = computed(() => probeBand(responseMs.value))
 /** Whether this entry has deploy steps, and how its last deploy went. */
 const deploy = computed(() => props.server.deploy)
@@ -147,11 +137,7 @@ const deployError = ref<string | null>(null)
 
 const jobError = ref<string | null>(null)
 
-/**
- * Runs the deploy and **waits**: the answer names the step that failed, and the restart after a
- * success is part of the same action. A refusal is shown where the button is rather than toasted,
- * because it is one sentence about the thing the person just pressed.
- */
+/** Runs the deploy and **waits**: the answer names the step that failed, and is shown beside the button. */
 async function runDeploy(): Promise<void> {
   busy.value = true
   deployError.value = null
@@ -225,18 +211,6 @@ async function clearBuffer(): Promise<void> {
   const outcome = await control.clearLogs(props.workspaceId, id)
   flash(outcome.ok ? `${id}: buffered logs cleared` : outcome.error, outcome.ok ? 'info' : 'error')
 }
-
-function ledClass(status: ServerStatus): string {
-  return {
-    running: 'led--running',
-    starting: 'led--starting',
-    stopping: 'led--stopped',
-    stopped: 'led--stopped',
-    backoff: 'led--starting',
-    crashed: 'led--crashed',
-    conflict: 'led--crashed',
-  }[status] ?? 'led--stopped'
-}
 </script>
 
 <template>
@@ -257,7 +231,7 @@ function ledClass(status: ServerStatus): string {
         <span v-if="!config.enabled" class="chip chip--neutral">disabled</span>
         <!--
           The config on disk is not what this process is running: a save writes config only. The
-          restart button below is the fix, so this is a signpost rather than a second control.
+          restart button below is the fix.
         -->
         <span v-if="server.restartRequired" class="chip chip--warn" title="the command, args, environment, port or a stop setting changed since this process started">
           restart to apply
@@ -278,7 +252,7 @@ function ledClass(status: ServerStatus): string {
         <button type="button" class="btn btn--sm" :disabled="busy || !config.enabled" @click="act('restart')">
           restart <kbd class="kbd">r</kbd>
         </button>
-        <!-- Only for an entry that declares steps: a button that always refused is permanent noise. -->
+        <!-- Only for an entry that declares steps: otherwise the button would always refuse. -->
         <button
           v-if="deploy !== undefined"
           type="button"

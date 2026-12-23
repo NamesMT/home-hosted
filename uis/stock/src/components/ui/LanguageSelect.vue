@@ -6,13 +6,8 @@ import { currentLocale, setLocale, t } from '@/i18n'
 import { LOCALES } from '@/i18n/locales'
 
 /**
- * The language picker, shared by the login page and Global settings.
- *
- * A `<select>`, not a listbox: it works with the keyboard and screen readers for free, and a native
- * menu renders an endonym in a font that has the coverage — which matters for `日本語`.
- *
- * Switching loads a chunk, so the control shows the pending choice at once and clears it when the
- * catalog lands, never snapping back.
+ * The language picker, shared by the login page and Global settings. A native `<select>`: it
+ * renders an endonym in a font that has the coverage, which matters for `日本語`.
  */
 const props = withDefaults(defineProps<{
   /** Stacked label for the settings form; a bare control for the login corner. */
@@ -26,7 +21,7 @@ const busy = ref(false)
 
 const options = computed<SelectOption[]>(() => LOCALES.map(locale => ({ value: locale.code, label: locale.name })))
 
-// While a catalog loads the switch is in flight; the select shows the target, not the old value.
+// Switching loads a chunk; the select shows the pending choice meanwhile, so it never snaps back.
 const pending = ref<string | null>(null)
 const value = computed<string>({
   get: () => pending.value ?? currentLocale(),

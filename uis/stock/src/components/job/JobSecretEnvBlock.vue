@@ -7,23 +7,13 @@ import { t } from '@/i18n'
 import * as api from '@/lib/api'
 
 /**
- * A **job's** secret values: the names it declares, a masked box for each, and a way to set or clear
- * one.
- *
- * The job half of `SecretEnvBlock.vue`, against the job's own write-only route. It is a second
- * component rather than a prop on the first because the two write through different clients
- * (`setJobSecrets` keys on the job id, `setServerSecrets` on the server id) — but the behaviour is
- * deliberately identical, because it is the same store and the same rule:
- *
- *  - **never show a value, and never receive one.** `secretEnvSet` says which declared names have one;
- *    a masked box writes one through `PUT /api/jobs/:id/secrets`.
- *  - **declaration is consent.** A name the job does not declare is refused by the route, so this
- *    only offers the names the form draft carries.
- *  - **a blank box is "leave it alone", never "clear it".** Remove is how a name is cleared.
- *
- * The names come from the **live draft**: a name typed into "Secret environment names" gets a box as
- * it is typed, and disappears when it is removed. `savedDeclared` is what the stored job declares, so
- * a name typed but not saved is marked and its box is inert — saying so beats a `400` to decode.
+ * A **job's** secret values: the names it declares, a masked box for each, and a way to set or
+ * clear one.
+ * The job half of `SecretEnvBlock.vue`, against the job's own write-only route: a value is never
+ * shown and never received, and a blank box means "leave it alone", never "clear it".
+ * The names come from the **live draft**, so a box appears as its name is typed. The route refuses
+ * a name the stored job does not declare, so a typed-but-unsaved name is marked and its box is
+ * inert.
  */
 const props = defineProps<{
   /** The job whose values these are. Empty while creating one — the panel keys values by job id. */
@@ -32,7 +22,7 @@ const props = defineProps<{
   workspaceId: string | null
   /** The names as the **form draft** lists them. */
   declared: string[]
-  /** What the **stored** job declares. A name in `declared` but not here is typed-not-saved. */
+  /** What the **stored** job declares. */
   savedDeclared: string[]
   /** From the view: the declared names whose values are stored. Names only, never values. */
   setNames: string[]
@@ -44,14 +34,12 @@ const declared = computed(() => props.declared)
 const saved = computed(() => new Set(props.savedDeclared))
 /** Which of them have a value. Always a subset of `declared`; a name absent here has none. */
 const isSet = computed(() => new Set(props.setNames))
-/** Nothing can be written before the job exists: the route keys on its id. */
 const noJob = computed(() => props.jobId.trim().length === 0)
-/** A name that is typed in the form but not in the stored job: no value until it is saved. */
+/** Typed in the form but not in the stored job: no value until it is saved. */
 const unsaved = (name: string): boolean => !saved.value.has(name)
 /** A name that cannot take a value right now, and why. */
 const inert = (name: string): boolean => noJob.value || unsaved(name)
 
-/** One box per declared name, blank — a blank box is "leave it alone", never "clear it". */
 const drafts = reactive<Record<string, string>>({})
 const busy = ref<string | null>(null)
 const error = ref<string | null>(null)
@@ -71,12 +59,10 @@ watch(declared, (names) => {
 
 async function save(name: string): Promise<void> {
   const value = drafts[name] ?? ''
-  // A blank box means "do not touch it": sending an empty value would store one, and an empty
-  // variable reads as unset anyway — Remove is the way to clear a name.
+  // Blank means "do not touch it"; Remove is the way to clear a name.
   if (value.length === 0)
     return
-  // A name that is typed but not saved is not declared in the stored job, so the route would answer
-  // 400. The box is disabled, and this is the same rule for a keyboard submit.
+  // The route would answer 400: the disabled box's rule, for a keyboard submit.
   if (inert(name))
     return
   busy.value = name
@@ -130,10 +116,6 @@ async function remove(name: string): Promise<void> {
     <p v-else-if="noJob" class="text-2xs leading-4 text-warn">
       {{ t('jobs.secretsNeedJob') }}
     </p>
-    <!--
-      One line for the whole group rather than only the per-name badge: a name typed but not saved
-      cannot take a value, and saying why once beats repeating it on every row.
-    -->
     <p v-else-if="declared.some(name => unsaved(name))" class="text-2xs leading-4 text-warn">
       {{ t('jobs.secretsSaveFirst') }}
     </p>
@@ -152,8 +134,8 @@ async function remove(name: string): Promise<void> {
       </div>
       <div class="flex items-center gap-2">
         <!--
-          `type="password"` and no `autocomplete`, so a browser never offers to save it and a
-          shoulder-surfer sees dots. The panel never sends a value back, so this box is always empty.
+          `new-password`, so a browser never fills in a saved one. The panel never sends a value back,
+          so this box is always empty.
         -->
         <input
           v-model="drafts[name]"
@@ -169,10 +151,7 @@ async function remove(name: string): Promise<void> {
         <AppButton size="sm" :disabled="inert(name) || busy === name || (drafts[name] ?? '').length === 0" @click="save(name)">
           {{ t('secretEnv.save') }}
         </AppButton>
-        <!--
-          Removing a stored value is destructive and irreversible — the panel never shows it back, so
-          it cannot be recovered. It confirms in a popover, and `cancel` comes first in tab order.
-        -->
+        <!-- Irreversible: the panel never shows a stored value back. -->
         <ConfirmButton
           v-if="isSet.has(name)"
           size="sm"

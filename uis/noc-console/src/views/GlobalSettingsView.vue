@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AuthStatus, BackupScope, BackupsView, ControlView } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
-import type { BackupFile, BackupPathEntry, SettingsSaveResult, SettingsView } from '@/lib/api'
+import type { BackupFile, BackupPathEntry, SettingsSaved, SettingsView } from '@/lib/api'
 import { offsiteForm } from '@shared/backup-offsite-form'
 import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
@@ -27,14 +27,13 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
 import { describeCopy, describeScope } from '@/lib/backupSelection'
 import { waitForEndpoint } from '@/lib/endpoint'
-import { formatBytes, formatDateTime } from '@/lib/format'
+import { formatBytes, formatChangeValue, formatDateTime } from '@/lib/format'
 import { secondsOf } from '@/lib/forms'
 import { authConfig, buildGlobalPatch, repairGlobalForm } from '@/lib/settingsPatch'
 
 /**
- * The panel-wide groups: listener, authentication, TLS, host vitals and backups.
- * Server defaults, log retention, notifications and DDNS belong to a workspace
- * and live on the workspace settings page.
+ * The panel-wide groups. Server defaults, log retention, notifications and DDNS belong to a
+ * workspace and live on the workspace settings page.
  */
 const control = useControlPlane()
 const sessionApi = useSession()
@@ -156,8 +155,7 @@ function fillBackups(): boolean {
     enabled: configured.backups.enabled,
     keep: configured.backups.keep,
     includePaths: arrayToLines(configured.backups.includePaths),
-    // Absent means an older panel: read as "off", which is what the schema default says, rather
-    // than inventing a schedule the panel cannot honour.
+    // Absent means an older panel, which has no schedule to honour: the schema default says "off".
     scheduleEnabled: (configured.backups.schedule?.intervalMs ?? 0) > 0,
     // Rounded for display only; the patch leaves `intervalMs` out unless the field was edited.
     scheduleHours: Math.max(1, Math.round((configured.backups.schedule?.intervalMs ?? 0) / 3_600_000) || 1),
@@ -172,7 +170,7 @@ function fillBackups(): boolean {
 /** The scope dialog: opened from the backups block, written into the form on apply. */
 const scopeOpen = ref(false)
 
-/** What the saved scope is, in one line — the wording lives beside the capture rules. */
+/** What the saved scope is, in one line. */
 const scopeSummary = computed(() => describeScope(form.backups.scheduleScope))
 
 const FILLERS: Record<FormBlock, () => boolean> = {
@@ -196,10 +194,9 @@ function blockSnapshot(block: FormBlock): unknown {
 }
 
 /**
- * True when a block was filled from live state and edited since, so the next
- * frame must leave it alone. A block that was never filled is always free: the
- * schema defaults differ from the live config (`auth.enabled`, `backups.enabled`)
- * and would otherwise look like a pending edit that blocks its own first fill.
+ * True when a block was filled from live state and edited since, so the next frame must leave it
+ * alone. A block that was never filled is always free: its schema defaults differ from the live
+ * config and would otherwise look like a pending edit.
  */
 function isBlockEdited(block: FormBlock): boolean {
   const snapshot = snapshots[block]
@@ -262,8 +259,6 @@ const pendingPatch = computed(() => {
   const view = controlView.value
   if (!view)
     return null
-  // The policy itself is `@/lib/settingsPatch`: a rule about what a save writes, tested there
-  // without mounting this page. This view owns only the form and its snapshots.
   if (settings.value !== null)
     repairGlobalForm(form, view, settings.value.host, settings.value.backups)
   return buildGlobalPatch({
@@ -323,12 +318,6 @@ const currentSnapshot = computed<Patch>(() => {
 
 const changes = computed(() => (pendingPatch.value === null ? [] : describeChanges(pendingPatch.value as Patch, currentSnapshot.value)))
 
-function formatChangeValue(value: unknown): string {
-  if (value === undefined)
-    return 'unset'
-  return typeof value === 'string' ? value : JSON.stringify(value)
-}
-
 function saveFromDialog(): void {
   changesOpen.value = false
   void saveSettings()
@@ -370,9 +359,7 @@ async function saveSettings(): Promise<void> {
       snapshots,
     })
     if (Object.keys(globalPatch).length === 0) {
-      // As on the workspace page: the note at the end of this scrolling body measured **2269 px**
-      // below the Save button at 1280x900, so the outcome was invisible without scrolling to the
-      // bottom. Flash the same words the console uses elsewhere, and keep the inline note.
+      // The inline note sits at the end of a long scrolling body, so flash the outcome as well.
       flash('nothing changed')
       settingsMessage.value = 'nothing changed'
       return
@@ -384,11 +371,10 @@ async function saveSettings(): Promise<void> {
       flash(outcome.error, 'error')
       return
     }
-    const saved: SettingsSaveResult = outcome.value
+    const saved: SettingsSaved = outcome.value
 
     settings.value = saved
-    // What was saved is what live state holds now, so every block may follow it
-    // again — including the ones this save just brought back in sync.
+    // What was saved is what live state holds now, so every block may follow it again.
     forgetSnapshots()
     applySettings()
 
@@ -473,17 +459,10 @@ const restoreOpen = ref(false)
 /** Which archive the restore dialog starts on; `null` lets it pick. */
 const restoreSource = ref<{ kind: 'stored', name: string } | null>(null)
 
-/**
- * The capture model and the archives on disk.
- *
- * Not part of the state frame any more: building it reads every workspace's secrets file and stats
- * every archive, while the frame is rebuilt about thirteen times a second. Fetched when a dialog
- * opens, and refetched after anything that changes the list.
- */
+/** The capture model and the archives on disk; see `useBackupSelection` for why they are fetched. */
 const selection = useBackupSelection()
 
-// The archive list and the declared data paths are page content, so fetch them with the page rather
-// than when a dialog opens — one fetch serves the list, the tree and the scope editor.
+// Page content, so fetched with the page: one fetch serves the list, the tree and the scope editor.
 onMounted(() => { void selection.load() })
 const backupsView = computed<BackupsView | null>(() => control.backups.value)
 
@@ -547,7 +526,6 @@ async function changeBackup(change: () => Promise<unknown>): Promise<void> {
   backupError.value = null
   try {
     await change()
-    // The archive list lives in the selection model, so the frame refresh does not update it.
     await selection.load()
     await control.refresh()
   }
@@ -909,12 +887,7 @@ async function revertUi(): Promise<void> {
             <AccountsSection :workspaces="workspaces" :servers="declaredServers" />
             <AuditSection />
 
-            <!--
-              A note, and **no controls**: the table above creates, lists and revokes tokens. These
-              buttons used to drive the pre-0.14 single token, and once tokens were named they became
-              a trap — "Revoke token" called the legacy route, which only removes the token whose id is
-              `default`, so with a token named anything else it reported success and changed nothing.
-            -->
+            <!-- A note, and **no controls**: the table above creates, lists and revokes tokens. -->
             <p class="note">
               Scripts and apps send a token as <code>Authorization: Bearer …</code>. Changing the
               password does not revoke one; revoke it in the table above.

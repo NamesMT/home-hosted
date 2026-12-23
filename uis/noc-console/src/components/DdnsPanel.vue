@@ -99,9 +99,8 @@ function syncPatch(): void {
     patch.value = null
     return
   }
-  // `intervalMs` and `ttl` are required numbers, and an emptied box reports `''` — which the
-  // server's `ddnsConfigSchema` rejects, and this path has no client-side schema to catch it
-  // first. Put the live value back, so the field drops out of the change instead of failing it.
+  // `intervalMs` and `ttl` are required numbers, and an emptied box reports `''`, which the panel
+  // rejects. Put the live value back, so the field drops out of the change instead of failing it.
   repairNumbers(draft.value as unknown as Record<string, unknown>, baseline.value as unknown as Record<string, unknown>)
   patch.value = ddnsConfigEquals(draft.value, baseline.value) ? null : toDdnsConfig(draft.value)
 }
@@ -153,8 +152,8 @@ onMounted(() => {
 // A draft edit is news for the page: it owns the Save that will write it.
 watch(draft, syncPatch, { deep: true })
 
-// Watching the ids, not the array: pushing onto `draft.accounts` mutates the same
-// array the computed hands back, which Vue would not see as a change.
+// Watching the ids, not the array: pushing onto `draft.accounts` mutates the same array the
+// computed hands back, which Vue would not see as a change.
 watch(accountIds, () => {
   if (!accounts.value.some(account => account.id === newDomain.account))
     newDomain.account = accounts.value[0]?.id ?? ''

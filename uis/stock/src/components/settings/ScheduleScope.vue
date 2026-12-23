@@ -12,17 +12,12 @@ import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 import { t } from '@/i18n'
 
 /**
- * What an automatic backup captures.
- *
- * The schedule used to take the full default scope and there was no way to change that. This edits
- * the same two-level tree the create dialog offers and stores the result in the CLI's own two
- * modes: "only these" is `--include`, "everything except" is `--all --exclude`.
- *
- * `null` is the whole default scope — every workspace plus `includePaths` — which is what an
- * untouched config has always meant, and what a workspace declared tomorrow will be captured by.
- *
- * The tree is edited on a draft inside the dialog, like the create dialog's: a live two-way binding
- * between the ticks and the stored scope would re-seed the tree from the value the tree produced.
+ * What an automatic backup captures: "only these" is the CLI's `--include`, "everything except" is
+ * `--all --exclude`.
+ * `null` is the whole default scope (every workspace plus `includePaths`), which also covers a
+ * workspace declared tomorrow.
+ * The tree is edited on a draft inside the dialog: a live binding would re-seed it from the value
+ * it just produced.
  */
 const props = defineProps<{
   /** The panel's capture tree; null until `/api/backups` lands, which is not the same as empty. */
@@ -41,7 +36,7 @@ function seed(saved: BackupScope | null): EntryChoice[] {
   if (saved === null)
     return tree
   // An id covers itself and everything under it, in both modes: `workspace:default` is every leaf,
-  // and naming one leaf keeps its entry listed — otherwise a saved scope reopens showing nothing.
+  // and naming one leaf keeps its entry listed.
   const covers = (id: string): boolean => saved.ids.some(entry => id === entry || id.startsWith(`${entry}:`))
   const wanted = saved.mode === 'only'
   for (const entry of tree) {
@@ -74,8 +69,8 @@ const summary = computed(() => {
 function apply(): void {
   if (nothingPicked.value)
     return
-  // A tree with nothing left out stores as no scope at all: the two capture the same thing today,
-  // and only the empty setting also covers a workspace declared tomorrow.
+  // A tree with nothing left out stores as no scope at all, which also covers a workspace declared
+  // tomorrow.
   scope.value = outcome.value.kind === 'scope' ? outcome.value.scope : null
   open.value = false
 }

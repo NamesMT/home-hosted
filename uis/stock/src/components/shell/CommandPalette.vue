@@ -170,10 +170,7 @@ const commands = computed<PaletteCommand[]>(() => {
     })
   }
 
-  // Section labels are catalog keys: the section list and its sidebar rail share one wording.
-  // These keys are the settings pages' own section titles, read from the same catalog entry
-  // the page renders — four of them used to point at `settings.<x>.title` keys that exist
-  // nowhere, so the palette listed `Global setting: settings.backups.title` verbatim.
+  // Section labels are the settings pages' own section titles, read from the same catalog entries.
   const globalSections = [
     ['listener', 'views.globalSettings.sectionListener'],
     ['authentication', 'views.globalSettings.sectionAuthentication'],
@@ -367,9 +364,10 @@ onScopeDispose(() => window.removeEventListener('keydown', onGlobalKey))
             >
               <component :is="command.icon" class="size-4 shrink-0" :class="flat[activeIndex]?.id === command.id ? 'text-accent' : 'text-faint'" />
               <span class="min-w-0 flex-1 truncate text-sm">{{ command.title }}</span>
-              <!-- `shrink-0` here held the detail at its full width, so a long server id
-                   squeezed the row's own title to zero and pushed the chevron off the
-                   dialog. Cap it and let it ellipsize: the title names the action. -->
+              <!--
+                Capped, so a long server id ellipsizes instead of squeezing the row's own title to
+                zero.
+              -->
               <span v-if="command.detail" class="min-w-0 max-w-[45%] shrink truncate font-mono text-2xs text-faint">{{ command.detail }}</span>
               <ChevronRight class="size-3.5 shrink-0 text-faint opacity-0 transition-opacity duration-100" :class="{ 'opacity-100': flat[activeIndex]?.id === command.id }" />
             </button>

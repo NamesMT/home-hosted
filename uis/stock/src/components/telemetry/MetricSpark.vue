@@ -12,23 +12,22 @@ const props = withDefaults(defineProps<{
   /**
    * Fixed ceiling. For CPU, pass the machine's capacity (`cpus * 100`), not `100`: a server's
    * figure is summed over its process tree, so a multi-core workload legitimately reads 400%.
-   * A ceiling of 100 clipped the line flat at the top and made such a server look pinned.
    */
   max?: number | null
   /** Tailwind text colour class; the sparkline inherits `currentColor`. */
   colorClass?: string
   height?: number
-  /** Seconds between samples, used for the hover time offset. */
-  sampleMs?: number
   emptyHint?: string
 }>(), {
   max: null,
   colorClass: 'text-accent',
   height: 30,
-  sampleMs: 5000,
   /** Absent falls back to the catalog at render time, never to a module-scope `t()`. */
   emptyHint: undefined,
 })
+
+/** Between two samples, for the hover time offset. */
+const SAMPLE_MS = 5000
 
 const hoverIndex = ref<number | null>(null)
 
@@ -49,7 +48,7 @@ const offset = computed(() => {
   const fromEnd = props.values.length - 1 - index
   if (fromEnd <= 0)
     return null
-  const seconds = Math.round((fromEnd * props.sampleMs) / 1000)
+  const seconds = Math.round((fromEnd * SAMPLE_MS) / 1000)
   return seconds < 60 ? `−${seconds}s` : `−${Math.round(seconds / 60)}m`
 })
 </script>

@@ -1,12 +1,10 @@
+import type { ServerStatus } from '@shared/contracts'
 import type { CpuBand } from '@shared/cpu-scale'
 import type { ProbeBand } from '@shared/probe-latency'
 
 /**
- * The ways this UI paints a band: an SVG stroke and a `metric__v` modifier class.
- *
- * Both maps live here because the list and the detail page show the same reading, and a table of
- * colours copied into each is how they start disagreeing. `Record<…, …>` is what keeps them total: a
- * new band is a compile error here rather than a silently unstyled value.
+ * The ways this UI paints a band: an SVG stroke and a `metric__v` modifier class. `Record<…, …>`
+ * keeps the maps total, so a new band is a compile error here.
  */
 
 /** The sparkline's stroke. An absent reading is dim, never accent — it is not a healthy zero. */
@@ -27,10 +25,8 @@ export const CPU_VALUE_CLASS: Record<CpuBand, string> = {
 
 /**
  * The probe latency's verdict, painted in the three vocabularies this UI has: a sparkline stroke, a
- * `metric__v` modifier on the detail tile's number, and a plain cell modifier on the list row.
- *
- * The verdict itself is `probeBand` — one function, so these maps cannot disagree about *when* a
- * reading is slow. Each is total over `ProbeBand`, so a new band is a compile error here.
+ * `metric__v` modifier on the detail tile's number, and a plain cell modifier on the list row. The
+ * verdict itself is `probeBand`.
  */
 export const PROBE_STROKE: Record<ProbeBand, string> = {
   unknown: 'var(--dim)',
@@ -52,4 +48,17 @@ export const PROBE_CELL_CLASS: Record<ProbeBand, string> = {
   ok: '',
   warn: 'warn',
   danger: 'danger',
+}
+
+/** A status LED's modifier; a status a newer panel added reads as stopped. */
+export function ledClass(status: ServerStatus): string {
+  return {
+    running: 'led--running',
+    starting: 'led--starting',
+    stopping: 'led--stopped',
+    stopped: 'led--stopped',
+    backoff: 'led--starting',
+    crashed: 'led--crashed',
+    conflict: 'led--crashed',
+  }[status] ?? 'led--stopped'
 }

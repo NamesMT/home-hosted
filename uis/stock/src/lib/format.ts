@@ -3,7 +3,6 @@ import { formatClockIso, formatDateTimeIso, formatAgo as sharedFormatAgo, format
 import { currentLocale, t } from '@/i18n'
 import { localeMeta } from '@/i18n/locales'
 
-// `formatRatio` carries no words, so it is the one the UIs can share outright.
 export { formatRatio } from '@shared/ui-format'
 
 /**
@@ -70,13 +69,9 @@ function momentText(value: number, name: DurationUnit, sign: 1 | -1): string {
 }
 
 /**
- * The stock UI's duration words, in the reader's language.
- *
- * `Intl` does the work rather than a catalog: it knows each language's word order, abbreviations and
- * plurals, so nothing needs translating by hand as languages are added.
- *
- * English is the deliberate exception — `narrow` keeps its original `12s ago`, where `short` reads
- * `12 sec. ago`; `narrow` is wrong for the others, where Russian and French lose the direction word.
+ * The stock UI's duration words, in the reader's language, from `Intl` rather than a catalog.
+ * English is the deliberate exception: `narrow` gives `12s ago`, where `short` reads `12 sec. ago`;
+ * `narrow` is wrong for the others, where Russian and French lose the direction word.
  */
 const words: DurationWords = {
   span: (value, name, tail) => (tail === null ? unitText(value, name) : `${unitText(value, name)} ${unitText(tail.value, tail.unit)}`),
@@ -107,13 +102,8 @@ export function formatClockMs(ts: number): string {
 }
 
 /**
- * The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone.
- *
- * It used to be `toLocaleString(activeLocaleTag(), …)`, which meant the same moment read `Nov 17,
- * 2026, 10:11:43` here, `11/17/2026, 10:11:43` in noc-console and `2026年11月17日 …` once the UI was
- * switched to Japanese. A control panel is read across languages and compared against log lines, so
- * the date is ISO in every one of them: sortable, unambiguous, and identical in the panel and the CLI.
- * See `formatDateIso` in `@shared/ui-format` for the full argument.
+ * The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone, in every language. See
+ * `formatDateIso` in `@shared/ui-format` for why.
  */
 export function formatDateTime(ts: number): string {
   return formatDateTimeIso(ts)

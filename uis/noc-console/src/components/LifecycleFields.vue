@@ -2,8 +2,8 @@
 import type { HealthConfig, RestartConfig, StopConfig } from '@shared/contracts'
 import { computed } from 'vue'
 
-// Models hold the caller's reactive objects, so editing a field updates the form
-// the parent will submit.
+// Models hold the caller's reactive objects, so editing a field updates the form the parent will
+// submit.
 const restart = defineModel<RestartConfig>('restart', { required: true })
 const health = defineModel<HealthConfig>('health', { required: true })
 const stop = defineModel<StopConfig>('stop', { required: true })

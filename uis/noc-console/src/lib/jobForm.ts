@@ -4,15 +4,9 @@ import type { CronSummary } from '@shared/cron'
 import { cronClock, cronSummary, nextCronRuns, parseCron } from '@shared/cron'
 
 /**
- * The console's job form, as data.
- *
- * Same shape as `@/lib/serverForm`: the fields a job has, what each is called, and which of them a
- * block holds. It exists because the console already renders its server form this way, and a job form
- * typed straight into the view would be the second spelling of a field catalogue — the drift the
- * `FORM_LAYOUT` extraction was made to stop.
- *
- * A job's `id` is deliberately **absent**: it names the run's log file, its run history and its stored
- * secret values, so it cannot be edited. The sheet shows it as a read-only line with that reason.
+ * The console's job form, as data, the same shape as `@/lib/serverForm`.
+ * A job's `id` is deliberately **absent**: it names the run's log file, its run history and its
+ * stored secret values, so it cannot be edited.
  */
 
 /** Every field either mode draws, under the name the form object carries. */
@@ -54,11 +48,7 @@ export interface JobFormSection {
   slots?: Array<{ after: JobFieldKey, name: string }>
 }
 
-/**
- * The fields, spelled once.
- *
- * Only the command is required after choosing an id.
- */
+/** The fields, spelled once. */
 export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
   label: { label: 'label', control: 'text', placeholder: 'falls back to the id' },
   description: { label: 'description', control: 'text', placeholder: 'what it does, for whoever reads this next', full: true },
@@ -92,12 +82,8 @@ export const JOB_FIELDS: Record<JobFieldKey, JobFieldSpec> = {
 }
 
 /**
- * How the sheet lays its fields out.
- *
- * The secret **names** and their value boxes are one group, and the value block is anchored after the
- * names field rather than appended to the end of the form: a section-level slot can only render after
- * the whole block, which is how the same panel ended up 1897 px from the names that declare it in the
- * server form. The anchor is data here for exactly that reason.
+ * How the sheet lays its fields out. The value boxes are anchored after the secret **names** field,
+ * because a section-level slot can only render after the whole block.
  */
 export const JOB_FORM_LAYOUT: JobFormSection[] = [
   {
@@ -136,10 +122,8 @@ export function blankJobForm(): JobForm {
 }
 
 /**
- * The form for an **existing** job, filled from the stored entry.
- *
- * Never from the blank form: a sheet that opened on the defaults would reset the `cwd`, the timeout
- * and `enabled` on the first save, and the person would only find out when the job next ran.
+ * The form for an **existing** job, filled from the stored entry. Never from the blank form, whose
+ * defaults would overwrite the stored fields on the first save.
  */
 export function jobFormFrom(job: JobRow): JobForm {
   return {
@@ -167,11 +151,8 @@ export function jobSecretNames(text: string): string[] {
 }
 
 /**
- * What the sheet sends, for either mode.
- *
- * A whole-field patch: every field the sheet draws is here, because a key left out means "keep what
- * is stored", and the person is looking at what is stored. `id` is not here — the route keys on it,
- * and a changed one would orphan the job's log, history and secrets.
+ * What the sheet sends, for either mode. A whole-field patch, because a key left out means "keep
+ * what is stored". `id` is not here: the route keys on it.
  */
 export function jobFormPayload(form: JobForm): {
   label: string | null
@@ -202,11 +183,8 @@ export function jobFormPayload(form: JobForm): {
 }
 
 /**
- * The **create** body: the patch, with a null `label` **omitted** rather than sent.
- *
- * `label: null` is legal on create (`labelOrNullSchema`) and writes `"label": null` into
- * `jobs.config.json` — a key with no value, where the file's own convention is to leave it out and let
- * a display fall back to the id. A patch keeps `null`, because there it means *clear it*.
+ * The **create** body: the patch, with a null `label` **omitted**. Sent, it would write `"label":
+ * null` into `jobs.config.json`; in a patch `null` means *clear it*.
  */
 export function jobCreateBody(id: string, form: JobForm): Omit<ReturnType<typeof jobFormPayload>, 'label' | 'description'> & { id: string, label?: string, description?: string } {
   const { label, description, ...rest } = jobFormPayload(form)

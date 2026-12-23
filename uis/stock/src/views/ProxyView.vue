@@ -103,11 +103,9 @@ const blockedReasons = computed(() => (routesChanged.value ? [] : liveProblems.v
 
 const snapshots: { listener?: unknown, routes?: unknown } = {}
 /**
- * The route table this page was **filled with**.
- *
- * A replaced list is all-or-nothing on the wire, so the patch is a three-way merge against this:
- * without it, saving a listener field sends the route drafts alone and deletes a route another
- * client added while this page was open.
+ * The route table this page was **filled with**. The patch is a three-way merge against it: the
+ * list is replaced on the wire, so without it a save deletes a route another client added
+ * meanwhile.
  */
 let filledRouteTable: ProxyRoute[] | undefined
 

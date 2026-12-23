@@ -1,16 +1,9 @@
 /*
- * The tap-target floor both UIs adopt — imported by `uis/stock` and `uis/noc-console`.
+ * The tap-target floor both UIs import: a control is at least 24 px at normal density and at least
+ * 44 px under `@media (pointer: coarse)`. Both are `min-*`, so only a box that is too small grows.
  *
- * A 14–20 px glyph is not a target: a thumb lands on the neighbour, and beside a dense row of
- * actions the neighbour is a different action. So a control is at least 24 px at normal density
- * (the chrome stays dense) and at least 44 px under `@media (pointer: coarse)`, which is what a
- * finger reports. Both are `min-*`, so only a box that is *too small* grows: the desktop layout
- * is untouched and a touch device gets the real guideline.
- *
- * One file, keyed on the shapes both UIs already render, rather than a rule at each call site —
- * thirty patched controls is thirty chances to miss the next one. Each exception says so where
- * it is made: a tick and a switch keep their small visual box and the box *around* them takes
- * the floor.
+ * Keyed on the shapes both UIs render rather than on call sites. A tick and a switch keep their
+ * small visual box, and the box *around* them takes the floor.
  */
 
 :root {
@@ -46,16 +39,15 @@ input:not([type='checkbox']):not([type='radio']):not([type='range']) {
   min-height: var(--hh-tap);
 }
 
-/* A file input renders a `::file-selector-button` that is the actual target, and at 19 px it was
-   the one control the floor missed (measured at 390 px: 366×19 in noc-console, 328×39.6 in stock).
-   Both parts take it, so the whole control is tappable rather than the strip beside it. */
+/* A file input's `::file-selector-button` is the actual target; both parts take the floor, so the
+   whole control is tappable. */
 input[type='file'],
 input[type='file']::file-selector-button {
   min-height: var(--hh-tap);
 }
 
-/* A tick is 13–14 px on purpose: a 44 px checkbox reads as a cartoon. Both UIs wrap it in a
-   `<label>`, and a label forwards the tap to the input inside it, so the label is the target. */
+/* A tick stays 13–14 px. Both UIs wrap it in a `<label>`, which forwards the tap to it, so the
+   label is the target. */
 label:has(> input[type='checkbox']) {
   min-height: var(--hh-tap);
 }

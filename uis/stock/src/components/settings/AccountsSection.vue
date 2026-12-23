@@ -15,16 +15,10 @@ import * as api from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
 /**
- * The panel's **accounts**: one credential signs in to the panel and authenticates the API.
- *
- * This is what replaced the password section and the token table. A row is one account — its id, the
- * scopes it holds, whether it is disabled, and where it may act — and creating one shows its secret
- * exactly once, because only a hash is stored.
- *
- * **Two things are refused by design**, and the refusal is what makes the page safe: you cannot
- * revoke the account you are signed in as (that is a mistake, not an attack), and you cannot revoke
- * the last account that can sign in (that would leave the panel with no way in). Both are answered
- * with a sentence that says so, not a greyed-out button that does not explain itself.
+ * The panel's **accounts**: one credential signs in to the panel and authenticates the API. A
+ * secret is shown exactly once, because only a hash is stored.
+ * The panel refuses to revoke the account you are signed in as and the last one that can sign in;
+ * each refusal is shown as the sentence it answers with.
  */
 const props = withDefaults(defineProps<{
   /** The workspaces an account may be limited to. */
@@ -47,11 +41,7 @@ const scopes = ref<string[]>(['read'])
 /** `every` sends no limit; `selected` sends `picked`. */
 const workspaceMode = ref<'every' | 'selected'>('every')
 const picked = ref<string[]>([])
-/**
- * The server grant, three ways and not two: absent is every server, `[]` is none, a list is those ids.
- * `none` exists because "may not start anything" is what a diagnosis-only agent needs, and the API
- * cannot say it with an empty selection at the same time as "no limit".
- */
+/** The server grant, three ways and not two: absent is every server, `[]` is none, a list is those ids. */
 const serverMode = ref<ServerMode>('every')
 const serverPicked = ref<string[]>([])
 /** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
@@ -60,12 +50,8 @@ const formError = ref<string | null>(null)
 const minted = ref<{ id: string, secret: string } | null>(null)
 
 /**
- * The scopes a person may grant, with the copy for each.
- *
- * Which of them a **workspace limit cannot narrow** comes from the panel (`scopes` on the accounts
- * answer), not from a list here: `proxy` and `admin` are panel-wide, and two UIs deciding that for
- * themselves is how the asterisk would come to mean two different things. Until that answer arrives
- * the mark is simply absent, which is honest — it is not a claim that every scope is narrowable.
+ * The scopes a person may grant, with the copy for each. Which of them a **workspace limit cannot
+ * narrow** comes from the panel's answer, not from a list here, so both UIs mark the same ones.
  */
 const SCOPE_OPTIONS = [
   { value: 'read', label: t('settings.accounts.scopeRead'), hint: t('settings.accounts.scopeReadHint') },
@@ -76,7 +62,6 @@ const SCOPE_OPTIONS = [
   { value: 'admin', label: t('settings.accounts.scopeAdmin'), hint: t('settings.accounts.scopeAdminHint') },
 ]
 
-/** The scopes the panel says a workspace limit cannot narrow, so the UI can mark them `*`. */
 const panelWide = ref<Set<string>>(new Set())
 
 /** `admin*` — the asterisk the note below the list explains. */
@@ -161,10 +146,9 @@ function closeForm(): void {
 }
 
 const workspaceLimit = computed<string[] | null>(() => (workspaceMode.value === 'every' ? null : picked.value))
-/** The ids a grant may cover, grouped the way the guard compares them: one per id, all its workspaces. */
+/** The ids a grant may cover, one per id with all its workspaces. */
 const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
-/** Absent is every server, `[]` is none, a list is those ids — the API's three meanings, spelled out. */
 const serverLimit = computed<string[] | null>(() => serverGrant(serverMode.value, serverPicked.value))
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
 const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
@@ -261,15 +245,7 @@ async function toggleEnabled(account: AccountRow): Promise<void> {
   }
 }
 
-/**
- * The shared timestamp helper — ISO, in the host's timezone, like every other date in the panel.
- *
- * A local `Intl.DateTimeFormat(undefined, …)` used to be here, and it followed the **browser**, which
- * is not the panel's language: with the UI set to 日本語 this one column still rendered
- * `Nov 16, 2026, 12:57 AM` while every other timestamp read `2026年11月17日 04:48:03` — measured in
- * Chromium on `/global/settings`. Dates are no longer localised at all (see `formatDateIso`): every
- * surface reads `YYYY-MM-DD HH:MM:SS`, so this column cannot drift from its neighbours again.
- */
+/** ISO in the host's timezone, like every other date in the panel; never the browser's locale. */
 function when(ms: number | undefined): string {
   if (ms === undefined)
     return t('settings.accounts.neverUsed')
@@ -292,10 +268,7 @@ function when(ms: number | undefined): string {
           <code class="min-w-0 flex-1 truncate font-mono text-xs">{{ minted.secret }}</code>
           <CopyButton :value="minted.secret" />
         </div>
-        <!--
-          The header a script sends. Split so the interpolation is not read as copy: the prefix is a
-          protocol literal, which no catalog translates, and the value is data.
-        -->
+        <!-- The header a script sends. Split so the untranslated protocol prefix is not read as copy. -->
         <p class="mt-1 text-2xs text-faint">
           <code class="font-mono">Authorization: Bearer {{ minted.id }}:{{ minted.secret }}</code>
         </p>
@@ -309,12 +282,7 @@ function when(ms: number | undefined): string {
       <p v-if="loading" class="text-xs text-muted">
         {{ t('settings.accounts.loading') }}
       </p>
-      <!--
-        The table scrolls in its own box: at 320 px its five columns want 346 px and, unwrapped,
-        they grew the page scroller to 377 px — so `revoke` (329–377) sat past the right edge of a
-        320 px window and the whole page scrolled sideways instead of the table. `RouteTable`
-        wraps its table the same way.
-      -->
+      <!-- The table scrolls in its own box, so its actions stay reachable on a phone. -->
       <div v-else-if="accounts.length > 0" class="overflow-x-auto scroll-hint-x">
         <table class="w-full text-left text-xs">
           <thead>
@@ -369,9 +337,9 @@ function when(ms: number | undefined): string {
                     {{ t('common.edit') }}
                   </AppButton>
                   <!--
-                  Disabling ends that account's sessions, so it is a destructive act and confirms —
-                  the repo's rule. **Enabling** is not: it hands access back and needs no ceremony.
-                -->
+                    Disabling ends that account's sessions, so it confirms; **enabling** needs no
+                    ceremony.
+                  -->
                   <ConfirmButton
                     v-if="account.enabled"
                     :label="t('settings.accounts.disable')"
@@ -434,7 +402,6 @@ function when(ms: number | undefined): string {
               </span>
             </label>
           </div>
-          <!-- One note for the whole list: repeating it beside each marked scope would be noise. -->
           <p v-if="panelWide.size > 0" class="mt-1.5 text-2xs leading-4 text-faint">
             {{ t('settings.accounts.panelWideNote') }}
           </p>

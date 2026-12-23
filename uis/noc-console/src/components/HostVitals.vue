@@ -9,10 +9,7 @@ import { formatAgo, formatBytes, formatDuration, pct } from '@/lib/format'
 const control = useControlPlane()
 
 const host = computed(() => control.host.value)
-/**
- * Every number on this page comes from `hostReadings`, so a host that has never been sampled shows
- * `—` here exactly as `/api/metrics` omits the series it would otherwise publish as `0`.
- */
+/** Every number on this page comes from `hostReadings`, so a host that has never been sampled shows `—`. */
 const readings = computed(() => hostReadings(host.value))
 const disks = computed(() => readings.value.disks)
 const alerts = computed(() => host.value?.alerts ?? [])
@@ -32,11 +29,8 @@ function pushCapped(series: number[], value: number | null | undefined): void {
 }
 
 /**
- * Why a reading is absent, when the reason is the **platform** and not "not sampled yet".
- *
- * Both render as `—`, and they need different words: one resolves on the next sample, the other
- * never will on this machine. `hostReadings` carries the names so the page does not have to guess
- * from a zero or from the OS.
+ * Why a reading is absent, when the reason is the **platform** and not "not sampled yet": both
+ * render as `—`, but one resolves on the next sample and the other never will on this machine.
  */
 const platformLimited = computed(() => new Set(readings.value.unmeasured))
 
@@ -48,10 +42,8 @@ watch(() => host.value?.sampledAt, () => {
 }, { immediate: true })
 
 /**
- * Load is a *count* of runnable tasks, not a share: `1.00` is one core's worth, and on a 24-core
- * host that is nothing. The old bands painted that red at `1`. The band now comes from
- * `hostReadings`, measured against `loadAlertPerCpu` — the threshold this panel actually notifies
- * on — so a number a person raised to 4 is not painted as a breach while the alert stays silent.
+ * Load is a *count* of runnable tasks, not a share: `1.00` is one core's worth. Its band is
+ * measured against `loadAlertPerCpu`, the threshold the panel notifies on.
  */
 const loadTone = computed<'accent' | 'warn' | 'danger'>(() =>
   readings.value.loadBand === 'danger' ? 'danger' : readings.value.loadBand === 'warn' ? 'warn' : 'accent',
@@ -154,7 +146,6 @@ const loadTone = computed<'accent' | 'warn' | 'danger'>(() =>
         <div v-if="platformLimited.has('swap')" class="metric__sub">
           unavailable on this platform
         </div>
-        <!-- The bar's colour is the panel's own verdict, not a literal: see `hostReadings`. -->
         <MeterBar :value="readings.swapUsedPercent" :tone="readings.swapBand ?? 'ok'" />
       </div>
       <div class="metric">

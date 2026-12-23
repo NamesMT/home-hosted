@@ -92,7 +92,7 @@ describe('a host vitals page with no sample', () => {
 
 /**
  * A reading the platform cannot take (Windows' load average) is named, unlike "not sampled yet".
- * The stock half is `uis/stock/test/host-vitals-unmeasured.test.ts`.
+ * The stock half is `uis/stock/test/host-vitals-unsampled.test.ts`.
  */
 describe('a reading the platform cannot take', () => {
   it('names the platform limit instead of leaving a bare dash', async () => {

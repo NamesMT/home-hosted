@@ -296,7 +296,6 @@ useKeyHandler((key, event) => {
           @select="selectedId = $event"
           @edit="editTo"
           @act="actOn"
-          @clear="clearServer"
         />
       </Pane>
       <Pane :size="sizes.detail" :min-size="15" :max-size="85">
@@ -316,7 +315,6 @@ useKeyHandler((key, event) => {
         @select="selectedId = $event"
         @edit="editTo"
         @act="actOn"
-        @clear="clearServer"
       />
       <ServerDetail v-if="selected" :server="selected" :workspace-id="activeId" :now="control.now.value" />
       <p v-else class="empty">

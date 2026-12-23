@@ -28,11 +28,9 @@ import { t } from '@/i18n'
 import { waitForEndpoint } from '@/lib/endpoint'
 
 /**
- * Editable form shapes for the settings the panel actually writes, split the way
- * the API is: the panel-wide blocks (listener, auth, host vitals, backups) and the
- * per-workspace blocks (server defaults, logs, notifications). Everything is
- * derived from live state, so the form is a plain, independent copy: an SSE frame
- * must never edit it.
+ * Editable form shapes for the settings the panel writes, split the way the API is: the panel-wide
+ * blocks and the per-workspace blocks. The form is a plain, independent copy: an SSE frame must
+ * never edit it.
  */
 
 export interface ListenerForm {
@@ -54,8 +52,8 @@ export interface AuthForm {
   sessionTtlMs: number
   cookieSecure: 'auto' | 'always' | 'never'
   /**
-   * Held as a **string** for the form, because `SelectField` is string-valued by design -- the same
-   * shape `cookieSecure` uses. `authBaseline`/`formToAuth` convert; the wire form is `boolean | 'loopback'`.
+   * Held as a **string**, because `SelectField` is string-valued; the wire form is `boolean |
+   * 'loopback'`.
    */
   trustProxy: 'off' | 'loopback' | 'any'
   maxLoginAttempts: number
@@ -78,7 +76,6 @@ export interface HostForm {
 }
 
 /** The panel-wide backups policy; `dir` stays a file-level decision. */
-/** The page asks for a schedule in hours; the config stores milliseconds. */
 const HOUR_MS = 3_600_000
 
 export interface BackupsForm {
@@ -89,12 +86,7 @@ export interface BackupsForm {
   /** The gap between automatic archives, in hours — the page asks in hours, the file stores ms. */
   scheduleHours: number
   scheduleKeep: number
-  /**
-   * What an automatic backup captures; `null` is the whole default scope.
-   *
-   * Held as the wire shape rather than a tree: the tree is a draft inside the scope dialog, and a
-   * second copy of it here would be a second thing to keep in step with the saved config.
-   */
+  /** What an automatic backup captures, in the wire shape; `null` is the whole default scope. */
   scheduleScope: BackupScope | null
   scheduleEncrypt: boolean
   offsite: OffsiteForm
@@ -138,11 +130,8 @@ export interface PolicyForm {
 }
 
 /**
- * One destination as the form edits it, whichever kind it is.
- *
- * One shape with two optional halves rather than a discriminated union: the list is rendered as
- * rows of the *same* component, and a union would put a `kind` switch in every field binding. The
- * kind decides which half is shown and which is written back.
+ * One destination as the form edits it, whichever kind it is: one shape with two optional halves
+ * rather than a union, because every row is the *same* component.
  */
 export interface DestinationForm {
   id: string
@@ -169,13 +158,8 @@ export interface WorkspaceSettingsForm {
 }
 
 /**
- * The schema's own defaults, for a form that has not been filled yet.
- *
- * Asked of the schemas rather than re-typed. These were three literal objects duplicating the
- * defaults in `contracts.ts`, and the console's form already derived them — so a default that moved
- * on one side left this form diffing against a value the panel no longer had, and the diff then
- * wrote that stale default into `servers.config.json`. `test/shared/server-form.test.ts` pins the
- * values, so a change in `contracts.ts` shows up there rather than silently here.
+ * The schema's own defaults, for a form that has not been filled yet. Asked of the schemas, never
+ * re-typed: a stale copy would be diffed against and then written into `servers.config.json`.
  */
 export const SCHEMA_RESTART: RestartConfig = restartSchema.assert({})
 export const SCHEMA_HEALTH: HealthConfig = healthSchema.assert({})
@@ -239,9 +223,8 @@ export function createWorkspaceForm(): WorkspaceSettingsForm {
 }
 
 /**
- * The wire value of the three-way choice, from either side.
- *
- * One definition, so a diff cannot compare a string against a boolean and report a change nobody made.
+ * The wire value of the three-way choice, from either side, so a diff never compares a string
+ * against a boolean.
  */
 export function toWireTrustProxy(value: AuthForm['trustProxy'] | AuthStatus['trustProxy']): boolean | 'loopback' {
   if (value === 'loopback')
@@ -273,12 +256,8 @@ export function authBaseline(status: AuthStatus): AuthForm {
 }
 
 /**
- * The listener group's fields, **without** `tlsEnabled`.
- *
- * `ListenerForm` carries the TLS flag because the `control` patch is one block, but the page guards
- * its three groups separately: the listener fill runs while TLS is mid-edit, so any field it assigns
- * is reverted on the next state frame. Carrying the flag here made the HTTPS toggle flip itself
- * back within a second. A part's baseline carries exactly what that part's guard covers.
+ * The listener group's fields, **without** `tlsEnabled`: a part's baseline carries exactly what
+ * that part's guard covers, or the listener fill reverts a TLS edit on the next frame.
  */
 export function listenerBaseline(view: ControlView): Omit<ListenerForm, 'tlsEnabled'> {
   return { label: view.label, port: view.port, host: view.host, openBrowser: view.openBrowser, updateCheck: view.updateCheck ?? false, allowedHosts: (view.allowedHosts ?? []).join('\n') }
@@ -307,8 +286,7 @@ export function hostBaseline(config: HostConfig): HostForm {
 const SCHEMA_SCHEDULE: BackupScheduleConfig = { intervalMs: 0, keep: 7 }
 
 export function backupsBaseline(policy: Pick<BackupsView, 'enabled' | 'keep' | 'includePaths' | 'offsite'> & { schedule?: BackupScheduleConfig }): BackupsForm {
-  // Absent means an older panel: it is "off", which is what the schema default says, and the
-  // form must not invent a schedule the panel cannot honour.
+  // Absent means an older panel, which has no schedule to honour: the schema default says "off".
   const schedule = policy.schedule ?? SCHEMA_SCHEDULE
   return {
     enabled: policy.enabled,
@@ -331,13 +309,12 @@ function hostWire(form: HostForm): Patch {
 }
 
 /**
- * `filled` is the form this block was last filled with (its snapshot); see `patchSinceFilled` for
- * why the diff is against it rather than live state.
+ * `filled` is the form this block was last filled with; see `patchSinceFilled` for why the diff is
+ * against it.
  */
 export function hostPatch(current: HostConfig, form: HostForm, filled?: unknown): Patch {
-  // Diff against the *normalised* current, not the raw config. A field the file omits — an older
-  // panel's `settings.json`, or one added by a newer release — reads as `undefined` there while the
-  // form holds its default, so the page showed unsaved changes nobody made.
+  // Diff against the *normalised* current, not the raw config: a field the file omits reads as
+  // `undefined` there while the form holds its default.
   return patchSinceFilled(
     hostWire(hostBaseline(current)),
     filled === undefined ? undefined : hostWire(filled as HostForm),
@@ -357,8 +334,8 @@ export function backupsPatch(
     schedule.intervalMs = form.scheduleEnabled ? form.scheduleHours * HOUR_MS : 0
   if (form.scheduleKeep !== baseline.scheduleKeep)
     schedule.keep = form.scheduleKeep
-  // `null` clears it back to the whole default scope, which is the only spelling for "unchoose";
-  // leaving the key out would mean "keep whatever is stored".
+  // `null` clears it back to the whole default scope; leaving the key out would mean "keep what is
+  // stored".
   if (!sameScope(form.scheduleScope, baseline.scheduleScope))
     schedule.scope = form.scheduleScope
   if (form.scheduleEncrypt !== baseline.scheduleEncrypt)
@@ -388,8 +365,7 @@ function controlWire(form: Pick<GlobalSettingsForm, 'control' | 'auth'>): Patch 
     openBrowser: form.control.openBrowser,
     updateCheck: form.control.updateCheck,
     allowedHosts: linesToArray(form.control.allowedHosts),
-    // `formToAuth` converts the same way, so both sides of the diff are the *wire* form. Comparing a
-    // converted `next` against a string-valued `current` made every save carry a spurious `trustProxy`.
+    // Both sides of the diff are the *wire* form, or every save carries a spurious `trustProxy`.
     auth: { ...form.auth, trustProxy: toWireTrustProxy(form.auth.trustProxy) },
     tls: { enabled: form.control.tlsEnabled },
   }
@@ -414,13 +390,8 @@ function filledControl(view: ControlView, snapshot: unknown): Pick<GlobalSetting
 }
 
 /**
- * The `control` block as **live state carries it**, in the shape a patch writes.
- *
- * One definition, because three things compare against it and the two that disagreed showed the
- * wrong "from" in the changes list: `controlPatch` diffs against it, and the page's
- * `currentSnapshot` looks each patched leaf up by path — `control.tls.enabled` has no counterpart in
- * the form's flat `tlsEnabled`, and `auth.trustProxy` is a wire boolean where the form holds
- * `'off' | 'loopback' | 'any'`.
+ * The `control` block as **live state carries it**, in the shape a patch writes. `controlPatch`
+ * diffs against it and the changes list looks each patched leaf up in it by path.
  */
 export function controlBaseline(view: ControlView): Patch {
   return {
@@ -430,8 +401,7 @@ export function controlBaseline(view: ControlView): Patch {
     openBrowser: view.openBrowser,
     updateCheck: view.updateCheck ?? false,
     allowedHosts: view.allowedHosts ?? [],
-    // `authBaseline` returns the *form* shape (strings), and a patch is the *wire* shape, so the
-    // comparison is made on the wire shape on both sides.
+    // `authBaseline` returns the *form* shape (strings), and a patch is the *wire* shape.
     auth: formToAuth(view.auth),
     tls: { enabled: view.tls.enabled },
   }
@@ -519,11 +489,9 @@ function destinationWire(form: DestinationForm): Record<string, unknown> {
 }
 
 /**
- * The whole destination list, because the API **replaces** it — a merge cannot express removing
- * one. That makes the decision to send it a three-way one: `filled` is what this form was filled
- * with, `forms` what it holds, `current` what the panel holds now. Comparing the draft against
- * live* state instead made another client's save look like this form's own edit, and saving an
- * unrelated field then rewrote the list without the entry that had just been added.
+ * The whole destination list, because the API **replaces** it. A three-way merge: `filled` is what
+ * this form was filled with, `forms` what it holds, `current` what the panel holds now. Diffing
+ * against live state instead would drop an entry another client had just added.
  */
 export function destinationsPatch(
   current: DestinationStatusView[],
@@ -540,10 +508,7 @@ export function destinationsPatch(
 }
 
 /**
- * The destinations both this form and another client changed.
- *
- * The merge keeps a concurrent addition but cannot keep a concurrent *edit* to one entry: both
- * sides changed it from the same baseline, so one value must lose. Rather than choose silently, the
+ * The destinations both this form and another client changed. One value would have to lose, so the
  * save refuses and names the entry.
  */
 export function destinationConflicts(
@@ -560,12 +525,8 @@ export function destinationConflicts(
 }
 
 /**
- * The independently filled blocks of each form.
- *
- * A live frame arrives in pieces: the control view comes from the state stream
- * while the host thresholds and the backups policy come from `/api/settings`,
- * which lands later. Each block is therefore filled on its own, and the one the
- * user is editing is the one that must not be overwritten.
+ * The independently filled blocks of each form. The control view comes from the state stream and
+ * the rest from `/api/settings`, which lands later, so each block is filled and guarded on its own.
  */
 export type GlobalFormBlock = 'control' | 'host' | 'backups'
 export type WorkspaceFormBlock = 'defaults' | 'logs' | 'notifications'
@@ -594,11 +555,8 @@ export function controlPartSnapshot(form: GlobalSettingsForm, part: ControlPart)
 }
 
 /**
- * Has one control group been edited since its own snapshot?
- *
- * The block snapshot cannot answer this: Listener, Authentication and TLS each have their
- * own Reset button, and a Reset in one re-baselined all three — so renaming the panel and
- * then resetting the session lifetime let the next state frame silently discard the rename.
+ * Has one control group been edited since its own snapshot? Listener, Authentication and TLS each
+ * have their own Reset, and a Reset in one must not re-baseline the others.
  */
 export function controlPartEdited(form: GlobalSettingsForm, snapshot: unknown, part: ControlPart): boolean {
   if (snapshot === undefined)
@@ -614,13 +572,8 @@ export function rememberControlPart(form: GlobalSettingsForm, snapshots: FormSna
 }
 
 /**
- * Fill one control group from live state, unless that group is being edited.
- *
- * The three groups share one `control` patch and one form object, so filling a group by assigning
- * whatever its baseline happens to hold lets it write a field a **different** group's guard owns —
- * the listener fill ran while TLS was mid-edit and reverted the HTTPS toggle on every state frame.
- * The fill and the guard are therefore one function, and it lives beside the snapshots rather than
- * in a view, where nothing can exercise it.
+ * Fill one control group from live state, unless that group is being edited. The three groups share
+ * one form object, so a fill must never write a field a **different** group's guard owns.
  */
 export function syncControlPart(
   form: GlobalSettingsForm,
@@ -640,13 +593,8 @@ export function syncControlPart(
 
 /**
  * Every field a block owns, copied.
- *
- * **A block's snapshot must cover every field its form holds**, because `isBlockEdited` decides
- * "somebody is editing, leave it alone" by comparing the two. Omitting one silently un-guards it:
- * the notifications block once snapshotted only `telegram`, so adding a webhook never counted as
- * an edit and every state frame re-filled the list over it — reported as "webhooks settings gets
- * reverted automatically periodically". Keeping the two lists side by side here is what makes the
- * omission visible: add a field to one, add it to the other.
+ * **A block's snapshot must cover every field its form holds**: `isBlockEdited` compares the two,
+ * and an edit to an omitted field is silently overwritten by the next state frame.
  */
 export function workspaceBlockSnapshot(form: WorkspaceSettingsForm, block: WorkspaceFormBlock): unknown {
   switch (block) {
@@ -657,13 +605,7 @@ export function workspaceBlockSnapshot(form: WorkspaceSettingsForm, block: Works
       stop: { ...form.defaults.stop },
     }
     case 'logs': return { ...form.logs }
-    /**
-     * The whole block: the general policy **and** the destination list.
-     *
-     * The live-state guard compares this against the form to decide whether somebody is editing,
-     * so a field left out of it is a field whose edit no frame protects — the webhook list was
-     * once omitted here and every state frame re-filled it while it was being typed.
-     */
+    /** The whole block: the general policy **and** the destination list. */
     case 'notifications': return {
       policy: { ...form.policy },
       destinations: form.destinations.map(destination => ({ ...destination, policy: { ...destination.policy } })),
@@ -672,11 +614,8 @@ export function workspaceBlockSnapshot(form: WorkspaceSettingsForm, block: Works
 }
 
 /**
- * The destination list this block was filled with, or `undefined` when it never was.
- *
- * The replaced-list merge needs the baseline, not live state: it is the only record of
- * which entries this form has actually seen, and therefore of which absences are this
- * form's deletions rather than another client's additions.
+ * The destination list this block was filled with, or `undefined` when it never was. The merge
+ * needs it to tell this form's deletions from another client's additions.
  */
 export function filledDestinations(snapshot: unknown): DestinationForm[] | undefined {
   if (snapshot === undefined || snapshot === null || typeof snapshot !== 'object')
@@ -686,11 +625,9 @@ export function filledDestinations(snapshot: unknown): DestinationForm[] | undef
 }
 
 /**
- * True when a block was filled from live state and has been edited since, so the
- * next frame must leave it alone. A block that was never filled is always free:
- * it still holds schema defaults, which differ from the live config in several
- * places (`auth.enabled`, `backups.enabled`) and would otherwise look like a
- * pending edit that blocks its own first fill.
+ * True when a block was filled from live state and has been edited since, so the next frame must
+ * leave it alone. A block that was never filled is always free: its schema defaults differ from the
+ * live config and would otherwise read as a pending edit.
  */
 export function isBlockEdited(snapshot: unknown, current: unknown): boolean {
   return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(current)
@@ -714,11 +651,8 @@ export function authChanged(view: ControlView, form: GlobalSettingsForm): boolea
 }
 
 /**
- * A millisecond setting edited in **seconds**.
- *
- * The config keeps `ms`; only the box changes, so an existing value is shown as `2s` for `1500` and
- * nothing is migrated. Use this for a field whose schema floor is a second or more — a sub-second
- * value in one of those is not a thing a person sets, and rounding would eat it anyway.
+ * A millisecond setting edited in **seconds**. Only the box changes; use it for a field whose
+ * schema floor is a second or more, because rounding eats a sub-second value.
  */
 export function secondsModel(
   get: () => number,

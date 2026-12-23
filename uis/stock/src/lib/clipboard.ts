@@ -1,18 +1,9 @@
 /**
  * Writing to the clipboard, on the origins this panel actually runs on.
- *
- * `navigator.clipboard` exists only in a **secure context** — https, or a loopback
- * origin. The panel is documented to be reached over plain `http://` on a LAN
- * (`docs/UI_CREATION.md` point 7), and there the whole `navigator.clipboard`
- * object is `undefined`: measured on the built panel from `http://192.168.1.201:6181`,
- * `typeof navigator.clipboard === 'undefined'` while the same page on
- * `http://127.0.0.1:6181` has it. The button's `await navigator.clipboard.writeText(…)`
- * therefore threw a `TypeError` into a `catch {}` that did nothing — a dead button
- * with no feedback on the one surface a phone uses.
- *
- * So: use the modern API where it exists, and fall back to the `execCommand('copy')`
- * path, which works on an insecure origin inside a user gesture. Report whether the
- * text really reached the clipboard; the caller decides what to say.
+ * `navigator.clipboard` exists only in a **secure context** (https, or a loopback origin), and the
+ * panel is documented to be reached over plain `http://` on a LAN. So fall back to
+ * `execCommand('copy')`, which works there inside a user gesture, and report whether the text
+ * really reached the clipboard.
  */
 export async function copyText(text: string): Promise<boolean> {
   const clipboard = (navigator as Navigator & { clipboard?: Clipboard }).clipboard
@@ -30,11 +21,8 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * The pre-Clipboard-API copy: a selected, off-screen textarea plus `execCommand`.
- *
- * Deprecated but universally implemented, and the only thing that works on plain
- * http. It needs the call to sit inside the user gesture, which it does — the click
- * handler is the caller.
+ * The pre-Clipboard-API copy: a selected, off-screen textarea plus `execCommand`. Deprecated but
+ * universally implemented; it must be called inside the user gesture.
  */
 function legacyCopy(text: string): boolean {
   if (typeof document === 'undefined' || typeof document.execCommand !== 'function')

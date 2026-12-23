@@ -3,9 +3,8 @@ import { computed } from 'vue'
 import { sparkSegments } from '@/lib/format'
 
 /**
- * A `null` in `values` is a sample where nothing was measured, so the line breaks there instead of
- * dropping to the floor. Drawing a vertex for it made a stopped entry's chart identical to a
- * server honestly reading 0% — the one value `AGENTS.md` forbids a surface to invent.
+ * A `null` in `values` is a sample where nothing was measured, so the line breaks there: a vertex
+ * at the floor would read as an honest 0%.
  */
 const props = withDefaults(defineProps<{
   values: (number | null)[]
@@ -13,8 +12,7 @@ const props = withDefaults(defineProps<{
   height?: number
   color?: string
   max?: number
-  fill?: boolean
-}>(), { width: 62, height: 14, color: 'var(--accent)', fill: true })
+}>(), { width: 62, height: 14, color: 'var(--accent)' })
 
 const segments = computed(() => sparkSegments(props.values, props.width, props.height, props.max))
 </script>
@@ -29,10 +27,10 @@ const segments = computed(() => sparkSegments(props.values, props.width, props.h
     aria-hidden="true"
   >
     <template v-for="(segment, index) in segments" :key="index">
-      <polygon v-if="fill" class="spark__fill" :points="segment.area" :fill="color" />
+      <polygon class="spark__fill" :points="segment.area" :fill="color" />
       <polyline class="spark__line" :points="segment.line" :stroke="color" />
     </template>
-    <!-- Nothing measured: a dashed baseline, not the flat line at the floor a zero vertex drew. -->
+    <!-- Nothing measured: a dashed baseline, not a flat line at the floor. -->
     <line
       v-if="segments.length === 0"
       class="spark__empty"

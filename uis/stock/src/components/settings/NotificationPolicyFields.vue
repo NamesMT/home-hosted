@@ -7,11 +7,8 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { t } from '@/i18n'
 
 /**
- * The event toggles and the throttle, for whichever policy is being edited.
- *
- * One component because these render in two places — the general block, and a destination that
- * has opted into its own settings — and the two must stay the same set. A field added to one and
- * not the other would leave that event unreachable in one of the modes.
+ * The event toggles and the throttle, for the general block or for a destination that has opted
+ * into its own settings.
  */
 const policy = defineModel<PolicyForm>({ required: true })
 
@@ -28,9 +25,8 @@ const toggles = computed(() => [
 </script>
 
 <!--
-  A single root element, not a fragment: these fields are slotted into a `FieldGroup`'s grid, and
-  a bare `<template v-for>` beside another root makes the component render **nothing at all** — the
-  page showed an empty Notifications section with no error anywhere.
+  A single root element, not a fragment: slotted into a `FieldGroup`'s grid, a bare `<template
+  v-for>` beside another root makes the component render **nothing at all**, with no error.
 -->
 <template>
   <div class="contents">
@@ -42,10 +38,8 @@ const toggles = computed(() => [
       :hint="toggle.hint"
     />
     <!--
-      Shown in seconds, stored in ms. The form keeps milliseconds and the patch compares
-      milliseconds, so this conversion is display-only: visiting a page cannot rewrite a value.
-      A cleared box keeps what the field held: `NumberField` reports `NaN` here, not `null`, and
-      `secondsToMs(NaN)` is `NaN`, which the patch schema refuses for the whole save.
+      Shown in seconds, stored and compared in ms, so visiting a page cannot rewrite a value. A
+      cleared box reports `NaN`, which the patch schema refuses, so it keeps what the field held.
     -->
     <NumberField
       :model-value="msToSeconds(policy.cooldownMs)"

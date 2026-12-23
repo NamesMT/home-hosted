@@ -5,26 +5,18 @@ import * as api from '@/lib/api'
 
 /**
  * A server's secret values: the names that have one, and a masked box to set or clear each.
- *
- * Never shows a value and never receives one — `secretEnvSet` on the view says which declared names
- * have a value, and the write-only route takes the value. That is the whole point of this block:
- * a page that can display a secret is a page that leaks it.
- *
- * The panel's rule is that declaration is consent, so this only offers names the config declares.
+ * Never shows a value and never receives one: `secretEnvSet` on the view says which declared names
+ * have a value, and the write-only route takes one. The route refuses a name the config does not
+ * declare.
  */
 const props = defineProps<{
   serverId: string
   /** From the view: the declared names whose values are stored. */
   setNames: string[]
   workspaceId: string
-  /**
-   * The names as the **form draft** currently lists them.
-   *
-   * This was derived from `config` (the saved entry), so a name typed into the form got no box until
-   * the config was saved and the page reopened — the same reactivity bug the stock UI had.
-   */
+  /** The names as the **form draft** lists them, so a box appears as its name is typed. */
   declared: string[]
-  /** What the **stored** config declares: a name in `declared` but not here is typed-not-saved. */
+  /** What the **stored** config declares. */
   savedDeclared: string[]
 }>()
 
@@ -55,11 +47,10 @@ watch(declared, (names) => {
 
 async function save(name: string): Promise<void> {
   const value = drafts[name] ?? ''
-  // Blank is "do not touch": an empty variable reads as unset, so Remove is how a name is cleared.
+  // Blank is "do not touch"; Remove is how a name is cleared.
   if (value.length === 0)
     return
-  // A name that is typed but not saved is not declared in the stored entry, so the route would
-  // answer 400. The box is disabled, and this is the same rule for a keyboard submit.
+  // The route would answer 400: the disabled box's rule, for a keyboard submit.
   if (unsaved(name))
     return
   busy.value = name
@@ -138,11 +129,6 @@ defineExpose({
     <p v-if="declared.length === 0" class="faint" style="font-size: 11px">
       this entry declares no secret names yet — add them in secret env names
     </p>
-    <!--
-      One line for the whole group rather than only the per-name badge: a name typed but not saved
-      cannot take a value, and saying why once beats repeating it on every row. The stock UI has the
-      same line; this one was missed when the disabled state was added.
-    -->
     <p v-else-if="declared.some(name => unsaved(name))" class="note note--warn" style="font-size: 11px">
       a new name can take a value once the config is saved — the panel refuses a value for a name the
       stored entry does not declare
@@ -168,11 +154,7 @@ defineExpose({
         <button type="button" class="btn btn--sm" :disabled="unsaved(name) || busy === name || (drafts[name] ?? '').length === 0" @click="save(name)">
           save
         </button>
-        <!--
-          Removing a stored value is destructive and irreversible — the panel never shows it back, so
-          it cannot be recovered. It confirms in a popover, per the UI rules, and `cancel` is the
-          first target in the sheet's tab order.
-        -->
+        <!-- Irreversible: the panel never shows a stored value back. -->
         <ConfirmButton
           v-if="isSet.has(name)"
           label="remove"

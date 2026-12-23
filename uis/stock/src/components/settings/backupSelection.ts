@@ -4,13 +4,9 @@ import { t } from '@/i18n'
 import { panelNote, panelText } from '@/lib/panel-text'
 
 /**
- * The two-level capture model the backup dialog edits.
- *
- * The top level is one selectable entry per archive root: the global settings,
- * secrets and TLS pair, plus one entry per workspace. A workspace's own entry
- * carries several leaves (its settings, servers, secrets and each declared data
- * path), which a nested dialog picks from — a workspace can be captured whole or
- * only in part. The global secrets entry carries one leaf per secret the same way.
+ * The two-level capture model the backup dialog edits: one entry per archive root (the global
+ * settings, secrets and TLS pair, plus one per workspace), each with the leaves a nested dialog
+ * picks from.
  */
 
 export interface LeafChoice {
@@ -121,17 +117,10 @@ export function selectAll(entries: EntryChoice[], selected: boolean): void {
 }
 
 /**
- * The `include` list for the create request.
- *
- * `undefined` means "everything is selected", so the request stays unqualified, and it is only ever
- * returned for a non-empty tree, because an empty list must never be read as "capture the whole
- * panel". `[]` therefore means the caller picked nothing, which is a state the dialog disables
- * Create for; the API client rejects it rather than silently widening the request.
+ * The `include` list for the create request. `undefined` means "everything is selected"; `[]` means
+ * the caller picked nothing, which the dialog disables Create for and the API client rejects.
  */
 export function includeIds(entries: EntryChoice[]): string[] | undefined {
-  // The collapse rule lives in `@shared/backup-scope` now: the schedule's scope editor writes the
-  // same ids down, and a second copy of "a wholly picked entry travels as its own id" is how the
-  // dialog and the schedule would come to disagree about what a tick means.
   const outcome = scopeOf(entries, 'only')
   if (outcome.kind === 'everything')
     return undefined

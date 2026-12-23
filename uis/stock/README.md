@@ -20,12 +20,12 @@ importing it, or a class that re-pins a control under it.
 
 ## Run it in development
 
-`pnpm dev` starts the panel (`tsx watch`, port 6000) and this UI's Vite dev server together.
+`pnpm dev` starts the panel (`tsx watch`, port 6600) and this UI's Vite dev server together.
 
-- Vite dev server: `http://127.0.0.1:6001`, from `uis/vite.shared.ts` (`strictPort: true`).
-- `/api`, `/healthz` and `/openapi` are proxied to `http://127.0.0.1:6000`.
-- Both ports are the 6xxx range on purpose — an installed panel may hold 3999. Override with
-  `pnpm dev --port 6010 --ui-port 6011`.
+- Vite dev server: `http://127.0.0.1:6601`, from `uis/vite.shared.ts` (`strictPort: true`).
+- `/api`, `/healthz` and `/openapi` are proxied to `http://127.0.0.1:6600`.
+- Both ports are the 66xx range on purpose — an installed panel may hold 3999. Override with
+  `pnpm dev --port 6610 --ui-port 6611`.
 - Dev state goes to `.dev-state/`; UI edits hot-reload while the API keeps running.
 
 ## Build and check
@@ -44,7 +44,7 @@ The stock UI is what a panel serves when no custom UI is installed. It can still
 from its release bundle:
 
 - **Global settings → Interface**, pick the zip, then Install UI and refresh.
-- Or drop the build into `$HHOSTED_HOME/.ui` yourself (`index.html` at the root).
+- Or drop the build into `$HHOSTED_HOME/.hh/.ui` yourself (`index.html` at the root).
 - Or `home-hosted ui-switch --asset home-hosted-ui-stock.zip` (a unique substring works: `--asset stock`).
 - `home-hosted ui-revert` removes the custom UI and serves the packaged stock panel again.
 
@@ -60,9 +60,9 @@ chosen, so a panel serving one language pays for one.
 ### Adding or editing strings
 
 - **`i18n/sheets/*.csv` are the source of truth** — one row per string, one column per language,
-  one file per key prefix (`settings.ddns.csv` holds `settings.ddns.*`). They are sharded because a
-  single 462 KB file was returned whole by one read; the rule is in `i18n/sheets/README.md` and
-  `test/i18n-catalog.test.ts` enforces the home, the size and the duplicates.
+  one file per key prefix (`settings.ddns.csv` holds `settings.ddns.*`). The rule is in
+  `i18n/sheets/README.md`, and `test/i18n-catalog.test.ts` enforces the home, the size and the
+  duplicates.
 - `pnpm run build:locales` merges every sheet into the `i18n/generated/*.json` the app imports (also
   run on install and before every UI build). That directory is git-ignored, so the sheets are what a
   reviewer reads.

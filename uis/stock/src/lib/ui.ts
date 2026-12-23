@@ -1,4 +1,5 @@
 /** Shared control styling, so every form on every page agrees. */
+import { cn } from '@/lib/cn'
 
 export const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-page'
 
@@ -16,3 +17,9 @@ export const inputClass = [
 ].join(' ')
 
 export const monoInputClass = `${inputClass} font-mono text-xs`
+
+export const fileInputClass = cn(
+  inputClass,
+  'cursor-pointer text-xs',
+  'file:mr-2 file:cursor-pointer file:rounded-control file:border-0 file:bg-panel-2 file:px-2 file:py-1 file:text-xs file:text-ink',
+)

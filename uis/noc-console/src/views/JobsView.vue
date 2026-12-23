@@ -14,14 +14,10 @@ import * as api from '@/lib/api'
 import { jobCreateBody, jobFormPayload, outcomeChip, scheduleWords } from '@/lib/jobForm'
 
 /**
- * The workspace's jobs: short-lived commands on cron schedules, live.
- *
- * The rows come from the workspace's state frame, which the panel republishes whenever a run starts
- * or ends, so a run's state, the next occurrence and the last outcome update without a poll. A panel
- * too old to carry the `jobs` slice is read once over `GET /api/jobs` and after each change.
- *
- * Every call names this page's workspace: a job id is unique only inside its workspace, and a call
- * that left it out reached the selected workspace's job of the same id instead.
+ * The workspace's jobs: short-lived commands on cron schedules. The rows come live from the state
+ * frame; a panel too old to carry the `jobs` slice is read once over `GET /api/jobs` and after each
+ * change.
+ * Every call names this page's workspace, because a job id is unique only inside its workspace.
  */
 const route = useRoute()
 const control = useControlPlane()
@@ -102,10 +98,7 @@ function startEdit(job: JobRow): void {
   sheetOpen.value = true
 }
 
-/**
- * Create or patch, from the one sheet. An edit never sends the id: the route keys on it, and a changed
- * one would orphan the job's runs, log and secret values. A refusal is shown inside the sheet.
- */
+/** Create or patch, from the one sheet. An edit never sends the id: the route keys on it. */
 async function submit({ id, form, mode }: { id: string, form: JobForm, mode: 'create' | 'edit' }): Promise<void> {
   saving.value = true
   sheetError.value = null
