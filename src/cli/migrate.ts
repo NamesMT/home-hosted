@@ -230,6 +230,8 @@ export async function runMigrate(dryRun: boolean, yes: boolean): Promise<void> {
     done.push(green(`${lifts.length} file(s) migrated`))
   if (restamps.length > 0)
     done.push(green(`${restamps.length} file(s) stamped`))
+  if (done.length > 0)
+    await (await import('#src/cli/audit')).auditCli('migrate')
   if (done.length === 0)
     process.stdout.write(`every file is already what home-hosted ${appVersion()} understands — nothing to migrate\n`)
   else

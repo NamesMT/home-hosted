@@ -253,6 +253,19 @@ describe('requestShutdown', () => {
     expect(seenToken).toBe('secret-token')
   })
 
+  it('names the agent that runs the CLI, so stopping the panel is not put down to a person', async () => {
+    let label: unknown
+    const probeUrl = await listener(204, { onRequest: (req) => { label = req.headers['x-home-hosted-client'] } })
+    vi.stubEnv('HHOSTED_CLIENT', 'dsh')
+    try {
+      await requestShutdown(validRuntime({ probeUrl }))
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+    expect(label).toBe('dsh')
+  })
+
   it('refuses a status the panel did not accept', async () => {
     const probeUrl = await listener(403)
     expect(await requestShutdown(validRuntime({ probeUrl }))).toBe(false)

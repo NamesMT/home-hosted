@@ -122,6 +122,28 @@ describe('the audit log', () => {
     expect(entries(created)).toEqual([])
   })
 
+  it('records a restore that wrote nothing as refused, though it answers 200', async () => {
+    const created = await fixture()
+    const junk = path.join(created.dir, 'junk.zip')
+    fs.writeFileSync(junk, 'not a zip')
+    const answer = await send(created, 'POST', `/_hh/backups/restore?confirm=true&from=${encodeURIComponent(junk)}`, local)
+    expect(answer.status).toBe(200)
+    expect(entries(created)).toMatchObject([{ action: 'POST /_hh/backups/restore', outcome: 'refused', status: 200 }])
+  })
+
+  it('keeps 20 refusals a minute per account, so one cannot push the changes out', async () => {
+    const created = await fixture()
+    const read = bearer(created, 'watcher', ['read'])
+    for (let call = 0; call < 25; call++)
+      await send(created, 'POST', '/api/servers/web/start', read)
+    await send(created, 'POST', '/_hh/servers/web/start', local)
+    const accounts = entries(created).map(entry => entry.account)
+    expect(accounts.at(-1), 'a change is always kept').toBeUndefined()
+    // Two minutes may have been touched.
+    expect(accounts.filter(account => account === 'watcher').length).toBeGreaterThanOrEqual(20)
+    expect(accounts.filter(account => account === 'watcher').length).toBeLessThan(25)
+  })
+
   it('is read newest first, by an admin with no workspace limit only', async () => {
     const created = await fixture()
     await send(created, 'POST', '/_hh/servers/web/start', local)

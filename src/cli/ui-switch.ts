@@ -167,19 +167,20 @@ async function installFromUrl(url: string, fallbackName: string, context: Switch
   const { installReleaseAsset } = await import('#src/services/ui-update')
   const { hhDir: dataRoot } = await import('#src/helpers/paths')
   const ui = new UiService({ dataRoot })
-  report(ui, await installReleaseAsset(ui, { url, fallbackName, tag: installedTag, digest, context }), context)
+  await report(ui, await installReleaseAsset(ui, { url, fallbackName, tag: installedTag, digest, context }), context)
 }
 
 async function installArchive(archivePath: string, fallbackName: string, context: SwitchContext, installedTag?: string): Promise<void> {
   const { UiService } = await import('#src/services/ui')
   const { hhDir: dataRoot } = await import('#src/helpers/paths')
   const ui = new UiService({ dataRoot })
-  report(ui, await ui.install(archivePath, fallbackName, installedTag), context)
+  await report(ui, await ui.install(archivePath, fallbackName, installedTag), context)
 }
 
-function report(ui: import('#src/services/ui').UiService, result: import('#src/services/ui').UiInstallResult, context: SwitchContext): void {
+async function report(ui: import('#src/services/ui').UiService, result: import('#src/services/ui').UiInstallResult, context: SwitchContext): Promise<void> {
   if (!result.ok)
     throw new Error(`nothing was installed: ${result.error}`)
+  await (await import('#src/cli/audit')).auditCli('ui-switch', { id: result.meta.name })
 
   const { meta } = result
   const label = meta.version === null ? meta.name : `${meta.name} ${meta.version}`

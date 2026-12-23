@@ -354,6 +354,7 @@ async function installTag(
 
   if (!result.ok)
     throw new Error(`nothing was installed: ${result.error}`)
+  await (await import('#src/cli/audit')).auditCli('ui-update', { id: result.meta.name })
 
   const { meta } = result
   const { io } = context

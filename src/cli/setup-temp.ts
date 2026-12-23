@@ -93,6 +93,7 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
     const cleared = clearTemperatureSource(store, wslScriptPath())
     if (!cleared.ok)
       fail(cleared.error)
+    await (await import('#src/cli/audit')).auditCli('setup-temp --clear')
     for (const line of cleared.lines) process.stdout.write(`${line}\n`)
     return
   }
@@ -140,6 +141,7 @@ export async function runSetupTemp(flags: { wsl?: boolean, clear?: boolean, down
     }
 
     store.updateHost({ tempCommand: command, tempCommandTimeoutMs: 5000 })
+    await (await import('#src/cli/audit')).auditCli('setup-temp --wsl')
     process.stdout.write(`${green('WSL temperature bridge set up')}\n`)
     process.stdout.write(`  command ${bold(command)}\n`)
     process.stdout.write(`  reading ${green(`${probe.celsius}°C`)}\n`)

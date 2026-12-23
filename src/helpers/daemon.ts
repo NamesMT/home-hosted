@@ -219,8 +219,14 @@ function answeredHome(body: string): string | null {
 export async function requestShutdown(runtime: Runtime, timeoutMs = 4000, options: { withPersistent?: boolean } = {}): Promise<boolean> {
   // The request helper sends no body, so `withPersistent` rides the query like `workspace`.
   const query = options.withPersistent === true ? '?withPersistent=true' : ''
-  const answer = await localCall(runtime.probeUrl, `/_hh/shutdown${query}`, 'POST', runtime.token, timeoutMs)
+  const answer = await localCall(runtime.probeUrl, `/_hh/shutdown${query}`, 'POST', runtime.token, timeoutMs, undefined, clientHeaders())
   return answer !== null && answer.status >= 200 && answer.status < 300
+}
+
+/** Which agent runs this CLI, for the panel's audit log. */
+function clientHeaders(): Record<string, string> {
+  const client = clientLabelFromEnv(process.env)
+  return client === undefined ? {} : { [CLIENT_HEADER]: client }
 }
 
 export interface ControlAnswer {
@@ -228,16 +234,15 @@ export interface ControlAnswer {
   body: unknown
 }
 
+/** The methods a `/_hh` call uses; `/_hh/api/*` takes every one the API does. */
+export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
 /**
  * Drives a supervised server from this machine, authorised by run.json's token: only the owner of
  * that 0600 file, over loopback. The wait is generous because a start may run a 120 s bootstrap.
  */
-/** The methods a `/_hh` call uses; `/_hh/api/*` takes every one the API does. */
-export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-
 export async function requestControl(runtime: Runtime, path: string, timeoutMs = 150000, method: ControlMethod = 'POST', payload?: unknown, headers: Record<string, string> = {}): Promise<ControlAnswer | null> {
-  const client = clientLabelFromEnv(process.env)
-  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), { ...(client === undefined ? {} : { [CLIENT_HEADER]: client }), ...headers })
+  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), { ...clientHeaders(), ...headers })
   if (answer === null)
     return null
 

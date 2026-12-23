@@ -15,6 +15,7 @@ const NOT_CHANGES = new Set(['POST /api/mcp', 'POST /_hh/mcp', 'POST /api/auth/l
  * out what matters. `/_hh/api` and an MCP call reach the `/api` route in-process and are recorded there.
  */
 export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtimeToken: string }): MiddlewareHandler {
+  const refusals = new RefusalLimit()
   return async (c, next) => {
     const { audit } = deps
     if (audit === undefined || c.req.method === 'GET' || c.req.method === 'HEAD')
@@ -32,6 +33,9 @@ export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtime
     if (origin === null)
       return
     const { status } = c.res
+    const refused = status >= 400 || (route.endsWith('/backups/restore') && await restoreRefused(c))
+    if (refused && !refusals.take(origin.account ?? origin.via ?? '', started))
+      return
     const code = status < 400 ? undefined : await refusalCode(c)
     audit.append({
       at: new Date(started).toISOString(),
@@ -40,11 +44,41 @@ export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtime
       workspace: c.req.query('workspace') || undefined,
       id: targetOf(route, c.req.path),
       fields: status < 400 && (c.req.method === 'PATCH' || c.req.method === 'PUT') ? await bodyKeys(c) : undefined,
-      outcome: status < 400 ? 'ok' : status < 500 ? 'refused' : 'failed',
+      outcome: !refused ? 'ok' : status < 500 ? 'refused' : 'failed',
       status,
       code,
       durationMs: Date.now() - started,
     })
+  }
+}
+
+/** Refusals kept per caller and minute: an account with little access must not push the changes out of the log. */
+const REFUSALS_A_MINUTE = 20
+
+class RefusalLimit {
+  private minute = 0
+  private readonly counts = new Map<string, number>()
+
+  take(caller: string, now: number): boolean {
+    const minute = Math.floor(now / 60_000)
+    if (minute !== this.minute) {
+      this.minute = minute
+      this.counts.clear()
+    }
+    const count = (this.counts.get(caller) ?? 0) + 1
+    this.counts.set(caller, count)
+    return count <= REFUSALS_A_MINUTE
+  }
+}
+
+/** A restore that wrote nothing (a wrong password, not a backup) still answers 200, with the reason in its plan. */
+async function restoreRefused(c: Context): Promise<boolean> {
+  try {
+    const plan = await c.res.clone().json() as { error?: unknown, needsPassword?: unknown, applied?: unknown[] }
+    return plan.needsPassword === true || (typeof plan.error === 'string' && (plan.applied ?? []).length === 0)
+  }
+  catch {
+    return false
   }
 }
 

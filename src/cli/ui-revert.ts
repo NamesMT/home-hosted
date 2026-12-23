@@ -14,6 +14,7 @@ export async function runUiRevert(): Promise<void> {
     return
   }
   ui.revert()
+  await (await import('#src/cli/audit')).auditCli('ui-revert')
   process.stdout.write(`${green('custom UI removed')} — the stock panel is back; refresh the browser\n`)
 }
 
