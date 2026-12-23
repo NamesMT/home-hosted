@@ -124,6 +124,12 @@ export function runCommand(pm: PackageManager, script: string): string {
   return pm === 'npm' ? `npm run ${script}` : `${pm} run ${script}`
 }
 
+/** Runs the project's own `home-hosted`, for a command that has no script. */
+function panelCommand(pm: PackageManager, args: string): string {
+  const exec = { pnpm: 'pnpm exec', npm: 'npx', yarn: 'yarn', bun: 'bunx' }[pm]
+  return `${exec} home-hosted ${args} --home ./state`
+}
+
 /** One line of `init`'s "Next:" block: a command to type, or prose about the step above. */
 export interface NextStep {
   /** Already `cd`-prefixed; `null` when the line is prose about the step above. */
@@ -142,7 +148,7 @@ export function nextSteps(pm: PackageManager, install: boolean, cd: string): Nex
   // No password may be named here: the first-run secret is random and `up` prints it once.
   steps.push({ command: lead(runCommand(pm, 'up')), text: 'start the panel — it prints the first-run secret once, on this line' })
   steps.push({ command: null, text: 'then change that secret under Global settings → Accounts, and add your servers' })
-  steps.push({ command: `${runCommand(pm, 'account')} create agent --scope read`, text: 'an account for scripts and agents, with the least it needs' })
+  steps.push({ command: panelCommand(pm, 'account create agent --scope read'), text: 'an account for scripts and agents, with the least it needs' })
   return steps
 }
 

@@ -1,4 +1,4 @@
-import type { InitOptions } from '#src/services/init'
+import type { InitOptions, PackageManager } from '#src/services/init'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -130,6 +130,15 @@ describe('the Next block init hands over', () => {
     expect(install, 'the install step must exist when nothing was installed').toBeGreaterThanOrEqual(0)
     expect(install, 'installing must come before running a script').toBeLessThan(up)
     expect(steps[install]!.command).not.toContain('run install')
+  })
+
+  it('spells the account step as a command each manager runs, against the project\'s own state', () => {
+    const step = (pm: PackageManager): string | null => nextSteps(pm, true, '').find(entry => entry.command?.includes('account create'))!.command
+    const args = 'home-hosted account create agent --scope read --home ./state'
+    expect(step('pnpm')).toBe(`pnpm exec ${args}`)
+    expect(step('npm')).toBe(`npx ${args}`)
+    expect(step('yarn')).toBe(`yarn ${args}`)
+    expect(step('bun')).toBe(`bunx ${args}`)
   })
 
   it('omits the install step when the caller already installed', () => {
