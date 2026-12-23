@@ -71,10 +71,17 @@ const serverOptions = computed(() => servers.value.map(server => ({ value: serve
 const totalPersisted = computed(() => servers.value.reduce((sum, server) => sum + server.sizeBytes, 0))
 const persistedCount = computed(() => servers.value.filter(server => server.files.length > 0).length)
 
+/** Bumped per request, so a slow answer for the previous workspace cannot overwrite a newer one. */
+let listRequest = 0
+
 async function loadServers(): Promise<void> {
+  const token = ++listRequest
   listLoading.value = true
   try {
-    servers.value = await api.fetchLogServers(workspace.activeId.value)
+    const answer = await api.fetchLogServers(workspace.activeId.value)
+    if (token !== listRequest)
+      return
+    servers.value = answer
     const fromQuery = typeof route.query.server === 'string' ? route.query.server : null
     const candidate = fromQuery && servers.value.some(server => server.serverId === fromQuery)
       ? fromQuery
@@ -84,10 +91,12 @@ async function loadServers(): Promise<void> {
     selected.value = candidate
   }
   catch (caught) {
-    error.value = errorMessage(caught)
+    if (token === listRequest)
+      error.value = errorMessage(caught)
   }
   finally {
-    listLoading.value = false
+    if (token === listRequest)
+      listLoading.value = false
   }
 }
 
@@ -187,6 +196,9 @@ onScopeDispose(() => {
 
 // Switching workspace changes the whole set of log files under the same ids.
 watch(() => workspace.activeId.value, () => {
+  // Drops a tail still on its way for the old workspace.
+  tailRequest += 1
+  loading.value = false
   selected.value = null
   diskLines.value = []
   mode.value = 'disk'

@@ -352,7 +352,7 @@ function openDetail(): void {
     </div>
 
     <div v-if="recentEvents.length > 0" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-2.5">
-      <span v-for="event in recentEvents" :key="`${event.ts}`" class="inline-flex items-center gap-1 text-2xs">
+      <span v-for="(event, index) in recentEvents" :key="`${event.ts}-${index}`" class="inline-flex items-center gap-1 text-2xs">
         <component
           :is="EVENT_ICONS[event.type]"
           :class="cn('size-3', TONE_TEXT[HISTORY_TYPE_TONE[event.type]])"

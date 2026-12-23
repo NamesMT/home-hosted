@@ -34,25 +34,38 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 const current = computed(() => runs.value.find(run => run.runId === selected.value) ?? null)
 
+/** Bumped per request, so a slow answer for an earlier job cannot replace a newer one. */
+let runsRequest = 0
+
 async function loadRuns(): Promise<void> {
+  const token = ++runsRequest
   try {
-    runs.value = (await api.listJobRuns(props.jobId, props.workspaceId)).runs
+    const answer = await api.listJobRuns(props.jobId, props.workspaceId)
+    if (token !== runsRequest)
+      return
+    runs.value = answer.runs
     if (selected.value === null || !runs.value.some(run => run.runId === selected.value))
       selected.value = runs.value[0]?.runId ?? null
     error.value = null
     await loadRun()
   }
   catch (caught) {
+    if (token !== runsRequest)
+      return
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
 }
 
 async function loadRun(): Promise<void> {
-  if (selected.value === null) {
+  const { jobId } = props
+  const runId = selected.value
+  if (runId === null) {
     lines.value = []
     return
   }
-  const detail = await api.fetchJobRun(props.jobId, selected.value, props.workspaceId)
+  const detail = await api.fetchJobRun(jobId, runId, props.workspaceId)
+  if (props.jobId !== jobId || selected.value !== runId)
+    return
   lines.value = detail.lines
   truncated.value = detail.truncated === true
   const index = runs.value.findIndex(run => run.runId === detail.run.runId)
