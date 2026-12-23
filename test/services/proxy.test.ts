@@ -2408,6 +2408,35 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     expect(posted[0]).not.toContain('panel.example.com')
   })
 
+  it('can still reach an engine whose nanny dies after this panel started both', async () => {
+    const { service, auth, posted, panel, other, save, options } = await guarded({ waitReady: async () => true })
+    save(panel, other)
+    const parts = service as unknown as { admin: unknown, binary: { assertIntegrity: () => Promise<void> }, process: { live: () => Promise<boolean>, launch: (run: unknown, onGone: () => void) => void } }
+    vi.spyOn(parts.binary, 'assertIntegrity').mockResolvedValue()
+    vi.spyOn(parts.process, 'live').mockResolvedValue(false)
+    let nannyGone = (): void => {}
+    vi.spyOn(parts.process, 'launch').mockImplementation((_run, onGone) => { nannyGone = onGone })
+    await service.start()
+    nannyGone()
+    expect(fs.existsSync(options.adminPath)).toBe(true)
+    auth.enabled = false
+    await service.sync()
+    expect(posted.at(-1)).not.toContain('panel.example.com')
+  })
+
+  it('says so, and keeps trying, when an apply could not reach the engine at all', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    ;(service as unknown as { admin: unknown }).admin = null
+    posted.length = 0
+    auth.enabled = false
+    await service.sync()
+    expect(posted).toEqual([])
+    expect((service as unknown as { lastError: string | null }).lastError).toContain('still serves the control panel')
+    expect((service as unknown as { syncFailures: number }).syncFailures).toBe(1)
+  })
+
   it('does not wait out an older backoff once the panel is unguarded', async () => {
     const { service, auth, posted, panel, other, save } = await guarded()
     save(panel, other)

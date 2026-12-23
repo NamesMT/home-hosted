@@ -4,7 +4,7 @@ import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { writeFileAtomic } from '#src/helpers/atomic'
-import { nannyIsAlive, readNannyState } from '#src/providers/nanny'
+import { inspectNanny, readNannyState } from '#src/providers/nanny'
 import { isPortFree, listPortHolders } from '#src/providers/port'
 import { boundPorts } from '#src/services/proxy-config'
 import { engineStatePath, PROXY_ID } from '#src/services/proxy-engine-process'
@@ -60,7 +60,9 @@ export function recordApplied(stateDir: string, config: ProxyConfig, rendered: R
  */
 export async function assertPortsFree(stateDir: string, ...ports: number[]): Promise<void> {
   const state = readNannyState(engineStatePath(stateDir))
-  const live = state !== null && await nannyIsAlive(state, PROXY_ID, { statePath: engineStatePath(stateDir) })
+  const status = state === null ? 'gone' : await inspectNanny(state, PROXY_ID, { statePath: engineStatePath(stateDir) })
+  // An orphan is an engine that outlived its nanny: it still holds its ports.
+  const live = status === 'live' || status === 'orphan'
   // The applied record, not `engineRoutes()`: a stopped upstream would empty that set.
   const binds = appliedPorts(stateDir)
   const enginePids = state === null ? [] : [state.nannyPid, state.childPid].filter((pid): pid is number => pid !== null)

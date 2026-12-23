@@ -599,8 +599,7 @@ export class ProxyService {
     return this.resolveRoutes()
       .map(({ route, status, upstream, upstreamTls, skipVerify }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}`)
       .concat(this.withheld().blocked === null ? [] : ['exposure-blocked'])
-      // The file is read only while the panel is unguarded, so the one-second tick stays cheap.
-      .concat(this.options.exposureBlocked(['any name']) === null || this.possiblePanelHosts().length === 0 ? [] : [SERVES_UNGUARDED_PANEL])
+      .concat(this.servesUnguardedPanel() ? [SERVES_UNGUARDED_PANEL] : [])
       .join('|')
   }
 
@@ -655,13 +654,15 @@ export class ProxyService {
       return
     try {
       await this.apply()
+      if (this.servesUnguardedPanel())
+        throw new Error('the engine still serves the control panel, which nothing guards — stop the reverse proxy')
       this.certificateSignature = signature
       this.syncSucceeded()
     }
     catch (error) {
       this.syncFailed(error)
       // Past the cap, stop retrying until the signature changes; an unguarded panel is never given up on.
-      if (this.syncFailures >= SYNC_MAX_FAILURES && !signature.includes(SERVES_UNGUARDED_PANEL))
+      if (this.syncFailures >= SYNC_MAX_FAILURES && !unguarded)
         this.abandoned = signature
     }
   }
@@ -890,9 +891,12 @@ export class ProxyService {
 
     const run = { configPath: this.options.configPath, engineDir: this.options.engineDir, admin }
     this.process.launch({ command: this.enginePath, args: this.engine.runArgs(run), cwd: this.options.engineDir, env: this.engine.env(run) }, () => {
-      // A stale admin.json would have the next apply() reach for a dead socket.
-      this.admin = null
-      fs.rmSync(this.options.adminPath, { force: true })
+      // A stale admin.json would have the next apply() reach for a dead socket. An engine that outlived its
+      // nanny still answers there, and may have to be corrected.
+      if (!this.process.isRunning()) {
+        this.admin = null
+        fs.rmSync(this.options.adminPath, { force: true })
+      }
       this.forgetEngineFacts()
       this.options.onStateChange()
     })
