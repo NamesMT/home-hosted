@@ -164,7 +164,7 @@ export function createClient(options: ClientOptions) {
     let resumeFrom = query.since
     let attempt = 0
     for (;;) {
-      let failed: unknown = null
+      let delivered = false
       try {
         const response = await fetcher(`${baseUrl}/api/events${base(resumeFrom)}`, {
           headers: { ...headers(), accept: 'text/event-stream' },
@@ -174,6 +174,7 @@ export function createClient(options: ClientOptions) {
           throw await toError(response)
 
         for await (const frame of readEventStream(response.body)) {
+          delivered = true
           const id = frame.id !== undefined && /^\d+$/.test(frame.id) ? Number(frame.id) : undefined
           if (id !== undefined)
             resumeFrom = id
@@ -186,19 +187,16 @@ export function createClient(options: ClientOptions) {
       catch (error) {
         if (!query.reconnect || query.signal?.aborted === true || isFinalRefusal(error))
           throw error
-        failed = error
       }
       if (!query.reconnect || query.signal?.aborted === true)
         return
-      attempt += 1
+      // A connection that delivered frames was healthy, however it ended: the backoff starts over.
+      attempt = delivered ? 1 : attempt + 1
       await retryDelay(attempt)
       // Re-check the abort after the wait, so a caller that gave up during the backoff gets no retry.
       const signal = query.signal
       if (signal !== undefined && signal.aborted)
         return
-      // A connection that delivered frames was healthy; a later drop starts the backoff over.
-      if (failed === null)
-        attempt = 1
     }
   }
 

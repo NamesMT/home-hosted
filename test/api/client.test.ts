@@ -153,6 +153,42 @@ describe('home-hosted/client events reconnect', () => {
     expect(ids, 'both runs deliver their frames, each with the id the stream assigned').toEqual([7, 8])
   })
 
+  it('starts the backoff over after a connection that delivered frames, however it ended', async () => {
+    const frame = 'id: 7\nevent: log\ndata: {"type":"log","ts":1,"workspaceId":"default","serverId":"web","lines":[]}\n\n'
+    const down = () => Promise.reject(new TypeError('fetch failed'))
+    const stream = (text: string, end: 'drop' | 'close') => () => {
+      let sent = false
+      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent && text.length > 0) {
+            sent = true
+            controller.enqueue(new TextEncoder().encode(text))
+          }
+          else if (end === 'drop') {
+            controller.error(new TypeError('terminated'))
+          }
+          else {
+            controller.close()
+          }
+        },
+      }), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    }
+    const answers = [down, down, stream(frame, 'drop'), down, stream(frame, 'close'), stream('', 'close'), down]
+    const waits: number[] = []
+    const controller = new AbortController()
+    const client = createClient({
+      baseUrl: 'http://127.0.0.1:3999',
+      fetch: () => answers[waits.length]!(),
+      retryDelayMs: async (attempt) => {
+        waits.push(attempt)
+        if (waits.length === answers.length)
+          controller.abort()
+      },
+    })
+    for await (const _ of client.events({ reconnect: true, signal: controller.signal })) { /* read to the end */ }
+    expect(waits).toEqual([1, 2, 1, 2, 1, 2, 3])
+  })
+
   it('stops on a credential refusal instead of retrying it', async () => {
     let calls = 0
     // A real abort keeps the test from hanging if the refusal guard is removed: it fails on the count instead.
