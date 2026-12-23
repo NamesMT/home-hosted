@@ -27,22 +27,6 @@ export interface OffsiteArchive {
   automatic: boolean
 }
 
-/**
- * The off-site copy started failing, or works again: one event per change, never one per archive.
- * Only automatic archives move it — whoever takes one by hand is there to see the result — and it
- * survives a restart, so a recovery is reported by a later run too.
- */
-export interface BackupCopyStateChange {
-  state: 'failing' | 'recovered'
-  /** The archive whose copy changed it. */
-  archive: string
-  at: number
-  /** When it started failing. */
-  since: number
-  /** `failing` only. May quote the command's last output lines. */
-  reason?: string
-}
-
 type StoredCopies = typeof backupCopiesFileSchema.infer
 
 const LOCK_RETRY_MS = 1000
@@ -71,7 +55,6 @@ export class OffsiteCopies {
   constructor(private readonly options: {
     dataRoot: string
     getConfig: () => BackupOffsiteConfig | undefined
-    onStateChange?: (change: BackupCopyStateChange) => void
   }) {}
 
   /** Queues a finished archive. Never throws and never waits. */
@@ -217,29 +200,16 @@ export class OffsiteCopies {
     return null
   }
 
-  /** Records a final result, and reports the change when it is one. */
+  /** Records a final result. Only an automatic archive moves `failing`: whoever takes one by hand sees the result. */
   private finish(archive: OffsiteArchive, result: Pick<BackupCopy, 'status' | 'reason' | 'durationMs'>): void {
-    const at = Date.now()
-    const before = this.load().failing
     const bad = result.status === 'failed' || result.status === 'refused'
     const reason = result.reason ?? 'the copy failed'
     this.record(archive, result, archive.automatic
-      ? { failing: bad ? { since: before?.since ?? at, archive: archive.name, reason } : undefined }
+      ? { failing: bad ? { since: this.load().failing?.since ?? Date.now(), archive: archive.name, reason } : undefined }
       : {})
     // The reason can quote the command's output, so the log only says where to look.
     if (bad)
       logger.warn(`the off-site copy of ${archive.name} ${result.status === 'refused' ? 'was refused' : 'failed'} — \`backup list\` and the Backups page say why`)
-
-    if (!archive.automatic || bad === (before !== undefined))
-      return
-    try {
-      this.options.onStateChange?.(bad
-        ? { state: 'failing', archive: archive.name, at, since: at, reason }
-        : { state: 'recovered', archive: archive.name, at, since: before!.since })
-    }
-    catch (error) {
-      logger.error('the off-site copy state could not be reported', error)
-    }
   }
 
   // ------------------------------------------------------------- the state file

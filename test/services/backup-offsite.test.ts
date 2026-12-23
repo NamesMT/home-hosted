@@ -1,4 +1,3 @@
-import type { BackupCopyStateChange } from '#src/services/backups'
 import type { BackupsConfig } from '#src/shared/contracts'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -33,13 +32,14 @@ function setup(offsite: Record<string, unknown> = {}, more: Record<string, unkno
   if (parsed instanceof type.errors)
     throw new Error(parsed.summary)
   const config: BackupsConfig = parsed
-  const changes: BackupCopyStateChange[] = []
+  const report = vi.fn()
+  const forget = vi.fn()
   const open = (): BackupService => {
     const service = new BackupService({
       dataRoot: root,
       getConfig: () => config,
       getSources: () => ({ globalSettingsPath: path.join(root, 'settings.json'), globalSecretsPath: path.join(root, 'none'), tlsDir: path.join(root, 'none'), registryPath: path.join(root, 'none'), includePaths: [], workspaces: [] }),
-      onCopyStateChange: change => changes.push(change),
+      scheduleReporter: { report, forget },
     })
     cleanups.push(() => service.dispose())
     return service
@@ -49,7 +49,7 @@ function setup(offsite: Record<string, unknown> = {}, more: Record<string, unkno
     const file = path.join(remote, 'log.txt')
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n') : []
   }
-  return { root, remote, config, changes, mode, open, log, service: open() }
+  return { root, remote, config, report, forget, mode, open, log, service: open() }
 }
 
 async function take(service: BackupService, options: Parameters<BackupService['create']>[0] = { automatic: true }): Promise<string> {
@@ -89,17 +89,17 @@ describe('the off-site copy', () => {
   })
 
   it('keeps a plain archive on the machine unless allowed, and sends an encrypted one', async () => {
-    const { service, remote, changes } = setup({ allowUnencrypted: false })
+    const { service, remote } = setup({ allowUnencrypted: false })
     const plain = await take(service)
     await service.copiesIdle()
     expect(fs.existsSync(path.join(remote, plain))).toBe(false)
     expect(service.view().copies?.last).toMatchObject({ archive: plain, status: 'refused', reason: expect.stringContaining('not encrypted') })
-    expect(changes.map(change => change.state)).toEqual(['failing'])
+    expect(service.view().copies?.failing).toMatchObject({ archive: plain })
 
     const sealed = await take(service, { automatic: true, password: PASSWORD })
     await service.copiesIdle()
     expect(fs.existsSync(path.join(remote, sealed))).toBe(true)
-    expect(changes.map(change => change.state)).toEqual(['failing', 'recovered'])
+    expect(service.view().copies?.failing).toBeUndefined()
   })
 
   it('leaves the local archive and the backup itself alone when the command fails, with a bounded reason', async () => {
@@ -162,14 +162,14 @@ describe('the check of a copy', () => {
   })
 
   it('fails when the copy is damaged, though the command exits 0', async () => {
-    const { service, config, mode, changes } = setup()
+    const { service, config, mode } = setup()
     // Sends the archive, then damages what arrived.
     config.offsite!.args = mode('damage')
     config.offsite!.verify = verify(mode, 'sha', true)
     const name = await take(service)
     await service.copiesIdle()
     expect(service.view().copies?.last).toMatchObject({ status: 'failed', reason: expect.stringContaining('SHA-256') })
-    expect(changes.map(change => change.state)).toEqual(['failing'])
+    expect(service.view().copies?.failing).toMatchObject({ archive: name })
     expect(service.resolve(name)).not.toBeNull()
 
     config.offsite!.verify.expectSha256 = false
@@ -229,35 +229,54 @@ describe('copies take turns', () => {
   }, 20_000)
 })
 
-describe('the copy state change', () => {
-  it('is reported once when it starts failing and once when it recovers, across a restart', async () => {
-    const { service, config, changes, mode, open } = setup()
+describe('how the copies stand', () => {
+  it('fails from the first bad copy to the next good one, across a restart', async () => {
+    const { service, config, mode, open } = setup()
     config.offsite!.args = mode('fail')
     const first = await take(service)
     await service.copiesIdle()
+    const failing = service.view().copies?.failing
+    expect(failing).toEqual({ since: expect.any(Number), archive: first, reason: expect.stringContaining('exit 7') })
     await take(service)
     await service.copiesIdle()
-    expect(changes).toEqual([{ state: 'failing', archive: first, at: expect.any(Number), since: expect.any(Number), reason: expect.stringContaining('exit 7') }])
-    const { since } = changes[0]!
 
     const reopened = open()
-    expect(reopened.view().copies?.failing?.since).toBe(since)
+    expect(reopened.view().copies?.failing?.since).toBe(failing!.since)
     config.offsite!.args = mode('copy')
     // By hand: somebody is watching, so it neither raises nor clears the alert.
     await take(reopened, {})
     await reopened.copiesIdle()
-    expect(changes).toHaveLength(1)
+    expect(reopened.view().copies?.failing?.since).toBe(failing!.since)
 
-    const good = await take(reopened)
-    await reopened.copiesIdle()
     await take(reopened)
     await reopened.copiesIdle()
-    expect(changes.slice(1)).toEqual([{ state: 'recovered', archive: good, at: expect.any(Number), since }])
     expect(reopened.view().copies?.failing).toBeUndefined()
   })
 
+  it('is told to the reporter on a tick, after a restart too, without what the command printed', async () => {
+    const { service, config, mode, open, report, forget } = setup({}, { schedule: { intervalMs: 60_000 } })
+    config.offsite!.args = mode('fail')
+    const name = await take(service)
+    await service.copiesIdle()
+
+    const reopened = open()
+    reopened.tick()
+    expect(report.mock.calls).toEqual([['off-site copy', `${name} was not copied off this machine; Global settings → Backups says why`]])
+
+    config.offsite!.args = mode('copy')
+    await take(reopened)
+    await reopened.copiesIdle()
+    reopened.tick()
+    expect(report).toHaveBeenLastCalledWith('off-site copy', null)
+    expect(forget).not.toHaveBeenCalled()
+
+    config.offsite!.enabled = false
+    reopened.tick()
+    expect(forget).toHaveBeenCalledWith('off-site copy')
+  })
+
   it('leaves a copy the panel stopped in the middle marked as interrupted, and kills it', async () => {
-    const { service, config, changes, mode, log, open } = setup()
+    const { service, config, mode, log, open } = setup()
     config.offsite!.args = mode('hang')
     const name = await take(service)
     await vi.waitFor(() => expect(log()).toHaveLength(1), { timeout: 10_000 })
@@ -265,7 +284,7 @@ describe('the copy state change', () => {
     await service.copiesIdle()
     const pids = log()[0]!.split(' ').slice(1).map(Number)
     await vi.waitFor(() => expect(pids.filter(alive)).toEqual([]), { timeout: 5000 })
-    expect(changes).toEqual([])
+    expect(service.view().copies?.failing).toBeUndefined()
     expect(open().list().find(file => file.name === name)?.copy).toMatchObject({ status: 'failed', reason: expect.stringContaining('the panel stopped') })
   })
 })

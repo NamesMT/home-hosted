@@ -1,6 +1,5 @@
 import type { ResolvedGlobalConfig } from '#src/config/schema'
 import type { SecretScope } from '#src/config/secret-parts'
-import type { BackupCopyStateChange } from '#src/services/backups/offsite'
 import type { BackupPath, BackupVars } from '#src/services/backups/paths'
 import type { BackupEntry, BackupFile, BackupsConfig, BackupSelection, BackupsView, RestoreItem, RestorePlan, RestoreSkip, ServerConfig } from '#src/shared/contracts'
 import fs from 'node:fs'
@@ -36,7 +35,6 @@ import { isRecord } from '#src/shared/shape'
 
 export type { ArchiveAdmission } from '#src/services/backups/archive-safety'
 export { admitArchive, isInside, isInsideResolved, isSafeArchiveEntry } from '#src/services/backups/archive-safety'
-export type { BackupCopyStateChange } from '#src/services/backups/offsite'
 export type { BackupPath, BackupVars } from '#src/services/backups/paths'
 export { resolveBackupPaths, slugifyPath } from '#src/services/backups/paths'
 
@@ -455,8 +453,8 @@ function newRestorePlan(options: RestoreCommandOptions): AppRestorePlan {
 /** Hears how each scheduled pass ended. `BackupAlerts` turns it into one message per change of state. */
 export interface ScheduleReporter {
   /**
-   * `reason` is why this part of the pass failed, `null` when it worked. Call it once per pass and part
-   * (`archive` is the local one); each part is tracked on its own.
+   * How one part stands: `reason` is why it fails, `null` that it works. Saying the same again is fine.
+   * `archive` is the scheduled pass on this machine; each part is tracked on its own.
    */
   report: (part: string, reason: string | null) => void
   /** Drops one part without a message, or every part when none is named: it is no longer scheduled. */
@@ -500,14 +498,11 @@ export class BackupService {
       onLoadPending?: (workspaceId: string, serverId: string, dumpDir: string) => void
       /** The stored password for scheduled archives; read only when one is about to be written. */
       getSchedulePassword?: () => string | null
-      /** The off-site copy of automatic archives started failing, or recovered. Once per change. */
-      onCopyStateChange?: (change: BackupCopyStateChange) => void
     },
   ) {
     this.offsite = new OffsiteCopies({
       dataRoot: options.dataRoot,
       getConfig: () => options.getConfig().offsite,
-      onStateChange: options.onCopyStateChange,
     })
   }
 
@@ -1716,6 +1711,7 @@ export class BackupService {
       this.options.scheduleReporter?.forget()
       return
     }
+    this.reportCopies(config)
 
     // The newest archive is the durable clock; the last attempt bounds a pass that wrote none.
     const last = this.lastAutomatic()
@@ -1759,6 +1755,18 @@ export class BackupService {
       .finally(() => {
         this.running = false
       })
+  }
+
+  /** Read from the stored state on every tick, so a failure no message got out for is told after a restart too. */
+  private reportCopies(config: BackupsConfig): void {
+    const reporter = this.options.scheduleReporter
+    if (config.offsite?.enabled !== true) {
+      reporter?.forget('off-site copy')
+      return
+    }
+    const failing = this.offsite.view().failing
+    // Never the stored reason: it can quote what the command printed, and this leaves the machine.
+    reporter?.report('off-site copy', failing === undefined ? null : `${failing.archive} was not copied off this machine; Global settings → Backups says why`)
   }
 
   /** One scheduled archive. A missing password fails the pass: it never falls back to a plain archive. */

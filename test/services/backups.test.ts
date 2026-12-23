@@ -2258,7 +2258,7 @@ describe('the backup schedule', () => {
     await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2), { timeout: 15_000 })
     expect(report).toHaveBeenLastCalledWith('archive', null)
 
-    expect(forget).not.toHaveBeenCalled()
+    expect(forget, 'only the copy nobody set up').not.toHaveBeenCalledWith()
     await new Promise(resolve => setTimeout(resolve, 0))
     schedule = { ...schedule, intervalMs: 0 }
     service.tick(now + 122_000)

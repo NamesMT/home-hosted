@@ -77,6 +77,8 @@ destinations get them. Switch the toggle off where you do not want them.
   again. Further failures in between are silent. Output of
   a `dump` hook is left out, since it may hold a credential; the Backups settings show it. A backup you
   take by hand sends nothing, and switching the schedule off closes the alert silently.
+  A failing [copy off the machine](./BACKUPS.md#a-copy-off-the-machine) of a scheduled archive is told the
+  same way. The message names the archive, not the reason, which can quote what the command printed.
 - **Certificate**: one message when **14 days** are left, or a sixth of its lifetime when that is less
   (a 6-day certificate: 1 day), and one when its names have a good certificate again. It watches what
   enabled [proxy routes](./REVERSE_PROXY.md#https) serve, and the panel's own TLS pair:
