@@ -163,7 +163,7 @@ async function apply(id: string, workspace: string, domain: 'server' | 'job', bo
  * The value, without echo or a shell history entry: `--stdin` reads one line, else a prompt with echo
  * off. Empty is refused — it is indistinguishable from unset.
  */
-async function readValue(id: string, name: string, fromStdin: boolean): Promise<string> {
+async function readValue(id: string, name: string, fromStdin: boolean, json: boolean): Promise<string> {
   let value: string
   if (fromStdin) {
     const { readFileSync } = await import('node:fs')
@@ -175,7 +175,7 @@ async function readValue(id: string, name: string, fromStdin: boolean): Promise<
     }
   }
   else if (process.stdin.isTTY === true) {
-    value = await promptHidden(`${id}/${name}: `)
+    value = await promptHidden(`${id}/${name}: `, json ? process.stderr : process.stdout)
   }
   else {
     fail(`no value: pass \`--stdin\` and pipe one line in, or run this at a terminal to be prompted`)
@@ -244,14 +244,24 @@ export const secretCommand = defineCommand({
     if (!context.secretEnv.includes(name))
       fail(`"${name}" is not declared in ${id}'s secretEnv — add it to the entry's \`secretEnv\` first (declared: ${context.secretEnv.length === 0 ? 'none' : context.secretEnv.join(', ')})`)
 
+    // `stored`, not `set`: in `ls --json` that is the list of names.
+    const document = { [context.domain]: id, workspace: context.workspace, name, stored: command === 'set' }
     if (command === 'set') {
-      const value = await readValue(id, name, args.stdin === true)
+      const value = await readValue(id, name, args.stdin === true, args.json === true)
       await apply(id, context.workspace, context.domain, { set: { [name]: value } }, runtime)
+      if (args.json === true) {
+        printJson(document)
+        return
+      }
       process.stdout.write(`${green('set')} ${bold(name)} on ${id}${runtime === null ? dim(' (the panel is not running; it reads this on its next start)') : ''}\n`)
       return
     }
 
     await apply(id, context.workspace, context.domain, { unset: [name] }, runtime)
+    if (args.json === true) {
+      printJson(document)
+      return
+    }
     process.stdout.write(`${green('unset')} ${bold(name)} on ${id}\n`)
   },
 })

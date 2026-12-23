@@ -201,6 +201,7 @@ home-hosted secret unset app DATABASE_URL
   one answered.
 - `set` refuses an undeclared name **before** it asks for a value, and refuses a blank value (use
   `unset`).
+- `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after `set`.
 - **No command prints a value** — not `ls`, not `--json`, not an error.
 - `add` and `edit` warn when a variable set in plain `env` is named like a secret (`*_TOKEN`,
   `*_PASSWORD`, `*_SECRET`, `*_API_KEY`, `*_PRIVATE_KEY`, …) and print the commands that move it. They

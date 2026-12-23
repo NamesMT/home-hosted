@@ -47,6 +47,17 @@ describe.concurrent('home-hosted secret', () => {
     expect(listed.stdout).not.toContain('pa55')
   })
 
+  it('prints one document for set and unset --json, without the value', async ({ runCli }) => {
+    const set = await runCli(['secret', 'set', 'app', 'DATABASE_URL', '--stdin', '--json'], `${SECRET}\n`)
+    expect(set.status, set.stderr).toBe(0)
+    expect(JSON.parse(set.stdout)).toEqual({ server: 'app', workspace: 'default', name: 'DATABASE_URL', stored: true })
+    expect(set.output).not.toContain('pa55')
+
+    const unset = await runCli(['secret', 'unset', 'app', 'DATABASE_URL', '--json'])
+    expect(unset.status, unset.stderr).toBe(0)
+    expect(JSON.parse(unset.stdout)).toEqual({ server: 'app', workspace: 'default', name: 'DATABASE_URL', stored: false })
+  })
+
   it('refuses a name the entry does not declare, before asking for a value', async ({ runCli }) => {
     const run = await runCli(['secret', 'set', 'app', 'NOT_DECLARED', '--stdin'])
     expect(run.status).toBe(1)
