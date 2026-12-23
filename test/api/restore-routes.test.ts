@@ -100,6 +100,14 @@ describe('the two restore routes', () => {
     expect(created.globalSecrets.account('script'), 'the archive is from before that account').toBeNull()
   })
 
+  it('take a folder in the backups directory for no archive', async () => {
+    const { created, api, local } = await setup()
+    fs.mkdirSync(path.join(created.backups.directory, 'uploads'), { recursive: true })
+    for (const route of [api, local])
+      expect(await route({ name: 'uploads' })).toMatchObject({ status: 404, body: { code: 'BACKUP_NOT_FOUND' } })
+    expect(created.backups.remove('uploads')).toBe(false)
+  })
+
   it('differ on how an unusable archive is answered', async () => {
     const { created, api, local } = await setup()
     fs.writeFileSync(path.join(created.backups.directory, 'junk.zip'), 'not a zip')
