@@ -109,7 +109,6 @@ export interface Entry {
   deployLastAt: number | null
   deployLastOutcome: 'ok' | 'failed' | null
   deployLastError: string | null
-  /** Who asked for the start in flight, recorded on its history event. */
   /** Who asked for the current run. */
   origin: ActionOrigin
   /** Who asked for the stop in flight, or `null`; read and cleared by the exit it causes. */

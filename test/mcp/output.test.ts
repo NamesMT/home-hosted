@@ -8,6 +8,7 @@ describe('plainText', () => {
     ['DCS and APC strings', '\u001BPq#0\u001B\\a\u001B_x\u001B\\b', 'ab'],
     ['short escapes', '\u001B(Ba\u001Bcb\u001B7', 'ab'],
     ['lone controls', 'a\u0000\u0007\b\r\u007F\u0085b\u001B', 'ab'],
+    ['text that is hidden or reordered', 'a\u202Eb\u200Bc\u2066d\uFEFF', 'abcd'],
   ])('removes %s', (_what, input, expected) => {
     expect(plainText(input)).toBe(expected)
   })

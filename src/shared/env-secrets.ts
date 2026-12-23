@@ -7,11 +7,11 @@ import { linesToArray } from './fields'
  */
 
 /** The name has to end in the word, so `*_TOKEN_URL`, `*_PASSWORD_FILE` and `MAX_TOKENS` pass. */
-const SECRET_NAME = /(?:^|_)(?:TOKEN|PASSWORD|PASSWD|PASS|PASSPHRASE|SECRET|API_?KEY|(?:PRIVATE|SECRET|ACCESS|ENCRYPTION)_KEY)$/i
+const SECRET_NAME = /(?:^|_)(?:TOKEN|PASSWORD|PASSWD|PASS|PASSPHRASE|SECRET|API_?KEY|(?:PRIVATE|SECRET|ACCESS|ENCRYPTION)_KEY|SECRET_KEY_BASE)$|_PWD$/i
 /** Meant to be seen: `NEXT_PUBLIC_API_KEY`, `STRIPE_PUBLISHABLE_API_KEY`. */
 const PUBLIC_NAME = /(?:^|_)(?:PUBLIC|PUBLISHABLE)(?:_|$)/i
-/** Holds no secret: nothing, a switch (`REQUIRE_PASSWORD=true`), or only a `${VAR}` reference. */
-const HARMLESS_VALUE = /^(?:true|false|yes|no|on|off|0|1|\$\{\w+\})?$/i
+/** Holds no secret: nothing, a switch (`REQUIRE_PASSWORD=true`), a mounted secret's path, or only a `${VAR}` reference. */
+const HARMLESS_VALUE = /^(?:true|false|yes|no|on|off|0|1|\$\{\w+\}|\/run\/secrets\/[\w./-]+)?$/i
 
 /** The names in `env` that look like secrets, in order. A value that is not text (a cleared key) is skipped. */
 export function secretLookingEnv(env: Record<string, unknown>): string[] {

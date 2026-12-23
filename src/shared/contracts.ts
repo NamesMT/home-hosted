@@ -276,7 +276,6 @@ export type JobTrigger = typeof jobTriggerSchema.infer
 export const jobOutcomeSchema = lazy(() => type('"running" | "ok" | "failed" | "timeout" | "cancelled" | "spawn-error" | "interrupted"'))
 export type JobOutcome = typeof jobOutcomeSchema.infer
 
-/** One run, as the job's durable run ledger keeps it. */
 /**
  * Who caused an event: `policy` is the panel itself, `boot` autostart, `user` a person (a session, or the CLI),
  * `agent` an API token, an MCP client, or a CLI caller that named itself.
@@ -315,6 +314,7 @@ export const auditEntrySchema = lazy(() => type({
 export type AuditEntry = typeof auditEntrySchema.infer
 export const auditListSchema = lazy(() => type({ entries: auditEntrySchema.array() }).onDeepUndeclaredKey('ignore'))
 
+/** One run, as the job's durable run ledger keeps it. */
 export const jobRunSchema = lazy(() => type({
   'runId': 'string',
   'trigger': jobTriggerSchema,
