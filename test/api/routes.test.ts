@@ -936,6 +936,26 @@ describe('tls route', () => {
     expect(restarts).toBe(1)
   })
 
+  it.runIf(hasOpenssl)('names the address the listener will answer at, not the one it answers at now', async () => {
+    const created = await fixture()
+    const target = async (path: string, method: string, body?: unknown): Promise<string | null> => {
+      const response = await request(created.app, path, method, body)
+      expect(response.status).toBe(200)
+      return (await response.json() as { targetUrl: string | null }).targetUrl
+    }
+    const at = (protocol: string) => created.controlServer.endpoint.url.replace(/^https?/, protocol)
+    const pair = { certificate: cert, privateKey: key }
+
+    expect(await target('/api/settings/tls', 'POST', pair), 'https is off: nothing moves').toBe(at('http'))
+    expect(await target('/api/settings', 'PATCH', { control: { tls: { enabled: true } } })).toBe(at('https'))
+    expect(await target('/api/settings/tls', 'DELETE'), 'without a pair the listener falls back to http').toBe(at('http'))
+    expect(await target('/api/settings/tls', 'POST', pair), 'the first pair moves it to https').toBe(at('https'))
+
+    await target('/api/settings', 'PATCH', { control: { tls: { enabled: false } } })
+    created.tls.clear()
+    expect(await target('/api/settings', 'PATCH', { control: { tls: { enabled: true } } }), 'no pair to serve').toBe(at('http'))
+  })
+
   /** `restart()` closes the listener before re-binding, so a failed bind leaves the panel listening nowhere. */
   it.runIf(hasOpenssl)('rebuilds the listener after clearing, and reports a failed rebuild', async () => {
     const created = await fixture()

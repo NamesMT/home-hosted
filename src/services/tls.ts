@@ -97,6 +97,11 @@ export class TlsStore {
     return pair
   }
 
+  /** What a listener that starts now would speak: an enabled TLS with no pair to serve falls back to http. */
+  protocol(enabled: boolean): 'http' | 'https' {
+    return enabled && this.servable() !== null ? 'https' : 'http'
+  }
+
   clear(): void {
     for (const file of [this.certPath, this.keyPath]) {
       try {

@@ -1,6 +1,7 @@
 import type { AppDeps } from '#src/app'
 import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
+import { displayHost } from '#src/helpers/bind'
 import { afterResponse } from '#src/helpers/deferred'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
@@ -14,11 +15,16 @@ import { tlsReviewResponseSchema, tlsUploadSchema } from '#src/shared/contracts'
  * rebuilt, which kills this request's connection — so the swap is deferred.
  */
 export function createTlsRoute(deps: AppDeps) {
-  const review = () => ({
-    control: buildControlView(deps.panel.settings, deps.auth, deps.controlServer.endpoint, deps.tls),
-    rebinding: deps.panel.settings.control.tls.enabled,
-    targetUrl: deps.controlServer.endpoint.url,
-  })
+  const review = () => {
+    const { endpoint } = deps.controlServer
+    const rebinding = deps.panel.settings.control.tls.enabled
+    return {
+      control: buildControlView(deps.panel.settings, deps.auth, endpoint, deps.tls),
+      rebinding,
+      // The listener has not restarted yet, so its own protocol is the old one.
+      targetUrl: rebinding ? `${deps.tls.protocol(true)}://${displayHost(endpoint.host)}:${endpoint.port}` : endpoint.url,
+    }
+  }
 
   return appFactory.createApp()
     .post(
@@ -63,7 +69,7 @@ export function createTlsRoute(deps: AppDeps) {
             const result = await deps.controlServer.restart()
             if (!result.ok)
               logger.error(`could not reload TLS after removing the pair: ${result.error ?? 'unknown error'}`)
-            else logger.info(`control panel reloaded — ${deps.panel.settings.control.tls.enabled && deps.tls.servable() !== null ? 'https' : 'http'}`)
+            else logger.info(`control panel reloaded — ${deps.controlServer.endpoint.protocol}`)
           }, error => logger.error('tls reload failed', error))
         }
         return c.json(review())

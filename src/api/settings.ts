@@ -184,8 +184,7 @@ export function createSettingsRoute(deps: AppDeps) {
       if (endpointChanged || proxyChanged || tlsChanged) {
         // Moving the listener kills the connection serving this response, so it happens afterwards; a
         // failure reverts the config and shows as `restartRequired`.
-        const nextProtocol = tlsChanged ? (next.tls.enabled ? 'https' : 'http') : deps.controlServer.endpoint.protocol
-        targetUrl = `${nextProtocol}://${displayHost(next.host)}:${next.port}`
+        targetUrl = `${deps.tls.protocol(next.tls.enabled)}://${displayHost(next.host)}:${next.port}`
 
         afterResponse(async () => {
           const result = endpointChanged
