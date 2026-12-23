@@ -104,6 +104,8 @@ describe('the two restore routes', () => {
     const { created, api, local } = await setup()
     fs.mkdirSync(path.join(created.backups.directory, 'uploads'), { recursive: true })
     for (const route of [api, local])
+      expect(await route({ name: 'x'.repeat(300) }), 'longer than a file name can be').toMatchObject({ status: 404, body: { code: 'BACKUP_NOT_FOUND' } })
+    for (const route of [api, local])
       expect(await route({ name: 'uploads' })).toMatchObject({ status: 404, body: { code: 'BACKUP_NOT_FOUND' } })
     expect(created.backups.remove('uploads')).toBe(false)
   })

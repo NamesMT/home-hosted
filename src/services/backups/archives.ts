@@ -104,8 +104,13 @@ export class ArchiveStore implements ArchivePlace {
     if (!/^[A-Z0-9][\w.-]*$/i.test(name) || name.includes('..'))
       return null
     const file = path.join(this.directory, name)
-    // `uploads` and the staging folders live here too.
-    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true ? file : null
+    try {
+      // `uploads` and the staging folders live here too.
+      return fs.statSync(file).isFile() ? file : null
+    }
+    catch {
+      return null
+    }
   }
 
   /** Remembers an archive just written into `dir`, so nothing has to read it back. */
