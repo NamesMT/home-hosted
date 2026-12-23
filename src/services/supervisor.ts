@@ -407,6 +407,8 @@ export class Supervisor {
     const origin = originOf(options, 'user')
     entry.deploying = true
     entry.deployChild = null
+    // Whether it was meant to be up: a build can crash the old process, and the new version must still start.
+    const wasUp = ['running', 'starting', 'backoff'].includes(entry.status)
     // A stop cancels the sequence; the old process ending on its own does not.
     const stops = entry.stopCount
     const cancelled = (): boolean => this.disposed || entry.stopping || entry.stopCount !== stops
@@ -457,7 +459,7 @@ export class Supervisor {
       this.log(entry, 'system', 'deploy finished')
       // The restart is a separate action whose failure must not re-label the deploy. `deploying` stays set
       // across it so a second deploy cannot start over a service still starting.
-      if (deploy.restart !== false && (entry.status === 'running' || entry.status === 'starting')) {
+      if (deploy.restart !== false && (wasUp || entry.status === 'running' || entry.status === 'starting')) {
         this.publishServer(entry)
         const restarted = await this.restart(id, origin)
         // Either way the deploy succeeded; saying otherwise would contradict the history event above.

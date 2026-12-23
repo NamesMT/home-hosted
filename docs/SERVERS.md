@@ -178,7 +178,8 @@ three wait for the outcome.
 - **One at a time.** A second call answers `409 DEPLOY_RUNNING`. Stopping the server cancels a deploy
   (the step's process group is killed).
 - A step's `cwd` resolves against the entry's own. Its `timeoutMs` (default 5 minutes) kills a hung
-  step. `restart` defaults to `true`.
+  step. `restart` defaults to `true`, and starts the server again if it crashed during the deploy. One
+  that was stopped or had given up before the deploy stays down.
 
 The editor shows one step per line (`command arg arg`) and keeps a step's `cwd` and `timeoutMs` for a
 line you did not change.

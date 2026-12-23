@@ -68,7 +68,7 @@ describe('a deploy through the supervisor', () => {
     harness.store.addServer({
       ...deployable(harness.dir, [
         { command: process.execPath, args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(crash)}, ""); setTimeout(() => {}, 1500)`] },
-        { command: process.execPath, args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "yes")`] },
+        { command: process.execPath, args: ['-e', `const fs = require("node:fs"); fs.rmSync(${JSON.stringify(crash)}); fs.writeFileSync(${JSON.stringify(marker)}, "yes")`] },
       ]),
       args: ['-e', `setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(crash)})) process.exit(3) }, 50)`],
     } as never)
@@ -81,6 +81,8 @@ describe('a deploy through the supervisor', () => {
 
     expect(result.ok, result.error).toBe(true)
     expect(fs.existsSync(marker), 'the later steps ran').toBe(true)
+    // The new version is started, not left down with the crashed one.
+    await waitForStatus(harness.supervisor, 'app', 'running')
   }, 45_000)
 
   it('refuses a second deploy while one is running', async () => {
