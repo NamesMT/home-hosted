@@ -578,8 +578,10 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
       if (service !== null) {
         const archive = source.kind === 'from' ? source.path : service.resolve(source.name)!
         const result = await service.restore(archive, { confirm: true, password: options.password, include: scope.kind === 'include' ? scope.ids : undefined, exclude: options.exclude })
-        if (planRefusal(result) === null)
-          await (await import('#src/cli/audit')).auditCli('backup restore', { id: path.basename(archive) })
+        const refused = planRefusal(result) !== null
+        // One that stopped part way wrote something too.
+        if (!refused || result.applied.length > 0)
+          await (await import('#src/cli/audit')).auditCli('backup restore', { id: path.basename(archive), ...(refused ? { outcome: 'failed' } : {}) })
         return { ...result, items: (result.items ?? []).filter(item => item.selected !== false) }
       }
       const runtime = await livePanel()

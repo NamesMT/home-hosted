@@ -33,8 +33,9 @@ export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtime
     if (origin === null)
       return
     const { status } = c.res
-    const refused = status >= 400 || (route.endsWith('/backups/restore') && await restoreRefused(c))
-    if (refused && !refusals.take(origin.account ?? origin.via ?? '', started))
+    const outcome = status >= 500 ? 'failed' : status >= 400 ? 'refused' : route.endsWith('/backups/restore') ? await restoreOutcome(c) : 'ok'
+    // A failure may have changed something, so only a refusal is ever left out.
+    if (outcome === 'refused' && !refusals.take(origin.account ?? origin.via ?? '', started))
       return
     const code = status < 400 ? undefined : await refusalCode(c)
     audit.append({
@@ -44,7 +45,7 @@ export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtime
       workspace: c.req.query('workspace') || undefined,
       id: targetOf(route, c.req.path),
       fields: status < 400 && (c.req.method === 'PATCH' || c.req.method === 'PUT') ? await bodyKeys(c) : undefined,
-      outcome: !refused ? 'ok' : status < 500 ? 'refused' : 'failed',
+      outcome,
       status,
       code,
       durationMs: Date.now() - started,
@@ -71,14 +72,16 @@ class RefusalLimit {
   }
 }
 
-/** A restore that wrote nothing (a wrong password, not a backup) still answers 200, with the reason in its plan. */
-async function restoreRefused(c: Context): Promise<boolean> {
+/** A restore answers 200 whatever happened, with the reason in its plan: nothing written, or stopped part way. */
+async function restoreOutcome(c: Context): Promise<'ok' | 'refused' | 'failed'> {
   try {
     const plan = await c.res.clone().json() as { error?: unknown, needsPassword?: unknown, applied?: unknown[] }
-    return plan.needsPassword === true || (typeof plan.error === 'string' && (plan.applied ?? []).length === 0)
+    if (plan.needsPassword !== true && typeof plan.error !== 'string')
+      return 'ok'
+    return (plan.applied ?? []).length === 0 ? 'refused' : 'failed'
   }
   catch {
-    return false
+    return 'ok'
   }
 }
 

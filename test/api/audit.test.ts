@@ -131,6 +131,22 @@ describe('the audit log', () => {
     expect(entries(created)).toMatchObject([{ action: 'POST /_hh/backups/restore', outcome: 'refused', status: 200 }])
   })
 
+  it('records a restore that stopped part way as failed, since it wrote something', async () => {
+    const created = await fixture()
+    vi.spyOn(created.backups, 'restore').mockResolvedValue({ error: 'the disk is full', applied: ['Global settings'] } as never)
+    await send(created, 'POST', '/_hh/backups/restore?confirm=true&from=/tmp/any.zip', local)
+    expect(entries(created)).toMatchObject([{ action: 'POST /_hh/backups/restore', outcome: 'failed' }])
+  })
+
+  it('keeps every failure, which may have changed something', async () => {
+    const created = await fixture()
+    vi.spyOn(created.supervisor, 'start').mockRejectedValue(new Error('broken'))
+    const headers = bearer(created, 'agents', ['lifecycle'])
+    for (let call = 0; call < 25; call++)
+      await send(created, 'POST', '/api/servers/web/start', headers)
+    expect(entries(created).map(entry => entry.outcome)).toEqual(Array.from({ length: 25 }).fill('failed'))
+  })
+
   it('keeps 20 refusals a minute per account, so one cannot push the changes out', async () => {
     const created = await fixture()
     const read = bearer(created, 'watcher', ['read'])
