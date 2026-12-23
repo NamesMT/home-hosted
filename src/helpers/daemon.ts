@@ -193,6 +193,16 @@ export async function configuredPanelAddress(): Promise<ConfiguredListener | nul
   return { kind: 'other', port }
 }
 
+/**
+ * Whether the listener at `base` is this home's panel, asked without any credential: a record can
+ * outlive its panel, and whatever took the port must not be handed a secret.
+ */
+export async function answersForThisHome(base: string, timeoutMs = 2500): Promise<boolean> {
+  const { homeFingerprint } = await import('#src/helpers/paths')
+  const answer = await localCall(base, '/healthz', 'GET', undefined, timeoutMs)
+  return answer !== null && answeredHome(answer.body) === homeFingerprint()
+}
+
 function answeredHome(body: string): string | null {
   try {
     const home = (JSON.parse(body) as { home?: unknown }).home

@@ -1,7 +1,9 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { createSharedCommand } from '#src/cli/account-shared'
 import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
+import { isProgramAccount, SHARED_ACCOUNT_ID } from '#src/config/shared-account'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
 /**
@@ -37,9 +39,19 @@ async function openSettings(write: boolean): Promise<import('#src/config/setting
 }
 
 function workspacesOf(raw: unknown): string[] | undefined {
-  return typeof raw === 'string' && raw.trim().length > 0
-    ? raw.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
-    : undefined
+  if (typeof raw !== 'string' || raw.trim().length === 0)
+    return undefined
+  const ids = raw.split(',').map(entry => entry.trim()).filter(entry => entry.length > 0)
+  if (ids.length === 0)
+    fail('-w names no workspace')
+  return ids
+}
+
+/** For an account being made: an empty limit (an unset script variable) must not mean every workspace. */
+function newWorkspaceLimit(raw: unknown): string[] | undefined {
+  if (raw !== undefined && workspacesOf(raw) === undefined)
+    fail('-w names no workspace — leave it out for every workspace')
+  return workspacesOf(raw)
 }
 
 /**
@@ -116,7 +128,7 @@ const accountCreateCommand = defineCommand({
     if (problem !== null)
       fail(problem)
     const scopes = parseScopes(args.scope)
-    const workspaces = workspacesOf(args.workspace)
+    const workspaces = newWorkspaceLimit(args.workspace)
     const servers = serversOf(args.servers)
     // A new account cannot be told to "clear" a narrowing it does not have: that is just absent.
     if (servers.kind === 'clear')
@@ -188,11 +200,18 @@ const accountRevokeCommand = defineCommand({
     if (id.length === 0)
       fail(`which account? \`${invocation()} account revoke admin\``)
     const { store } = await openStore()
-    const remaining = store.listAccounts().filter(account => account.id !== id && account.enabled)
+    const remaining = store.listAccounts().filter(account => account.id !== id && account.enabled && !isProgramAccount(account.id))
     if (remaining.length === 0)
       fail('that is the last account that can sign in — create another first, or the panel would have no way in')
-    if (!store.revokeAccount(id))
+    if (id === SHARED_ACCOUNT_ID) {
+      const { SharedAccount } = await import('#src/config/shared-account')
+      const { sharedCredentialPath } = await import('#src/helpers/paths')
+      if (!new SharedAccount(store, sharedCredentialPath).revoke())
+        unknownAccount(id)
+    }
+    else if (!store.revokeAccount(id)) {
       unknownAccount(id)
+    }
     if (args.json === true) {
       printJson({ id, revoked: true })
       return
@@ -234,7 +253,7 @@ const accountEditCommand = defineCommand({
     const { store } = await openStore()
     if (store.account(id) === null)
       unknownAccount(id)
-    if (enabled === false && !store.listAccounts().some(account => account.id !== id && account.enabled))
+    if (enabled === false && !store.listAccounts().some(account => account.id !== id && account.enabled && !isProgramAccount(account.id)))
       fail('that is the last account that can sign in — create another first, or the panel would have no way in')
     try {
       store.updateAccount(id, {
@@ -258,11 +277,12 @@ const accountEditCommand = defineCommand({
 
 /**
  * The account `reset` acts on with no id: one that can undo whatever locked the person out — an
- * `admin` with no workspace limit first, an enabled one before a disabled one. A read-only monitor
+ * `admin` with no workspace limit first, an enabled one before a disabled one. Never a
+ * program's account, whose secret is not a person's way in. A read-only monitor
  * would sign in to a panel where it can change nothing.
  */
 function recoveryTarget(store: SecretsStore): string {
-  const admins = store.listAccounts().filter(account => account.scopes.includes('admin'))
+  const admins = store.listAccounts().filter(account => account.scopes.includes('admin') && !isProgramAccount(account.id))
   const rank = (account: (typeof admins)[number]): number => (account.enabled ? 0 : 2) + (account.workspaces === undefined ? 0 : 1)
   return [...admins].sort((left, right) => rank(left) - rank(right))[0]?.id ?? 'default'
 }
@@ -331,7 +351,7 @@ const accountEnableAuthCommand = defineCommand({
   },
 })
 
-export const ACCOUNT_SUBCOMMANDS = ['create', 'ls', 'edit', 'secret', 'revoke', 'reset', 'disable-auth', 'enable-auth'] as const
+export const ACCOUNT_SUBCOMMANDS = ['create', 'ls', 'edit', 'secret', 'revoke', 'reset', 'shared', 'disable-auth', 'enable-auth'] as const
 
 export const accountCommand = defineCommand({
   meta: { name: 'account' },
@@ -344,6 +364,7 @@ export const accountCommand = defineCommand({
     'secret': accountSecretCommand,
     'revoke': accountRevokeCommand,
     'reset': accountResetCommand,
+    'shared': createSharedCommand({ scopes: parseScopes, workspaces: newWorkspaceLimit }),
     'disable-auth': accountDisableAuthCommand,
     'enable-auth': accountEnableAuthCommand,
   },

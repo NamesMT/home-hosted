@@ -34,7 +34,7 @@ const SYNOPSIS: Record<string, string> = {
   'start': 'home-hosted start <id> [--workspace <id>] [--free-port]',
   'stop': 'home-hosted stop <id> [--workspace <id>]',
   'free-port': 'home-hosted free-port <id> [--workspace <id>]',
-  'account': 'home-hosted account create|ls|edit|secret|revoke|reset|disable-auth|enable-auth [<id>] [options]',
+  'account': 'home-hosted account create|ls|edit|secret|revoke|reset|shared|disable-auth|enable-auth [<id>] [options]',
   'setup-temp': 'home-hosted setup-temp [--wsl] [--download|--no-download] [--clear]',
   'mcp': 'home-hosted mcp [--scope <scopes>] [--print-config]',
   'skills': 'home-hosted skills [install|update|status|uninstall] [--target agents|claude] [--dir <path>] [--json] | skills export <dir|->',
@@ -200,9 +200,13 @@ const ACCOUNT_SECTION: OptionSection = {
     ['secret <id>', 'set that account\'s secret (prompts, or HHOSTED_SECRET for a script)'],
     ['revoke <id>', 'delete it; its sessions end immediately'],
     ['reset [id]', 'the recovery path: a fresh secret (or HHOSTED_SECRET) for an admin account, enabled'],
+    ['shared', 'the one account every agent on this machine uses: its state, never its secret'],
+    ['shared --create [--yes]', 'create it, after asking (default scopes: read, logs, lifecycle)'],
+    ['shared --rotate [--yes]', 'replace its secret, after asking'],
+    ['shared --header <url>', 'print its Authorization header into a pipe, never on a terminal'],
     ['disable-auth', 'switch the guard off; the accounts are kept'],
     ['enable-auth', 'switch it back on'],
-    ['--json', 'create, ls, edit, revoke, reset: print one document on stdout'],
+    ['--json', 'create, ls, edit, revoke, reset, shared: print one document on stdout'],
   ],
 }
 

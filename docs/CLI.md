@@ -42,6 +42,7 @@ home-hosted account edit agent --servers gateway  # limit direct starts, stops, 
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
 home-hosted account revoke monitor                # immediately; its sessions end too
 home-hosted account reset admin                   # the recovery path when you are locked out
+home-hosted account shared --create               # one account for every agent on this machine
 home-hosted account disable-auth                  # the guard off; the accounts are kept
 home-hosted account enable-auth                   # and back on
 ```
@@ -66,7 +67,31 @@ free-port or configuration writes.
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
 (`HHOSTED_SECRET` sets your own, held to the same length rule as `account secret`). With no id it picks
 an `admin` account, never a read-only one, and an account it resets is enabled again. Each subcommand
-takes only its own flags; `--json` on `create`, `ls`, `edit`, `revoke` and `reset` prints one document.
+takes only its own flags; `--json` on `create`, `ls`, `edit`, `revoke`, `reset` and `shared` prints one document.
+
+**`account shared`** is one account, `agents`, for every agent and tool you run on this machine, so
+none of them makes its own:
+
+```bash
+home-hosted account shared                        # its state, scopes and local address — never the secret
+home-hosted account shared --create               # asks first; read, logs and lifecycle unless --scope says more
+home-hosted account shared --rotate               # a fresh secret; copies of the old one stop working
+home-hosted account shared --header http://127.0.0.1:3999 | curl -q --noproxy '*' -sS -H @- http://127.0.0.1:3999/api/state
+```
+
+- `--create` and `--rotate` ask first; without a terminal they need `--yes`. Neither prints the secret.
+  Creating it again changes nothing, and `--scope` on an existing one is refused: use `account edit agents`.
+- `--header <url>` is the only way to read the secret. It writes to a pipe only, never a terminal or a
+  file, and only when this home's own panel is answering at that URL, so another program that took its
+  port is not handed the credential.
+- `--rotate` refuses an `agents` account that has `admin` and whose secret is not kept here, or that is
+  the only way to sign in: it may be your own.
+- `-w` must name a workspace when given; leave it out for every workspace.
+- The state is `ready`, `none`, `unheld` (the account was made another way, so its secret is not
+  here, or others can read the file), `stale` (its secret changed elsewhere) or `disabled`. `--json` prints it with `changed`,
+  `file`, the scopes and, while the panel answers, `url`.
+- `account revoke agents` ends it for every agent. Where it is kept, and who can use it:
+  [SECURITY.md](./SECURITY.md#agent-access).
 
 A **token** is the API half only: it never signs in to the UI, and it can be minted with no panel
 running. Reach for `account` when a *person* signs in, `token` when a *script* calls the API.

@@ -68,6 +68,8 @@ export function homeFingerprint(root: string = dataRoot): string {
 export const globalSettingsPath = path.join(hhDir, 'settings.json')
 /** Password hash + API token hash; written with mode 0600. */
 export const globalSecretsPath = path.join(hhDir, '.control-secrets.json')
+/** The shared account's credential (`account shared`), 0600. */
+export const sharedCredentialPath = path.join(hhDir, '.shared-credential')
 export const workspacesPath = path.join(hhDir, 'workspaces.json')
 /** The `skills --dir` roots this home keeps current. */
 export const agentSkillsPath = path.join(hhDir, 'agent-skills.json')

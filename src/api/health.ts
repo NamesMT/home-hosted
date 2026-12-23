@@ -4,8 +4,9 @@ import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { jsonBody } from '#src/helpers/openapi'
 import { homeFingerprint } from '#src/helpers/paths'
-import { isLoopbackRequest, requestIdentity } from '#src/middleware/auth'
+import { requestIdentity } from '#src/middleware/auth'
 import { localControlRefusal } from '#src/middleware/local-control'
+import { isOwnAddressRequest } from '#src/middleware/loopback'
 import { healthResponseSchema } from '#src/shared/contracts'
 import { needsAttention } from '#src/shared/server-attention'
 
@@ -60,7 +61,7 @@ export function createHealthRoute(deps: AppDeps) {
               }
             : {}),
           // Which home this is, so a CLI without `run.json` can tell panels sharing a port apart.
-          ...(isLoopbackRequest(c) ? { home } : {}),
+          ...(isOwnAddressRequest(c) ? { home } : {}),
         }, broken.length > 0 ? 503 : 200)
       },
     )

@@ -1,3 +1,5 @@
+import os from 'node:os'
+
 export function requestIp(c: { req: { raw: unknown } }): string | null {
   // srvx resolves this hop-aware from `trustProxy` + x-forwarded-for.
   const raw = c.req.raw as { ip?: string } | undefined
@@ -24,10 +26,22 @@ const FORWARDING_HEADERS = [
   'x-forwarded-prefix',
 ]
 
+function isRelayed(c: { req: { raw: unknown } }): boolean {
+  const headers = (c.req.raw as { headers?: Headers } | undefined)?.headers
+  return headers !== undefined && FORWARDING_HEADERS.some(name => headers.has(name))
+}
+
 /** Whether the request was made on this machine, by something that did not relay it. */
 export function isLoopbackRequest(c: { req: { raw: unknown } }): boolean {
-  const headers = (c.req.raw as { headers?: Headers } | undefined)?.headers
-  if (headers !== undefined && FORWARDING_HEADERS.some(name => headers.has(name)))
-    return false
-  return isLoopback(requestIp(c))
+  return !isRelayed(c) && isLoopback(requestIp(c))
+}
+
+/**
+ * Whether the peer has one of this machine's own addresses: how a local caller looks to a panel bound
+ * to a LAN address alone. It grants nothing — only `isLoopbackRequest` may.
+ */
+export function isOwnAddressRequest(c: { req: { raw: unknown } }): boolean {
+  const ip = requestIp(c)?.replace(/^::ffff:/, '')
+  return ip !== undefined && !isRelayed(c)
+    && Object.values(os.networkInterfaces()).some(addresses => addresses?.some(({ address }) => address === ip))
 }

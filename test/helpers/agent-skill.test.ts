@@ -76,6 +76,19 @@ describe('renderAgentSkill', () => {
       expect(names.has(name!), name).toBe(true)
   })
 
+  it('has the user create the shared account, and pipes its credential to loopback only', () => {
+    const shared = body.slice(body.indexOf('## The shared account'), body.indexOf('## On this machine'))
+    expect(shared).toMatch(/ask the user/i)
+    expect(shared).toMatch(/only after an explicit yes/i)
+    // An agent that copies a `--yes` line has not asked: no runnable example may carry it.
+    expect(shared.match(/HHCMD[^`\n]*--yes/g)).toBeNull()
+    // Every use of the secret goes straight into curl's stdin, past any proxy.
+    const uses = shared.split('\n').filter(line => /HHCMD.*--header/.test(line))
+    expect(uses).toHaveLength(1)
+    expect(uses[0]).toMatch(/--header "\$\{LOCAL:\?\}" \| curl -q --noproxy '\*' .*-H @- .*\$\{LOCAL:\?\}/)
+    expect(body.slice(0, body.indexOf('## The shared account'))).toContain('(#the-shared-account)')
+  })
+
   it('names only commands and flags this release has', () => {
     const cli = fs.readFileSync(path.join(process.cwd(), 'src', 'cli.ts'), 'utf8')
     const synopsis = /const SYNOPSIS: Record<string, string> = \{([\s\S]*?)\n\}/.exec(cli)?.[1] ?? ''
@@ -86,7 +99,7 @@ describe('renderAgentSkill', () => {
     expect(named.length).toBeGreaterThan(10)
     expect(named.filter(command => !commands.has(command))).toEqual([])
     // Only the local commands' flags are this CLI's: the remote section's `curl` is another program.
-    const local = body.slice(0, body.indexOf('## Over HTTP'))
+    const local = body.slice(0, body.indexOf('## Over HTTP')).split('\n').filter(line => !/\| curl /.test(line)).join('\n')
     const flags = [...new Set([...local.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map(match => match[0]))]
     expect(flags.length).toBeGreaterThan(5)
     expect(flags.filter(flag => !cli.includes(flag))).toEqual([])

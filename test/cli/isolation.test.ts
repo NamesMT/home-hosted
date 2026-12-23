@@ -93,6 +93,7 @@ describe('the pure-symbol table covers the files that exist', () => {
      */
     const known = new Set([
       'account',
+      'account-shared',
       'args',
       'backup-offline',
       'import',

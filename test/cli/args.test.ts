@@ -22,6 +22,11 @@ describe('extractDirFlags', () => {
     })
   })
 
+  it('leaves a declared command its own --home after `--`', () => {
+    const own = ['--', 'gitea', 'web', '--home', '/var/lib/gitea']
+    expect(extractDirFlags(['--home', '/state', 'add', 'gitea', ...own])).toEqual({ rest: ['add', 'gitea', ...own], home: '/state', project: undefined })
+  })
+
   it('peels off the `=` form too', () => {
     expect(extractDirFlags(['status', '--home=/state', '--project=/proj', '--json'])).toEqual({
       rest: ['status', '--json'],

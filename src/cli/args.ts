@@ -26,6 +26,11 @@ export function extractDirFlags(argv: string[]): DirFlagResult {
 
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
+    // What follows is a server's or job's own command: its `--home` is not this CLI's.
+    if (arg === '--') {
+      rest.push(...argv.slice(index))
+      break
+    }
     const equals = arg.indexOf('=')
     const name = equals === -1 ? arg : arg.slice(0, equals)
     if (name !== '--project' && name !== '--home') {

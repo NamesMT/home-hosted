@@ -255,6 +255,7 @@ privately in the environment as `monitor:<secret>` and keep shell tracing off:
 
 ```bash
 home-hosted account create monitor --scope read,lifecycle   # prints the secret once
+# or `home-hosted account shared --create`: one account for every agent on this machine
 
 hh_api() {
   test -n "$HHOSTED_TOKEN" || return 1

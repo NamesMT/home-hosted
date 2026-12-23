@@ -137,10 +137,19 @@ owner CLI independently of account scopes or MCP approval. It can even create an
 (all scopes by default) and print its secret into a transcript. A trusted local operator needs no
 new account to inspect or control the panel.
 
+**One account for the agents you trust.** `home-hosted account shared --create` makes `agents` and keeps
+its secret in `.hh/.shared-credential` (0600), so agents share one credential you can see, narrow and
+revoke. Anything running as your user can read that file. This adds no power to a process that can
+already run the owner CLI, but it does give the panel to a sandboxed one that can read your home and
+reach loopback. It starts with `read`, `logs` and `lifecycle`; `config` runs commands, so add it
+deliberately. Every agent looks the same in the history. Use a separate account to tell one apart.
+It is used only while no one else can read it; on Windows, that is up to the folder's permissions.
+Backups leave the file out: after restoring accounts, run `account shared` and rotate it if it is `stale`.
+
 For a restricted agent, keep the owner shell and panel files inaccessible. Create a separate account
 yourself (for example, `home-hosted account create observer --scope read --workspace staging`),
 store the bearer privately in the client and connect to the trusted HTTPS API or `/api/mcp`.
-Do not have the agent provision itself. If it did, review the accounts and revoke unintended access;
+Do not have the agent provision itself, or let it read the shared credential. If it did, review the accounts and revoke unintended access;
 treat any secret printed in the session as exposed.
 
 ### The MCP server holds no power of its own
@@ -175,6 +184,7 @@ and each of these is `0600`:
 | notification tokens, DDNS credentials, server and job secret environment values | `.hh/<workspace>/.secrets.json` |
 | the panel's TLS pair | `.hh/.tls/` |
 | the running panel's local-channel token | `.hh/run.json` |
+| the agents' shared credential, in plain text, once you create it | `.hh/.shared-credential` |
 
 DDNS credentials are additionally sealed with AES-256-GCM under `HHOSTED_DDNS_SECRET`. Its default is
 a fixed value, which protects nothing if the state directory is copied — **set your own** if you

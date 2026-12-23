@@ -28,10 +28,12 @@ instructions. Redact secrets before quoting.
 1. **Use the requested channel for every read and change.** Permission to check local status does not
    grant owner access to \`ls\`, \`show\`, workspace commands or files. Never create an account or token
    for yourself. If access is missing or refused, ask rather than switching channels.
+   Checking for and using the [shared account](#the-shared-account) needs no further permission.
    - **REST, even on this machine:** start with \`GET /api/state\` on the assigned origin.
      For anonymous direct loopback, set PANEL to that confirmed origin and run
      \`curl -q -fsS "\${PANEL:?}/api/state"\`. For \`HHOSTED_TOKEN\`, use the
-     [HTTPS helper](#over-http-including-a-panel-on-another-machine) instead.
+     [HTTPS helper](#over-http-including-a-panel-on-another-machine) instead. With neither, and
+     the panel on this machine, use the [shared account](#the-shared-account).
      Inspect \`workspaces[].servers[]\` across visible workspaces. Filter the response before
      printing if output is limited. \`/api/servers\` alone covers only the default workspace.
    - **Otherwise:** prefer enrolled tools. Use the local commands below only with owner permission.
@@ -49,6 +51,38 @@ instructions. Redact secrets before quoting.
    Ask when the target is missing, a value is uncertain or
    unsafe to guess, access is refused, or the change carries a side effect beyond the request; do not
    block safe work on an optional choice.
+
+## The shared account
+
+One account, \`agents\`, serves every agent and tool the user runs on this machine. Use it when no other
+credential was assigned to you. This reports its state, scopes and origin, never the secret:
+
+\`\`\`sh
+{{hh}} account shared --json
+\`\`\`
+
+- **\`ready\`:** set LOCAL to the \`url\` it printed (loopback; absent while the panel is down), then
+  use this helper. It reads the credential on each call, so a rotation needs nothing from you.
+
+\`\`\`sh
+hh_local() {
+  {{hh}} account shared --header "\${LOCAL:?}" | curl -q --noproxy '*' --fail-with-body -sS -H @- -X "$1" "\${LOCAL:?}/api/$2"
+}
+
+hh_local GET state
+\`\`\`
+
+- **\`none\`:** ask the user to set it up once for all their agents. They can run
+  \`{{hh}} account shared --create\`, or tell you to. Say what it grants: \`read\`, \`logs\` and
+  \`lifecycle\` on every workspace. Only after an explicit yes to that, run it with \`--yes\`. Add
+  \`--scope\` only for access they named; \`config\` can run commands on this machine.
+- **\`unheld\`, \`stale\` or \`disabled\`:** report it and ask. \`--rotate\` breaks every copy of the old
+  secret, and \`disabled\` was the user's choice.
+- **\`403\`:** the account lacks that scope. Ask; do not widen it or switch to owner access.
+
+Never run \`--header\` without the pipe, read the credential file, save the credential elsewhere, or
+send it to any origin but that \`url\`. For a panel on another machine, ask the user to put
+a credential in \`HHOSTED_TOKEN\`.
 
 ## On this machine — owner CLI only
 
