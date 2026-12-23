@@ -49,7 +49,12 @@ Why each module exists and what it owns, so a change lands in the right file. Th
   `shared`). `daemon`'s loopback probe bypasses `fetch`, so a self-signed TLS pair still answers.
   Before adding a formatter, reuse `src/shared/ui-format.ts` or an existing one.
 - `uis/<name>/` — Vite + Vue 3 + Tailwind v4 through `uis/vite.shared.ts`. Aliases: `@` → the UI's
-  `src`, `@shared` → `src/shared`, `@server` → `src` (**types only**). `public/ui.json` is its identity.
+  `src`, `@shared` → `src/shared`, `@ui-shared` → `uis/shared`, `@server` → `src` (**types only**).
+  `public/ui.json` is its identity.
+- `uis/shared/` — Vue code every UI here needs: late-answer guards, unsaved-edit guards, the session,
+  the state stream. **Logic without Vue goes to `src/shared` instead.** A composable takes the API
+  calls it makes and returns facts, never wording; templates, styles and text stay in each UI.
+  Not a UI, so it has no `vite.config.ts` or `tsconfig.json`; each UI's typecheck covers it.
 - `bin/home-hosted.mjs` — runs `dist/cli.js`, or `src/cli.ts` through tsx when unbuilt (a linked checkout).
 - `scripts/` — build (`build-uis`, `build-locales`, `build-brand`, `build-social-preview`,
   `build-types`, `capture-media`, `dev`) and gates (`quickcheck`, `typecheck-uis`,
@@ -60,16 +65,16 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 
 | Feature | Start at | Also |
 | --- | --- | --- |
-| process lifecycle | `src/services/supervisor.ts` (the state machine), one concern per module in `src/services/supervisor/` | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` and `src/providers/nanny.ts` |
+| process lifecycle | `src/services/supervisor.ts` (start, spawn, adopt, the tick), one concern per module in `src/services/supervisor/`: `stop.ts`, `exit.ts` (record, retry or crash), `start-dependencies.ts`, `deploy.ts`, `health.ts`… | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` and `src/providers/nanny.ts` |
 | jobs | `src/services/jobs.ts` (the run), `src/services/scheduler.ts` (the tick), `src/config/jobs.ts` | `src/shared/cron.ts`, `src/api/jobs.ts`, `src/cli/job.ts`, the Jobs page in both UIs |
-| deploy | `src/services/deploy.ts` | `deploy` on `serverSchema`, `src/cli/run-deploy.ts`, both UIs' server forms |
+| deploy | `src/services/deploy.ts` (the steps), `src/services/supervisor/deploy.ts` (the entry's side, the restart) | `deploy` on `serverSchema`, `src/cli/run-deploy.ts`, both UIs' server forms |
 | secret environment | `src/config/secrets.ts`, `secretEnv` on `serverSchema` and `jobSchema` | `src/cli/secret.ts`, the secret block in both UIs |
 | accounts and scopes | `src/config/accounts.ts` (records, hashing), `src/services/auth.ts` (sessions), `src/middleware/token-scope.ts` (the limits) | `src/shared/api-scopes.ts`, `src/api/auth/$.routes.ts`, `src/cli/account.ts`; `src/config/shared-account.ts` (the one credential local agents share) |
-| backups and restore | `src/services/backups.ts`, `src/services/backups/offsite.ts` | `src/providers/archive.ts`, `src/helpers/copy-tree.ts`, `src/cli/backup.ts` |
-| reverse proxy | `src/services/proxy.ts` (engine, routes, sync), `src/services/proxy-config.ts` (Caddy JSON) | `src/shared/proxy-form.ts` (both UIs' form) |
+| backups and restore | `src/services/backups.ts` (the service), in `src/services/backups/`: `capture.ts` (what goes in), `entries.ts` (the selection tree), `restore.ts` → `restore-plan.ts` and `restore-data.ts`, `archives.ts` (the listing), `retention.ts`, `schedule.ts`, `offsite.ts` | `src/providers/archive.ts`, `src/helpers/copy-tree.ts`, `src/cli/backup.ts` |
+| reverse proxy | `src/services/proxy.ts` (apply, revert, sync, start/stop order), `proxy-config.ts` (Caddy JSON), `proxy-routes.ts` (what a route dials), `proxy-engine-process.ts`, `proxy-engine-binary.ts` (download, integrity), `proxy-ports.ts`, `proxy-status.ts`, `proxy-dns01.ts`, `proxy-certificates/` | `src/shared/proxy-form.ts` (both UIs' form) |
 | a DDNS provider | one file in `src/providers/ddns/` and a line in its `index.ts` | the form and validation follow from its metadata; `docs/DDNS.md` |
 | notifications | `src/services/notifications.ts` | `src/providers/telegram.ts`, `webhook.ts` |
-| a panel-wide alert, once per change of state | `src/services/standing-alerts.ts` (the durable record) | `backup-alerts.ts`, `certificate-alerts.ts`; `ScheduleReporter` in `backups.ts` is the backup hook |
+| a panel-wide alert, once per change of state | `src/services/standing-alerts.ts` (the durable record) | `backup-alerts.ts`, `certificate-alerts.ts`; `ScheduleReporter` in `backups/schedule.ts` is the backup hook |
 | the agent skill | `src/helpers/agent-skill.ts` (the text), `agent-skill-install.ts` (roots, refresh) | `src/cli/skills.ts` |
 | import from pm2 or compose | `src/cli/import-plan.ts` (read), `import-write.ts` (write) | `src/providers/docker.ts` (compose parse) |
 | a whole UI | `uis/<name>/` with a `vite.config.ts` from `uis/vite.shared.ts` and `public/ui.json` | `node scripts/build-uis.mjs <name> --zip`; the contract is `docs/UI_CREATION.md` |
@@ -113,4 +118,4 @@ uses it as a type only (`serverSchema`).
 ## How to test
 
 A component test mounts under `// @vitest-environment happy-dom`; `@/…` resolves from the UI that
-asks, so each UI's tests import its own components.
+asks, so each UI's tests import its own components. `uis/shared/test/` tests what both use.

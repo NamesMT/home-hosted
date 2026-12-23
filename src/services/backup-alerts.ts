@@ -1,4 +1,4 @@
-import type { ScheduleReporter } from '#src/services/backups'
+import type { ScheduleReporter } from '#src/services/backups/schedule'
 import type { StandingAlertsOptions } from '#src/services/standing-alerts'
 import { reasonLine, StandingAlerts } from '#src/services/standing-alerts'
 

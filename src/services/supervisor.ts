@@ -2,30 +2,32 @@ import type { ChildProcess } from 'node:child_process'
 import type { WorkspaceStore } from '#src/config/store'
 import type { EventHub } from '#src/services/events'
 import type { NotificationReason } from '#src/services/notifications'
+import type { DeployContext, DeployResult } from '#src/services/supervisor/deploy'
 import type { Entry, ResolvedSpawn, StartResult, SupervisorOptions } from '#src/services/supervisor/entry'
+import type { ExitContext } from '#src/services/supervisor/exit'
 import type { HealthContext } from '#src/services/supervisor/health'
 import type { OpenedOutput } from '#src/services/supervisor/output'
 import type { PersistentContext } from '#src/services/supervisor/persistent'
 import type { PortContext, SupervisedPids } from '#src/services/supervisor/port-preflight'
 import type { OrphanLivenessCache, OrphanStopRefusal } from '#src/services/supervisor/records'
-import type { ActionOrigin, FreePortResult, LogLine, LogStream, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
+import type { DependencyContext } from '#src/services/supervisor/start-dependencies'
+import type { StopContext } from '#src/services/supervisor/stop'
+import type { ActionOrigin, FreePortResult, LogLine, LogStream, ServerOrphan, ServerView } from '#src/shared/contracts'
 import { missingServer } from '#src/helpers/action-result'
-import { computeBackoff } from '#src/helpers/backoff'
 import { logger } from '#src/helpers/logger'
 import { DockerMetrics } from '#src/providers/docker'
 import { clearEntryState, entryStatePath } from '#src/providers/entry-state'
-import { describeNannyExit, describeSpawnError, nannyChildPid, nannyIsAlive, nannyStatePath, nannyStopOptions, sweepNannySpecs } from '#src/providers/nanny'
-import { isProcessAlive, killPortHolders, processLiveness } from '#src/providers/port'
+import { describeSpawnError, sweepNannySpecs } from '#src/providers/nanny'
+import { isProcessAlive, processLiveness } from '#src/providers/port'
 import { ProcessSampler } from '#src/providers/proc'
-import { spawnManaged, terminate, terminatePid } from '#src/providers/process'
-import { dependenciesOf, dependentsOf, orderByDependencies } from '#src/services/dependencies'
+import { spawnManaged } from '#src/providers/process'
+import { orderByDependencies } from '#src/services/dependencies'
 import { LineSplitter, LogBuffer } from '#src/services/log-buffer'
-import { refuseLingeringStack, stopComposeStack } from '#src/services/supervisor/compose'
-import { createEntry, delay, isActive, isPersistentRun, originOf } from '#src/services/supervisor/entry'
+import { deployEntry } from '#src/services/supervisor/deploy'
+import { createEntry, isActive, isPersistentRun, originOf } from '#src/services/supervisor/entry'
+import { clearRetry, handleAdoptedExit, handleExit } from '#src/services/supervisor/exit'
 import {
   awaitReadiness,
-  endHealthStreak,
-  endProcessReadings,
   enforceMemoryLimit,
   giveUpOnHealth,
   healthBudgetSpent,
@@ -38,11 +40,12 @@ import { closeOutput, EntryOutput, openOutput, outputFiles, removeOutputFiles } 
 import { runPendingLoad } from '#src/services/supervisor/pending-load'
 import { PersistentEntries, rememberEchoedLine } from '#src/services/supervisor/persistent'
 import { freePort, preflight, supervisedPids } from '#src/services/supervisor/port-preflight'
-import { forgetRecordedChild, persistEntryState, pidLiveness, reportRecordedChildGone, resolveRecordedChild, scanOrphans, stopOrphanProcess, takeGoneRecordedChild } from '#src/services/supervisor/records'
+import { persistEntryState, reportRecordedChildGone, resolveRecordedChild, scanOrphans, stopOrphanProcess, takeGoneRecordedChild } from '#src/services/supervisor/records'
 import { restartRelevant } from '#src/services/supervisor/restart-required'
-import { detectCompose, killBootstrap, killDeployStep, resolveSpawn, runBootstrap } from '#src/services/supervisor/spawn'
+import { detectCompose, resolveSpawn, runBootstrap } from '#src/services/supervisor/spawn'
+import { startDependencies } from '#src/services/supervisor/start-dependencies'
+import { runStop } from '#src/services/supervisor/stop'
 import { buildView } from '#src/services/supervisor/view'
-import { errorMessage } from '#src/shared/error-message'
 
 export type { SiblingServer, StartResult, SupervisorOptions } from '#src/services/supervisor/entry'
 
@@ -55,7 +58,7 @@ const ADOPTED_IDENTITY_RECHECK_MS = 15_000
 /** One entry's transport file cap. A file never throttles the child as a pipe would; it is emptied only once drained. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024
 
-type Context = PortContext & HealthContext & PersistentContext
+type Context = PortContext & HealthContext & PersistentContext & DependencyContext & DeployContext & StopContext & ExitContext
 
 export class Supervisor {
   // Shares one process scan per second with every other workspace's sampler.
@@ -90,11 +93,15 @@ export class Supervisor {
       persist: entry => persistEntryState(options.nannyDir, entry),
       notify: (entry, reason, detail) => this.notify(entry, reason, detail),
       entry: id => this.entries.get(id),
+      servers: () => this.store.servers,
       supervisedPids: () => this.supervisedPids(),
       resolveSpawn: entry => resolveSpawn(ctx, entry),
       isDisposed: () => this.disposed,
+      start: (id: string, request?: { retry?: boolean }) => this.start(id, request),
+      restart: (id, origin) => this.restart(id, origin),
       restartInBackground: id => this.restartInBackground(id),
       stopEntry: entry => this.stopEntry(entry),
+      forgetSample: pid => this.sampler.forget(pid),
     }
     this.ctx = ctx
     this.persistent = new PersistentEntries(ctx)
@@ -241,7 +248,7 @@ export class Supervisor {
     // A retry is always the panel's own doing, whatever asked for the start.
     entry.origin = options.retry ? { actor: 'policy' } : originOf(options, 'policy')
     entry.stoppedByPanel = false
-    this.clearRetry(entry)
+    clearRetry(entry)
     if (!options.retry) {
       entry.restarts = 0
       // Only a start someone asked for ends the health sequence: a force restart also arrives as `policy`.
@@ -276,7 +283,7 @@ export class Supervisor {
       ? { ok: false, error: 'supervisor is shutting down' }
       : { ok: false, error: `server "${id}" was stopped before it started` }
 
-    const failedDependency = await this.startDependencies(entry, current)
+    const failedDependency = await startDependencies(this.ctx, entry, current)
     if (!current())
       return cancelled()
     if (failedDependency !== null) {
@@ -393,87 +400,11 @@ export class Supervisor {
   }
 
   /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */
-  async deploy(id: string, options: Partial<ActionOrigin> = {}): Promise<{ ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }> {
+  async deploy(id: string, options: Partial<ActionOrigin> = {}): Promise<DeployResult> {
     const entry = this.entries.get(id)
     if (!entry)
       return { ok: false, error: `unknown server "${id}"`, code: 'UNKNOWN_SERVER' }
-    const deploy = entry.config.deploy
-    if (deploy === undefined || deploy === null)
-      return { ok: false, error: `server "${id}" has no deploy steps`, code: 'NO_DEPLOY' }
-    if (entry.deploying)
-      return { ok: false, error: `server "${id}" is already deploying`, code: 'DEPLOY_RUNNING' }
-
-    // Whoever asked for the deploy, not whoever started the process it replaces.
-    const origin = originOf(options, 'user')
-    entry.deploying = true
-    entry.deployChild = null
-    // Whether it was meant to be up: a build can crash the old process, and the new version must still start.
-    const wasUp = ['running', 'starting', 'backoff'].includes(entry.status)
-    // A stop cancels the sequence; the old process ending on its own does not.
-    const stops = entry.stopCount
-    const cancelled = (): boolean => this.disposed || entry.stopping || entry.stopCount !== stops
-    const startedAt = Date.now()
-
-    try {
-      this.log(entry, 'system', `deploy: ${deploy.steps.length} step${deploy.steps.length === 1 ? '' : 's'}`)
-      this.publishServer(entry)
-      const { runDeploy } = await import('#src/services/deploy')
-      const outcome = await runDeploy(entry.config, {
-        cancelled,
-        onChild: (child) => {
-          entry.deployChild = child
-        },
-      }, {
-        log: (stream, text) => this.log(entry, stream, text),
-        // The same env its spawn resolves, so a deploy step sees exactly what the service sees.
-        env: () => resolveSpawn(this.ctx, entry).env,
-      })
-
-      entry.deployChild = null
-      entry.deployLastAt = Date.now()
-      entry.deployLastOutcome = outcome.ok ? 'ok' : 'failed'
-      entry.deployLastError = outcome.ok ? null : (outcome.error ?? 'the deploy failed')
-      this.options.history.record(entry.config.id, {
-        type: 'deploy',
-        outcome: outcome.ok ? 'ok' : 'failed',
-        detail: outcome.ok
-          ? `deployed ${deploy.steps.length} step${deploy.steps.length === 1 ? '' : 's'}`
-          : `deploy failed: ${outcome.error ?? 'unknown'} (step ${outcome.failedStep ?? '?'})`,
-        runtimeMs: Date.now() - startedAt,
-        ...origin,
-      })
-
-      if (!outcome.ok) {
-        // A stop the person asked for is not a failed deploy and gets no failure notification.
-        if (cancelled()) {
-          this.log(entry, 'system', 'deploy stopped — the old process is still what runs')
-          this.publishServer(entry)
-          return { ok: false, error: 'the deploy was stopped' }
-        }
-        this.notify(entry, 'deploy', entry.deployLastError ?? 'the deploy failed')
-        this.log(entry, 'system', this.statusOf(entry) === 'running' ? 'deploy failed — the old process is still running' : 'deploy failed')
-        this.publishServer(entry)
-        return { ok: false, error: entry.deployLastError ?? 'the deploy failed' }
-      }
-
-      this.log(entry, 'system', 'deploy finished')
-      // The restart is a separate action whose failure must not re-label the deploy. `deploying` stays set
-      // across it so a second deploy cannot start over a service still starting.
-      if (deploy.restart !== false && (wasUp || entry.status === 'running' || entry.status === 'starting')) {
-        this.publishServer(entry)
-        const restarted = await this.restart(id, origin)
-        // Either way the deploy succeeded; saying otherwise would contradict the history event above.
-        if (!restarted.ok)
-          this.log(entry, 'system', `deployed, but the restart was refused: ${restarted.error ?? 'unknown'}`)
-        return { ok: true }
-      }
-      this.publishServer(entry)
-      return { ok: true }
-    }
-    finally {
-      entry.deploying = false
-      entry.deployChild = null
-    }
+    return deployEntry(this.ctx, entry, options)
   }
 
   async freePort(id: string): Promise<FreePortResult & { error?: string }> {
@@ -505,7 +436,7 @@ export class Supervisor {
     this.disposed = true
     clearInterval(this.tickTimer)
     this.storeUnsubscribe()
-    for (const entry of this.entries.values()) this.clearRetry(entry)
+    for (const entry of this.entries.values()) clearRetry(entry)
     await Promise.all(
       [...this.entries.values()]
         .filter(entry => options.withPersistent === true || !entry.config.persistent)
@@ -516,82 +447,6 @@ export class Supervisor {
     // descriptors here keeps a disposed supervisor from holding files open.
     for (const output of this.outputs.values()) output.stop()
     this.outputs.clear()
-  }
-
-  /**
-   * Starts this server's dependencies and waits until they are ready. Returns the id of one that cannot
-   * start, or `null`; an up-but-unhealthy dependency is logged `starting anyway` rather than blocking.
-   */
-  private async startDependencies(entry: Entry, current: () => boolean): Promise<string | null> {
-    if (entry.config.dependsOn.length === 0)
-      return null
-
-    for (const dependency of dependenciesOf(entry.config, this.store.servers)) {
-      if (!current())
-        return null
-      const target = this.entries.get(dependency.id)
-      // A disabled dependency will never come up: refuse rather than wait out a start timeout.
-      if (!target)
-        continue
-      if (!dependency.enabled)
-        return dependency.id
-      // A cycle: the dependency is mid-start and waiting on this entry, so waiting on it here is each
-      // waiting out the other's whole start timeout. The one already waiting gets its answer from us.
-      if ((target.starting || target.status === 'starting')
-        && dependenciesOf(target.config, this.store.servers).some(back => back.id === entry.config.id)) {
-        this.log(entry, 'system', `dependency "${dependency.id}" is starting and depends on this server — not waiting for it`)
-        continue
-      }
-
-      // Start it only when it is not already on its way up, but always wait for readiness.
-      if (target.status !== 'running' && target.child === null) {
-        this.log(entry, 'system', `starting dependency "${dependency.id}" first`)
-        // Not awaited outright: a stop of this entry must not wait out the dependency's own bootstrap.
-        const started: { settled: boolean, result: StartResult | null } = { settled: false, result: null }
-        void this.start(dependency.id)
-          .then((result) => {
-            started.result = result
-          })
-          .catch((error: unknown) => logger.error(`could not start the dependency ${dependency.id}`, error))
-          .finally(() => {
-            started.settled = true
-          })
-        while (!started.settled && current()) await delay(100)
-        if (!current())
-          return null
-        // A dependency that refused is the answer: this entry cannot be served without it.
-        if (started.result !== null && !started.result.ok)
-          return dependency.id
-      }
-
-      const deadline = Date.now() + dependency.health.startTimeoutMs
-      const isReady = (): boolean => {
-        const status = this.statusOf(target)
-        if (status !== 'running')
-          return false
-        // "Healthy" specifically: in http mode `unknown` means nobody has checked it yet. `disabled`
-        // means no health check, so `running` is all there is.
-        return target.health === 'healthy' || target.health === 'disabled'
-      }
-
-      while (!isReady() && Date.now() < deadline && current()) await delay(250)
-      if (!current())
-        return null
-
-      if (!isReady()) {
-        const status = this.statusOf(target)
-        // An entry that exited is not going to recover on its own: that is the refusal above.
-        if (status === 'crashed' || status === 'conflict' || status === 'stopped')
-          return dependency.id
-        this.log(entry, 'system', `dependency "${dependency.id}" is ${status}/${target.health} — starting anyway`)
-      }
-    }
-    return null
-  }
-
-  /** Read through a method so TypeScript does not carry a stale narrowing across awaits. */
-  private statusOf(entry: Entry): ServerStatus {
-    return entry.status
   }
 
   private notify(entry: Entry, reason: NotificationReason, detail: string): void {
@@ -608,7 +463,7 @@ export class Supervisor {
     // Overlapping stops join one task: a bare `stopping` flag let one tail clear it while the other still ran.
     if (entry.stopTask !== null)
       return entry.stopTask
-    const task = this.runStop(entry, options)
+    const task = runStop(this.ctx, this.persistent, entry, options)
     // Assigned after `runStop` has run synchronously up to its first await (it sets `stopping`
     // before then), so no second caller can slip in between.
     entry.stopTask = task
@@ -619,160 +474,6 @@ export class Supervisor {
       if (entry.stopTask === task)
         entry.stopTask = null
     }
-  }
-
-  private async runStop(entry: Entry, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
-    // Who asked, on the entry for the exit this teardown causes to record. Only a stop *someone asked
-    // for* has one: a self-exit, a policy restart and a removed entry's teardown all leave it null.
-    entry.stopOrigin = options.actor === undefined ? null : originOf(options, options.actor)
-    this.clearRetry(entry)
-    entry.nextRetryAt = null
-
-    // Set first: it refuses a new start while this one runs.
-    entry.stopping = true
-    // A start in flight is cancelled and waited out, so nothing it was about to do lands after this.
-    entry.runToken += 1
-    entry.stopCount += 1
-    killBootstrap(entry)
-    // A deploy step in flight is ended with its process group, or the stop waits out its whole timeout.
-    if (entry.deployChild !== null) {
-      this.log(entry, 'system', 'stopping the deploy step in flight')
-      killDeployStep(entry)
-    }
-
-    await entry.startTask?.catch(() => undefined)
-
-    // A persistent entry this panel never attached to (`--no-autostart`, a hand edit) has no handle;
-    // adopt it first, or "stopped" would be answered while the nanny kept running.
-    if (entry.config.persistent && entry.child === null && entry.pid === null) {
-      const result = await this.persistent.resume(entry).catch((error: unknown) => {
-        entry.lastError = `Could not check the persistent server: ${errorMessage(error)}`
-        return 'blocked'
-      })
-      if (result === 'blocked') {
-        entry.stopping = false
-        entry.stopOrigin = null
-        return { ok: false, error: entry.lastError! }
-      }
-    }
-
-    if (entry.child === null && entry.pid === null) {
-      // Nothing of ours runs, but a compose entry's server is its containers, which may still be up.
-      const stack = await stopComposeStack(this.ctx, entry)
-      // Cleared after the await, like the tail below.
-      entry.stopping = false
-      if (refuseLingeringStack(this.ctx, entry, stack))
-        return { ok: false, error: entry.lastError!, reason: 'lingering-stack' }
-      entry.status = 'stopped'
-      this.publishServer(entry)
-      return { ok: true }
-    }
-
-    // A single stop does not cascade, but it must say who is now running without its dependency.
-    const orphaned = dependentsOf(entry.config, this.store.servers)
-      .filter((dependent) => {
-        const state = this.entries.get(dependent.id)
-        return state !== undefined && isActive(state)
-      })
-    if (orphaned.length > 0)
-      this.log(entry, 'system', `still running and depending on this: ${orphaned.map(dependent => dependent.id).join(', ')}`)
-
-    // An adopted nanny is not our ChildProcess. Re-check the current launch before signalling.
-    const nannyState = isPersistentRun(entry) ? this.persistent.readState(entry.config.id) : null
-    if (entry.adopted && entry.nannyPid !== null && (nannyState === null || nannyState.nannyPid !== entry.nannyPid
-      || nannyState.startedAt !== entry.startedAt || !await nannyIsAlive(nannyState, entry.config.id, { statePath: nannyStatePath(this.options.nannyDir, entry.config.id) }))) {
-      entry.stopping = false
-      entry.stopOrigin = null
-      entry.lastError = 'Could not verify the adopted nanny. No signal was sent.'
-      this.publishServer(entry)
-      return { ok: false, error: entry.lastError }
-    }
-    entry.status = 'stopping'
-    this.publishServer(entry)
-
-    // A persistent entry's server is the nanny's child; a stop the nanny cannot forward (`SIGKILL`,
-    // `killGroup: false`) would leave it running, so its pid is read from the state file.
-    // An adopted successor is not our child: same shutdown, signalled by pid.
-    const stopOptions = isPersistentRun(entry) ? nannyStopOptions(entry.config.stop) : entry.config.stop
-    let outcome: 'exited' | 'force-killed' = 'exited'
-    if (entry.child === null && entry.pid !== null) {
-      // Read fresh: the tick's identity check can be seconds old, and a recycled pid (or its group) is a stranger.
-      const pid = entry.pid
-      if (await pidLiveness(pid, entry.startedAt ?? 0) === 'recycled')
-        this.log(entry, 'system', `pid ${pid} belongs to another process now — not signalled`)
-      else
-        outcome = await terminatePid(pid, stopOptions)
-    }
-    else {
-      outcome = await terminate(entry.child!, stopOptions)
-    }
-    if (outcome === 'force-killed')
-      this.log(entry, 'system', 'force-killed after grace period')
-
-    // The nanny is gone by now, so its recorded child is signalled only while it is provably that child.
-    const nannyChild = nannyState !== null && !entry.config.stop.killGroup ? await nannyChildPid(nannyState) : null
-    if (nannyChild !== null)
-      await terminatePid(nannyChild, { ...entry.config.stop, killGroup: false })
-
-    const { port, stop } = entry.config
-    if (stop.killPortHolders && port !== null) {
-      // Only a stranger: a port held by a server this panel supervises is never killed from here.
-      const leftover = await killPortHolders(port, (await this.supervisedPids()).pids)
-      if (leftover.length > 0)
-        this.log(entry, 'system', `port ${port} was still held by pid ${leftover.join(', ')} — killed`)
-    }
-
-    // A pid that outlived SIGKILL keeps its records and is not reported "stopped". Birth time and pid
-    // together (pids are recycled); `'unknown'` still counts as a survivor.
-    const survivorLiveness = entry.pid === null
-      ? 'gone'
-      : await pidLiveness(entry.pid, entry.startedAt ?? 0)
-    const survivor = survivorLiveness === 'live' || survivorLiveness === 'unknown'
-      ? entry.pid
-      : null
-    // Read before the await-free tail below: a gone or recycled recorded child must not be chased by a later boot.
-    const recordedChild = entry.lastChild
-    const recordedLiveness = recordedChild === null
-      ? null
-      : await pidLiveness(recordedChild.pid, recordedChild.startedAt)
-    const recordedGone = recordedLiveness === 'gone' || recordedLiveness === 'recycled'
-    const persistentRun = isPersistentRun(entry)
-    if (persistentRun)
-      this.persistent.finishStop(entry, survivor)
-
-    entry.child = null
-    // A SIGKILL, an adopted wrapper or a `compose up -d` from elsewhere leaves the containers up, so
-    // the stack is ended too and confirmed by a fresh listing.
-    const stack = await stopComposeStack(this.ctx, entry)
-    // Cleared after the last await: earlier, a `start()` could spawn in the gap and this tail would clobber
-    // the new run. There is no await between here and the writes below.
-    entry.stopping = false
-    endProcessReadings(entry)
-    // A survivor keeps its pid and how it was run: a second stop signals it again (as a nanny's, if
-    // it was one), and the entry stays active rather than looking free to start beside it.
-    if (survivor !== null) {
-      entry.pid = survivor
-      entry.runPersistent = persistentRun
-    }
-    entry.nannyExit = null
-    // The streak goes with the run; the verdict too, unless a survivor keeps its `conflict` outcome.
-    endHealthStreak(entry)
-    if (survivor === null || !entry.config.health.enabled)
-      resetHealth(entry)
-    if (recordedGone) {
-      entry.lastChild = null
-      this.ctx.persist(entry)
-    }
-    // A container that stayed up is a refusal for the same reason a pid is.
-    const lingering = refuseLingeringStack(this.ctx, entry, stack)
-    if (survivor !== null)
-      entry.lastError = `pid ${survivor} survived the stop`
-    entry.status = survivor === null && !lingering ? 'stopped' : 'conflict'
-    this.log(entry, 'system', entry.status === 'stopped' ? 'stopped' : entry.lastError!)
-    this.publishServer(entry)
-    return entry.status === 'stopped'
-      ? { ok: true, ...(orphaned.length === 0 ? {} : { dependents: orphaned.map(dependent => dependent.id) }) }
-      : { ok: false, error: entry.lastError!, reason: survivor !== null ? 'survivor' : 'lingering-stack' }
   }
 
   private sync(): void {
@@ -841,34 +542,6 @@ export class Supervisor {
     this.log(entry, 'system', `adopted pid ${pid}: ${reason}`)
     this.publishServer(entry)
     return { ok: true }
-  }
-
-  /** An adopted successor disappeared: fall back to the normal lifecycle. */
-  private handleAdoptedExit(entry: Entry): void {
-    const adoptedPid = entry.pid
-    if (entry.pid !== null)
-      this.sampler.forget(entry.pid)
-    // A nanny that vanished while we watched still leaves the real exit behind.
-    if (isPersistentRun(entry))
-      this.persistent.consumeExit(entry)
-    const ranForMs = entry.nannyExit?.runtimeMs ?? (entry.startedAt === null ? 0 : Date.now() - entry.startedAt)
-    const detail = entry.nannyExit === null ? 'adopted process exited' : describeNannyExit(entry.nannyExit)
-    entry.nannyExit = null
-    // Known gone: a pid record kept past its process is a later boot adopting a stranger.
-    forgetRecordedChild(this.ctx, entry, adoptedPid)
-    endProcessReadings(entry)
-    resetHealth(entry)
-    entry.exitCode = null
-    entry.exitSignal = null
-    if (!entry.removed) {
-      this.options.history.record(entry.config.id, {
-        type: 'exit',
-        detail,
-        runtimeMs: ranForMs,
-      })
-    }
-    this.log(entry, 'system', `the adopted process is gone after ${Math.max(1, Math.round(ranForMs / 1000))}s`)
-    this.afterExit(entry, detail, ranForMs, false)
   }
 
   private spawnEntry(entry: Entry, resolved: ResolvedSpawn): StartResult {
@@ -985,120 +658,17 @@ export class Supervisor {
       entry.lastError = describeSpawnError(error as NodeJS.ErrnoException, entry.config.command, cwd)
       this.log(entry, 'system', `process error: ${entry.lastError}`)
       flush?.()
-      this.handleExit(entry, child, null, null)
+      handleExit(this.ctx, this.persistent, entry, child, null, null)
     })
 
     child.once('exit', (code, signal) => {
       flush?.()
-      this.handleExit(entry, child, code, signal)
+      handleExit(this.ctx, this.persistent, entry, child, code, signal)
     })
 
     void awaitReadiness(this.ctx, entry, child).catch((error: unknown) => {
       logger.error(`the readiness wait for ${entry.config.id} failed`, error)
     })
-  }
-
-  private handleExit(entry: Entry, child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
-    if (entry.child !== child)
-      return
-    if (entry.pid !== null)
-      this.sampler.forget(entry.pid)
-    // A nanny's own exit code is only a mirror: the state file decides the reason.
-    if (isPersistentRun(entry))
-      this.persistent.consumeExit(entry)
-    const nannyExit = entry.nannyExit
-    entry.nannyExit = null
-    // Read and cleared with the run: an exit nobody asked for must not inherit the last stop's origin.
-    const stopOrigin = entry.stopOrigin
-    entry.stopOrigin = null
-
-    entry.child = null
-    endProcessReadings(entry)
-    // Health describes a process; kept, a crashed server whose port a stranger holds read as green.
-    resetHealth(entry)
-    entry.exitCode = code
-    entry.exitSignal = signal
-
-    // Known exited: pids are recycled, and a record kept past its process is a false adoption waiting.
-    forgetRecordedChild(this.ctx, entry, child.pid ?? null)
-
-    // Both null means the process never got off the ground, so its error says more than "code null".
-    const neverStarted = nannyExit !== null
-      ? nannyExit.code === null && nannyExit.signal === null
-      : code === null && signal === null && entry.lastError !== null
-    const detail = neverStarted
-      ? (entry.lastError ?? 'the entry could not start')
-      // One formatter for both kinds of exit, so the same event reads the same however it was run.
-      : nannyExit !== null
-        ? describeNannyExit(nannyExit)
-        : describeNannyExit({ code, signal, runtimeMs: 0, at: Date.now() })
-    const ranForMs = nannyExit?.runtimeMs ?? (entry.startedAt === null ? 0 : Date.now() - entry.startedAt)
-
-    // Every exit feeds the rolling window, except a removed entry's: its history was reclaimed.
-    if (!entry.removed) {
-      this.options.history.record(entry.config.id, {
-        type: 'exit',
-        detail,
-        runtimeMs: ranForMs,
-        ...stopOrigin,
-      })
-    }
-
-    this.afterExit(entry, detail, ranForMs, neverStarted)
-  }
-
-  /** Once a process is gone, spawned or adopted: back off and retry, or record the crash. */
-  private afterExit(entry: Entry, detail: string, ranForMs: number, neverStarted: boolean): void {
-    const ranFor = `${Math.max(1, Math.round(ranForMs / 1000))}s`
-
-    if (entry.stopping) {
-      entry.status = 'stopped'
-      this.publishServer(entry)
-      return
-    }
-
-    const restart = entry.config.restart
-    if (ranForMs >= restart.resetAfterMs)
-      entry.restarts = 0
-    // On disk before the retry decision, in case the panel dies again.
-    this.ctx.persist(entry)
-
-    this.log(entry, 'system', neverStarted ? `did not start: ${detail}` : `exited with ${detail} after ${ranFor}`)
-    entry.lastError = neverStarted ? detail : `exited with ${detail}`
-
-    if (restart.enabled && entry.restarts < restart.maxRetries) {
-      entry.restarts += 1
-      this.ctx.persist(entry)
-      const backoffMs = computeBackoff(entry.restarts, restart)
-      entry.status = 'backoff'
-      entry.nextRetryAt = Date.now() + backoffMs
-      this.log(entry, 'system', `restart ${entry.restarts}/${restart.maxRetries} in ${backoffMs}ms`)
-      entry.retryTimer = setTimeout(() => {
-        entry.retryTimer = null
-        void this.start(entry.config.id, { retry: true }).catch((error: unknown) => {
-          logger.error(`could not restart ${entry.config.id}`, error)
-        })
-      }, backoffMs)
-      entry.retryTimer.unref()
-    }
-    else {
-      entry.status = 'crashed'
-      entry.nextRetryAt = null
-      // The crash is the answer now; a flag left standing would announce a recovery that never came.
-      entry.pendingRestart = null
-      entry.lastError = restart.enabled
-        ? `gave up after ${restart.maxRetries} retries (${detail})`
-        : `${detail} (automatic restart disabled)`
-      this.log(entry, 'system', entry.lastError)
-      this.options.history.record(entry.config.id, {
-        type: 'crash',
-        detail: entry.lastError,
-        runtimeMs: ranForMs,
-      })
-      this.notify(entry, 'crash', entry.lastError)
-    }
-
-    this.publishServer(entry)
   }
 
   /**
@@ -1142,12 +712,12 @@ export class Supervisor {
     for (const entry of this.entries.values()) {
       // An adopted process is not our child, so nothing tells us it died.
       if (entry.adopted && entry.pid !== null && !isProcessAlive(entry.pid)) {
-        this.handleAdoptedExit(entry)
+        handleAdoptedExit(this.ctx, this.persistent, entry)
         continue
       }
       if (entry.adopted && entry.pid !== null && !entry.stopping && recycled.get(entry) === entry.pid) {
         this.log(entry, 'system', `pid ${entry.pid} belongs to another process now`)
-        this.handleAdoptedExit(entry)
+        handleAdoptedExit(this.ctx, this.persistent, entry)
         continue
       }
       // A restart or stop already under way (possibly one this tick began a second ago) owns the entry.
@@ -1168,13 +738,6 @@ export class Supervisor {
     }
 
     this.publishState()
-  }
-
-  private clearRetry(entry: Entry): void {
-    if (entry.retryTimer !== null) {
-      clearTimeout(entry.retryTimer)
-      entry.retryTimer = null
-    }
   }
 
   private view(entry: Entry): ServerView {

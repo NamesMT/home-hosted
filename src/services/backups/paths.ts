@@ -29,6 +29,13 @@ export interface BackupVars {
   home: string
 }
 
+/** Where the archives live and the state root (`.hh`) they belong to. */
+export interface ArchivePlace {
+  readonly dataRoot: string
+  /** Read on every use: a settings save moves it. */
+  readonly directory: string
+}
+
 interface DeclaredPath {
   path: string
   origin: string
@@ -92,6 +99,29 @@ export function resolveBackupPaths(servers: ServerConfig[], includePaths: string
       : { path: parent.path }
     return { path: entry.path, origin: entry.origin, included: false, note, noteKey, noteParams, ignoreGenerated: entry.ignoreGenerated }
   })
+}
+
+/** Declared data paths, vetoing any that contains the archive directory (it would contain itself). */
+export function declaredData(servers: ServerConfig[], includePaths: string[], place: ArchivePlace): BackupPath[] {
+  const archiveDir = path.resolve(place.directory)
+  return resolveBackupPaths(servers, includePaths, backupVars(servers, place.dataRoot)).map((entry) => {
+    if (entry.included && isInside(entry.path, archiveDir))
+      return { ...entry, included: false, note: 'contains the backup directory', noteKey: 'settings.backup.noteContainsBackupDir' }
+    return entry
+  })
+}
+
+/** The `{dataRoot}` a config expands to, without a module-level state root. */
+function backupVars(servers: ServerConfig[], dataRoot: string): BackupVars {
+  const first = servers[0]
+  return {
+    projectDir,
+    // The `.hh` directory the panel passes sits directly under the real `dataRoot`.
+    dataRoot: first === undefined
+      ? path.dirname(path.resolve(dataRoot))
+      : String(serverTemplateVars(first).dataRoot ?? projectDir),
+    home: os.homedir(),
+  }
 }
 
 /**

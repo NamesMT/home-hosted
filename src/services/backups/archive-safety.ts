@@ -7,7 +7,22 @@ import { errorMessage } from '#src/shared/error-message'
 /** What an archive may hold and where a restore may write: the path-safety gates of backup and restore. */
 
 export const MANIFEST = 'manifest.json'
+/** The workspace registry inside an archive, under `global/`. */
+export const REGISTRY = 'workspaces.json'
 const ALLOWED_ROOTS = new Set(['global', 'workspaces', 'data', 'dumps'])
+
+export interface BackupManifest {
+  version: 1
+  createdAt: number
+  hostname: string
+  /** The release that wrote the archive and its config schema; absent in older archives. */
+  writtenBy?: string
+  schema?: number
+  /** `origin` and `workspace` are what let a restore land under *this* machine's paths. */
+  data: Array<{ slug: string, path: string, origin?: string, workspace?: string }>
+  /** Entries whose `dump` hook ran, and whose dump is under `dumps/<workspace>/<server>/`. */
+  dumps?: Array<{ workspaceId: string, serverId: string }>
+}
 
 /**
  * Whether one archive path segment is a name a filesystem will accept as-is: no separator (`\` on

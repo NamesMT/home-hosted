@@ -227,3 +227,8 @@ export function isActive(entry: Entry): boolean {
 export function isPersistentRun(entry: Entry): boolean {
   return entry.runPersistent ?? entry.config.persistent
 }
+
+/** Read through a function so TypeScript does not carry a stale narrowing across awaits. */
+export function statusOf(entry: Entry): ServerStatus {
+  return entry.status
+}

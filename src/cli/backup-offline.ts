@@ -14,7 +14,8 @@ import {
 } from '#src/helpers/paths'
 import { entryStatePath, readEntryState, writeEntryState } from '#src/providers/entry-state'
 import { HEARTBEAT_STALE_MS, inspectNanny, readNannyState, usesNannyProof } from '#src/providers/nanny'
-import { buildBackupSources, BackupService as Service } from '#src/services/backups'
+import { BackupService as Service } from '#src/services/backups'
+import { buildBackupSources } from '#src/services/backups/sources'
 
 /**
  * A backup service for a host whose panel is not running, built through the same

@@ -11,7 +11,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **A text read that slices on `'\n'` bleeds into the next block on a CRLF checkout** — normalize line endings and throw when a boundary is missing.
 - **A Windows scheduled task needs elevation even for a logon trigger; the `Startup` folder does not** — keep `--startup` as the no-privilege autostart. (`src/cli/service.ts`)
 - **A Windows editor writes a BOM or UTF-16, and a `'utf8'` read loses it** — read hand-editable files with `readStateFile`. (`src/helpers/config-text.ts`)
-- **A file capability makes a process non-dumpable**, so `lsof`/`fuser` see nothing — an empty holder list is not a free port. (`src/services/proxy.ts`)
+- **A file capability makes a process non-dumpable**, so `lsof`/`fuser` see nothing — an empty holder list is not a free port. (`src/services/proxy-ports.ts`)
 - **A basename is not an identity, and an empty argv word is a word** — the basename fallback applies only while one side is bare; `/proc/<pid>/cmdline` keeps `''` arguments. (`processArgv`, `sameWord`; `test/providers/identity.test.ts`)
 - **`spawn` reports a missing `cwd`, a missing program and a pasted command line as the same `ENOENT`** — `describeSpawnError` checks in that order. (`src/providers/nanny.ts`)
 - **`run.json` is the daemon's identity and `down`'s credential** — keep `runtimeSchema` in step with the `Runtime` written in `src/index.ts`.
@@ -24,7 +24,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 - **The tick never awaits a stop or restart** — use `restartInBackground`; skip entries already `stopping`/`starting`. (`src/services/supervisor.ts`; `test/services/supervisor-tick.test.ts`)
 - **Every helper child goes through `spawnManaged`** — a bare `spawn` misses `needsShell` (a `.cmd` throws EINVAL) and its own process group. (`src/services/supervisor/spawn.ts`)
 - **Nanny state crosses releases** — ignore unknown keys. Never treat an unsupported proof as a legacy heartbeat. (`src/providers/nanny.ts`)
-- **Overlapping `start`/`stop` double-spawn or resurrect** — `start()` sets `starting` before its first await, and `stopping` is cleared on every exit path of `stopEntry()`. (`src/services/supervisor.ts`)
+- **Overlapping `start`/`stop` double-spawn or resurrect** — `start()` sets `starting` before its first await, and `stopping` is cleared on every exit path of `stopEntry()`. (`src/services/supervisor.ts`, `src/services/supervisor/stop.ts`)
 - **A sample written after an `await` re-checks the run token *and* pid** — capture both before the await and compare both after it, never the status alone. (`src/services/supervisor/health.ts`; `test/services/resource-sampling.test.ts`)
 - **Only the nanny rotates `<id>.log` while its persistent run is alive** — the panel appends with `{ rotate: false }` for that window. (`src/services/log-files.ts`; `test/services/log-files.test.ts`)
 - **A timer or `void`-ed promise without `.catch` is an unhandled rejection, which ends Node 24.**
@@ -72,7 +72,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 
 ## Proxy
 
-- **An unroutable route is left out of the render, never thrown for** — only a save refuses a route it adds or changes (`routeProblems`). (`src/services/proxy.ts`; `test/services/proxy.test.ts`)
+- **An unroutable route is left out of the render, never thrown for** — only a save refuses a route it adds or changes (`routeProblems`). (`src/services/proxy.ts`, `src/services/proxy-routes.ts`; `test/services/proxy.test.ts`)
 - **A manual certificate is loaded by path, so the rendered configuration cannot carry its content** — the certificate carries its content's fingerprint as a `tags` entry, which is what makes the render change. (`src/services/proxy.ts`; `test/services/proxy.test.ts`)
 - **A host, a path and an upstream each have exactly one parser** — a second spelling of "same host" or "same prefix" is how a route shadowed another. Use `routeHostKey`, `canonicalRoutePath` and `upstreamTarget`. (`src/shared/proxy-form.ts`; `test/services/proxy-config.test.ts`)
 - **A Caddy name no automation policy names gets the public CA** — local-only names are named in the internal policy, and `local` is decided from the stored leaf. (`src/services/proxy-config.ts`; `test/services/proxy-config.test.ts`)
@@ -112,7 +112,7 @@ Non-obvious failures already paid for. One entry each: trap — rule (file; test
 
 ## Data
 
-- **A `catch`/`finally` cleanup does not survive a kill** — a temp directory a crashed run can leave is named with the owner's pid, and swept when that pid is dead. (`sweepStaging`, `src/services/backups.ts`)
+- **A `catch`/`finally` cleanup does not survive a kill** — a temp directory a crashed run can leave is named with the owner's pid, and swept when that pid is dead. (`sweepStaging`, `src/services/backups/retention.ts`)
 - **A restore matches an archived path only against its own workspace's declarations** — an unknown workspace is reported, not guessed. (`matchTarget`)
 - **The workspace registry travels in the archive**, and restore paths come from `BackupSources.dataRoot`, not the import-time path helpers.
 - **An archive's configs must be lifted, not just parsed** — `liftArchived` runs the `migrate` chain; build restore fixtures at an older schema too.

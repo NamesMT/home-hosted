@@ -1,7 +1,7 @@
 import type { GlobalSettingsStore } from '#src/config/settings'
 import type { ProxyCertificateState, ProxyCertificateView, ProxyConfig, ProxyRoute } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
-import { X509Certificate } from 'node:crypto'
+import { createHash, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
@@ -184,6 +184,25 @@ export class CertificateDesk {
       failures: this.readObtainFailures(),
     }
     return this.certCache
+  }
+
+  /**
+   * The uploaded pairs, tagged with a content fingerprint: the engine loads them by path, so a pair
+   * replaced in place must still change the configuration.
+   */
+  manualPairs(): Array<{ certificate: string, key: string, tags: string[] }> {
+    if (!this.config.routes.some(route => route.tls === 'manual'))
+      return []
+    return this.certificateViews()
+      .filter(entry => entry.present && entry.error === null)
+      .map(entry => this.pairStore(entry.id))
+      .flatMap((store) => {
+        const pair = store.load()
+        if (pair === null)
+          return []
+        const fingerprint = createHash('sha256').update(pair.cert).update('\0').update(pair.key).digest('hex')
+        return [{ certificate: store.certPath, key: store.keyPath, tags: [`hh-sha256-${fingerprint}`] }]
+      })
   }
 
   bestCover(host: string): ProxyCertificateView | null {

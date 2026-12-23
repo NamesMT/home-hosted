@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 /**
  * getState() runs every frame, so this pins that view() never reads secrets or stats archives.
- * Scans named function bodies, not the file: backups.ts legitimately contains all three calls.
+ * Scans named function bodies, not the file: backups.ts legitimately contains both calls.
  */
 const root = path.resolve(import.meta.dirname, '..', '..')
 
@@ -48,13 +48,13 @@ describe('the frame builder never builds the backup selection model', () => {
   it('backupService.view() returns the policy only', () => {
     const text = source('src/services/backups.ts')
     const body = bodyOf(text, 'view')
-    expect(body, 'view() must not read the workspace secrets files').not.toMatch(/this\.entries\(/)
+    expect(body, 'view() must not read the workspace secrets files').not.toMatch(/backupEntries\(/)
     expect(body, 'view() must not stat every archive').not.toMatch(/this\.list\(/)
   })
 
   it('the dedicated selection() is where both halves live', () => {
     const body = bodyOf(source('src/services/backups.ts'), 'selection')
-    expect(body).toMatch(/this\.entries\(/)
+    expect(body).toMatch(/backupEntries\(/)
     expect(body).toMatch(/this\.list\(/)
   })
 })

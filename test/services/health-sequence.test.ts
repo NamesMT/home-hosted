@@ -9,7 +9,8 @@ describe('the supervisor writes health through one helper', () => {
 
   /** A line range, not line text: two methods can hold byte-identical lines, so text matching misattributes them. */
   function methodRange(name: string): { start: number, end: number } {
-    const member = new RegExp(`^ {2}(?:private |async )*${name}\\(`)
+    // The brace, because a call inside a top-level function has a method's indent.
+    const member = new RegExp(`^ {2}(?:private |async )*${name}\\(.*\\{$`)
     const fn = new RegExp(`^(?:export )?(?:async )?function ${name}\\(`)
     const start = lines.findIndex(line => member.test(line) || fn.test(line))
     expect(start, `${name} must exist for this scan to guard anything`).toBeGreaterThan(-1)
