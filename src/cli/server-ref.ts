@@ -3,41 +3,22 @@
  * only read take `<workspace>/<id>` as well as `-w`. A command that changes something refuses it: a
  * guard in front of this CLI may match the id as a whole word, and must not be stepped around.
  */
+import type { EntryRef } from '#src/cli/entry-ref'
+import { parseEntryRef } from '#src/cli/entry-ref'
 import { fail, invocation } from '#src/cli/io'
 
-const ID = /^[a-z0-9][a-z0-9_-]*$/
-
-export interface ServerRef {
-  id: string
-  workspace?: string
-}
-
-/** `null` when there is no `/`; otherwise both halves, or a refusal. */
-function split(raw: string): Required<ServerRef> | null {
-  if (!raw.includes('/'))
-    return null
-  const [workspace = '', id = '', ...rest] = raw.split('/')
-  if (rest.length > 0 || !ID.test(workspace) || !ID.test(id))
-    fail(`"${raw}" is neither an id nor <workspace>/<id>`)
-  return { workspace, id }
-}
-
 /** For a command that only reads: `<id>` or `<workspace>/<id>`, refused when `--workspace` says otherwise. */
-export function readRef(raw: string, workspace?: string): ServerRef {
-  const named = split(raw)
-  if (named === null)
-    return { id: raw, workspace }
-  if (workspace !== undefined && workspace.length > 0 && workspace !== named.workspace)
-    fail(`"${raw}" is in workspace "${named.workspace}", but --workspace says "${workspace}"`)
-  return named
+export function readRef(raw: string, workspace?: string): EntryRef {
+  const ref = parseEntryRef(raw, workspace)
+  return 'error' in ref ? fail(ref.error) : ref
 }
 
 /** For a command that changes something: a plain id. `rest` is what the pasted form needs after the id. */
 export function plainId(raw: string, command: string, rest = ''): string {
-  const named = split(raw)
-  if (named !== null)
-    fail(`${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${named.id}${rest} -w ${named.workspace}\``)
-  return raw
+  if (!raw.includes('/'))
+    return raw
+  const { id, workspace } = readRef(raw)
+  return fail(`${command} takes a plain id; name the workspace with -w: \`${invocation()} ${command} ${id}${rest} -w ${workspace}\``)
 }
 
 /** What an unknown id was asked for, so the answer can name the command that would have worked. */

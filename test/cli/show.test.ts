@@ -47,6 +47,14 @@ describe('show with the panel up', () => {
     expect(stdout).not.toContain('sk-live')
   })
 
+  it('names the account and the claimed client, and has no health to report without a port', async () => {
+    const origin = { actor: 'agent', via: 'api', account: 'agents', client: 'dsh' }
+    writeRuntime((await panelWith({ ...view, health: 'unknown', config: { command: 'node' }, history: { ...view.history, events: [event(now, 'stop', '', origin)] } })).url)
+    const { stdout } = await runCli(['show', 'media/web'])
+    expect(stdout).toMatch(/stop +by agents · “dsh” · API$/m)
+    expect(stdout).not.toContain('health unknown')
+  })
+
   it('claims no health or uptime for a stopped one', async () => {
     writeRuntime((await panelWith({ ...view, status: 'stopped', restartRequired: false, history: undefined })).url)
     const { stdout } = await runCli(['show', 'web', '-w', 'media'])

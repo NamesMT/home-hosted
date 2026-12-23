@@ -16,6 +16,7 @@ import { buildPatch, flattenFields, hasPatchFlags, repeatedFlag, validatePatch }
 import { declaredElsewhere, plainId, readRef } from '#src/cli/server-ref'
 import { shellQuote } from '#src/helpers/shell'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
+import { originLabel } from '#src/shared/origin-label'
 import { formatAgo, formatDateTimeIso, formatDuration, formatRatio } from '#src/shared/ui-format'
 
 const idArg = { type: 'positional', required: false, description: 'the server id' } as const
@@ -95,11 +96,13 @@ async function recentEvents(id: string, workspaceId: string, count: number, live
 }
 
 export function eventLine(event: HistoryEvent): string {
+  // An event from before the account and label were kept has only its actor.
+  const by = originLabel(event) || (event.actor ?? '')
   const notes = [
     event.outcome ?? '',
     event.type === 'start' ? '' : oneLine(event.detail),
     event.runtimeMs === undefined ? '' : `after ${formatDuration(event.runtimeMs)}`,
-    event.actor === undefined ? '' : `by ${event.actor}`,
+    by === '' ? '' : `by ${by}`,
   ].filter(note => note.length > 0)
   return `${formatDateTimeIso(event.ts)}  ${event.type.padEnd(14)}  ${notes.join(' · ')}`.trimEnd()
 }
@@ -120,9 +123,10 @@ function liveLines(state: Record<string, unknown>, now: number, flag: string): s
   const reason = reasonOf(view)
   if (reason !== null)
     lines.push(serverNeedsAttention(view) ? paint('31', `last error: ${reason}`) : dim(`last error: ${reason}`))
+  // With no port there is nothing to probe, so an `unknown` health stays that way and says nothing.
   const running = (view.status === 'running' || view.status === 'starting') && typeof view.startedAt === 'number'
   const facts = [
-    view.status === 'running' && view.health !== undefined && view.health !== 'disabled' ? `health ${view.health}${isUnhealthy(view) && typeof view.unhealthySince === 'number' ? ` since ${formatDateTimeIso(view.unhealthySince)}` : ''}` : '',
+    view.status === 'running' && view.health !== undefined && view.health !== 'disabled' && !(view.health === 'unknown' && typeof view.config?.port !== 'number') ? `health ${view.health}${isUnhealthy(view) && typeof view.unhealthySince === 'number' ? ` since ${formatDateTimeIso(view.unhealthySince)}` : ''}` : '',
     running ? `up ${formatDuration(now - view.startedAt!)}` : '',
     typeof history?.uptimeRatio === 'number' ? `${formatRatio(history.uptimeRatio)} up in ${formatDuration(history.windowMs)}` : '',
     typeof history?.lastCrashAt === 'number' ? `last crash ${formatAgo(history.lastCrashAt, now)}` : '',
@@ -145,6 +149,7 @@ interface ViewFields {
   unhealthySince?: number | null
   lastError?: string | null
   restartRequired?: boolean
+  config?: { port?: number | null }
   history?: ServerHistory
 }
 

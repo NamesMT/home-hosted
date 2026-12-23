@@ -35,7 +35,7 @@ describe('<workspace>/<id>', () => {
     expect(disagrees.stderr).toContain('--workspace says "default"')
     for (const result of [traversal, triple]) {
       expect(result).toMatchObject({ status: 1, stdout: '' })
-      expect(result.stderr).toContain('neither an id nor <workspace>/<id>')
+      expect(result.stderr).toContain('invalid ')
     }
   })
 
