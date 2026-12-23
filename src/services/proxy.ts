@@ -101,8 +101,11 @@ export class ProxyService {
   /** What the last apply was built from — certificates and upstreams — so a change re-applies once. */
   private certificateSignature: string | null = null
 
-  /** The engine may run something else than `configPath` holds, so matching that file proves nothing. */
-  private engineDiffers = false
+  /**
+   * The engine may run something else than `configPath` holds, so matching that file proves nothing. True
+   * until this process has seen a post accepted: the last panel may have left one unsettled.
+   */
+  private engineDiffers = true
   /** Names a configuration posted since `configPath` was written may serve the panel at. */
   private readonly postedPanelHosts = new Set<string>()
 
@@ -313,6 +316,8 @@ export class ProxyService {
   private lastSyncError: string | null = null
   /** The signature whose applies failed too often to keep trying. */
   private abandoned: string | null = null
+  /** Whether the last pass found an unguarded panel, so a new one does not wait out an older backoff. */
+  private sawUnguarded = false
   /** The sync pass in flight; a second caller joins it rather than counting its failure twice. */
   private syncing: Promise<void> | null = null
   /** The tail of the engine work queue (see `exclusive`). */
@@ -505,6 +510,11 @@ export class ProxyService {
     return this.process.isRunning() ? this.possiblePanelHosts() : []
   }
 
+  /** Reads the file only while the panel is unguarded, so the one-second tick stays cheap. */
+  private servesUnguardedPanel(): boolean {
+    return this.options.exposureBlocked(['any name']) !== null && this.servedPanelHosts().length > 0
+  }
+
   private possiblePanelHosts(): string[] {
     return [...new Set([...this.documentPanelHosts(this.servedDocument()), ...this.postedPanelHosts])]
   }
@@ -607,8 +617,13 @@ export class ProxyService {
   private async syncNow(): Promise<void> {
     if (!this.config.enabled) {
       // A stop that failed when the proxy was switched off left the engine serving.
-      if (this.process.isRunning() && Date.now() >= this.nextSyncAttemptAt)
-        await this.stopIfDisabled().then(() => this.syncSucceeded(), (error: unknown) => this.syncFailed(error))
+      if (this.process.isRunning() && Date.now() >= this.nextSyncAttemptAt) {
+        await this.stopIfDisabled().then(
+          // A process that outlived its stop is a failure too, or every tick would wait out the grace period.
+          () => this.process.isRunning() ? this.syncFailed(new Error('the engine did not stop')) : this.syncSucceeded(),
+          (error: unknown) => this.syncFailed(error),
+        )
+      }
       return
     }
     if (!this.installed())
@@ -616,10 +631,11 @@ export class ProxyService {
     // Refresh on the background tick. Status rendering itself never opens a connection.
     const state = this.facts.read().state
     if (state?.proof && !state.lastExit && Date.now() - this.process.verifiedAt(state.proof.key) >= 15_000) {
-      if (!await this.process.live().catch(() => false))
+      if (!await this.process.live().catch(() => false) && !this.servesUnguardedPanel())
         return
     }
-    if (this.status().state !== 'running')
+    // An engine that lost its nanny does not read as running, but it still serves.
+    if (this.status().state !== 'running' && !this.servesUnguardedPanel())
       return
     // Resolve first: the signature embeds the exposure verdict.
     await primeUpstreamResolutions(this.config)
@@ -630,6 +646,10 @@ export class ProxyService {
     if (signature === this.abandoned)
       return
     this.abandoned = null
+    const unguarded = signature.includes(SERVES_UNGUARDED_PANEL)
+    if (unguarded && !this.sawUnguarded)
+      this.nextSyncAttemptAt = 0
+    this.sawUnguarded = unguarded
     // Back off: the tick is one second, and a stuck failure would otherwise post every tick.
     if (Date.now() < this.nextSyncAttemptAt)
       return
@@ -864,6 +884,9 @@ export class ProxyService {
     const servedBefore = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
     writeFileAtomic(this.options.configPath, text, { mode: 0o600 })
     writeFileAtomic(this.options.adminPath, `${JSON.stringify(admin)}\n`, { mode: 0o600 })
+    // Until it answers it may run this while the file is put back; a stop that works settles it.
+    this.engineDiffers = true
+    for (const host of this.documentPanelHosts(rendered)) this.postedPanelHosts.add(host)
 
     const run = { configPath: this.options.configPath, engineDir: this.options.engineDir, admin }
     this.process.launch({ command: this.enginePath, args: this.engine.runArgs(run), cwd: this.options.engineDir, env: this.engine.env(run) }, () => {
@@ -890,6 +913,7 @@ export class ProxyService {
       await this.process.live()
     if (servedBefore !== null && servedBefore !== text)
       writeFileAtomic(this.options.previousConfigPath, servedBefore, { mode: 0o600 })
+    this.engineMatchesFile()
     this.recordApplied(rendered)
     this.certificateSignature = signature
     this.lastError = null

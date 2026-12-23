@@ -74,6 +74,9 @@ export function checkProxyExposure(
     return null
 
   const hosts = [...names].join(', ')
+  const guarded = authEnabled && passwordSet && !usingDefaultPassword
+  if (!proxy.enabled && !guarded)
+    return `the reverse proxy still serves the control panel at ${hosts} — switch it off and let it stop before removing the panel's authentication`
   if (!authEnabled && !passwordSet)
     return `the reverse proxy would serve the control panel at ${hosts} but authentication is disabled and no account can sign in`
   if (!authEnabled)

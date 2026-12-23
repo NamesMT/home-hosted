@@ -125,7 +125,8 @@ export function createSettingsRoute(deps: AppDeps) {
         deps.auth.passwordSet,
         deps.auth.usingDefaultPassword,
         [deps.controlServer.endpoint.port, current.port],
-        deps.proxy.servedPanelHosts(),
+        // Only for the change that would expose it: an engine that will not stop must not hold up other saves.
+        patch.control?.auth?.enabled === false ? deps.proxy.servedPanelHosts() : [],
       )
       if (proxyExposure !== null)
         throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })

@@ -1861,6 +1861,8 @@ describe('re-applying when a certificate arrives', () => {
     vi.spyOn(service, 'config', 'get').mockReturnValue(config({ enabled: true, routes }))
     vi.spyOn(service, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof service.status>)
     vi.spyOn(service, 'installed').mockReturnValue(true)
+    // What an accepted apply settles; these tests stub `apply`.
+    ;(service as unknown as { engineDiffers: boolean }).engineDiffers = false
   }
 
   function certificates(service: ProxyService, states: Record<string, string>): void {
@@ -2363,6 +2365,72 @@ describe('applying while the exposure rule refuses the panel routes', () => {
     expect(stop, 'with a backoff').toHaveBeenCalledTimes(1)
     await pass(service)
     expect(stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits between stops of an engine that survives them', async () => {
+    const { service, settings, panel, save } = await guarded()
+    save(panel)
+    settings.updateProxy({ enabled: false })
+    const stop = vi.spyOn(service as unknown as { stopNow: () => Promise<void> }, 'stopNow').mockResolvedValue()
+    await service.sync()
+    await service.sync()
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('posts once after a panel restart, since the last panel may have left another configuration running', async () => {
+    const { service, options, posted, other, save } = await guarded()
+    save(other)
+    await service.apply()
+    const next = new ProxyService(options)
+    vi.spyOn(next, 'installed').mockReturnValue(true)
+    vi.spyOn(next, 'status').mockReturnValue({ state: 'running' } as ReturnType<typeof next.status>)
+    vi.spyOn(next as unknown as { postConfiguration: (rendered: unknown) => Promise<void> }, 'postConfiguration')
+      .mockImplementation(async (rendered) => { posted.push(JSON.stringify(rendered)) })
+    ;(next as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+    posted.length = 0
+    await next.sync()
+    await next.sync()
+    await next.apply()
+    expect(posted).toHaveLength(1)
+  })
+
+  it('corrects an engine that lost its nanny, though it does not read as running', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    vi.spyOn(service, 'status').mockReturnValue({ state: 'error' } as ReturnType<typeof service.status>)
+    posted.length = 0
+    await service.sync()
+    expect(posted, 'nothing to correct yet').toEqual([])
+    auth.enabled = false
+    await service.sync()
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).not.toContain('panel.example.com')
+  })
+
+  it('does not wait out an older backoff once the panel is unguarded', async () => {
+    const { service, auth, posted, panel, other, save } = await guarded()
+    save(panel, other)
+    await service.apply()
+    await service.sync()
+    posted.length = 0
+    ;(service as unknown as { nextSyncAttemptAt: number }).nextSyncAttemptAt = Date.now() + 300_000
+    auth.enabled = false
+    await service.sync()
+    expect(posted).toHaveLength(1)
+  })
+
+  it('remembers what a failed start left running when its stop fails too', async () => {
+    const { service, panel, save } = await guarded({ waitReady: async () => false })
+    save(panel)
+    const parts = service as unknown as { binary: { assertIntegrity: () => Promise<void> }, process: { live: () => Promise<boolean>, launch: () => void }, stopNow: () => Promise<void> }
+    vi.spyOn(parts.binary, 'assertIntegrity').mockResolvedValue()
+    vi.spyOn(parts.process, 'live').mockResolvedValue(false)
+    vi.spyOn(parts.process, 'launch').mockImplementation(() => {})
+    const stop = vi.spyOn(parts, 'stopNow').mockRejectedValue(new Error('cannot verify the nanny'))
+    await expect(service.start()).rejects.toMatchObject({ code: 'ENGINE_NOT_READY' })
+    expect(stop).toHaveBeenCalled()
+    expect(service.servedPanelHosts()).toEqual(['panel.example.com'])
   })
 
   it('serves a name again after a retry whose first post timed out', async () => {

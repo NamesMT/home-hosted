@@ -120,6 +120,8 @@ describe('reverse proxy exposure', () => {
 
   it('says nothing about a proxy that is off, or that serves no panel route', () => {
     expect(checkProxyExposure(proxy({ enabled: false, routes: [panelRoute] }), false, false)).toBeNull()
+    const outlived = checkProxyExposure(proxy({ enabled: false, routes: [panelRoute] }), false, true, false, [], ['panel.example.com'])
+    expect(outlived, 'an engine that outlived the switch').toContain('let it stop before removing')
     expect(checkProxyExposure(proxy({ enabled: true, routes: [{ id: 'git', host: 'git.example.com', target: 'external', url: 'http://10.0.0.5:3000' }] }), false, false)).toBeNull()
   })
 
