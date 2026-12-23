@@ -6,7 +6,10 @@ changelog in the GitHub release body. One bold sentence per action, at most one 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
-## 0.24.10
+## 0.25.0
+
+**Set your own secret for any account that still has its first-run one.** Older panels wrote that secret in plain text
+into every backup, off-site copies included.
 
 **Switch off "Scheduled backup failed" and "Certificate expiring" in a workspace whose destinations
 should not hear about them.** Both are new, go to every workspace, and are on for existing destinations,
@@ -16,7 +19,7 @@ should not hear about them.** Both are new, go to every workspace, and are on fo
 wrote the filled-in arguments to `history.json` and showed them in the server's activity. The upgrade blanks
 those entries, but a copy may be in a backup.
 
-**Before downgrading below 0.24.10, switch the encryption of automatic backups off and forget the backup
+**Before downgrading below 0.25, switch the encryption of automatic backups off and forget the backup
 password.** An older release writes plain archives, with the password for the encrypted ones inside.
 
 **Use an account with no workspace limit for the backup policy and the temperature command.** A limited one with
