@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { bold, dim, fail, green, invocation, paint, printJson, prompt, promptHidden } from '#src/cli/io'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
@@ -331,22 +332,6 @@ function printList(view: { files?: BackupFileView[], dir?: string } | null, json
   }
 }
 
-/** One line under an archive: how its off-site copy went, when, and why it did not work. */
-export function copyLine(copy: BackupCopy | undefined): string | null {
-  if (copy === undefined)
-    return null
-  const when = dim(formatDateTimeIso(copy.at))
-  const why = copy.reason === undefined ? '' : ` — ${copy.reason}`
-  switch (copy.status) {
-    case 'running': return `off-site copy: running since ${when}`
-    case 'copied': return `off-site copy: ${green('copied')} ${when}`
-    case 'verified': return `off-site copy: ${green('copied and verified')} ${when}`
-    case 'skipped': return `off-site copy: skipped ${when}${why}`
-    case 'refused': return `off-site copy: ${paint('31', 'refused')} ${when}${why}`
-    default: return `off-site copy: ${paint('31', 'failed')} ${when}${why}`
-  }
-}
-
 /** Name the entries still running: a persistent entry outlives the panel. Warned, not refused. */
 function warnRunning(entries: Array<{ workspaceId?: string, serverId?: string, id?: string }>): void {
   if (entries.length === 0)
@@ -433,18 +418,9 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     // No panel is up to finish an off-site copy, so this process does.
     if (service.view().offsite?.enabled === true)
       process.stderr.write(`${dim('the archive is written; copying it off the machine…')}\n`)
-    // The copy runs in its own process group, so Ctrl-C has to be passed on, or it goes on alone.
-    const stop = (signal: NodeJS.Signals): void => {
-      process.exitCode = signal === 'SIGINT' ? 130 : 143
-      service.dispose()
-    }
-    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
-    for (const signal of signals)
-      process.once(signal, stop)
-    await (await import('#src/cli/audit')).auditCli('backup create', { id: result.file?.name })
-    await service.copiesIdle()
-    for (const signal of signals)
-      process.removeListener(signal, stop)
+    await finishCopies(service, async () => {
+      await (await import('#src/cli/audit')).auditCli('backup create', { id: result.file?.name })
+    })
     const copy = service.list().find(file => file.name === result.file?.name)?.copy
     return { file: result.file === undefined ? undefined : { ...result.file, ...(copy === undefined ? {} : { copy }) }, ...(result.warnings === undefined ? {} : { warnings: result.warnings }) }
   })()
@@ -656,9 +632,9 @@ function passwordHeader(password: string | undefined): Record<string, string> {
 
 /**
  * The archive password, kept out of shell history and `ps`: `HHOSTED_BACKUP_PASSWORD`, or a no-echo
- * prompt for `--encrypt`. `--password <text>` still works, with a warning.
+ * prompt when one is `required`. `--password <text>` still works, with a warning.
  */
-async function backupPassword(flag: string | undefined, encrypt: boolean): Promise<string | undefined> {
+async function backupPassword(flag: string | undefined, required: boolean): Promise<string | undefined> {
   if (flag !== undefined && flag.length > 0) {
     process.stderr.write(`${paint('33', 'note')} --password is visible in shell history and the process list — set ${BACKUP_PASSWORD_ENV}, or use --encrypt to be asked\n`)
     return flag
@@ -666,11 +642,11 @@ async function backupPassword(flag: string | undefined, encrypt: boolean): Promi
   const fromEnv = process.env[BACKUP_PASSWORD_ENV]
   if (fromEnv !== undefined && fromEnv.length > 0)
     return fromEnv
-  if (!encrypt)
+  if (!required)
     return undefined
   if (process.stdin.isTTY !== true)
-    fail(`--encrypt asks for the password at a terminal — set ${BACKUP_PASSWORD_ENV} for a script`)
-  const first = await promptHidden('Archive password: ')
+    fail(`the password is asked for at a terminal — set ${BACKUP_PASSWORD_ENV} for a script`)
+  const first = await promptHidden('Backup password: ')
   if (first.length === 0)
     fail('an empty password encrypts nothing')
   if (await promptHidden('Repeat it: ') !== first)
@@ -690,13 +666,15 @@ function restoreQuery(source: RestoreSource, options: { exclude?: string[] }, sc
   return base
 }
 
-type BackupAction = 'list' | 'create' | 'restore'
-type BackupFlag = 'target' | 'from' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
+type BackupAction = 'list' | 'create' | 'restore' | 'copy' | 'password'
+type BackupFlag = 'target' | 'unset' | 'from' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
 
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
   create: new Set(['password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json']),
   restore: new Set(['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
+  copy: new Set(['target', 'json']),
+  password: new Set(['unset', 'json']),
 }
 
 export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record<BackupFlag, unknown>>): string | null {
@@ -704,7 +682,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
     if (given[flag] === undefined || HONOURED[action].has(flag))
       continue
     if (flag === 'target')
-      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore reads one`
+      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore and copy read one`
     return `--${flag} does nothing for \`backup ${action}\` — drop it`
   }
   return null
@@ -712,7 +690,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
 
 function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<BackupFlag, unknown>>): void {
   const given: Partial<Record<BackupFlag, unknown>> = {}
-  for (const flag of ['target', 'from', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
+  for (const flag of ['target', 'unset', 'from', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
     const value = args[flag]
     if (value !== undefined && value !== '')
       given[flag] = value
@@ -726,8 +704,9 @@ export const backupCommand = defineCommand({
   meta: { name: 'backup' },
   args: {
     // citty reads positionals by name, in this order.
-    action: { type: 'positional', description: 'list (default) | create | restore', required: false },
-    target: { type: 'positional', description: 'the archive name, for restore', required: false },
+    action: { type: 'positional', description: 'list (default) | create | restore | copy | password', required: false },
+    target: { type: 'positional', description: 'the archive name, for restore and copy', required: false },
+    unset: { type: 'boolean', description: 'password: forget the stored one' },
     from: { type: 'string', description: 'restore from this archive file anywhere on the machine, instead of a name in the backups directory' },
     password: { type: 'string', description: 'deprecated: visible in shell history and `ps` — use HHOSTED_BACKUP_PASSWORD or --encrypt' },
     encrypt: { type: 'boolean', description: 'create: encrypt the archive with a password asked for without echo' },
@@ -740,9 +719,18 @@ export const backupCommand = defineCommand({
   async run({ args }) {
     try {
       const action = args.action === undefined || args.action.length === 0 ? 'list' : args.action
-      if (action !== 'list' && action !== 'create' && action !== 'restore')
-        fail(`unknown action "${action}" — use list, create or restore`)
+      if (action !== 'list' && action !== 'create' && action !== 'restore' && action !== 'copy' && action !== 'password')
+        fail(`unknown action "${action}" — use list, create, restore, copy or password`)
       refuseUnhonouredFlags(action, args)
+      if (action === 'copy') {
+        const name = args.target ?? ''
+        if (name.length === 0)
+          fail(`copy needs an archive name — \`${invocation()} backup list\` shows them`)
+        return await runBackupCopy(name, args.json === true)
+      }
+      if (action === 'password') {
+        return await runBackupPassword(args.unset === true ? null : (await backupPassword(undefined, true))!, args.json === true)
+      }
       const parsed = action === 'create' || action === 'restore' ? parseScope(args.all === true, args.include) : null
       const exclude = action === 'create' || action === 'restore' ? parseExclude(args.exclude) : undefined
       if (action === 'list') {

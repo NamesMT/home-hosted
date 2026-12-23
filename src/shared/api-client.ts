@@ -243,6 +243,11 @@ export function deleteBackup(name: string): Promise<unknown> {
   return request(`/api/backups/${encodeURIComponent(name)}`, { method: 'DELETE' })
 }
 
+/** Off the machine again, in the background: the archive's `copy` says how it goes. */
+export function copyBackup(name: string): Promise<unknown> {
+  return request(`/api/backups/${encodeURIComponent(name)}/copy`, { method: 'POST' })
+}
+
 /** The WSL2 temperature bridge: a guest has no readable sensor. */
 export function fetchWslTemperature(): Promise<WslTemperatureStatus> {
   return request<WslTemperatureStatus>('/api/host/temperature')

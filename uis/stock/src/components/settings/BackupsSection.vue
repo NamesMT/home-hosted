@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { BackupsView, WorkspaceView } from '@shared/contracts'
 import type { BackupsForm } from '@/components/settings/settingsForm'
-import { Archive, Download, RotateCcw } from '@lucide/vue'
+import { Archive, CloudUpload, Download, RotateCcw } from '@lucide/vue'
 import { errorMessage } from '@shared/error-message'
 import { computed, onMounted, ref, watch } from 'vue'
 import BackupDialog from '@/components/settings/BackupDialog.vue'
@@ -119,13 +119,13 @@ function onRestored(result: string): void {
   void control.refresh()
 }
 
-async function removeBackup(name: string): Promise<void> {
+async function changeArchive(change: () => Promise<unknown>, done: string): Promise<void> {
   busy.value = true
   error.value = null
   message.value = null
   try {
-    await api.deleteBackup(name)
-    message.value = t('settings.backups.deleted', { name })
+    await change()
+    message.value = done
     await selection.load()
     await control.refresh()
   }
@@ -136,6 +136,9 @@ async function removeBackup(name: string): Promise<void> {
     busy.value = false
   }
 }
+
+const removeBackup = (name: string): Promise<void> => changeArchive(() => api.deleteBackup(name), t('settings.backups.deleted', { name }))
+const copyBackup = (name: string): Promise<void> => changeArchive(() => api.copyBackup(name), t('settings.backups.copyStarted', { name }))
 </script>
 
 <template>
@@ -348,6 +351,16 @@ async function removeBackup(name: string): Promise<void> {
             <AppButton size="xs" variant="secondary" @click="openRestore(file.name)">
               <RotateCcw class="size-3" aria-hidden="true" />
               {{ t('settings.backups.restoreAction') }}
+            </AppButton>
+            <AppButton
+              v-if="props.state?.offsite?.enabled === true"
+              size="xs"
+              variant="secondary"
+              :disabled="busy || file.copy?.status === 'running'"
+              @click="copyBackup(file.name)"
+            >
+              <CloudUpload class="size-3" aria-hidden="true" />
+              {{ t('settings.backups.copyOffsite') }}
             </AppButton>
             <ConfirmButton
               :label="t('common.delete')"

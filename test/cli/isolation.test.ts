@@ -20,6 +20,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'panel-state': new Set(['readPanelState', 'panelProblems', 'reasonOf', 'oneLine', 'serverNeedsAttention', 'isUnhealthy', 'StateServer', 'StateWorkspace', 'stateFrom', 'STATE_PATH']),
   'logs': new Set(),
   'backup': new Set(),
+  'backup-offsite': new Set(['copyLine']),
   'migrate': new Set(),
   'init': new Set(),
   'nanny': new Set(),

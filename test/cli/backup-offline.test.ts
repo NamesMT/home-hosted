@@ -203,4 +203,48 @@ describe('the off-site copy with no panel running', () => {
     const listed = await runCli(['backup', 'list', '--json'], { home })
     expect(JSON.parse(listed.stdout)).toMatchObject({ files: [{ copy: { status: 'copied', automatic: false } }, { copy: { status: 'copied' } }] })
   })
+  it('sends an archive again on request, and fails when that fails', async () => {
+    const home = makeHome()
+    const remote = path.join(home, 'remote')
+    fs.mkdirSync(remote)
+    const settings = (mode: string, enabled = true): void => fs.writeFileSync(path.join(home, '.hh', 'settings.json'), JSON.stringify({
+      control: {},
+      backups: { offsite: { enabled, allowUnencrypted: true, command: process.execPath, args: [path.join(import.meta.dirname, '../support/offsite-copy.mjs'), mode, '{archive}', remote] } },
+    }))
+    settings('copy', false)
+    await runCli(['backup', 'create', '--all', '--confirm'], { home })
+    const name = fs.readdirSync(path.join(home, '.hh', '.backups')).find(file => file.endsWith('.zip'))!
+
+    expect((await runCli(['backup', 'copy', name], { home })).stderr).toContain('switched off')
+    settings('copy')
+    expect((await runCli(['backup', 'copy', 'nope.zip'], { home })).stderr).toContain('no backup named')
+    const sent = await runCli(['backup', 'copy', name], { home })
+    expect(sent.status, sent.stderr).toBe(0)
+    expect(sent.stdout).toMatch(/off-site copy: .*copied/)
+    expect(fs.existsSync(path.join(remote, name))).toBe(true)
+
+    settings('fail')
+    const failed = await runCli(['backup', 'copy', name, '--json'], { home })
+    expect(failed.status).toBe(1)
+    expect(JSON.parse(failed.stdout)).toMatchObject({ action: 'copy', name, copy: { status: 'failed' } })
+  })
+})
+
+describe('the password of automatic backups with no panel running', () => {
+  it('is stored without being printed, and kept while it is in use', async () => {
+    const home = makeHome()
+    const secrets = path.join(home, '.hh', '.control-secrets.json')
+    const stored = await runCli(['backup', 'password'], { home, env: { HHOSTED_BACKUP_PASSWORD: 'correct-horse' } })
+    expect(stored.status, stored.stderr).toBe(0)
+    expect(stored.stdout + stored.stderr).not.toContain('correct-horse')
+    expect(JSON.parse(fs.readFileSync(secrets, 'utf8'))).toMatchObject({ backupPassword: 'correct-horse' })
+
+    const settings = path.join(home, '.hh', 'settings.json')
+    fs.writeFileSync(settings, JSON.stringify({ control: {}, backups: { schedule: { encrypt: true } } }))
+    expect((await runCli(['backup', 'password', '--unset'], { home })).status).toBe(1)
+    fs.writeFileSync(settings, JSON.stringify({ control: {} }))
+    expect((await runCli(['backup', 'password', '--unset'], { home })).status).toBe(0)
+    expect(fs.readFileSync(secrets, 'utf8')).not.toContain('correct-horse')
+    expect((await runCli(['backup', 'password'], { home })).stderr).toContain('HHOSTED_BACKUP_PASSWORD')
+  })
 })

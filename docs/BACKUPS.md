@@ -65,8 +65,8 @@ runs. When the schedule starts failing, and when it works again, your
 
 ### Encrypted automatic backups
 
-Store a **backup password** beside the schedule in Global settings → Backups, then switch on **Encrypt
-automatic backups**. Over the API: `PUT /api/settings/backup-password` with `{ "password": "…" }`, then
+Store a **backup password** beside the schedule in Global settings → Backups, or with
+`home-hosted backup password` (`--unset` forgets it), then switch on **Encrypt automatic backups**. Over the API: `PUT /api/settings/backup-password` with `{ "password": "…" }`, then
 `PATCH /api/settings` with `{ "backups": { "schedule": { "encrypt": true } } }`.
 
 > **Keep the password somewhere other than this machine**, such as a password manager. The panel never
@@ -119,7 +119,8 @@ in a `PATCH` replaces the whole array; every other key you leave out stays as it
   `settings.json` and visible in the process list. The tool must also work with nobody there to answer.
 - One copy runs at a time. If a newer archive is ready before a waiting one starts, the newer one goes
   and the older is marked skipped. Retention leaves an archive alone until its copy ends.
-- **A failed copy never touches the local archive**, and is not retried; the next archive is sent as usual.
+- **A failed copy never touches the local archive**, and is not retried; the next archive is sent as
+  usual. Send one again with its **Copy off-site** button, or `home-hosted backup copy <name>`.
 - The panel never deletes anything at the second place, so set retention there yourself.
 - Only an account that can change panel settings and is not limited to some workspaces may set this
   ([SECURITY.md](./SECURITY.md#the-off-site-backup-command)).

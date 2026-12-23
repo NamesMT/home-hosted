@@ -517,6 +517,22 @@ export class BackupService {
     this.offsite.dispose()
   }
 
+  /** Sends one stored archive off the machine again, in the background. Answers why it cannot, or `null`. */
+  async copyNow(name: string): Promise<{ code: 'BACKUP_NOT_FOUND' | 'OFFSITE_UNAVAILABLE', message: string } | null> {
+    const file = this.resolve(name)
+    if (file === null)
+      return { code: 'BACKUP_NOT_FOUND', message: `no backup named "${name}"` }
+    if (this.options.getConfig().offsite?.enabled !== true)
+      return { code: 'OFFSITE_UNAVAILABLE', message: 'copying archives off this machine is switched off — set it up in Global settings → Backups' }
+    if (this.offsite.holds(name))
+      return { code: 'OFFSITE_UNAVAILABLE', message: `${name} is already being copied` }
+    await this.refresh()
+    // Only the newest automatic archive says whether automatic copies work again.
+    const automatic = this.scan().find(isAutomatic)?.name === name
+    this.offsite.submit({ name, file, encrypted: this.flags.get(name)?.encrypted === true, automatic })
+    return null
+  }
+
   /** Resolves once no off-site copy is queued or running, for a process that ends after its backup. */
   async copiesIdle(): Promise<void> {
     await this.offsite.idle()

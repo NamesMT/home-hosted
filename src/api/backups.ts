@@ -18,7 +18,7 @@ import { parseOrThrow } from '#src/helpers/validate'
 import { validate } from '#src/helpers/validator'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { selectionWritesCredentials } from '#src/shared/backup-scope'
-import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
+import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, okResponseSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
@@ -100,6 +100,22 @@ export function createBackupsRoute(deps: AppDeps) {
         if (!deps.backups.remove(c.req.valid('param').name))
           throw new DetailedError('unknown backup', { statusCode: 404, code: 'BACKUP_NOT_FOUND' })
         return c.json({ ok: true, files: deps.backups.list() })
+      },
+    )
+
+    .post(
+      '/backups/:name/copy',
+      describeRoute({
+        tags: ['backups'],
+        summary: 'Send one archive off the machine again, in the background',
+        responses: { 202: { description: 'Started; the archive\'s `copy` says how it goes', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+      }),
+      validate('param', nameParam),
+      async (c) => {
+        const problem = await deps.backups.copyNow(c.req.valid('param').name)
+        if (problem !== null)
+          throw new DetailedError(problem.message, { statusCode: problem.code === 'BACKUP_NOT_FOUND' ? 404 : 409, code: problem.code })
+        return c.json({ ok: true }, 202)
       },
     )
 

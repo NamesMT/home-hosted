@@ -81,3 +81,39 @@ describe('the off-site copy setting', () => {
     expect((await save(created, GOOD, as('ops', ['config']))).status).toBe(200)
   })
 })
+
+describe('sending an archive again', () => {
+  it('copies it in the background, and says why it cannot', async () => {
+    const created = await app()
+    const copy = (name: string) => created.app.request(`/api/backups/${name}/copy`, { method: 'POST' })
+    const { file } = await created.backups.create({})
+    const off = await copy(file!.name)
+    expect([off.status, await off.json()]).toMatchObject([409, { code: 'OFFSITE_UNAVAILABLE' }])
+
+    created.settings.updateBackups({ offsite: { enabled: true, command: process.execPath, args: ['-e', '', '{archive}'], allowUnencrypted: true } })
+    expect((await copy('nope.zip')).status).toBe(404)
+    expect((await copy(file!.name)).status).toBe(202)
+    expect((await copy(file!.name)).status, 'one at a time').toBe(409)
+    await created.backups.copiesIdle()
+    expect(created.backups.list()[0]!.copy).toMatchObject({ status: 'copied' })
+  })
+
+  it('clears the alert only for the newest automatic archive', async () => {
+    const created = await app()
+    const use = (code: string): void => {
+      created.settings.updateBackups({ offsite: { enabled: true, command: process.execPath, args: ['-e', code, '{archive}'], allowUnencrypted: true } })
+    }
+    use('process.exit(1)')
+    const older = (await created.backups.create({ automatic: true })).file!.name
+    await created.backups.copiesIdle()
+    const newest = (await created.backups.create({ automatic: true })).file!.name
+    await created.backups.copiesIdle()
+    use('')
+    await created.backups.copyNow(older)
+    await created.backups.copiesIdle()
+    expect(created.backups.view().copies?.failing).toBeDefined()
+    await created.backups.copyNow(newest)
+    await created.backups.copiesIdle()
+    expect(created.backups.view().copies?.failing).toBeUndefined()
+  })
+})

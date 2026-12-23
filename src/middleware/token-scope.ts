@@ -99,6 +99,7 @@ const RULES: Record<string, TokenScopeRule> = {
   // An archive names no workspace and a restore writes any, so a workspace limit refuses these.
   'POST /api/backups': { scope: 'config', workspaceScoped: 'all' },
   'DELETE /api/backups/:name': { scope: 'config', workspaceScoped: 'all' },
+  'POST /api/backups/:name/copy': { scope: 'config', workspaceScoped: 'all' },
   'POST /api/backups/restore': { scope: 'config', workspaceScoped: 'all' },
   // The password opens every automatic archive, so it follows the archive routes.
   'PUT /api/settings/backup-password': { scope: 'config', workspaceScoped: 'all' },

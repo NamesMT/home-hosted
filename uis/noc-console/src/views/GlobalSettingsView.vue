@@ -542,12 +542,12 @@ function onRestoreDone(result: string): void {
   void control.refresh()
 }
 
-async function removeBackup(name: string): Promise<void> {
+async function changeBackup(change: () => Promise<unknown>): Promise<void> {
   backupBusy.value = true
   backupError.value = null
   try {
-    await api.deleteBackup(name)
-    // The archive list lives in the selection model now, so the frame refresh does not update it.
+    await change()
+    // The archive list lives in the selection model, so the frame refresh does not update it.
     await selection.load()
     await control.refresh()
   }
@@ -558,6 +558,9 @@ async function removeBackup(name: string): Promise<void> {
     backupBusy.value = false
   }
 }
+
+const removeBackup = (name: string): Promise<void> => changeBackup(() => api.deleteBackup(name))
+const copyBackup = (name: string): Promise<void> => changeBackup(() => api.copyBackup(name))
 
 const certInput = ref('')
 const keyInput = ref('')
@@ -1115,6 +1118,9 @@ async function revertUi(): Promise<void> {
                         <a class="btn btn--xs" :href="api.backupDownloadUrl(file.name)">download</a>
                         <button type="button" class="btn btn--xs" :disabled="backupBusy" @click="openRestore(file.name)">
                           restore
+                        </button>
+                        <button v-if="backupsView?.offsite?.enabled === true" type="button" class="btn btn--xs" :disabled="backupBusy || file.copy?.status === 'running'" @click="copyBackup(file.name)">
+                          copy off-site
                         </button>
                         <ConfirmButton
                           label="delete"

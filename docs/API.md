@@ -176,6 +176,7 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `UNSUPPORTED_PLATFORM` | 400 | the engine has no build for this platform/architecture |
 | `BACKUP_FAILED` | 400 | the archive could not be written |
 | `BACKUP_NOT_FOUND` | 404 | no archive has that name |
+| `OFFSITE_UNAVAILABLE` | 409 | off-site copies are switched off, or that archive is already being copied |
 | `BACKUP_PASSWORD_IN_USE` | 409 | automatic backups are encrypted with that password; switch the encryption off first |
 | `MISSING_ARCHIVE` | 400 | a restore needs a backup name or an uploaded file |
 | `INVALID_INCLUDE` | 400 | an upload's `include` field is not a JSON array of item ids |
@@ -230,7 +231,7 @@ and `/healthz` operation with its body and responses.
 | `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |
 | `PUT`/`DELETE /api/notifications/destinations/:id/token`, `POST …/{test,detect-chats}`, `POST /api/notifications/test-webhook` | notification credentials and test sends | ✅ |
 | `GET`/`PATCH /api/proxy`, `POST /api/proxy/{engine,start,stop,apply,revert}`, `POST /api/proxy/routes/:id/retry-certificate`, `PUT`/`DELETE /api/proxy/certificates/:id` | the reverse proxy ([REVERSE_PROXY.md](./REVERSE_PROXY.md)). A limited account sees only its own workspaces' routes and DNS accounts; a `PATCH` row naming another workspace, or a changed or new row naming none (`panel`/`external`), is `403 TOKEN_SCOPE`; the rows it may not touch stay where they are. A `PATCH` or engine install that saved but the engine did not apply answers `200` with `applyError` | |
-| `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `GET /api/backups/:name/download` | archives; `GET` is the selection model, fetch it when a dialog opens. A restore only plans unless `?confirm=true` | |
+| `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `POST /api/backups/:name/copy`, `GET /api/backups/:name/download` | archives; `copy` answers `202` and sends one [off the machine](./BACKUPS.md#a-copy-off-the-machine) again; `GET` is the selection model, fetch it when a dialog opens. A restore only plans unless `?confirm=true` | |
 | `PUT`/`DELETE /api/settings/backup-password` | the automatic backups' password; write-only, `backups.schedulePasswordSet` says whether one is stored | |
 | `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
 | `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
