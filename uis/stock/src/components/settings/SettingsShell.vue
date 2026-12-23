@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { FieldChange } from '@shared/patch-diff'
+import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import Modal from '@/components/ui/Modal.vue'
-import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { t, tc } from '@/i18n'
 import { cn } from '@/lib/cn'
 import { formatChangeValue } from '@/lib/format'

@@ -188,6 +188,7 @@ function buildStockUi() {
   const sources = [
     path.join(root, 'uis', 'stock', 'src'),
     path.join(root, 'src', 'shared'),
+    path.join(root, 'uis', 'shared'),
     path.join(root, 'uis', 'stock', 'i18n', 'generated'),
   ]
 

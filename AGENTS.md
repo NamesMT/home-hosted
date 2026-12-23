@@ -31,6 +31,7 @@ Read when you need it:
 | `src/mcp/*` | the MCP server, no Node imports. Transports: `src/api/mcp.ts` (HTTP), `src/cli/mcp.ts` (stdio) |
 | `src/shared/*` | the only code both the panel and the UIs import. Imports flow into it, never out. **No Vue, no `node:`** |
 | `uis/<name>/` | Vite + Vue UIs: `stock` ships in the package, `noc-console` is a release asset |
+| `uis/shared/` | Vue code every UI here needs, as `@ui-shared/*`. Not a UI: no `vite.config.ts`, no `tsconfig.json`, no text a person reads |
 
 ## What a change also touches
 
@@ -154,7 +155,7 @@ These prevent real defects. Break one only with a reason in the commit message.
 
 **UIs**
 - UIs move together: a change to `uis/stock`, or to a shared contract it calls at runtime, lands in
-  every UI, and each changed UI bumps `public/ui.json` (minor for a feature, patch for a fix). The
+  every UI (`uis/shared` counts as all of them), and each changed UI bumps `public/ui.json` (minor for a feature, patch for a fix). The
   pre-commit hook cannot see a `src/shared`-only change: bump that by hand.
 - A single on/off setting is a `ToggleSwitch`; a destructive action confirms in a `ConfirmButton`
   popover that names its cost.

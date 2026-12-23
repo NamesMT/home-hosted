@@ -141,6 +141,16 @@ describe('stamp-uis', () => {
     expect(run(root).code).toBe(0)
   })
 
+  it('demands a bump of every UI for a change to the code they share, but not for its tests', () => {
+    const uis = { committed: { 'stock': '1.0.0', 'noc-console': '3.1.0' }, versions: { 'stock': '1.0.1', 'noc-console': '3.1.0' } }
+    const { code, out } = run(stage({ ...uis, files: { 'uis/shared/useJobRuns.ts': 'export {}\n' } }))
+    expect(code).toBe(1)
+    expect(out).toContain('stock: 1.0.0 -> 1.0.1')
+    expect(out).toContain('uis/noc-console/public/ui.json is still 3.1.0')
+
+    expect(run(stage({ ...uis, versions: uis.committed, files: { 'uis/shared/test/a.test.ts': 'export {}\n' } })).code).toBe(0)
+  })
+
   it('checks every UI a commit touches, and reports each one that is unbumped', () => {
     const root = stage({
       committed: { 'stock': '1.0.0', 'noc-console': '3.1.0' },

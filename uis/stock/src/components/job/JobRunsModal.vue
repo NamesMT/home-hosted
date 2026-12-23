@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { JobRun, LogLine } from '@shared/contracts'
+import type { JobRun } from '@shared/contracts'
 import { originLabel } from '@shared/origin-label'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useJobRuns } from '@ui-shared/useJobRuns'
+import { computed } from 'vue'
 import { outcomeText, outcomeTone } from '@/components/job/jobForm'
 import AppButton from '@/components/ui/AppButton.vue'
 import Modal from '@/components/ui/Modal.vue'
@@ -13,7 +14,7 @@ import { formatClockMs, formatDateTime, formatDuration } from '@/lib/format'
 /**
  * One job's recent runs, and the output of the one picked: a failed run's own lines are what a
  * person opens this to read. `revision` is the row's current-or-last run id, so a run starting or
- * ending re-reads the list; the run in flight is re-read every two seconds while open.
+ * ending re-reads the list.
  */
 const props = defineProps<{
   open: boolean
@@ -25,77 +26,14 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 const open = computed({ get: () => props.open, set: (value: boolean) => emit('update:open', value) })
 
-const runs = ref<JobRun[]>([])
-const selected = ref<string | null>(null)
-const lines = ref<LogLine[]>([])
-const truncated = ref(false)
-const error = ref<string | null>(null)
-let timer: ReturnType<typeof setInterval> | null = null
-
-const current = computed(() => runs.value.find(run => run.runId === selected.value) ?? null)
-
-/** Bumped per request, so a slow answer for an earlier job cannot replace a newer one. */
-let runsRequest = 0
-
-async function loadRuns(): Promise<void> {
-  const token = ++runsRequest
-  try {
-    const answer = await api.listJobRuns(props.jobId, props.workspaceId)
-    if (token !== runsRequest)
-      return
-    runs.value = answer.runs
-    if (selected.value === null || !runs.value.some(run => run.runId === selected.value))
-      selected.value = runs.value[0]?.runId ?? null
-    error.value = null
-    await loadRun()
-  }
-  catch (caught) {
-    if (token !== runsRequest)
-      return
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-}
-
-async function loadRun(): Promise<void> {
-  const { jobId } = props
-  const runId = selected.value
-  if (runId === null) {
-    lines.value = []
-    return
-  }
-  const detail = await api.fetchJobRun(jobId, runId, props.workspaceId)
-  if (props.jobId !== jobId || selected.value !== runId)
-    return
-  lines.value = detail.lines
-  truncated.value = detail.truncated === true
-  const index = runs.value.findIndex(run => run.runId === detail.run.runId)
-  if (index !== -1)
-    runs.value[index] = detail.run
-}
-
-function stopPolling(): void {
-  if (timer !== null)
-    clearInterval(timer)
-  timer = null
-}
-
-watch(() => [props.open, props.jobId, props.revision] as const, ([isOpen]) => {
-  stopPolling()
-  if (!isOpen)
-    return
-  void loadRuns()
-  timer = setInterval(() => {
-    if (current.value?.outcome === 'running')
-      void loadRun().catch(() => undefined)
-  }, 2000)
-}, { immediate: true })
-
-watch(selected, () => {
-  if (props.open)
-    void loadRun().catch(() => undefined)
+const { runs, selected, current, lines, truncated, error, runError, loadRuns, choose } = useJobRuns({
+  open: () => props.open,
+  workspaceId: () => props.workspaceId,
+  jobId: () => props.jobId,
+  revision: () => props.revision,
+  listJobRuns: api.listJobRuns,
+  fetchJobRun: api.fetchJobRun,
 })
-
-onBeforeUnmount(stopPolling)
 
 function took(run: JobRun): string {
   return formatDuration((run.endedAt ?? props.now) - run.startedAt)
@@ -118,7 +56,7 @@ function took(run: JobRun): string {
             class="flex w-full flex-wrap items-center gap-1.5 rounded-control border px-2 py-1 text-left text-2xs"
             :class="run.runId === selected ? 'border-accent bg-accent/10' : 'border-line-soft hover:bg-line/40'"
             :aria-pressed="run.runId === selected"
-            @click="selected = run.runId"
+            @click="choose(run.runId)"
           >
             <ToneBadge :tone="outcomeTone(run.outcome)">
               {{ outcomeText(run.outcome) }}
@@ -138,6 +76,9 @@ function took(run: JobRun): string {
             {{ t('jobs.logRefresh') }}
           </AppButton>
         </div>
+        <p v-if="runError" class="mb-1 text-2xs text-danger">
+          {{ runError }}
+        </p>
         <p v-if="truncated" class="mb-1 text-2xs text-warn">
           {{ t('jobs.runTruncated') }}
         </p>

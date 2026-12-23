@@ -1,15 +1,13 @@
 import type { Outcome } from '@shared/action-outcome'
 import type { AppState, Bind, LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { ServerSeries } from '@shared/live-series'
-import type { ConnectionState } from '@shared/live-store'
 import type { ActionResult, BackupsView } from '@/lib/api'
 import type { ServerRef } from '@/lib/servers'
 import { runThenRefetch } from '@shared/action-outcome'
 import { errorMessage } from '@shared/error-message'
-import { createLiveStore } from '@shared/live-store'
-import { streamRecovery } from '@shared/stream-access'
 import { panelSettingsPath } from '@shared/ui-format'
-import { computed, reactive, readonly, ref } from 'vue'
+import { createPanelStream } from '@ui-shared/createPanelStream'
+import { computed, reactive, readonly } from 'vue'
 import { useSession } from '@/composables/useSession'
 import { flash } from '@/composables/useUi'
 import * as api from '@/lib/api'
@@ -22,13 +20,8 @@ export type { ServerSeries } from '@shared/live-series'
 
 export type { ConnectionState } from '@shared/live-store'
 
-/** Lines kept per server client-side, matching stock: the disk tail holds the archive beyond this. */
-const MAX_CLIENT_LINES = 8000
 const SERIES_LENGTH = 48
 
-const appState = ref<AppState | null>(null)
-const connection = ref<ConnectionState>('connecting')
-const now = ref(Date.now())
 /**
  * Keyed `${workspaceId}/${serverId}`, never the bare id. Each is the one array a pane holds, kept
  * in step with the store's buffer in place so a pane that took it once keeps seeing new lines.
@@ -37,61 +30,23 @@ const logLines = reactive<Record<string, LogLine[]>>({})
 /** Servers with a lifecycle action in flight, so a held key or a second click does not stack another. */
 const inFlight = reactive(new Set<string>())
 
-let clock: ReturnType<typeof setInterval> | null = null
-let statePromise: Promise<void> | null = null
-
-/** Signed out goes to login; a refused sign-in stops retries; anything else reconnects. */
-async function checkSession(): Promise<boolean> {
-  const recovery = await streamRecovery(() => api.fetchSession(), () => api.fetchState())
-  if (recovery.action === 'login') {
-    await useSession().refresh()
-    return false
-  }
-  if (recovery.action === 'refused') {
-    flash(recovery.message, 'error')
-    return false
-  }
-  return true
-}
-
-const store = createLiveStore({
-  openEventSource: url => new EventSource(url),
-  eventsUrl: '/api/events?logs=0',
-  serverStreamUrl: (workspaceId, serverId) => api.serverStreamUrl(serverId, workspaceId),
-  state: {
-    get: () => appState.value,
-    set: (state) => {
-      appState.value = state
-    },
-  },
-  maxLines: MAX_CLIENT_LINES,
+const stream = createPanelStream<AppState>({
+  fetchSession: () => api.fetchSession(),
+  fetchState: () => api.fetchState(),
+  serverStreamUrl: api.serverStreamUrl,
   seriesCapacity: SERIES_LENGTH,
-  checkSession,
-  onConnection: (state) => {
-    connection.value = state
-  },
-  onLogs: (key) => {
+  onSignedOut: () => useSession().refresh(),
+  onRefused: message => flash(message, 'error'),
+  onLogs: (key, lines) => {
     // Through the reactive record, never the raw array an assignment returns: that splice is untracked.
     logLines[key] ??= []
     const bucket = logLines[key]
-    bucket.splice(0, bucket.length, ...store.lines(key))
+    bucket.splice(0, bucket.length, ...lines)
   },
-  observe: value => reactive(value) as typeof value,
 })
+const { appState, connection, now, store, readState, ensureState } = stream
 
-export function connect(): void {
-  clock ??= setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
-  store.connect()
-}
-
-export function disconnect(): void {
-  store.disconnect()
-  if (clock)
-    clearInterval(clock)
-  clock = null
-}
+export const { connect, disconnect } = stream
 
 /**
  * Lazily opens a per-server stream, addressed by the workspace that owns it. The server replays its
@@ -130,31 +85,6 @@ export function useControlPlane() {
   /** The panel-wide settings.json could not be applied. Absent on an older panel. */
   const settingsError = computed(() => appState.value?.settingsError ?? null)
   const update = computed(() => appState.value?.update ?? null)
-
-  async function readState(): Promise<void> {
-    store.applyState(await api.fetchState())
-  }
-
-  /**
-   * One frame is enough for a guarded deep link; concurrent callers share it.
-   * It never throws, because a router guard that rethrows leaves a blank page: a lapsed session
-   * goes to the login view, and anything else lets the route render until the stream fills the
-   * frame in.
-   */
-  async function ensureState(): Promise<void> {
-    if (appState.value !== null)
-      return
-    statePromise ??= readState().finally(() => {
-      statePromise = null
-    })
-    try {
-      await statePromise
-    }
-    catch (error) {
-      if (error instanceof api.AuthRequiredError)
-        await useSession().refresh()
-    }
-  }
 
   /**
    * An action, then a fresh frame. The action's own result is what the caller gets: a state read

@@ -169,3 +169,19 @@ export function countLeaves(patch: Patch): number {
   }
   return total
 }
+
+/** One value in a change review; `unset` is the UI's word for a leaf the snapshot lacks. */
+export function changeText(value: unknown, unset: string): string {
+  if (value === undefined)
+    return unset
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/**
+ * True when a form block was filled from live state and edited since, so the next frame must leave it
+ * alone. A block that was never filled is always free: its schema defaults differ from the live config
+ * and would otherwise read as a pending edit.
+ */
+export function isBlockEdited(snapshot: unknown, current: unknown): boolean {
+  return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(current)
+}

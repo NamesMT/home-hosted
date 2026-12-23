@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Lock } from '@lucide/vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { useSecretValues } from '@ui-shared/useSecretValues'
+import { computed } from 'vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import { t } from '@/i18n'
@@ -30,75 +31,21 @@ const props = defineProps<{
 
 const emit = defineEmits<{ changed: [] }>()
 
-const declared = computed(() => props.declared)
-const saved = computed(() => new Set(props.savedDeclared))
-/** Which of them have a value. Always a subset of `declared`; a name absent here has none. */
-const isSet = computed(() => new Set(props.setNames))
 const noJob = computed(() => props.jobId.trim().length === 0)
-/** Typed in the form but not in the stored job: no value until it is saved. */
-const unsaved = (name: string): boolean => !saved.value.has(name)
-/** A name that cannot take a value right now, and why. */
-const inert = (name: string): boolean => noJob.value || unsaved(name)
+const { drafts, busy, error, done, isSet, unsaved, inert, save, remove } = useSecretValues({
+  declared: () => props.declared,
+  savedDeclared: () => props.savedDeclared,
+  setNames: () => props.setNames,
+  blocked: () => noJob.value,
+  write: body => api.setJobSecrets(props.jobId, body, props.workspaceId),
+  changed: () => emit('changed'),
+})
 
-const drafts = reactive<Record<string, string>>({})
-const busy = ref<string | null>(null)
-const error = ref<string | null>(null)
-const message = ref<string | null>(null)
-
-/** Keep a box in step with what is declared, without ever seeding it from a value (there is none). */
-watch(declared, (names) => {
-  for (const name of names) {
-    if (drafts[name] === undefined)
-      drafts[name] = ''
-  }
-  for (const name of Object.keys(drafts)) {
-    if (!names.includes(name))
-      delete drafts[name]
-  }
-}, { immediate: true })
-
-async function save(name: string): Promise<void> {
-  const value = drafts[name] ?? ''
-  // Blank means "do not touch it"; Remove is the way to clear a name.
-  if (value.length === 0)
-    return
-  // The route would answer 400: the disabled box's rule, for a keyboard submit.
-  if (inert(name))
-    return
-  busy.value = name
-  error.value = null
-  message.value = null
-  try {
-    await api.setJobSecrets(props.jobId, { set: { [name]: value } }, props.workspaceId)
-    // Cleared the moment it is stored: the value must not sit in the page's model after the write.
-    drafts[name] = ''
-    message.value = t('secretEnv.saved', { name })
-    emit('changed')
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
-
-async function remove(name: string): Promise<void> {
-  busy.value = name
-  error.value = null
-  message.value = null
-  try {
-    await api.setJobSecrets(props.jobId, { unset: [name] }, props.workspaceId)
-    message.value = t('secretEnv.removed', { name })
-    emit('changed')
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
+const message = computed(() => {
+  if (done.value === null)
+    return null
+  return done.value.action === 'saved' ? t('secretEnv.saved', { name: done.value.name }) : t('secretEnv.removed', { name: done.value.name })
+})
 </script>
 
 <template>

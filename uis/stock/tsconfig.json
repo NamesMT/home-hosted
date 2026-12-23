@@ -10,6 +10,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@shared/*": ["../../src/shared/*"],
+      "@ui-shared/*": ["../shared/*"],
       "@server/*": ["../../src/*"],
       "#src/*": ["../../src/*"]
     },
@@ -29,6 +30,7 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "test/**/*.ts",
+    "../shared/**/*.ts",
     "env.d.ts"
   ]
 }

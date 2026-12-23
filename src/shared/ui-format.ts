@@ -7,6 +7,18 @@ export function formatRatio(value: number | null): string {
   return `${(value * 100).toFixed(value >= 0.999 ? 0 : 1)}%`
 }
 
+export function formatBytes(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes))
+    return '—'
+  if (bytes < 1024)
+    return `${bytes} B`
+  if (bytes < 1024 * 1024)
+    return `${(bytes / 1024).toFixed(0)} KiB`
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GiB`
+}
+
 /** Wall-clock time, 24-hour, in the host locale. */
 export function formatClock(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, { hour12: false })

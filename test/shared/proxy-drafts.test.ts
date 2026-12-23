@@ -1,7 +1,7 @@
 import type { RouteDraft } from '#src/shared/proxy-form'
 import { describe, expect, it } from 'vitest'
 import { reactive, ref, toRaw } from 'vue'
-import { applyRouteDraft, cloneRoutes, newRouteDraft, newRouteKey, parseUpstream, routeUrl, toProxyRoutes, upstreamTarget, validateRouteDraft } from '#src/shared/proxy-form'
+import { applyRouteDraft, cloneRoutes, dnsAccountOptions, newRouteDraft, newRouteKey, parseUpstream, routeTlsSource, routeUrl, toProxyRoutes, upstreamTarget, validateRouteDraft } from '#src/shared/proxy-form'
 
 function route(overrides: Partial<RouteDraft> = {}): RouteDraft {
   return {
@@ -126,5 +126,35 @@ describe('the upstream verification opt-out', () => {
 
     expect(toProxyRoutes([draft!])[0]).toMatchObject({ upstreamSkipVerify: true })
     expect(toProxyRoutes(cloneRoutes([route()]))[0]).not.toHaveProperty('upstreamSkipVerify')
+  })
+})
+
+describe('routeTlsSource', () => {
+  it('names who the certificate comes from', () => {
+    expect(routeTlsSource({ tls: 'off', host: 'git.example.org' })).toBe('plain')
+    expect(routeTlsSource({ tls: 'manual', host: 'git.example.org' })).toBe('uploaded')
+    expect(routeTlsSource({ tls: 'auto', host: 'git.example.org' })).toBe('public')
+    expect(routeTlsSource({ tls: 'auto', host: 'git.lan' })).toBe('local')
+  })
+})
+
+describe('dnsAccountOptions', () => {
+  const words = { automatic: 'AUTO', noTxt: 'NO-TXT', noCredentials: 'NO-CREDS', noZones: 'NO-ZONES' }
+  const account = { workspace: 'default', account: 'cf', provider: 'cloudflare', label: '', writesTxt: true, hasCredentials: true, zones: ['a.org'] }
+
+  it('marks an account that cannot answer with the first reason, in the caller\'s words', () => {
+    const labels = dnsAccountOptions([
+      account,
+      { ...account, writesTxt: false, hasCredentials: false },
+      { ...account, hasCredentials: false, zones: [] },
+      { ...account, zones: [] },
+    ], words).map(option => option.label)
+    expect(labels).toEqual([
+      'AUTO',
+      'cf · cloudflare · default — a.org',
+      'cf · cloudflare · default — a.org (NO-TXT)',
+      'cf · cloudflare · default (NO-CREDS)',
+      'cf · cloudflare · default (NO-ZONES)',
+    ])
   })
 })

@@ -1,7 +1,7 @@
 import type { ControlView } from '@shared/contracts'
 import type { GlobalSettingsForm, WorkspaceSettingsForm } from '../src/components/settings/settingsForm'
 import { defaultsSchema } from '@shared/contracts'
-import { countLeaves } from '@shared/patch-diff'
+import { countLeaves, isBlockEdited } from '@shared/patch-diff'
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import {
@@ -12,7 +12,6 @@ import {
   createWorkspaceForm,
   defaultsPatch,
   globalBlockSnapshot,
-  isBlockEdited,
   listenerBaseline,
   numberModel,
   rememberControlPart,

@@ -34,6 +34,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@shared': `${root}src/shared`,
+      '@ui-shared': `${root}uis/shared`,
     },
   },
   test: {

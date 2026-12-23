@@ -1,9 +1,11 @@
 import type { DurationUnit, DurationWords } from '@shared/ui-format'
-import { formatClockIso, formatDateTimeIso, formatAgo as sharedFormatAgo, formatDuration as sharedFormatDuration, relativeFrom as sharedRelativeFrom } from '@shared/ui-format'
+import { changeText } from '@shared/patch-diff'
+import { formatAgo as sharedFormatAgo, formatDuration as sharedFormatDuration, relativeFrom as sharedRelativeFrom } from '@shared/ui-format'
 import { currentLocale, t } from '@/i18n'
 import { localeMeta } from '@/i18n/locales'
 
-export { formatRatio } from '@shared/ui-format'
+// Dates and clocks are ISO in the host's timezone, in every language; `formatDateIso` says why.
+export { formatBytes, formatClockIso as formatClockMs, formatDateTimeIso as formatDateTime, formatRatio } from '@shared/ui-format'
 
 /**
  * The ISO tag for the language the UI shows.
@@ -96,35 +98,10 @@ export function formatAgo(ts: number | null, now: number): string {
   return sharedFormatAgo(ts, now, words)
 }
 
-/** `HH:MM:SS.mmm` — the log viewer needs the sub-second part to be useful. */
-export function formatClockMs(ts: number): string {
-  return formatClockIso(ts)
-}
-
-/**
- * The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone, in every language. See
- * `formatDateIso` in `@shared/ui-format` for why.
- */
-export function formatDateTime(ts: number): string {
-  return formatDateTimeIso(ts)
-}
-
 /** A weekday's short name in the page's language; 0 and 7 are both Sunday. */
 export function formatWeekdayShort(day: number): string {
   // 2024-01-07 was a Sunday.
   return new Intl.DateTimeFormat(activeLocaleTag(), { weekday: 'short' }).format(new Date(2024, 0, 7 + (day % 7)))
-}
-
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes))
-    return '—'
-  if (bytes < 1024)
-    return `${bytes} B`
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toFixed(0)} KiB`
-  if (bytes < 1024 * 1024 * 1024)
-    return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GiB`
 }
 
 /** Compact form for gauges and stat tiles: `1.4 GB`, `812 MB`. */
@@ -141,7 +118,6 @@ export function formatBytesShort(bytes: number | null): string {
   return `${(bytes / 1000 / 1000 / 1000).toFixed(2)} GB`
 }
 
-/** `12.4 MB/s` style rates, used for log volume and disk throughput. */
 export function formatCpuPercent(value: number | null): string {
   if (value === null || !Number.isFinite(value))
     return '—'
@@ -152,7 +128,5 @@ export function formatCpuPercent(value: number | null): string {
 
 /** One value in a change review: a missing snapshot entry reads as "unset". */
 export function formatChangeValue(value: unknown): string {
-  if (value === undefined)
-    return t('common.unset')
-  return typeof value === 'string' ? value : JSON.stringify(value)
+  return changeText(value, t('common.unset'))
 }

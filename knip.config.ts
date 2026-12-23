@@ -20,7 +20,7 @@ const config: KnipConfig = {
     'test/support/changed-since-commit.ts',
   ],
 
-  project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue}'],
+  project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue}', 'uis/shared/**/*.ts'],
 
   // CSS @import and binary-only vue-tsc are invisible to the module graph.
   ignoreDependencies: ['tailwindcss', 'vue-tsc'],

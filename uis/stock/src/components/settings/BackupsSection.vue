@@ -3,6 +3,7 @@ import type { BackupsView, WorkspaceView } from '@shared/contracts'
 import type { BackupsForm } from '@/components/settings/settingsForm'
 import { Archive, CloudUpload, Download, RotateCcw } from '@lucide/vue'
 import { errorMessage } from '@shared/error-message'
+import { useBackupSelection } from '@ui-shared/useBackupSelection'
 import { computed, onMounted, ref, watch } from 'vue'
 import BackupDialog from '@/components/settings/BackupDialog.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
@@ -22,7 +23,6 @@ import TextAreaField from '@/components/ui/TextAreaField.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ToneBadge from '@/components/ui/ToneBadge.vue'
 import TransText from '@/components/ui/TransText.vue'
-import { useBackupSelection } from '@/composables/useBackupSelection'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { t } from '@/i18n'
 import * as api from '@/lib/api'
@@ -49,7 +49,7 @@ const form = defineModel<BackupsForm>('form', { required: true })
 const control = useControlPlane()
 
 /** The capture tree and the archives on disk; not in the state frame, so fetched here. */
-const selection = useBackupSelection()
+const selection = useBackupSelection(() => api.fetchBackups())
 
 // Page content, not dialog content: what is on disk shows without opening a dialog. One fetch
 // serves the archive list and the capture tree.

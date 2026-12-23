@@ -1,6 +1,6 @@
 import type { ProxyCertificateState, ProxyConfig, ProxyDnsAccountView, ProxyRoute, ProxyRouteStatus, ProxyRouteView, ProxyRunState, ProxyTarget, ProxyTlsMode } from '@shared/contracts'
 import type { ListenerDraft, RouteDraft } from '@shared/proxy-form'
-import { isPublicHost, proxyPatch } from '@shared/proxy-form'
+import { proxyPatch, routeTlsSource, dnsAccountOptions as sharedDnsAccountOptions } from '@shared/proxy-form'
 
 export { applyRouteDraft, certificateTitle, cloneListenerDraft, cloneRoutes, firstPublicHost, formatBytes, isPrivilegedPort, isPublicHost, newRouteDraft, proxyPatch, requiresEmail, retryInLabel, ROUTE_ID_PATTERN, routeConflicts, routesPatch, routeUrl, slugifyCertificateId, slugifyRouteId, targetSummary, toProxyRoutes, uniqueCertificateId, uniqueRouteId, UNPRIVILEGED_HTTP_PORT, UNPRIVILEGED_HTTPS_PORT, usesFallbackPorts, validateRouteDraft } from '@shared/proxy-form'
 export type { CertificateErrors, ListenerDraft, ProxyWorkspace, RouteDraft, RouteErrors } from '@shared/proxy-form'
@@ -87,33 +87,13 @@ export function keepPort(value: unknown, current: number): number {
   return Number.isFinite(parsed) && parsed >= 1 && parsed <= 65535 ? Math.trunc(parsed) : current
 }
 
-/**
- * The account picker's options. The empty value is the single-account fallback, so a
- * one-account setup needs no per-route choice; an account that cannot answer a
- * challenge is still listed, marked, so a person sees why it is not a candidate.
- */
 export function dnsAccountOptions(accounts: readonly ProxyDnsAccountView[]): Array<{ value: string, label: string }> {
-  const options = [{ value: '', label: 'automatic (the only account that can answer)' }]
-  for (const account of accounts) {
-    const name = account.label.length > 0 ? account.label : account.account
-    const marks = [
-      !account.writesTxt ? 'no TXT support' : null,
-      account.writesTxt && !account.hasCredentials ? 'no credentials' : null,
-      // "Automatic" uses this account only for names inside its zones, so one with none is marked
-      // here.
-      account.zones !== undefined && account.zones.length === 0 && account.writesTxt && account.hasCredentials
-        ? 'no zones'
-        : null,
-    ].filter((mark): mark is string => mark !== null)
-    // The zones themselves when few enough to read; a long list is noise in a picker.
-    const zones = account.zones ?? []
-    const zoneNote = zones.length === 0 || zones.length > 3 ? '' : ` — ${zones.join(', ')}`
-    options.push({
-      value: `${account.workspace}/${account.account}`,
-      label: `${name} · ${account.provider} · ${account.workspace}${zoneNote}${marks.length > 0 ? ` (${marks.join(', ')})` : ''}`,
-    })
-  }
-  return options
+  return sharedDnsAccountOptions(accounts, {
+    automatic: 'automatic (the only account that can answer)',
+    noTxt: 'no TXT support',
+    noCredentials: 'no credentials',
+    noZones: 'no zones',
+  })
 }
 
 export function changedKeys(current: ProxyConfig, listener: ListenerDraft, drafts: readonly RouteDraft[], filledRoutes?: readonly ProxyRoute[]): number {
@@ -126,9 +106,5 @@ export function changedKeys(current: ProxyConfig, listener: ListenerDraft, draft
 
 /** How a route's TLS mode reads once the engine picks the certificate. */
 export function tlsSummary(route: ProxyRoute): string {
-  if (route.tls === 'off')
-    return 'plain http'
-  if (route.tls === 'manual')
-    return 'uploaded cert'
-  return isPublicHost(route.host) ? 'acme' : 'local ca'
+  return { plain: 'plain http', uploaded: 'uploaded cert', public: 'acme', local: 'local ca' }[routeTlsSource(route)]
 }

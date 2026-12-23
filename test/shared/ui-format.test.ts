@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, formatClock, formatDuration, formatRatio, panelSettingsPath, relativeFrom } from '#src/shared/ui-format'
+import { formatAgo, formatBytes, formatClock, formatDuration, formatRatio, panelSettingsPath, relativeFrom } from '#src/shared/ui-format'
 
 describe('shared UI formatting', () => {
+  it('renders bytes in binary units, and an unknown size as a dash', () => {
+    expect([0, 1023, 1536, 1.5 * 1024 ** 2, 2 * 1024 ** 3].map(formatBytes)).toEqual(['0 B', '1023 B', '2 KiB', '1.5 MiB', '2.00 GiB'])
+    expect([null, Number.NaN].map(formatBytes)).toEqual(['—', '—'])
+  })
+
   it('renders a duration as its two largest units', () => {
     expect(formatDuration(0)).toBe('0s')
     expect(formatDuration(1_000)).toBe('1s')

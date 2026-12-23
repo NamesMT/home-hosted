@@ -70,6 +70,7 @@ describe('the UIs share one proxy form', () => {
     collect(path.join(root, 'src'))
     for (const ui of uiNames())
       collect(path.join(root, 'uis', ui, 'src'))
+    collect(path.join(root, 'uis', 'shared'))
 
     const offenders: string[] = []
     for (const file of files) {
@@ -151,6 +152,7 @@ describe('the UIs share one DDNS form', () => {
     }
     for (const ui of uiNames())
       walk(path.join(root, 'uis', ui, 'src'))
+    walk(path.join(root, 'uis', 'shared'))
 
     expect(fs.existsSync(path.join(root, 'uis', 'stock', 'src', 'lib', 'proxy.ts'))).toBe(true)
     expect(stripComments('// structuredClone(toRaw(x)) is the bug'), 'a comment is stripped').not.toContain('structuredClone')

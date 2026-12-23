@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { JobRow } from '@shared/api-client'
-import type { JobRun, LogLine } from '@shared/contracts'
+import type { JobRun } from '@shared/contracts'
 import { originLabel } from '@shared/origin-label'
 import { formatAgo, formatDateTimeIso, formatDuration } from '@shared/ui-format'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useJobRuns } from '@ui-shared/useJobRuns'
+import { computed, ref } from 'vue'
 import LogPane from '@/components/LogPane.vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
@@ -25,96 +26,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 
-const RUN_POLL_MS = 2000
-
-const runs = ref<JobRun[]>([])
-const selected = ref<string | null>(null)
-const lines = ref<LogLine[]>([])
-const truncated = ref(false)
-const loading = ref(false)
-const error = ref<string | null>(null)
 const search = ref('')
-let poll: ReturnType<typeof setInterval> | null = null
-
 const jobId = computed(() => props.job?.id ?? '')
-const chosen = computed(() => runs.value.find(run => run.runId === selected.value) ?? null)
-
-useModalLayer(() => props.open, () => emit('close'))
-
-/** Bumped per request, so a slow answer for an earlier job cannot replace a newer one. */
-let runsRequest = 0
-
-async function loadRuns(): Promise<void> {
-  if (jobId.value.length === 0)
-    return
-  const token = ++runsRequest
-  error.value = null
-  try {
-    const answer = await api.listJobRuns(jobId.value, props.workspaceId)
-    if (token !== runsRequest)
-      return
-    runs.value = answer.runs
-    // Keep the run a person picked; otherwise show the newest.
-    if (selected.value === null || !runs.value.some(run => run.runId === selected.value))
-      selected.value = runs.value[0]?.runId ?? null
-    await loadRun()
-  }
-  catch (caught) {
-    if (token !== runsRequest)
-      return
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-}
-
-async function loadRun(): Promise<void> {
-  const id = jobId.value
-  const runId = selected.value
-  if (runId === null || id.length === 0) {
-    lines.value = []
-    return
-  }
-  loading.value = true
-  try {
-    const detail = await api.fetchJobRun(id, runId, props.workspaceId)
-    if (jobId.value !== id || selected.value !== runId)
-      return
-    lines.value = detail.lines
-    truncated.value = detail.truncated === true
-    runs.value = runs.value.map(run => (run.runId === runId ? detail.run : run))
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    loading.value = false
-  }
-}
-
-function choose(runId: string): void {
-  selected.value = runId
-  void loadRun()
-}
-
-function stopPolling(): void {
-  if (poll !== null)
-    clearInterval(poll)
-  poll = null
-}
-
-/** Re-read on open, on another job, and when a run starts or ends — the live row is the signal. */
-watch(() => [props.open, jobId.value, props.job?.current?.runId, props.job?.last?.runId] as const, ([isOpen]) => {
-  if (isOpen)
-    void loadRuns()
-}, { immediate: true })
-
-/** Only the run in flight changes under the reader, so only it is polled, and only while open. */
-watch(() => [props.open, chosen.value?.outcome] as const, ([isOpen, outcome]) => {
-  stopPolling()
-  if (isOpen && outcome === 'running')
-    poll = setInterval(() => void loadRun(), RUN_POLL_MS)
+const { runs, selected, current: chosen, lines, truncated, loading, error, runError, loadRuns, choose } = useJobRuns({
+  open: () => props.open,
+  workspaceId: () => props.workspaceId,
+  jobId: () => jobId.value,
+  revision: () => [props.job?.current?.runId, props.job?.last?.runId].join(),
+  listJobRuns: api.listJobRuns,
+  fetchJobRun: api.fetchJobRun,
 })
 
-onBeforeUnmount(stopPolling)
+useModalLayer(() => props.open, () => emit('close'))
 
 function took(run: JobRun): string {
   return formatDuration((run.endedAt ?? props.now) - run.startedAt)
@@ -135,8 +58,8 @@ function took(run: JobRun): string {
 
       <form class="sheet__form" @submit.prevent>
         <div class="overlay__body stack">
-          <p v-if="error" class="note note--error">
-            {{ error }}
+          <p v-if="error ?? runError" class="note note--error">
+            {{ error ?? runError }}
           </p>
           <p v-if="runs.length === 0" class="faint">
             no runs yet — this job has not run since it was declared

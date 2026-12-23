@@ -62,6 +62,7 @@ export function createUiConfig(uiDir: string) {
       alias: {
         '@': `${uiDir}src`,
         '@shared': `${repoRoot}src/shared`,
+        '@ui-shared': `${repoRoot}uis/shared`,
         '@server': `${repoRoot}src`,
       },
     },

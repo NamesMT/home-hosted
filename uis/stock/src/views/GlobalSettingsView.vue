@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { SettingsPatch } from '@shared/contracts'
-import type { FormSnapshots, GlobalFormBlock, GlobalSettingsForm } from '@/components/settings/settingsForm'
+import type { FormSnapshots, GlobalSettingsForm } from '@/components/settings/settingsForm'
 import type { SettingsView } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
+import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import AuthenticationSection from '@/components/settings/AuthenticationSection.vue'
 import BackupsSection from '@/components/settings/BackupsSection.vue'
@@ -24,7 +25,6 @@ import {
   globalBlockSnapshot,
   hostBaseline,
   hostPatch,
-  isBlockEdited,
   listenerBaseline,
   listenerChanged,
   rememberControlPart,
@@ -78,6 +78,21 @@ const settingsPath = computed(() => control.settingsPath.value)
 
 /** What each block held when it was last filled. Reactive, because the patch is decided against it. */
 const snapshots = shallowReactive<FormSnapshots>({})
+/** The blocks `/api/settings` carries. */
+const files = useFormBlocks<'host' | 'backups'>({
+  host: () => {
+    if (hostConfig.value === null)
+      return false
+    Object.assign(form.host, hostBaseline(hostConfig.value))
+    return true
+  },
+  backups: () => {
+    if (backupsPolicy.value === null)
+      return false
+    Object.assign(form.backups, backupsBaseline(backupsPolicy.value))
+    return true
+  },
+}, block => globalBlockSnapshot(form, block), snapshots)
 
 /** Only fields this form changed since it was filled, and that differ from what the panel holds. */
 const patch = computed<SettingsPatch>(() => {
@@ -130,37 +145,13 @@ const declaredServers = computed(() => control.workspaces.value.flatMap(workspac
 const hostDirty = computed(() => hostConfig.value !== null && Object.keys(hostPatch(hostConfig.value, form.host, snapshots.host)).length > 0)
 const backupsDirty = computed(() => backupsPolicy.value !== null && Object.keys(backupsPatch(backupsPolicy.value, form.backups, snapshots.backups)).length > 0)
 
-/** Fills each block from its own source, unless the user is editing that block. */
+/** Listener, Authentication and TLS share the `control` block, so each has its own guard. */
 function syncFromLive(): void {
-  const fill = (block: GlobalFormBlock, apply: () => void): void => {
-    if (isBlockEdited(snapshots[block], globalBlockSnapshot(form, block)))
-      return
-    apply()
-    snapshots[block] = globalBlockSnapshot(form, block)
-  }
-
-  const view = controlView.value
-  if (view !== null) {
-    // The three control groups are guarded separately: `syncControlPart` is the fill *and* its
-    // guard.
+  if (controlView.value !== null) {
     for (const part of ['listener', 'auth', 'tls'] as const)
-      syncControlPart(form, snapshots, view, part)
+      syncControlPart(form, snapshots, controlView.value, part)
   }
-  const host = hostConfig.value
-  if (host !== null)
-    fill('host', () => Object.assign(form.host, hostBaseline(host)))
-  const backups = backupsPolicy.value
-  if (backups !== null)
-    fill('backups', () => Object.assign(form.backups, backupsBaseline(backups)))
-}
-
-function forgetSnapshots(): void {
-  for (const key of Object.keys(snapshots))
-    delete snapshots[key as GlobalFormBlock]
-}
-
-function remember(block: GlobalFormBlock): void {
-  snapshots[block] = globalBlockSnapshot(form, block)
+  files.syncFromLive()
 }
 
 watch([controlView, settingsConfig], () => {
@@ -200,7 +191,7 @@ async function save(): Promise<void> {
     toasts.success(t('views.globalSettings.savedToast'))
     await loadConfig()
     // What was saved is what live state holds now, so every block may follow it again.
-    forgetSnapshots()
+    files.forget()
     syncFromLive()
 
     const failure = await followRebinding(result)
@@ -220,20 +211,8 @@ async function save(): Promise<void> {
 function discard(): void {
   saveError.value = null
   saveMessage.value = null
-  forgetSnapshots()
+  files.forget()
   syncFromLive()
-}
-
-function resetHost(): void {
-  if (hostConfig.value !== null)
-    Object.assign(form.host, hostBaseline(hostConfig.value))
-  remember('host')
-}
-
-function resetBackups(): void {
-  if (backupsPolicy.value !== null)
-    Object.assign(form.backups, backupsBaseline(backupsPolicy.value))
-  remember('backups')
 }
 
 function resetListener(): void {
@@ -308,7 +287,7 @@ function resetTls(): void {
         v-model:host="form.host"
         :alerts="hostAlerts"
         :dirty="hostDirty"
-        @reset="resetHost"
+        @reset="files.refill('host')"
       />
     </SettingsSection>
 
@@ -320,7 +299,7 @@ function resetTls(): void {
         :config-path="settingsPath"
         :workspaces="control.workspaces.value"
         :dirty="backupsDirty"
-        @reset="resetBackups"
+        @reset="files.refill('backups')"
       />
     </SettingsSection>
 

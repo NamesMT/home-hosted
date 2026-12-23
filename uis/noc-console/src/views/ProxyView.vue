@@ -2,6 +2,8 @@
 import type { ProxyCertificateView, ProxyRoute, ProxyView } from '@shared/contracts'
 import type { ListenerDraft, ProxyAction, ProxyWorkspace, RouteDraft } from '@/lib/proxy'
 import { errorMessage } from '@shared/error-message'
+import { isBlockEdited } from '@shared/patch-diff'
+import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
 import { computed, onMounted, ref, watch } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import ProxyCertificateDialog from '@/components/ProxyCertificateDialog.vue'
@@ -11,7 +13,6 @@ import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
 import { flash } from '@/composables/useUi'
-import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
 import {
   applyRouteDraft,
@@ -127,22 +128,17 @@ function filledRoutes(): ProxyRoute[] | undefined {
   return filledRouteTable
 }
 
-/** The console's copy of the per-block guard: JSON compare, keyed per block. */
-function blockEdited(snapshot: unknown, current: unknown): boolean {
-  return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(current)
-}
-
 function syncFromLive(): void {
   const current = config.value
   if (current === null)
     return
 
-  if (!blockEdited(snapshots.listener, { ...form.value })) {
+  if (!isBlockEdited(snapshots.listener, { ...form.value })) {
     form.value = cloneListenerDraft(current)
     snapshots.listener = { ...form.value }
   }
 
-  if (!blockEdited(snapshots.routes, toProxyRoutes(routes.value))) {
+  if (!isBlockEdited(snapshots.routes, toProxyRoutes(routes.value))) {
     routes.value = cloneRoutes(current.routes)
     snapshots.routes = toProxyRoutes(routes.value)
     filledRouteTable = current.routes.map(route => ({ ...route }))

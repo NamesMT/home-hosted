@@ -130,7 +130,7 @@ function stepMatch(delta: number): void {
 
 /**
  * Follow the tail on every batch, keyed on `version` rather than the line count: the buffer is
- * capped at MAX_CLIENT_LINES, so once it is full the count never changes again.
+ * capped by the stream, so once it is full the count never changes again.
  */
 watch(() => [props.version, total.value], () => {
   if (follow.value)

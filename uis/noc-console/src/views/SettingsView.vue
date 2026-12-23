@@ -7,7 +7,9 @@ import { ddnsConfigPatch, toDdnsConfig } from '@shared/ddns-form'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges, replacedListConflicts } from '@shared/patch-diff'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
-import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
+import { useFormBlocks } from '@ui-shared/useFormBlocks'
+import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import BindField from '@/components/BindField.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import DdnsPanel from '@/components/DdnsPanel.vue'
@@ -15,8 +17,8 @@ import LifecycleFields from '@/components/LifecycleFields.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
+import { useReviewSheet } from '@/composables/useReviewSheet'
 import { changesOpen, flash } from '@/composables/useUi'
-import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import * as api from '@/lib/api'
 import { formatChangeValue } from '@/lib/format'
@@ -230,16 +232,6 @@ function fillNotifications(): boolean {
   return true
 }
 
-const FILLERS: Record<FormBlock, () => boolean> = {
-  defaults: fillDefaults,
-  logs: fillLogs,
-  notifications: fillNotifications,
-}
-
-/** What each block held when it was last filled; absent means "never filled". */
-// Reactive: the patch is decided against these, so replacing or forgetting one must recompute it.
-const snapshots = shallowReactive<Partial<Record<FormBlock, unknown>>>({})
-
 function blockSnapshot(block: FormBlock): unknown {
   switch (block) {
     case 'defaults': return {
@@ -258,41 +250,13 @@ function blockSnapshot(block: FormBlock): unknown {
   }
 }
 
-/**
- * True when a block was filled from live state and edited since, so the next
- * frame must leave it alone. A block that was never filled is always free.
- */
-function isBlockEdited(block: FormBlock): boolean {
-  const snapshot = snapshots[block]
-  return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(blockSnapshot(block))
-}
+const { snapshots, forget: forgetSnapshots, refill, syncFromLive } = useFormBlocks<FormBlock>({
+  defaults: fillDefaults,
+  logs: fillLogs,
+  notifications: fillNotifications,
+}, blockSnapshot)
 
-function remember(block: FormBlock): void {
-  snapshots[block] = blockSnapshot(block)
-}
-
-function forgetSnapshots(): void {
-  for (const key of Object.keys(snapshots))
-    delete snapshots[key as FormBlock]
-}
-
-function syncFromLive(): void {
-  for (const block of Object.keys(FILLERS) as FormBlock[]) {
-    if (isBlockEdited(block))
-      continue
-    if (FILLERS[block]())
-      remember(block)
-  }
-}
-
-function applySettings(): void {
-  for (const block of Object.keys(FILLERS) as FormBlock[]) {
-    if (FILLERS[block]())
-      remember(block)
-  }
-}
-
-onMounted(applySettings)
+onMounted(() => refill())
 
 watch([defaultsView, selected], () => {
   syncFromLive()
@@ -301,7 +265,7 @@ watch([defaultsView, selected], () => {
 // Switching workspace swaps every source under the form, so nothing may look edited.
 watch(activeId, () => {
   forgetSnapshots()
-  applySettings()
+  refill()
 })
 
 const pendingPatch = computed(() => {
@@ -343,32 +307,10 @@ const changes = computed(() => {
   return Object.keys(pending).length === 0 ? [] : describeChanges(pending as Patch, currentSnapshot.value)
 })
 
-function saveFromDialog(): void {
-  changesOpen.value = false
-  void saveSettings()
-}
-
-function openChanges(): void {
-  changesOpen.value = true
-}
-
-function closeChanges(): void {
-  changesOpen.value = false
-}
-
 /** Leaving with edits pending asks first, in the same review sheet the header opens. */
 const guard = useUnsavedGuard(() => changedCount.value > 0)
 
-watch(guard.leaving, (asking) => {
-  if (asking)
-    changesOpen.value = true
-})
-
-// Closed any way but "discard and leave" (Esc, a click outside, close): the person stays.
-watch(changesOpen, (open) => {
-  if (!open && guard.leaving.value)
-    guard.stay()
-})
+const { openChanges, closeChanges, saveFromDialog } = useReviewSheet(guard, saveSettings)
 
 /** Another workspace's page re-fills the form on its own (`activeId`); a new page starts clean. */
 function leaveWithoutSaving(): void {
@@ -426,7 +368,7 @@ async function saveSettings(): Promise<void> {
 
     // What was saved is what live state holds now, so every block may follow it again.
     forgetSnapshots()
-    applySettings()
+    refill()
     await ddnsSection.value?.reload()
     settingsMessage.value = 'saved'
     flash('workspace settings saved')

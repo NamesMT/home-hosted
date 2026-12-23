@@ -8,17 +8,25 @@ import LogsView from '@/views/LogsView.vue'
 
 /** A slow answer to an earlier question must not land under the newer one. */
 
-const state = vi.hoisted(() => ({ waiting: new Map<string, (value: unknown) => void>() }))
+interface Held { resolve: (value: unknown) => void, reject: (error: Error) => void }
+const state = vi.hoisted(() => ({ waiting: new Map<string, Held>() }))
 const activeId = ref('one')
 
 function held(key: string): Promise<unknown> {
-  return new Promise(resolve => state.waiting.set(key, resolve))
+  return new Promise((resolve, reject) => state.waiting.set(key, { resolve, reject }))
+}
+function question(key: string): Held {
+  const found = state.waiting.get(key)
+  if (found === undefined)
+    throw new Error(`nothing asked for ${key}`)
+  return found
 }
 async function answer(key: string, value: unknown): Promise<void> {
-  const resolve = state.waiting.get(key)
-  if (resolve === undefined)
-    throw new Error(`nothing asked for ${key}`)
-  resolve(value)
+  question(key).resolve(value)
+  await flushPromises()
+}
+async function fail(key: string, message: string): Promise<void> {
+  question(key).reject(new Error(message))
   await flushPromises()
 }
 
@@ -78,6 +86,27 @@ describe('the job runs dialog', () => {
     expect(wrapper.text()).toContain('b')
     expect(state.waiting.has('run:a')).toBe(false)
   })
+
+  it('shows nothing of the last job while the next one loads', async () => {
+    wrapper = mountRuns()
+    await answer('runs:first', { runs: [run('a')] })
+    await answer('run:a', detail('a'))
+    await wrapper.setProps({ jobId: 'second' })
+
+    expect(wrapper.text()).not.toContain('output of a')
+  })
+
+  it('says so when the picked run cannot be read, instead of keeping the last output', async () => {
+    wrapper = mountRuns()
+    await answer('runs:first', { runs: [run('a'), run('b')] })
+    await answer('run:a', detail('a'))
+    await wrapper.findAll('li button')[1]!.trigger('click')
+    await fail('run:b', 'the log is gone')
+
+    expect(wrapper.text()).toContain('the log is gone')
+    expect(wrapper.text()).not.toContain('output of a')
+    expect(wrapper.findAll('li'), 'the other runs stay reachable').toHaveLength(2)
+  })
 })
 
 describe('the logs page', () => {
@@ -93,5 +122,25 @@ describe('the logs page', () => {
 
     expect(wrapper.text()).toContain('Server new')
     expect(wrapper.text()).not.toContain('Server old')
+  })
+
+  it('drops the servers of the workspace left when the next list fails', async () => {
+    wrapper = mount(LogsView, { global: { stubs: { Tip: { template: '<span><slot /></span>' } } } })
+    await answer('servers:one', server('old'))
+    activeId.value = 'two'
+    await flushPromises()
+    await fail('servers:two', 'refused')
+
+    expect(wrapper.text()).toContain('refused')
+    expect(wrapper.text()).not.toContain('Server old')
+  })
+
+  it('does not count a search that ends after the switch to live', async () => {
+    wrapper = mount(LogsView, { global: { stubs: { Tip: { template: '<span><slot /></span>' } } } })
+    await answer('servers:one', server('a'))
+    await wrapper.findAll('button').find(button => /live/i.test(button.text()))!.trigger('click')
+    await answer('tail:a', { lines: [], searched: 5000 })
+
+    expect(wrapper.text()).not.toContain('searched')
   })
 })

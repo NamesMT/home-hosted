@@ -2,7 +2,8 @@
 import type { LogLine } from '@shared/contracts'
 import { ArrowDownToLine, CircleAlert, FileText, RefreshCw, ScrollText, Trash2 } from '@lucide/vue'
 import { errorMessage } from '@shared/error-message'
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { useLogFiles } from '@ui-shared/useLogFiles'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LogViewer from '@/components/log/LogViewer.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -23,9 +24,12 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaces()
 
-const servers = ref<api.LogServerInfo[]>([])
 const selected = ref<string | null>(null)
 const mode = ref<'disk' | 'live'>('disk')
+// Before `useLogFiles`, so its own reload on a workspace switch already sees disk mode.
+watch(workspace.activeId, () => {
+  mode.value = 'disk'
+})
 const tail = ref('2000')
 /**
  * The viewer's own stream filter and search box, bound here so there is one of each. From disk both
@@ -35,15 +39,25 @@ const tail = ref('2000')
  */
 const stream = ref('all')
 const search = ref('')
-/** How many lines the last search actually looked at, as the server reported it — what it read,
- * not the window it was asked for. Null when not searching. */
-const searched = ref<number | null>(null)
-const loading = ref(false)
-const error = ref<string | null>(null)
-const diskLines = ref<LogLine[]>([])
+
+const files = useLogFiles({
+  workspaceId: () => workspace.activeId.value,
+  selected,
+  live: () => mode.value === 'live',
+  tail: () => Number(tail.value),
+  stream: () => (stream.value === 'all' ? '' : stream.value),
+  search: () => search.value,
+  preferred: () => (typeof route.query.server === 'string' ? route.query.server : null),
+  fetchLogServers: workspaceId => api.fetchLogServers(workspaceId),
+  fetchLogHistory: (id, query, workspaceId) => api.fetchLogHistory(id, query, workspaceId),
+})
+const { servers, listLoading, lines: diskLines, searched, loading, error, loadServers, loadTail } = files
 const diskVersion = ref(0)
+watch(diskLines, () => {
+  diskVersion.value += 1
+}, { flush: 'sync' })
+
 const confirmClear = ref(false)
-const listLoading = ref(true)
 
 const current = computed(() => servers.value.find(server => server.serverId === selected.value) ?? null)
 
@@ -70,70 +84,6 @@ const serverOptions = computed(() => servers.value.map(server => ({ value: serve
 const totalPersisted = computed(() => servers.value.reduce((sum, server) => sum + server.sizeBytes, 0))
 const persistedCount = computed(() => servers.value.filter(server => server.files.length > 0).length)
 
-/** Bumped per request, so a slow answer for the previous workspace cannot overwrite a newer one. */
-let listRequest = 0
-
-async function loadServers(): Promise<void> {
-  const token = ++listRequest
-  listLoading.value = true
-  try {
-    const answer = await api.fetchLogServers(workspace.activeId.value)
-    if (token !== listRequest)
-      return
-    servers.value = answer
-    const fromQuery = typeof route.query.server === 'string' ? route.query.server : null
-    const candidate = fromQuery && servers.value.some(server => server.serverId === fromQuery)
-      ? fromQuery
-      : selected.value && servers.value.some(server => server.serverId === selected.value)
-        ? selected.value
-        : servers.value[0]?.serverId ?? null
-    selected.value = candidate
-  }
-  catch (caught) {
-    if (token === listRequest)
-      error.value = errorMessage(caught)
-  }
-  finally {
-    if (token === listRequest)
-      listLoading.value = false
-  }
-}
-
-/** Bumped per request, so a slow answer for the previous server cannot overwrite a newer one. */
-let tailRequest = 0
-
-async function loadTail(): Promise<void> {
-  const id = selected.value
-  if (id === null || mode.value === 'live')
-    return
-  const token = ++tailRequest
-  loading.value = true
-  error.value = null
-  try {
-    const history = await api.fetchLogHistory(id, {
-      tail: Number(tail.value),
-      // Absent, not empty, for both filters: the server treats a missing key as "no filter",
-      // and an empty string as a filter that matches nothing.
-      ...(stream.value !== 'all' ? { stream: stream.value } : {}),
-      ...(search.value.trim().length > 0 ? { search: search.value.trim() } : {}),
-    }, workspace.activeId.value)
-    if (token !== tailRequest)
-      return
-    diskLines.value = history.lines
-    searched.value = history.searched ?? null
-    diskVersion.value += 1
-  }
-  catch (caught) {
-    if (token !== tailRequest)
-      return
-    error.value = errorMessage(caught)
-  }
-  finally {
-    if (token === tailRequest)
-      loading.value = false
-  }
-}
-
 async function clearFile(): Promise<void> {
   const id = selected.value
   if (id === null)
@@ -141,8 +91,7 @@ async function clearFile(): Promise<void> {
   confirmClear.value = false
   try {
     await api.clearLogHistory(id, workspace.activeId.value)
-    diskLines.value = []
-    diskVersion.value += 1
+    files.clearLines()
     await loadServers()
   }
   catch (caught) {
@@ -153,52 +102,9 @@ async function clearFile(): Promise<void> {
 function select(id: string): void {
   selected.value = id
   if (mode.value === 'live')
-    diskLines.value = []
+    files.clearLines()
   void router.replace({ query: { ...route.query, server: id } })
 }
-
-watch([selected, tail, stream, mode], () => {
-  if (mode.value === 'disk') {
-    void loadTail()
-  }
-  else {
-    // `searched` describes the last *disk* search, and live mode has none.
-    searched.value = null
-  }
-}, { immediate: false })
-
-/** Debounced: each request reads and parses up to 5000 lines server-side. */
-let searchTimer: ReturnType<typeof setTimeout> | null = null
-watch(search, () => {
-  if (searchTimer !== null)
-    clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    searchTimer = null
-    if (mode.value === 'disk')
-      void loadTail()
-  }, 300)
-})
-onScopeDispose(() => {
-  if (searchTimer !== null)
-    clearTimeout(searchTimer)
-})
-
-// Switching workspace changes the whole set of log files under the same ids.
-watch(() => workspace.activeId.value, () => {
-  // Drops a tail still on its way for the old workspace.
-  tailRequest += 1
-  loading.value = false
-  selected.value = null
-  diskLines.value = []
-  mode.value = 'disk'
-  void loadServers().then(() => loadTail())
-})
-
-onMounted(async () => {
-  await loadServers()
-  if (mode.value === 'disk')
-    await loadTail()
-})
 </script>
 
 <template>

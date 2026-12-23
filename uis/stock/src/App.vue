@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { streamDecision } from '@shared/stream-access'
 import { TooltipProvider } from 'reka-ui'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,7 +10,7 @@ import ToastStack from '@/components/shell/ToastStack.vue'
 import TopBar from '@/components/shell/TopBar.vue'
 import UpdateNotice from '@/components/shell/UpdateNotice.vue'
 import { connect, disconnect, useControlPlane } from '@/composables/useControlPlane'
-import { streamDecision, useSession } from '@/composables/useSession'
+import { useSession } from '@/composables/useSession'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import { cn } from '@/lib/cn'
 

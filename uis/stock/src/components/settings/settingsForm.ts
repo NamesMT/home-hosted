@@ -21,7 +21,7 @@ import { offsiteForm, offsitePatch } from '@shared/backup-offsite-form'
 import { sameScope } from '@shared/backup-scope'
 import { healthSchema, restartSchema, stopSchema } from '@shared/contracts'
 import { arrayToLines, linesToArray, listToArray } from '@shared/fields'
-import { countLeaves, diffFields, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '@shared/patch-diff'
+import { countLeaves, diffFields, isBlockEdited, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '@shared/patch-diff'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { computed } from 'vue'
 import { t } from '@/i18n'
@@ -622,15 +622,6 @@ export function filledDestinations(snapshot: unknown): DestinationForm[] | undef
     return undefined
   const destinations = (snapshot as { destinations?: unknown }).destinations
   return Array.isArray(destinations) ? (destinations as DestinationForm[]) : undefined
-}
-
-/**
- * True when a block was filled from live state and has been edited since, so the next frame must
- * leave it alone. A block that was never filled is always free: its schema defaults differ from the
- * live config and would otherwise read as a pending edit.
- */
-export function isBlockEdited(snapshot: unknown, current: unknown): boolean {
-  return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(current)
 }
 
 export function listenerChanged(view: ControlView, form: GlobalSettingsForm): boolean {

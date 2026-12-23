@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { LogLine } from '@shared/contracts'
-import type { LogServerInfo } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
 import { existingLogFile } from '@shared/log-download'
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { useLogFiles } from '@ui-shared/useLogFiles'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import LogPane from '@/components/LogPane.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -19,20 +19,27 @@ const workspace = useWorkspaces()
 const { selectedId } = useUi()
 
 const activeId = computed(() => workspace.activeId.value)
-const servers = ref<LogServerInfo[]>([])
 const mode = ref<'disk' | 'live'>('disk')
 const tail = ref(500)
 const search = ref('')
 const stream = ref('')
-const diskLines = ref<LogLine[]>([])
 const liveLines = ref<LogLine[]>([])
-const searched = ref<number | null>(null)
-const loading = ref(false)
-const error = ref<string | null>(null)
+
+const files = useLogFiles({
+  workspaceId: () => activeId.value,
+  selected: selectedId,
+  live: () => mode.value === 'live',
+  tail: () => tail.value,
+  stream: () => stream.value,
+  search: () => search.value,
+  // Before the first frame there is no workspace, and an empty id would ask for the default one.
+  fetchLogServers: async id => (id.length === 0 ? [] : api.fetchLogServers(id)),
+  fetchLogHistory: (id, query, workspaceId) => api.fetchLogHistory(id, query, workspaceId),
+})
+const { servers, lines: diskLines, searched, loading, error, loadServers, loadTail } = files
 
 /** The workspace/server pair behind the open live stream. */
 let liveRef: { workspaceId: string, serverId: string } | null = null
-let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const current = computed(() => servers.value.find(server => server.serverId === selectedId.value) ?? null)
 
@@ -69,66 +76,9 @@ const shownLive = computed<LogLine[]>(() => {
     && (needle.length === 0 || line.text.toLowerCase().includes(needle)))
 })
 
-function message(caught: unknown): string {
-  return errorMessage(caught)
-}
-
-async function loadServers(): Promise<void> {
-  const workspaceId = activeId.value
-  if (workspaceId.length === 0) {
-    servers.value = []
-    return
-  }
-  try {
-    const list = await api.fetchLogServers(workspaceId)
-    // A late answer for a workspace we already left must not overwrite the list.
-    if (workspaceId !== activeId.value)
-      return
-    servers.value = list
-    if (selectedId.value === null || !list.some(server => server.serverId === selectedId.value))
-      selectedId.value = list[0]?.serverId ?? null
-  }
-  catch (caught) {
-    error.value = message(caught)
-  }
-}
-
-/** Bumped per request, so a slow answer for the previous server cannot overwrite a newer one. */
-let tailRequest = 0
-
-async function loadTail(): Promise<void> {
-  const id = selectedId.value
-  if (id === null || activeId.value.length === 0)
-    return
-  const token = ++tailRequest
-  loading.value = true
-  error.value = null
-  try {
-    const history = await api.fetchLogHistory(id, {
-      tail: tail.value,
-      search: search.value,
-      ...(stream.value.length > 0 ? { stream: stream.value } : {}),
-    }, activeId.value)
-    if (token !== tailRequest)
-      return
-    diskLines.value = history.lines
-    searched.value = history.searched
-  }
-  catch (caught) {
-    if (token !== tailRequest)
-      return
-    error.value = message(caught)
-  }
-  finally {
-    if (token === tailRequest)
-      loading.value = false
-  }
-}
-
 async function refresh(): Promise<void> {
   await loadServers()
-  if (mode.value === 'disk')
-    await loadTail()
+  await loadTail()
   flash('logs refreshed')
 }
 
@@ -138,56 +88,19 @@ async function clearFile(): Promise<void> {
     return
   try {
     await api.clearLogHistory(id, activeId.value)
-    diskLines.value = []
+    files.clearLines()
     resetLogs(activeId.value, id)
     await loadServers()
     flash(`${id}: stored logs cleared`)
   }
   catch (caught) {
-    error.value = message(caught)
+    error.value = errorMessage(caught)
   }
 }
 
 function toggleMode(): void {
   mode.value = mode.value === 'disk' ? 'live' : 'disk'
 }
-
-watch([selectedId, tail, stream], () => {
-  if (mode.value === 'disk')
-    void loadTail()
-})
-
-watch(search, () => {
-  if (searchTimer)
-    clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    if (mode.value === 'disk')
-      void loadTail()
-  }, 300)
-})
-
-watch(mode, (next) => {
-  // "searched n lines" describes the last disk search, and live mode has none.
-  if (next === 'disk') {
-    void loadTail()
-  }
-  else {
-    searched.value = null
-  }
-})
-
-// A workspace switch swaps the server list under the selection; drop the old
-// stream and start the new workspace's own server list from scratch.
-watch(activeId, () => {
-  servers.value = []
-  diskLines.value = []
-  selectedId.value = null
-  void (async () => {
-    await loadServers()
-    if (mode.value === 'disk')
-      await loadTail()
-  })()
-})
 
 watch([activeId, selectedId, mode], ([workspaceId, id, next]) => {
   const previous = liveRef
@@ -234,16 +147,9 @@ useKeyHandler((key) => {
   }
 })
 
-onMounted(async () => {
-  await loadServers()
-  await loadTail()
-})
-
 onScopeDispose(() => {
   if (liveRef !== null)
     unwatchLogs(liveRef.workspaceId, liveRef.serverId)
-  if (searchTimer)
-    clearTimeout(searchTimer)
 })
 </script>
 

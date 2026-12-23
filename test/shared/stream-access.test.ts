@@ -1,7 +1,7 @@
 import type { SessionView } from '#src/shared/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthRequiredError, backupWarnings, LocalOnlyError, request } from '#src/shared/api-client'
-import { streamRecovery } from '#src/shared/stream-access'
+import { streamDecision, streamRecovery } from '#src/shared/stream-access'
 
 /**
  * With no password a remote caller gets `AUTH_DISABLED_REMOTE` while the session says
@@ -56,5 +56,28 @@ describe('backupWarnings', () => {
     expect(backupWarnings({ file: {}, files: [], warnings: ['data/ held no files'] })).toEqual(['data/ held no files'])
     expect(backupWarnings({ file: {}, files: [] })).toEqual([])
     expect(backupWarnings(null)).toEqual([])
+  })
+})
+
+describe('streamDecision', () => {
+  it('waits for a session that is still loading', () => {
+    expect(streamDecision(null)).toBe('wait')
+  })
+
+  it('connects on a panel that does not require authentication', () => {
+    expect(streamDecision(session({ passwordSet: true }))).toBe('connect')
+    expect(streamDecision(session())).toBe('connect')
+  })
+
+  it('connects for a signed-in session', () => {
+    expect(streamDecision(session({ authRequired: true, authenticated: true }))).toBe('connect')
+  })
+
+  it('sends an unauthenticated visitor of a protected panel to the login view', () => {
+    expect(streamDecision(session({ authRequired: true, authenticated: false }))).toBe('login')
+  })
+
+  it('is a decision, so the shell can watch it: the value changes when the session arrives', () => {
+    expect(streamDecision(null)).not.toBe(streamDecision(session({ passwordSet: true })))
   })
 })

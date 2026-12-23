@@ -7,7 +7,10 @@ import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
-import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
+import { useBackupSelection } from '@ui-shared/useBackupSelection'
+import { useFormBlocks } from '@ui-shared/useFormBlocks'
+import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AccountsSection from '@/components/AccountsSection.vue'
 import AuditSection from '@/components/AuditSection.vue'
 import BackupDialog from '@/components/BackupDialog.vue'
@@ -18,12 +21,11 @@ import RestoreDialog from '@/components/RestoreDialog.vue'
 import ScheduleEncryption from '@/components/ScheduleEncryption.vue'
 import ScheduleScope from '@/components/ScheduleScope.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
-import { useBackupSelection } from '@/composables/useBackupSelection'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
+import { useReviewSheet } from '@/composables/useReviewSheet'
 import { useSession } from '@/composables/useSession'
 import { changesOpen, flash } from '@/composables/useUi'
-import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import * as api from '@/lib/api'
 import { describeCopy, describeScope } from '@/lib/backupSelection'
 import { waitForEndpoint } from '@/lib/endpoint'
@@ -102,18 +104,7 @@ const form = reactive({
   },
 })
 
-async function loadSettings(): Promise<void> {
-  try {
-    settings.value = await api.fetchSettings()
-    applySettings()
-  }
-  catch (caught) {
-    settingsError.value = errorMessage(caught)
-  }
-}
-
 type FormBlock = 'control' | 'auth' | 'host' | 'backups'
-type FormSnapshots = Partial<Record<FormBlock, unknown>>
 
 function fillControl(): boolean {
   const view = controlView.value
@@ -173,17 +164,6 @@ const scopeOpen = ref(false)
 /** What the saved scope is, in one line. */
 const scopeSummary = computed(() => describeScope(form.backups.scheduleScope))
 
-const FILLERS: Record<FormBlock, () => boolean> = {
-  control: fillControl,
-  auth: fillAuth,
-  host: fillHost,
-  backups: fillBackups,
-}
-
-/** What each block held when it was last filled; absent means "never filled". */
-// Reactive: the patch is decided against these, so replacing or forgetting one must recompute it.
-const snapshots = shallowReactive<FormSnapshots>({})
-
 function blockSnapshot(block: FormBlock): unknown {
   switch (block) {
     case 'control': return { ...form.control }
@@ -193,40 +173,20 @@ function blockSnapshot(block: FormBlock): unknown {
   }
 }
 
-/**
- * True when a block was filled from live state and edited since, so the next frame must leave it
- * alone. A block that was never filled is always free: its schema defaults differ from the live
- * config and would otherwise look like a pending edit.
- */
-function isBlockEdited(block: FormBlock): boolean {
-  const snapshot = snapshots[block]
-  return snapshot !== undefined && JSON.stringify(snapshot) !== JSON.stringify(blockSnapshot(block))
-}
+const { snapshots, forget: forgetSnapshots, refill, syncFromLive } = useFormBlocks<FormBlock>({
+  control: fillControl,
+  auth: fillAuth,
+  host: fillHost,
+  backups: fillBackups,
+}, blockSnapshot)
 
-function remember(block: FormBlock): void {
-  snapshots[block] = blockSnapshot(block)
-}
-
-function forgetSnapshots(): void {
-  for (const key of Object.keys(snapshots))
-    delete snapshots[key as FormBlock]
-}
-
-/** Fills each block from its own source unless the user is editing that block. */
-function syncFromLive(): void {
-  for (const block of Object.keys(FILLERS) as FormBlock[]) {
-    if (isBlockEdited(block))
-      continue
-    if (FILLERS[block]())
-      remember(block)
+async function loadSettings(): Promise<void> {
+  try {
+    settings.value = await api.fetchSettings()
+    refill()
   }
-}
-
-/** The unconditional fill: on mount and just after a successful save. */
-function applySettings(): void {
-  for (const block of Object.keys(FILLERS) as FormBlock[]) {
-    if (FILLERS[block]())
-      remember(block)
+  catch (caught) {
+    settingsError.value = errorMessage(caught)
   }
 }
 
@@ -274,14 +234,11 @@ const changedCount = computed(() => (pendingPatch.value === null ? 0 : countLeav
 /** Leaving with edits pending asks first, in the same review sheet the header opens. */
 const guard = useUnsavedGuard(() => changedCount.value > 0)
 
-watch(guard.leaving, (asking) => {
-  if (asking)
-    changesOpen.value = true
-})
+const { openChanges, closeChanges, saveFromDialog } = useReviewSheet(guard, saveSettings)
 
 function leaveWithoutSaving(): void {
   forgetSnapshots()
-  applySettings()
+  refill()
   changesOpen.value = false
   guard.leave()
 }
@@ -317,25 +274,6 @@ const currentSnapshot = computed<Patch>(() => {
 })
 
 const changes = computed(() => (pendingPatch.value === null ? [] : describeChanges(pendingPatch.value as Patch, currentSnapshot.value)))
-
-function saveFromDialog(): void {
-  changesOpen.value = false
-  void saveSettings()
-}
-
-function openChanges(): void {
-  changesOpen.value = true
-}
-
-function closeChanges(): void {
-  changesOpen.value = false
-}
-
-// Closed any way but "discard and leave" (Esc, a click outside, close): the person stays.
-watch(changesOpen, (open) => {
-  if (!open && guard.leaving.value)
-    guard.stay()
-})
 
 async function saveSettings(): Promise<void> {
   saving.value = true
@@ -376,7 +314,7 @@ async function saveSettings(): Promise<void> {
     settings.value = saved
     // What was saved is what live state holds now, so every block may follow it again.
     forgetSnapshots()
-    applySettings()
+    refill()
 
     if (!saved.rebinding) {
       settingsMessage.value = 'saved'
@@ -460,7 +398,7 @@ const restoreOpen = ref(false)
 const restoreSource = ref<{ kind: 'stored', name: string } | null>(null)
 
 /** The capture model and the archives on disk; see `useBackupSelection` for why they are fetched. */
-const selection = useBackupSelection()
+const selection = useBackupSelection(() => api.fetchBackups())
 
 // Page content, so fetched with the page: one fetch serves the list, the tree and the scope editor.
 onMounted(() => { void selection.load() })

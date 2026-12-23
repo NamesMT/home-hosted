@@ -1,15 +1,11 @@
-import { formatClockIso, formatDateTimeIso } from '@shared/ui-format'
+import { changeText } from '@shared/patch-diff'
+import { formatClockIso } from '@shared/ui-format'
 
-export { formatAgo, formatDateTimeIso, formatDuration, formatRatio, relativeFrom } from '@shared/ui-format'
+export { formatAgo, formatBytes, formatDateTimeIso as formatDateTime, formatDateTimeIso, formatDuration, formatRatio, relativeFrom } from '@shared/ui-format'
 
 /** `HH:MM:SS` — a log line's clock, from the shared formatter so both UIs agree. */
 export function formatStamp(ts: number): string {
   return formatClockIso(ts).slice(0, 8)
-}
-
-/** The panel's one timestamp spelling: `YYYY-MM-DD HH:MM:SS`, host timezone. */
-export function formatDateTime(ts: number): string {
-  return formatDateTimeIso(ts)
 }
 
 /** Compact htop-style uptime: `3d04h`, `2h11m`, `07m42s`, `42s`. */
@@ -28,18 +24,6 @@ export function formatUptime(ms: number): string {
   if (minutes > 0)
     return `${String(minutes).padStart(2, '0')}m${String(seconds).padStart(2, '0')}s`
   return `${seconds}s`
-}
-
-export function formatBytes(bytes: number | null): string {
-  if (bytes === null || !Number.isFinite(bytes))
-    return '—'
-  if (bytes < 1024)
-    return `${bytes} B`
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toFixed(0)} KiB`
-  if (bytes < 1024 * 1024 * 1024)
-    return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GiB`
 }
 
 export function formatMs(value: number | null): string {
@@ -129,7 +113,5 @@ export function pct(value: number | null, digits = 0): string {
 
 /** One value in a change review: a missing snapshot entry reads as "unset". */
 export function formatChangeValue(value: unknown): string {
-  if (value === undefined)
-    return 'unset'
-  return typeof value === 'string' ? value : JSON.stringify(value)
+  return changeText(value, 'unset')
 }

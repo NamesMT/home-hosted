@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { DdnsConfig, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { DraftConfig } from '@shared/ddns-form'
-import type { FormSnapshots, WorkspaceFormBlock, WorkspaceSettingsForm } from '@/components/settings/settingsForm'
+import type { WorkspaceFormBlock, WorkspaceSettingsForm } from '@/components/settings/settingsForm'
 import { ddnsConfigPatch, toDdnsConfig } from '@shared/ddns-form'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
-import { computed, reactive, ref, shallowReactive, watch } from 'vue'
+import { useFormBlocks } from '@ui-shared/useFormBlocks'
+import { computed, reactive, ref, watch } from 'vue'
 import DdnsSection from '@/components/settings/DdnsSection.vue'
 import DefaultsSection from '@/components/settings/DefaultsSection.vue'
 import DestinationsSection from '@/components/settings/DestinationsSection.vue'
@@ -20,7 +21,6 @@ import {
   destinationConflicts,
   destinationsPatch,
   filledDestinations,
-  isBlockEdited,
   logsPatch,
   policyBaseline,
   policyPatch,
@@ -69,8 +69,35 @@ const notificationDefaults = computed(() => workspace.notifications.value?.defau
 const destinationStatuses = computed(() => workspace.notifications.value?.destinations ?? [])
 const logsDir = computed(() => workspace.logsDir.value)
 
-/** What each block held when it was last filled, so an edit is not overwritten. */
-const snapshots = shallowReactive<FormSnapshots>({})
+const { snapshots, refill, syncFromLive, forget: forgetSnapshots } = useFormBlocks<WorkspaceFormBlock>({
+  defaults: () => {
+    const defaults = defaultsView.value
+    if (defaults === null)
+      return false
+    form.defaults.enabled = defaults.enabled
+    form.defaults.autostart = defaults.autostart
+    form.defaults.bind = defaults.bind
+    form.defaults.onPortConflict = defaults.onPortConflict
+    form.defaults.logBufferLines = defaults.logBufferLines
+    form.defaults.restart = { ...defaults.restart }
+    form.defaults.health = cloneHealth(defaults.health)
+    form.defaults.stop = { ...defaults.stop }
+    return true
+  },
+  logs: () => {
+    if (logsConfig.value === null)
+      return false
+    Object.assign(form.logs, logsConfig.value)
+    return true
+  },
+  notifications: () => {
+    if (notificationDefaults.value === null)
+      return false
+    Object.assign(form.policy, policyBaseline(notificationDefaults.value))
+    form.destinations = destinationStatuses.value.map(destinationBaseline)
+    return true
+  },
+}, block => workspaceBlockSnapshot(form, block))
 
 /** Only fields that differ from what the workspace currently holds. */
 const patch = computed<WorkspaceSettingsPatch>(() => {
@@ -136,50 +163,6 @@ const notificationsDirty = computed(() => notificationDefaults.value !== null
   && (policyPatch(notificationDefaults.value, form.policy) !== null
     || destinationsPatch(destinationStatuses.value, form.destinations, filledDestinations(snapshots.notifications)) !== null))
 
-/**
- * Fills each block from the workspace's own slice of the state frame, unless the
- * user is editing that block. A live frame must never overwrite a half-typed edit.
- */
-function syncFromLive(): void {
-  const fill = (block: WorkspaceFormBlock, apply: () => void): void => {
-    if (isBlockEdited(snapshots[block], workspaceBlockSnapshot(form, block)))
-      return
-    apply()
-    snapshots[block] = workspaceBlockSnapshot(form, block)
-  }
-
-  const defaults = defaultsView.value
-  if (defaults !== null) {
-    fill('defaults', () => {
-      form.defaults.enabled = defaults.enabled
-      form.defaults.autostart = defaults.autostart
-      form.defaults.bind = defaults.bind
-      form.defaults.onPortConflict = defaults.onPortConflict
-      form.defaults.logBufferLines = defaults.logBufferLines
-      form.defaults.restart = { ...defaults.restart }
-      form.defaults.health = cloneHealth(defaults.health)
-      form.defaults.stop = { ...defaults.stop }
-    })
-  }
-
-  const logs = logsConfig.value
-  if (logs !== null)
-    fill('logs', () => Object.assign(form.logs, logs))
-
-  const policy = notificationDefaults.value
-  if (policy !== null) {
-    fill('notifications', () => {
-      Object.assign(form.policy, policyBaseline(policy))
-      form.destinations = destinationStatuses.value.map(destinationBaseline)
-    })
-  }
-}
-
-function forgetSnapshots(): void {
-  for (const key of Object.keys(snapshots))
-    delete snapshots[key as WorkspaceFormBlock]
-}
-
 watch([defaultsView, logsConfig, notificationDefaults], () => {
   syncFromLive()
 }, { immediate: true })
@@ -236,40 +219,6 @@ function discard(): void {
   ddnsSection.value?.reload()
 }
 
-function resetDefaults(): void {
-  const defaults = defaultsView.value
-  if (defaults === null)
-    return
-  form.defaults.enabled = defaults.enabled
-  form.defaults.autostart = defaults.autostart
-  form.defaults.bind = defaults.bind
-  form.defaults.onPortConflict = defaults.onPortConflict
-  form.defaults.logBufferLines = defaults.logBufferLines
-  form.defaults.restart = { ...defaults.restart }
-  form.defaults.health = cloneHealth(defaults.health)
-  form.defaults.stop = { ...defaults.stop }
-  remember('defaults')
-}
-
-function resetLogs(): void {
-  if (logsConfig.value !== null)
-    Object.assign(form.logs, logsConfig.value)
-  remember('logs')
-}
-
-function resetNotifications(): void {
-  if (notificationDefaults.value !== null) {
-    Object.assign(form.policy, policyBaseline(notificationDefaults.value))
-    form.destinations = destinationStatuses.value.map(destinationBaseline)
-  }
-  remember('notifications')
-}
-
-/** A reset re-baselines its own block; the guards of the other blocks stay where they were. */
-function remember(block: WorkspaceFormBlock): void {
-  snapshots[block] = workspaceBlockSnapshot(form, block)
-}
-
 // A workspace switch replaces every block on this page with a new workspace's own.
 watch(() => workspace.activeId.value, () => {
   forgetSnapshots()
@@ -315,7 +264,7 @@ watch(() => workspace.activeId.value, () => {
       <DefaultsSection
         v-model:defaults="form.defaults"
         :dirty="defaultsDirty"
-        @reset="resetDefaults"
+        @reset="refill('defaults')"
       />
     </SettingsSection>
 
@@ -324,7 +273,7 @@ watch(() => workspace.activeId.value, () => {
         v-model:logs="form.logs"
         :logs-dir="logsDir"
         :dirty="logsDirty"
-        @reset="resetLogs"
+        @reset="refill('logs')"
       />
     </SettingsSection>
 
@@ -336,7 +285,7 @@ watch(() => workspace.activeId.value, () => {
         :columns="1"
       >
         <template #actions>
-          <AppButton size="xs" variant="ghost" :disabled="!notificationsDirty" @click="resetNotifications">
+          <AppButton size="xs" variant="ghost" :disabled="!notificationsDirty" @click="refill('notifications')">
             {{ t('common.reset') }}
           </AppButton>
         </template>
@@ -346,7 +295,7 @@ watch(() => workspace.activeId.value, () => {
         v-model:destinations="form.destinations"
         :statuses="destinationStatuses"
         :dirty="notificationsDirty"
-        @reset="resetNotifications"
+        @reset="refill('notifications')"
       />
     </SettingsSection>
 

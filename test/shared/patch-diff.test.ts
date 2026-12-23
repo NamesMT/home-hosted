@@ -1,7 +1,7 @@
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { serverSchema } from '#src/shared/contracts'
-import { countLeaves, describeChanges, diffFields, diffServerConfig, flattenLeaves, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '#src/shared/patch-diff'
+import { changeText, countLeaves, describeChanges, diffFields, diffServerConfig, flattenLeaves, isBlockEdited, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '#src/shared/patch-diff'
 
 function config(overrides: Record<string, unknown> = {}) {
   const parsed = serverSchema({ id: 'web', command: 'node', port: 4000, ...overrides })
@@ -355,5 +355,20 @@ describe('patchSinceFilled', () => {
 
   it('diffs against live state when the block was never filled', () => {
     expect(patchSinceFilled(filled, undefined, { ...filled, port: 1 })).toEqual({ port: 1 })
+  })
+})
+
+describe('a change review', () => {
+  it('uses the caller\'s word only for a missing value', () => {
+    expect(changeText(undefined, 'non défini')).toBe('non défini')
+    expect([null, false, 0, '', 'a', ['b']].map(value => changeText(value, 'x'))).toEqual(['null', 'false', '0', '', 'a', '["b"]'])
+  })
+})
+
+describe('isBlockEdited', () => {
+  it('never holds a block that was never filled', () => {
+    expect(isBlockEdited(undefined, { port: 1 })).toBe(false)
+    expect(isBlockEdited({ port: 1 }, { port: 1 })).toBe(false)
+    expect(isBlockEdited({ port: 1 }, { port: 2 })).toBe(true)
   })
 })

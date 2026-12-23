@@ -1,20 +1,18 @@
 import type { Outcome } from '@shared/action-outcome'
-import type { AppState, LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
-import type { ConnectionState } from '@shared/live-store'
+import type { LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { MaybeRefOrGetter, Ref } from 'vue'
 import type { AppStateView } from '@/lib/api'
 import type { ServerSeries } from '@/lib/telemetry'
 import { runThenRefetch } from '@shared/action-outcome'
 import { parseBind } from '@shared/contracts'
 import { errorMessage } from '@shared/error-message'
-import { createLiveStore } from '@shared/live-store'
 /** The composite key every per-server buffer and series is stored under. */
 // Imported as well as re-exported: this module calls `serverKey` itself, and a re-export does not
 // bring the name into scope.
 import { serverKey } from '@shared/server-key'
-import { streamRecovery } from '@shared/stream-access'
 import { panelSettingsPath } from '@shared/ui-format'
-import { computed, onScopeDispose, reactive, readonly, ref, toValue, watch } from 'vue'
+import { createPanelStream } from '@ui-shared/createPanelStream'
+import { computed, onScopeDispose, readonly, ref, toValue, watch } from 'vue'
 import { useSession } from '@/composables/useSession'
 import { useToasts } from '@/composables/useToasts'
 import { t } from '@/i18n'
@@ -24,12 +22,6 @@ import { SERIES_CAPACITY } from '@/lib/telemetry'
 export type { Outcome } from '@shared/action-outcome'
 export type { ConnectionState } from '@shared/live-store'
 
-/** Lines kept per server client-side; the disk tail holds the archive. */
-export const MAX_CLIENT_LINES = 8000
-
-const appState = ref<AppStateView | null>(null)
-const connection = ref<ConnectionState>('connecting')
-const now = ref(Date.now())
 const notifier = useToasts()
 
 export { serverKey } from '@shared/server-key'
@@ -37,43 +29,20 @@ export { serverKey } from '@shared/server-key'
 /** Incremented on every buffer change so log views render the first line and every later one. */
 const logRevision = ref(0)
 
-/** Signed out goes to login (the shell watch routes); a refused sign-in stops retries; anything else reconnects. */
-async function checkSession(): Promise<boolean> {
-  const recovery = await streamRecovery(() => api.fetchSession(), () => api.fetchState())
-  if (recovery.action === 'login') {
-    useSession().requireLogin()
-    return false
-  }
-  if (recovery.action === 'refused') {
-    notifier.failure(t('toast.streamRefused'), recovery.message)
-    return false
-  }
-  return true
-}
-
-const store = createLiveStore({
-  openEventSource: url => new EventSource(url),
-  eventsUrl: '/api/events?logs=0',
-  serverStreamUrl: (workspaceId, serverId) => api.serverStreamUrl(serverId, workspaceId),
-  state: {
-    get: () => appState.value as AppState | null,
-    set: (state) => {
-      appState.value = state as AppStateView
-    },
-  },
-  maxLines: MAX_CLIENT_LINES,
+const stream = createPanelStream<AppStateView>({
+  fetchSession: () => api.fetchSession(),
+  fetchState: () => api.fetchState(),
+  serverStreamUrl: api.serverStreamUrl,
   seriesCapacity: SERIES_CAPACITY,
-  checkSession,
-  onConnection: (state) => {
-    connection.value = state
-  },
+  onSignedOut: () => useSession().requireLogin(),
+  onRefused: message => notifier.failure(t('toast.streamRefused'), message),
   onLogs: () => {
     logRevision.value += 1
   },
-  observe: value => reactive(value) as typeof value,
 })
+const { appState, connection, now, store, readState, ensureState } = stream
 
-let clock: ReturnType<typeof setInterval> | null = null
+export const { connect, disconnect } = stream
 
 export function liveLines(key: string): LogLine[] {
   return store.lines(key)
@@ -81,20 +50,6 @@ export function liveLines(key: string): LogLine[] {
 
 export function resetLogs(key: string): void {
   store.resetLogs(key)
-}
-
-export function connect(): void {
-  clock ??= setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
-  store.connect()
-}
-
-export function disconnect(): void {
-  store.disconnect()
-  if (clock)
-    clearInterval(clock)
-  clock = null
 }
 
 /**
@@ -194,22 +149,6 @@ export function useControlPlane() {
   }
 
   /**
-   * Reads the frame once when nothing is loaded yet. The router guard needs the
-   * workspace list to canonicalize a URL, and it runs before the shell mounts.
-   */
-  async function ensureState(): Promise<void> {
-    if (appState.value !== null)
-      return
-    try {
-      store.applyState(await api.fetchState() as AppState)
-    }
-    catch (error) {
-      if (error instanceof api.AuthRequiredError)
-        useSession().requireLogin()
-    }
-  }
-
-  /**
    * An action, then a fresh frame, resolving to **this call's** outcome. A refresh that fails after
    * a successful action is its own toast, never the action's failure.
    */
@@ -217,9 +156,7 @@ export function useControlPlane() {
     action: () => Promise<T>,
     options: { title: string, success?: string | ((result: T) => string) },
   ): Promise<Outcome<T>> {
-    const { outcome, actionError, refetchError } = await runThenRefetch(action, async () => {
-      store.applyState(await api.fetchState() as AppState)
-    })
+    const { outcome, actionError, refetchError } = await runThenRefetch(action, readState)
     if (!outcome.ok) {
       if (actionError instanceof api.AuthRequiredError)
         useSession().requireLogin()
@@ -240,7 +177,7 @@ export function useControlPlane() {
   /** Re-reads the frame. There is no action behind it, so its own failure is the outcome. */
   async function refresh(title = t('toast.refreshFailed')): Promise<Outcome<void>> {
     try {
-      store.applyState(await api.fetchState() as AppState)
+      await readState()
       return { ok: true, value: undefined }
     }
     catch (error) {

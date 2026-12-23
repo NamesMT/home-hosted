@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Lock } from '@lucide/vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { useSecretValues } from '@ui-shared/useSecretValues'
+import { computed } from 'vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
@@ -29,102 +30,21 @@ const props = defineProps<{
 
 const emit = defineEmits<{ changed: [] }>()
 
-/** The names the entry declares, in the order the draft lists them. */
-const declared = computed(() => props.declared)
-const saved = computed(() => new Set(props.savedDeclared))
-/** Which of them have a value. Always a subset of `declared`; a name absent here has none. */
-const isSet = computed(() => new Set(props.setNames))
-
-const drafts = reactive<Record<string, string>>({})
-const busy = ref<string | null>(null)
-/** Typed in the form but not in the saved config: its box is inert until it is saved. */
-const unsaved = (name: string): boolean => !saved.value.has(name)
-const error = ref<string | null>(null)
-const message = ref<string | null>(null)
-
-/** Keep a box in step with what is declared, without ever seeding it from a value (there is none). */
-watch(declared, (names) => {
-  for (const name of names) {
-    if (drafts[name] === undefined)
-      drafts[name] = ''
-  }
-  for (const name of Object.keys(drafts)) {
-    if (!names.includes(name))
-      delete drafts[name]
-  }
-}, { immediate: true })
-
-async function save(name: string): Promise<void> {
-  const value = drafts[name] ?? ''
-  // Blank means "do not touch it"; Remove is the way to clear a name.
-  if (value.length === 0)
-    return
-  // The route would answer 400: the disabled box's rule, for a keyboard submit.
-  if (unsaved(name))
-    return
-  busy.value = name
-  error.value = null
-  message.value = null
-  try {
-    await api.setServerSecrets(props.serverId, { set: { [name]: value } }, props.workspaceId)
-    // Cleared the moment it is stored: the value must not sit in the page's model after the write.
-    drafts[name] = ''
-    message.value = t('secretEnv.saved', { name })
-    emit('changed')
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
-
-async function remove(name: string): Promise<void> {
-  busy.value = name
-  error.value = null
-  message.value = null
-  try {
-    await api.setServerSecrets(props.serverId, { unset: [name] }, props.workspaceId)
-    message.value = t('secretEnv.removed', { name })
-    emit('changed')
-  }
-  catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
-  finally {
-    busy.value = null
-  }
-}
-
-/** Values the form moved here out of plain `env`: stored by the form's own Save, not by a button each. */
-const moved = new Set<string>()
-
-defineExpose({
-  /** Puts a moved value in its box. The box itself stays shut until the name is saved. */
-  take(name: string, value: string): void {
-    drafts[name] = value
-    moved.add(name)
-  },
-  /** Stores what was moved, once the saved config declares it. False when the panel refused; the error is shown here. */
-  async storeMoved(): Promise<boolean> {
-    const set = Object.fromEntries([...moved].filter(name => (drafts[name] ?? '').length > 0).map(name => [name, drafts[name]!]))
-    if (Object.keys(set).length === 0)
-      return true
-    error.value = null
-    try {
-      await api.setServerSecrets(props.serverId, { set }, props.workspaceId)
-    }
-    catch (caught) {
-      error.value = caught instanceof Error ? caught.message : String(caught)
-      return false
-    }
-    for (const name of Object.keys(set))
-      drafts[name] = ''
-    moved.clear()
-    return true
-  },
+const { drafts, busy, error, done, isSet, unsaved, save, remove, take, storeMoved } = useSecretValues({
+  declared: () => props.declared,
+  savedDeclared: () => props.savedDeclared,
+  setNames: () => props.setNames,
+  write: body => api.setServerSecrets(props.serverId, body, props.workspaceId),
+  changed: () => emit('changed'),
 })
+
+const message = computed(() => {
+  if (done.value === null)
+    return null
+  return done.value.action === 'saved' ? t('secretEnv.saved', { name: done.value.name }) : t('secretEnv.removed', { name: done.value.name })
+})
+
+defineExpose({ take, storeMoved })
 </script>
 
 <template>

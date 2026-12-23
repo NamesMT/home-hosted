@@ -22,14 +22,18 @@ const staged = git('diff', '--cached', '--name-only', '--diff-filter=ACMRD')
 // Everything under a UI is a build input except `test/` and its own `README.md`. Deletions count
 // too (the `D` in `--diff-filter` above).
 const NOT_SHIPPED = [/^test\//, /^README\.md$/]
+const uisDir = path.join(root, 'uis')
 const touched = new Set()
 for (const file of staged) {
   const match = /^uis\/([^/]+)\/(.+)$/.exec(file)
   if (match === null)
     continue
   const [, name, relative] = match
-  if (!NOT_SHIPPED.some(pattern => pattern.test(relative)))
-    touched.add(name)
+  if (NOT_SHIPPED.some(pattern => pattern.test(relative)))
+    continue
+  // `uis/shared` is not a UI: it ships inside every one of them.
+  for (const ui of name === 'shared' ? fs.readdirSync(uisDir) : [name])
+    touched.add(ui)
 }
 
 if (touched.size === 0)

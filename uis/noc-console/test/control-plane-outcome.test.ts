@@ -25,7 +25,7 @@ describe('the console control plane', () => {
   })
 
   it('re-reads the session when the first frame finds it gone', async () => {
-    const { AuthRequiredError } = await import('../src/lib/api')
+    const { AuthRequiredError } = await import('@shared/api-client')
     fetchState.mockRejectedValue(new AuthRequiredError())
     fetchSession.mockResolvedValue({ authRequired: true, authenticated: false })
     const { useControlPlane } = await import('../src/composables/useControlPlane')

@@ -153,7 +153,9 @@ Inside the repo, `@shared/…` is `src/shared/` and `@server` gives types only. 
 rather than re-implementing the rules above: `@shared/api-client` (the API client),
 `@shared/live-store` (stream, reconnect and resume), `@shared/patch-diff` (`diffFields`),
 `@shared/ui-format` (`formatDateIso`, `formatDateTimeIso`, `formatClockIso`), `@shared/live-frames`
-(unknown values), and `uis/tap-targets.css`.
+(unknown values), and `uis/tap-targets.css`. A Vue UI also has `@ui-shared/…` (`uis/shared/`), the
+composables both UIs here use: `useUnsavedGuard`, `useJobRuns`, `useLogFiles` and others. All of it is
+optional: it is compiled into your build, and the panel knows nothing about it.
 
 ## A worked example, outside this repo
 

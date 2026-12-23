@@ -1,4 +1,4 @@
-import type { ProxyCertificateView, ProxyConfig, ProxyPatch, ProxyRoute, ProxyRoutePatch } from './contracts'
+import type { ProxyCertificateView, ProxyConfig, ProxyDnsAccountView, ProxyPatch, ProxyRoute, ProxyRoutePatch } from './contracts'
 import { type } from 'arktype'
 import { clonePlain } from './clone'
 import { proxyRouteSchema } from './contracts'
@@ -248,6 +248,49 @@ export function retryInLabel(minutes: number | null, labels: RouteSummaryLabels 
     return minutes === 1 ? labels.retryOne(minutes, 'minute') : labels.retryMany(minutes, 'minute')
   const hours = Math.max(1, Math.round(minutes / 60))
   return hours === 1 ? labels.retryOne(hours, 'hour') : labels.retryMany(hours, 'hour')
+}
+
+/** What the DNS account picker says beside an account, in the UI's own words. */
+export interface DnsAccountWords {
+  automatic: string
+  noTxt: string
+  noCredentials: string
+  noZones: string
+}
+
+/**
+ * The account picker's options. The empty value is the single-account fallback, so a one-account setup
+ * needs no per-route choice; an account that cannot answer a challenge is still listed, marked, so a
+ * person sees why it is not a candidate.
+ */
+export function dnsAccountOptions(accounts: readonly ProxyDnsAccountView[], words: DnsAccountWords): Array<{ value: string, label: string }> {
+  return [{ value: '', label: words.automatic }, ...accounts.map((account) => {
+    const name = account.label.length > 0 ? account.label : account.account
+    const marks: string[] = []
+    if (!account.writesTxt)
+      marks.push(words.noTxt)
+    else if (!account.hasCredentials)
+      marks.push(words.noCredentials)
+    // "Automatic" only uses an account for names inside its zones. An older panel sends no `zones`.
+    else if (account.zones?.length === 0)
+      marks.push(words.noZones)
+    // The zones themselves, when there are few enough to read.
+    const zones = account.zones ?? []
+    const zoneNote = zones.length === 0 || zones.length > 3 ? '' : ` — ${zones.join(', ')}`
+    return {
+      value: `${account.workspace}/${account.account}`,
+      label: `${name} · ${account.provider} · ${account.workspace}${zoneNote}${marks.length > 0 ? ` (${marks.join(', ')})` : ''}`,
+    }
+  })]
+}
+
+/** Who a route's certificate comes from: nobody, the uploaded pair, the public CA or the engine's own. */
+export function routeTlsSource(route: Pick<ProxyRoute, 'tls' | 'host'>): 'plain' | 'uploaded' | 'public' | 'local' {
+  if (route.tls === 'off')
+    return 'plain'
+  if (route.tls === 'manual')
+    return 'uploaded'
+  return isPublicHost(route.host) ? 'public' : 'local'
 }
 
 /** Where a route answers: TLS off means the plain port, and a standard port stays out of the URL. */

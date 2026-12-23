@@ -1,7 +1,6 @@
 import type { BackupSelection } from '@shared/contracts'
 import { errorMessage } from '@shared/error-message'
 import { onScopeDispose, ref } from 'vue'
-import * as api from '@/lib/api'
 
 /**
  * The backup selection model: every entry a capture could include, and every archive on disk.
@@ -10,7 +9,7 @@ import * as api from '@/lib/api'
  * `entries === null` means "not asked yet"; the tree renders a loading state then, because an empty
  * one would read as "there is nothing to back up".
  */
-export function useBackupSelection() {
+export function useBackupSelection(fetchBackups: () => Promise<BackupSelection>) {
   const selection = ref<BackupSelection | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
@@ -21,7 +20,7 @@ export function useBackupSelection() {
     inFlight ??= (async () => {
       loading.value = true
       try {
-        selection.value = await api.fetchBackups()
+        selection.value = await fetchBackups()
         error.value = null
       }
       catch (caught) {
