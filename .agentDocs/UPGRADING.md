@@ -16,6 +16,9 @@ should not hear about them.** Both are new, go to every workspace, and are on fo
 wrote the filled-in arguments to `history.json` and showed them in the server's activity. The upgrade blanks
 those entries, but a copy may be in a backup.
 
+**Before downgrading below 0.24.10, switch automatic backups off if they are encrypted.** An older release
+ignores that setting and would write plain archives.
+
 ## 0.24.9
 
 **Before downgrading below 0.24.9, stop the proxy and run `home-hosted down --with-persistent`.**
