@@ -7,13 +7,14 @@ import path from 'node:path'
 import process from 'node:process'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
+import { fileStatKey } from '#src/helpers/file-identity'
 import { logger } from '#src/helpers/logger'
 import { waitForStateLock } from '#src/helpers/restore-lock'
 import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
-import { accountIdProblem, credentialFields, generateAccountSecret, migrateLegacyAccounts, readAccounts, readIds, readScopes } from './accounts'
+import { accountIdProblem, credentialFields, freeTokenId, generateAccountSecret, migrateLegacyAccounts, readAccounts, readIds, readScopes } from './accounts'
 
 /** Re-exported from `#src/shared/api-scopes`, which `src/cli.ts` can import without loading state. */
 export { API_TOKEN_SCOPES, type ApiTokenScope, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
@@ -93,6 +94,8 @@ export interface AccountRecord {
   servers?: string[]
   /** A disabled account cannot sign in and its bearer credential is refused, but it is not deleted. */
   enabled: boolean
+  /** Made by `token create` (or migrated from a token), so `token ls` and `token revoke` act on it. */
+  token?: boolean
   /** Set while this account holds the panel's boot-generated first-run secret. */
   isDefault?: boolean
   initial?: string
@@ -103,12 +106,13 @@ export interface AccountRecord {
   lastUsedAt?: number
 }
 
-/** Metadata only, never the hash. `createdAt` is the record's `updatedAt`. */
+/** A token as `token ls` shows it: metadata only, never the hash. */
 export interface ApiTokenView {
   id: string
   name: string
   scopes: ApiTokenScope[]
   workspaces?: string[]
+  enabled: boolean
   createdAt: number
   lastUsedAt?: number
 }
@@ -468,22 +472,12 @@ export class SecretsStore {
 
   /** Re-reads whenever the file changes on disk, so another process's write takes effect without a restart. */
   load(): SecretsFile {
-    const key = this.statKey()
+    const key = fileStatKey(this.file)
     if (this.cache !== null && key === this.cacheKey)
       return this.cache
     this.cache = this.read()
     this.cacheKey = key
     return this.cache
-  }
-
-  private statKey(): string {
-    try {
-      const stats = fs.statSync(this.file)
-      return `${stats.mtimeMs}:${stats.size}`
-    }
-    catch {
-      return 'missing'
-    }
   }
 
   /** The `default` account's password-shaped record, when it still has one. */
@@ -569,75 +563,47 @@ export class SecretsStore {
     }, ...contents.apiTokens]
   }
 
+  /** The accounts made as tokens. */
   listApiTokens(): ApiTokenView[] {
-    return this.apiTokens.map(({ hash: _hash, algo: _algo, updatedAt, hint: _hint, ...rest }) => ({ ...rest, createdAt: updatedAt }))
+    return this.accounts.filter(entry => entry.token === true).map(entry => ({
+      id: entry.id,
+      name: entry.label,
+      scopes: entry.scopes,
+      ...(entry.workspaces === undefined ? {} : { workspaces: entry.workspaces }),
+      enabled: entry.enabled,
+      createdAt: entry.createdAt,
+      ...(entry.lastUsedAt === undefined ? {} : { lastUsedAt: entry.lastUsedAt }),
+    }))
   }
 
-  /** Constant-time against every stored hash: every candidate is compared, so timing does not reveal which matched. */
-  findApiToken(token: string): NamedApiTokenRecord | null {
-    if (token.length === 0)
-      return null
-    let found: NamedApiTokenRecord | null = null
-    for (const candidate of this.apiTokens) {
-      if (verifyApiToken(token, candidate))
-        found = candidate
-    }
-    return found
-  }
-
-  /** Returns the token once. The id is slugged from the name, and a duplicate name is refused. */
-  createApiToken(input: { name: string, scopes: ApiTokenScope[], workspaces?: string[] }, now = Date.now()): { token: string, record: NamedApiTokenRecord } {
+  /** An account for a script, its id slugged from the name; a duplicate name is refused. Returns the secret once. */
+  createApiToken(input: { name: string, scopes: ApiTokenScope[], workspaces?: string[] }, now = Date.now()): { token: string, record: AccountView } {
     return this.exclusive(() => {
       const name = input.name.trim()
       if (name.length === 0)
         throw new Error('a token needs a name')
-      if (input.scopes.length === 0)
-        throw new Error('a token needs at least one scope')
-      const existing = this.apiTokens
-      if (existing.some(entry => entry.name === name))
+      if (input.workspaces !== undefined && input.workspaces.length === 0)
+        throw new Error('a token\'s workspace limit needs at least one workspace')
+      const existing = this.accounts
+      if (existing.some(entry => entry.token === true && entry.label === name))
         throw new Error(`a token named "${name}" already exists`)
-
-      const token = generateApiToken()
-      const base = apiTokenRecord(token, now)
-      const baseId = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'token'
-      let id = baseId
-      let index = 2
-      while (existing.some(entry => entry.id === id))
-        id = `${baseId}-${index++}`
-
-      const record: NamedApiTokenRecord = {
-        ...base,
-        id,
-        name,
-        scopes: [...new Set(input.scopes)],
-        ...(input.workspaces === undefined || input.workspaces.length === 0 ? {} : { workspaces: [...new Set(input.workspaces)] }),
-      }
-      this.save({ ...this.load(), apiToken: null, apiTokens: [...existing, record] })
-      return { token, record }
+      const id = freeTokenId(name, new Set(existing.map(entry => entry.id)))
+      const { account, secret } = this.createAccount({ ...input, id, label: name, token: true }, now)
+      return { token: secret, record: account }
     })
   }
 
-  /** `false` when no such id. */
+  /** `false` when no token has that id; an account that is not a token is left alone. */
   revokeApiToken(id: string): boolean {
     return this.exclusive(() => {
-      const existing = this.apiTokens
-      const next = existing.filter(entry => entry.id !== id)
-      if (next.length === existing.length)
+      const target = this.account(id)
+      if (target?.token !== true)
         return false
-      this.save({ ...this.load(), apiToken: null, apiTokens: next })
-      return true
-    })
-  }
-
-  markApiTokenUsed(id: string, now = Date.now()): void {
-    return this.exclusive(() => {
-      const existing = this.apiTokens
-      const index = existing.findIndex(entry => entry.id === id)
-      if (index === -1)
-        return
-      const next = [...existing]
-      next[index] = { ...next[index]!, lastUsedAt: now }
-      this.save({ ...this.load(), apiToken: null, apiTokens: next })
+      const others = this.accounts.filter(entry => entry.id !== id)
+      // With accounts left but none enabled, the panel would stop asking for a credential.
+      if (target.enabled && others.length > 0 && !others.some(entry => entry.enabled))
+        throw new Error('that is the last enabled credential — enable an account first, or the panel would stop asking for one')
+      return this.revokeAccount(id)
     })
   }
 
@@ -656,12 +622,6 @@ export class SecretsStore {
     })
   }
 
-  clearApiToken(): void {
-    return this.exclusive(() => {
-      this.save({ ...this.load(), apiToken: null, apiTokens: this.apiTokens.filter(entry => entry.id !== 'default') })
-    })
-  }
-
   /** Every account, with the legacy credential models migrated in on read. */
   get accounts(): AccountRecord[] {
     const contents = this.load()
@@ -671,7 +631,7 @@ export class SecretsStore {
   }
 
   listAccounts(): AccountView[] {
-    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, ...rest }) => ({
+    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, token: _token, ...rest }) => ({
       ...rest,
       isDefault: rest.isDefault === true,
       short: rest.short === true,
@@ -684,7 +644,7 @@ export class SecretsStore {
 
   /** Returns the secret once. Generated (sha256) by default; a typed `secret` is scrypt-stretched. */
   createAccount(
-    input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], servers?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean },
+    input: { id: string, label?: string, scopes: ApiTokenScope[], workspaces?: string[], servers?: string[], secret?: string, enabled?: boolean, isDefault?: boolean, keepInitial?: boolean, token?: boolean },
     now = Date.now(),
   ): { account: AccountView, secret: string } {
     return this.exclusive(() => {
@@ -710,6 +670,7 @@ export class SecretsStore {
         // Only an explicit `[]` is recorded: a record with no `servers` allows every one.
         ...(input.servers === undefined ? {} : { servers: [...new Set(input.servers)] }),
         ...credentialFields(secret, input.secret === undefined),
+        ...(input.token === true ? { token: true } : {}),
         // The boot-generated first-run account; its secret is kept only while it is still in use.
         ...(input.isDefault === true ? { isDefault: true } : {}),
         ...(input.isDefault === true && input.keepInitial === true ? { initial: secret } : {}),
@@ -734,6 +695,8 @@ export class SecretsStore {
       }
       delete record.isDefault
       delete record.initial
+      // Someone else's credential now: `token revoke` must not remove it.
+      delete record.token
       // Recomputed from the new secret: the spread above would keep a stale `short: true`.
       if (fresh.short !== true)
         delete record.short

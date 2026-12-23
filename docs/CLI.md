@@ -95,19 +95,29 @@ home-hosted account shared --header http://127.0.0.1:3999 | curl -q --noproxy '*
 - `account revoke agents` ends it for every agent. Where it is kept, and who can use it:
   [SECURITY.md](./SECURITY.md#agent-access).
 
-A **token** is the API half only: it never signs in to the UI, and it can be minted with no panel
-running. Reach for `account` when a *person* signs in, `token` when a *script* calls the API.
+A **token** is an account made for a script: its id comes from the name, its secret is always generated,
+and it can be made with no panel running. Reach for `account` when a *person* signs in, `token` when a
+*script* calls the API.
 
 ```bash
 home-hosted token create --name "Deploy Hook" --scope lifecycle   # prints the value once; id: deploy-hook
 home-hosted token ls                                              # ids, names, scopes, last use
 home-hosted token revoke deploy-hook
+curl -H "Authorization: Bearer deploy-hook:$TOKEN" http://127.0.0.1:3999/api/state   # <id>:<the printed value>
 ```
 
 `--name` and `--scope` are required; a name with a space needs quotes (an unquoted second word is
-refused). **The id is a slug of the name**, and `revoke` takes the id — `ls` shows both. Either
-credential is managed only from a signed-in session or this CLI, never with a bearer credential, so a
-leaked one cannot mint another; revoke one that may have leaked.
+refused). **The id is a slug of the name**, with `-2`, `-3`… added when an account already has it, and
+`revoke` takes the id — `ls` shows both. `-w` must name a workspace when given; leave it out for every
+workspace.
+
+`account ls` lists tokens too; `token ls` and `token revoke` act on tokens only. `token revoke` refuses
+the last enabled credential while a disabled account remains. Setting a token's secret by hand
+(`account secret`, `account reset`) turns it into an ordinary account.
+
+Credentials are managed only from a signed-in session with `admin` or this CLI, never with a bearer
+header. A token's id and secret can also sign in to the UI, with the token's scopes, so give a script no
+more than it needs and revoke a token that may have leaked.
 
 ## Declaring servers
 

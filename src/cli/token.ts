@@ -6,8 +6,8 @@ import { errorMessage } from '#src/shared/error-message'
 import { formatDateTimeIso } from '#src/shared/ui-format'
 
 /**
- * `token create|ls|revoke` — named, scoped API tokens, in the secrets file a running panel reads too
- * (`SecretsStore`). A token value is printed once: only its hash is stored.
+ * `token create|ls|revoke` — accounts made for a script, in the secrets file a running panel reads too
+ * (`SecretsStore`). A token is sent as `Bearer <id>:<token>`; it is printed once, only its hash is stored.
  */
 
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
@@ -46,8 +46,9 @@ const tokenLsCommand = defineCommand({
     for (const token of tokens) {
       const scope = token.scopes.join(',')
       const limit = token.workspaces === undefined ? 'all workspaces' : token.workspaces.join(',')
+      const state = token.enabled ? '' : 'disabled · '
       const used = token.lastUsedAt === undefined ? 'never used' : `last used ${formatDateTimeIso(token.lastUsedAt)}`
-      process.stdout.write(`${bold(token.id.padEnd(16))} ${token.name.padEnd(20)} ${scope.padEnd(20)} ${dim(`${limit} · ${used}`)}\n`)
+      process.stdout.write(`${bold(token.id.padEnd(16))} ${token.name.padEnd(20)} ${scope.padEnd(20)} ${dim(`${state}${limit} · ${used}`)}\n`)
     }
     process.stdout.write(`${dim('the value of a token is shown once, at creation — it is not stored anywhere')}\n`)
   },
@@ -63,7 +64,15 @@ const tokenRevokeCommand = defineCommand({
     const id = String(args.id ?? '')
     if (id.length === 0)
       fail(`which token? \`${invocation()} token revoke <id>\` (ids are in \`${invocation()} token ls\`)`)
-    if (!(await openStore()).revokeApiToken(id))
+    const store = await openStore()
+    let revoked = false
+    try {
+      revoked = store.revokeApiToken(id)
+    }
+    catch (error) {
+      fail(errorMessage(error))
+    }
+    if (!revoked)
       fail(`no API token with the id "${id}" — \`${invocation()} token ls\` lists them`)
     await (await import('#src/cli/audit')).auditCli('token revoke', { id })
     if (args.json === true) {
@@ -88,11 +97,13 @@ const tokenCreateCommand = defineCommand({
     if (name.length === 0)
       fail(`what should it be called? \`--name monitor\``)
     const scopes = parseScopes(args.scope)
-    const workspaces = typeof args.workspace === 'string' && args.workspace.trim().length > 0
+    const workspaces = typeof args.workspace === 'string'
       ? args.workspace.split(',').map(id => id.trim()).filter(id => id.length > 0)
       : undefined
+    if (workspaces !== undefined && workspaces.length === 0)
+      fail('-w names no workspace — leave it out for every workspace')
 
-    let created: { token: string, record: { id: string, name: string } }
+    let created: { token: string, record: { id: string } }
     try {
       created = (await openStore()).createApiToken({ name, scopes: scopes as never, ...(workspaces === undefined ? {} : { workspaces }) })
     }
@@ -102,12 +113,13 @@ const tokenCreateCommand = defineCommand({
 
     await (await import('#src/cli/audit')).auditCli('token create', { id: created.record.id })
     if (args.json === true) {
-      printJson({ id: created.record.id, name: created.record.name, scopes, token: created.token })
+      printJson({ id: created.record.id, name, scopes, token: created.token })
       return
     }
     process.stdout.write(`${green('created')} ${bold(created.record.id)} (${name}) with ${scopes.join(', ')}${workspaces === undefined ? '' : `, limited to ${workspaces.join(', ')}`}\n`)
     process.stdout.write(`  ${bold(created.token)}\n`)
     process.stdout.write(`${dim('  shown once — only its SHA-256 is kept, so copy it now')}\n`)
+    process.stdout.write(`${dim(`  send it as \`Authorization: Bearer ${created.record.id}:<token>\``)}\n`)
     process.stdout.write(`${dim(`  revoke it with: ${invocation()} token revoke ${created.record.id}`)}\n`)
   },
 })

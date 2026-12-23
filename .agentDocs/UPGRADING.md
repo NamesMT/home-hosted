@@ -22,6 +22,15 @@ password.** An older release writes plain archives, with the password for the en
 **Use an account with no workspace limit for the backup policy and the temperature command.** A limited one with
 `config` is now refused both with `403 TOKEN_SCOPE`.
 
+**Create again any `token create` token that answers `401`.** On a panel with an account, older releases
+stored it where it never worked. Send a token as `Authorization: Bearer <id>:<token>`.
+
+**After upgrading straight from before 0.15, revoke `default-token` if you do not want that API token.** It is the
+old token called `default`, which releases from 0.15 on dropped when a password was set.
+
+**Pass a workspace to `token create -w`, or leave the flag out.** An empty value or `-w ","` is refused; it used
+to allow every workspace.
+
 ## 0.24.9
 
 **Before downgrading below 0.24.9, stop the proxy and run `home-hosted down --with-persistent`.**

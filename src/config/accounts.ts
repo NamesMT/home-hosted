@@ -5,9 +5,11 @@ import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
 import { hashApiToken, hashPassword } from './secrets'
+import { isProgramAccount } from './shared-account'
 
 /** An account id: typable, and safe in a URL path and a `Bearer <id>:<secret>` header. */
 const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/
+const ACCOUNT_ID_MAX = 40
 
 export function accountIdProblem(id: string): string | null {
   if (id.length === 0)
@@ -15,6 +17,20 @@ export function accountIdProblem(id: string): string | null {
   if (!ACCOUNT_ID_PATTERN.test(id))
     return `an account id is lowercase letters, digits, - and _, starting with a letter or digit, at most 40 characters — "${id}" is not`
   return null
+}
+
+/**
+ * The account id a token's name asks for, or that id with `-2`, `-3`… when it is taken. `default` and
+ * the program accounts are never handed out: `account reset` and `account shared` act on them by id.
+ */
+export function freeTokenId(name: string, taken: ReadonlySet<string>): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, ACCOUNT_ID_MAX).replace(/-+$/, '') || 'token'
+  let id = base
+  for (let index = 2; taken.has(id) || id === 'default' || isProgramAccount(id); index++) {
+    const suffix = `-${index}`
+    id = `${base.slice(0, ACCOUNT_ID_MAX - suffix.length)}${suffix}`
+  }
+  return id
 }
 
 /** Visible head, so a person can tell a generated secret from one they chose. */
@@ -89,6 +105,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(servers === undefined ? {} : { servers }),
+      ...(entry.token === true ? { token: true } : {}),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
       ...(typeof entry.initial === 'string' ? { initial: entry.initial } : {}),
       ...(entry.short === true ? { short: true } : {}),
@@ -102,11 +119,13 @@ export function readAccounts(value: unknown): AccountRecord[] {
 
 /**
  * The accounts a pre-0.15 file implies, so an upgrade removes no access: `default` carries the password,
- * and every other token becomes an account with the same id and scopes.
+ * and every token becomes an account with its own id and scopes. A token whose id is the password's, or
+ * is no valid account id, gets a free one. Pure, so every read before the first write gives the same ids.
  */
 export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
   const accounts: AccountRecord[] = []
-  const taken = new Set<string>()
+  // Every id a token can keep is reserved first, so a renamed one never takes it.
+  const taken = new Set(contents.apiTokens.map(token => token.id).filter(id => accountIdProblem(id) === null))
   const createdAt = contents.password?.updatedAt ?? Date.now()
 
   if (contents.password !== null) {
@@ -130,18 +149,23 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
     taken.add('default')
   }
 
+  const idFor = (wanted: string): string => {
+    const keeps = accountIdProblem(wanted) === null && !(wanted === 'default' && contents.password !== null)
+    const id = keeps ? wanted : freeTokenId(wanted === 'default' ? 'default-token' : wanted, taken)
+    taken.add(id)
+    return id
+  }
+
   for (const token of contents.apiTokens) {
-    if (taken.has(token.id))
-      continue
-    taken.add(token.id)
     accounts.push({
-      id: token.id,
+      id: idFor(token.id),
       label: token.name,
       algo: 'sha256',
       // The token itself stays the secret: it is what a script is holding.
       hash: token.hash,
-      scopes: token.scopes.length === 0 ? [...API_TOKEN_SCOPES] : token.scopes,
+      scopes: token.scopes,
       enabled: true,
+      token: true,
       ...(token.workspaces === undefined ? {} : { workspaces: token.workspaces }),
       createdAt: token.updatedAt,
       updatedAt: token.updatedAt,
@@ -149,15 +173,16 @@ export function migrateLegacyAccounts(contents: SecretsFile): AccountRecord[] {
     })
   }
 
-  // The pre-0.14 single token, when there was no named list.
-  if (contents.apiToken !== null && !taken.has('default')) {
+  // The pre-0.14 single token, unless the 0.14 list already replaced it.
+  if (contents.apiToken !== null && !contents.apiTokens.some(token => token.id === 'default' || token.name === 'default')) {
     accounts.push({
-      id: 'default',
+      id: idFor('default'),
       label: 'default',
       algo: 'sha256',
       hash: contents.apiToken.hash,
       scopes: [...API_TOKEN_SCOPES],
       enabled: true,
+      token: true,
       createdAt: contents.apiToken.updatedAt,
       updatedAt: contents.apiToken.updatedAt,
     })

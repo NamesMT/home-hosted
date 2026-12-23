@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SecretsStore } from '#src/config/secrets'
 import { runCli } from '../support/run-cli'
 
 const dirs: string[] = []
@@ -20,8 +21,8 @@ async function home(): Promise<string> {
 
 function idsOnDisk(home: string): string[] {
   const file = path.join(home, '.hh', '.control-secrets.json')
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { apiTokens?: Array<{ id: string }> }
-  return (parsed.apiTokens ?? []).map(entry => entry.id)
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { accounts?: Array<{ id: string }> }
+  return (parsed.accounts ?? []).map(entry => entry.id)
 }
 
 describe('home-hosted token', () => {
@@ -78,6 +79,31 @@ describe('home-hosted token', () => {
     const again = runCli(['token', 'create', '--name', 'dup', '--scope', 'read'], { home: dir })
     expect(again.status).toBe(1)
     expect(again.output).toMatch(/already/)
+  })
+
+  it('prints a credential that works and stays when the home has accounts', async () => {
+    const dir = await home()
+    expect(runCli(['account', 'create', 'admin'], { home: dir }).status).toBe(0)
+    const created = runCli(['token', 'create', '--name', 'Deploy Hook', '--scope', 'lifecycle'], { home: dir })
+    expect(created.status, created.output).toBe(0)
+    expect(created.stdout).toContain('Authorization: Bearer deploy-hook:<token>')
+    const value = /hh_[\w-]+/.exec(created.stdout)![0]
+    const store = new SecretsStore(path.join(dir, '.hh', '.control-secrets.json'), undefined, 'global')
+    expect(store.verifyAccountSecret('deploy-hook', value)).toBe(true)
+
+    expect(runCli(['account', 'create', 'other'], { home: dir }).status).toBe(0)
+    expect(store.verifyAccountSecret('deploy-hook', value), 'an account write must not erase it').toBe(true)
+    expect(runCli(['token', 'revoke', 'admin'], { home: dir }).status, 'an account is not a token').toBe(1)
+  })
+
+  it('refuses a workspace limit that names none, instead of allowing every workspace', async () => {
+    const dir = await home()
+    for (const limit of [',', '', ' ']) {
+      const refused = runCli(['token', 'create', '--name', 'x', '--scope', 'read', '-w', limit], { home: dir })
+      expect(refused.status, JSON.stringify(limit)).toBe(1)
+      expect(refused.output).toContain('-w names no workspace')
+    }
+    expect(fs.existsSync(path.join(dir, '.hh', '.control-secrets.json'))).toBe(false)
   })
 
   it('limits a token to workspaces it names', async () => {

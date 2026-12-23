@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiTokenRecord, generateApiToken, SecretsStore, verifyApiToken } from '#src/config/secrets'
+import { API_TOKEN_SCOPES, apiTokenRecord, generateApiToken, SecretsStore, verifyApiToken } from '#src/config/secrets'
 
 /** Only a hash is stored and compared in constant time; the legacy single token becomes `default` */
 
@@ -33,17 +33,17 @@ describe('the API token store', () => {
     expect(raw, 'the file keeps a hash, never the token').not.toContain(token)
     expect(raw).toContain(record.id)
 
-    const found = secrets.findApiToken(token)
-    expect(found).toMatchObject({ name: 'monitor', scopes: ['read'] })
+    expect(secrets.verifyAccountSecret('monitor', token)).toBe(true)
+    expect(secrets.listApiTokens()).toMatchObject([{ name: 'monitor', scopes: ['read'] }])
     expect(verifyApiToken(token, apiTokenRecord(token))).toBe(true)
   })
 
   it('refuses a token it does not know', async () => {
     const secrets = await store()
     secrets.createApiToken({ name: 'monitor', scopes: ['read'] })
-    expect(secrets.findApiToken(generateApiToken())).toBeNull()
-    expect(secrets.findApiToken('')).toBeNull()
-    expect(secrets.findApiToken('not-a-token')).toBeNull()
+    expect(secrets.verifyAccountSecret('monitor', generateApiToken())).toBe(false)
+    expect(secrets.verifyAccountSecret('monitor', '')).toBe(false)
+    expect(secrets.verifyAccountSecret('monitor', 'not-a-token')).toBe(false)
   })
 
   it('lists tokens without their secrets', async () => {
@@ -62,8 +62,8 @@ describe('the API token store', () => {
     const second = secrets.createApiToken({ name: 'two', scopes: ['admin'] })
 
     expect(secrets.revokeApiToken(first.record.id)).toBe(true)
-    expect(secrets.findApiToken(first.token), 'a revoked token stops working').toBeNull()
-    expect(secrets.findApiToken(second.token), 'and the other keeps working').toBeTruthy()
+    expect(secrets.verifyAccountSecret('one', first.token), 'a revoked token stops working').toBe(false)
+    expect(secrets.verifyAccountSecret('two', second.token), 'and the other keeps working').toBe(true)
     expect(secrets.revokeApiToken('nope')).toBe(false)
   })
 
@@ -78,15 +78,15 @@ describe('the API token store', () => {
     const { token, record } = secrets.createApiToken({ name: 'monitor', scopes: ['read'] })
     expect(record.lastUsedAt).toBeUndefined()
 
-    secrets.markApiTokenUsed(record.id)
+    secrets.markAccountUsed(record.id)
     const listed = secrets.listApiTokens().find(entry => entry.id === record.id)!
     expect(listed.lastUsedAt).toBeTypeOf('number')
-    expect(secrets.findApiToken(token)).toMatchObject({ name: 'monitor' })
+    expect(secrets.verifyAccountSecret('monitor', token)).toBe(true)
   })
 })
 
 describe('migrating the single token', () => {
-  it('becomes one token named default with admin and no workspace limit', async () => {
+  it('becomes one token named default with every scope and no workspace limit', async () => {
     const dir = await scratch()
     const file = path.join(dir, '.control-secrets.json')
     const legacy = generateApiToken()
@@ -94,9 +94,9 @@ describe('migrating the single token', () => {
 
     const secrets = new SecretsStore(file, undefined, 'global')
     const [migrated] = secrets.listApiTokens()
-    expect(migrated).toMatchObject({ name: 'default', scopes: ['admin'] })
+    expect(migrated).toMatchObject({ id: 'default', name: 'default', scopes: [...API_TOKEN_SCOPES] })
     expect(migrated!.workspaces, 'an old token was not workspace-limited').toBeUndefined()
-    expect(secrets.findApiToken(legacy)).toMatchObject({ name: 'default' })
+    expect(secrets.verifyAccountSecret('default', legacy)).toBe(true)
   })
 
   it('does not resurrect the legacy field after a revoke', async () => {
@@ -111,6 +111,6 @@ describe('migrating the single token', () => {
 
     const reopened = new SecretsStore(file, undefined, 'global')
     expect(reopened.listApiTokens()).toEqual([])
-    expect(reopened.findApiToken(legacy)).toBeNull()
+    expect(reopened.verifyAccountSecret('default', legacy)).toBe(false)
   })
 })

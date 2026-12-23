@@ -67,7 +67,9 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   sign-in — a correct one too — is `429` until the window closes. `home-hosted account reset` on the
   machine always works. A wrong bearer credential counts per client address too, and answers `401`.
 - **Upgrading removes no access.** An older release's password and API tokens become accounts on
-  first read (the password and the single pre-0.14 token become `default`, with every scope).
+  first read: the password becomes `default` with every scope, and each token an account with its own id
+  and scopes (the single pre-0.14 token is `default` too, with every scope). A token whose id is taken
+  becomes `default-token`; `home-hosted token ls` shows the ids.
 
 ## An account is scoped, and the scopes mean something
 

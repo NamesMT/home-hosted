@@ -1,10 +1,10 @@
 import type { JobConfig } from '#src/shared/contracts'
-import fs from 'node:fs'
 import { type } from 'arktype'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { ConfigError } from '#src/config/settings'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
+import { fileStatKey } from '#src/helpers/file-identity'
 import { duplicateSecretEnvNames, JOB_TIMEOUT_MAX_SECONDS, jobSchema } from '#src/shared/contracts'
 import { cronProblem } from '#src/shared/cron'
 import { errorMessage } from '#src/shared/error-message'
@@ -58,7 +58,7 @@ export class JobStore {
 
   /** Re-reads the file when it changed on disk; `true` when it did. */
   refresh(): boolean {
-    if (this.snapshot !== null && statKey(this.file) === this.stamp)
+    if (this.snapshot !== null && fileStatKey(this.file) === this.stamp)
       return false
     const before = this.snapshot === null ? null : JSON.stringify(this.snapshot)
     this.load()
@@ -108,7 +108,7 @@ export class JobStore {
   }
 
   private load(): void {
-    this.stamp = statKey(this.file)
+    this.stamp = fileStatKey(this.file)
     if (this.stamp === 'missing') {
       this.raw = []
       this.snapshot = EMPTY
@@ -142,20 +142,6 @@ export class JobStore {
     }
     writeFileAtomic(this.file, `${JSON.stringify(document, null, 2)}\n`)
     this.load()
-  }
-}
-
-/**
- * What must change for the file to be re-read. `ctimeMs` is included because some filesystems keep
- * `mtime` to the second, where a same-size rewrite in the same second would otherwise be invisible.
- */
-function statKey(file: string): string {
-  try {
-    const stats = fs.statSync(file)
-    return `${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}`
-  }
-  catch {
-    return 'missing'
   }
 }
 

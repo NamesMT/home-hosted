@@ -459,14 +459,16 @@ describe('api tokens', () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it('clears the token so it stops authenticating', async () => {
+  it('revokes the token so it stops authenticating', async () => {
     const { auth, secrets } = await makeAuth()
     const token = generateApiToken()
     secrets.setApiToken(token)
 
-    secrets.clearApiToken()
+    expect(auth.authenticate({ cookieToken: null, bearerToken: `default:${token}` }).authenticated).toBe(true)
+
+    expect(secrets.revokeApiToken('default')).toBe(true)
     expect(auth.apiTokenSet).toBe(false)
-    expect(auth.validateApiToken(token)).toBe(false)
+    expect(auth.authenticate({ cookieToken: null, bearerToken: `default:${token}` }).authenticated).toBe(false)
   })
 
   it('picks up a token written by another process, and tolerates an older file', async () => {

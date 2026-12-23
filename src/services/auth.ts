@@ -149,13 +149,6 @@ export class AuthService {
     return this.secrets.apiTokenHint
   }
 
-  /** Compared against every stored hash in constant time, so the work does not reveal which matched. */
-  validateApiToken(token: string | null): boolean {
-    if (token === null)
-      return false
-    return this.secrets.findApiToken(token) !== null
-  }
-
   /**
    * Resolves whichever credential the request carried; the token is only consulted when no session
    * matched, so a stale cookie cannot mask it. `ip` contains failed bearer guesses.
