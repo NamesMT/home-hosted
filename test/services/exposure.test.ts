@@ -198,7 +198,7 @@ describe('an upstream named by a hostname, not spelled by an address', () => {
 
     expect(checkProxyExposure(on, true, false, false, [6123])).toContain('before an account exists')
     expect(checkProxyExposure(on, true, true, false, [6123])).toBeNull()
-    for (const url of ['http://panel.attacker.example:6123', 'http://127.0.0.1.nip.io:6123', 'http://v6.example:6123', 'http://mixed.example:6123'])
+    for (const url of ['http://panel.attacker.example:6123', 'http://127.0.0.1.nip.io:6123', 'http://v6.example:6123', 'http://mapped.example:6123', 'http://mixed.example:6123'])
       expect(dialsPanel(url, [6123]), url).toBe(true)
   })
 

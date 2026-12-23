@@ -83,16 +83,17 @@ export function checkProxyExposure(
 
 /** Loopback in every spelling a resolved address can come back as, IPv6-mapped forms included. */
 function isLoopbackAddress(address: string): boolean {
-  const value = address.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const bare = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '')
+  // A resolver answers `::ffff:127.0.0.1` where a URL holds `::ffff:7f00:1`; the URL parser gives one spelling.
+  const value = isIP(bare) === 6 ? new URL(`http://[${bare}]/`).hostname.slice(1, -1) : bare
   return value === '::1'
     || value === '::'
     || value === '0.0.0.0'
     || value === 'localhost'
     || value.endsWith('.localhost')
     || /^127(?:\.\d{1,3}){3}$/.test(value)
-    // IPv4-mapped loopback, in the compressed spellings Node gives back (`::ffff:7f00:1`, …).
+    // IPv4-mapped loopback.
     || /^::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0)$/.test(value)
-    || /^(?:0{1,4}:){1,4}:ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(value)
 }
 
 /**
