@@ -1,4 +1,5 @@
 import type { WorkspaceRuntime } from '#src/services/panel'
+import type { ActionOrigin } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { unknownServerError } from '#src/helpers/action-result'
 
@@ -32,8 +33,8 @@ export function writeServerSecrets(runtime: WorkspaceRuntime, id: string, body: 
 }
 
 /** A failed deploy as the API answers it: each refusal names itself, so a script branches on the code. */
-export async function deployAndWait(runtime: WorkspaceRuntime, id: string): Promise<void> {
-  const result = await runtime.supervisor.deploy(id)
+export async function deployAndWait(runtime: WorkspaceRuntime, id: string, origin: ActionOrigin): Promise<void> {
+  const result = await runtime.supervisor.deploy(id, origin)
   if (result.ok)
     return
   const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409

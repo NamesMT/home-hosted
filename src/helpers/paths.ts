@@ -77,6 +77,8 @@ export const agentSkillsPath = path.join(hhDir, 'agent-skills.json')
 export const tlsDir = path.join(hhDir, '.tls')
 export const daemonLogPath = path.join(hhDir, '.logs', 'home-hosted.log')
 
+/** Who changed what: `src/services/audit-log.ts`. */
+export const auditLogPath = path.join(hhDir, '.logs', 'audit.ndjson')
 export const mcpCallLogPath = path.join(hhDir, '.logs', 'mcp-calls.ndjson')
 export const runtimePath = path.join(hhDir, 'run.json')
 export const uiDir = path.join(hhDir, '.ui')

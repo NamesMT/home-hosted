@@ -6,7 +6,7 @@ import type { ControlEndpoint } from '#src/services/control-server'
 import type { HistoryStore } from '#src/services/history'
 import type { LogFiles } from '#src/services/log-files'
 import type { NotificationReason, NotificationService } from '#src/services/notifications'
-import type { HealthState, HistoryActor, LogStream, NannyExit, PortState, ProcessResources, ServerConfig, ServerStatus, ServerView } from '#src/shared/contracts'
+import type { ActionOrigin, HealthState, LogStream, NannyExit, PortState, ProcessResources, ServerConfig, ServerStatus, ServerView } from '#src/shared/contracts'
 import { entryStatePath, readEntryState } from '#src/providers/entry-state'
 import { LogBuffer } from '#src/services/log-buffer'
 
@@ -110,9 +110,10 @@ export interface Entry {
   deployLastOutcome: 'ok' | 'failed' | null
   deployLastError: string | null
   /** Who asked for the start in flight, recorded on its history event. */
-  actor: HistoryActor
+  /** Who asked for the current run. */
+  origin: ActionOrigin
   /** Who asked for the stop in flight, or `null`; read and cleared by the exit it causes. */
-  stopActor: HistoryActor | null
+  stopOrigin: ActionOrigin | null
   /** The config dropped this entry: the stop that follows must not recreate its reclaimed logs or history. */
   removed: boolean
   bootstrapDone: boolean
@@ -181,8 +182,8 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     startTask: null,
     stopTask: null,
     bootstrapChild: null,
-    actor: 'policy',
-    stopActor: null,
+    origin: { actor: 'policy' },
+    stopOrigin: null,
     deploying: false,
     deployChild: null,
     deployLastAt: null,
@@ -201,6 +202,17 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     resourcesSampledAt: 0,
     compose: null,
     historyCache: null,
+  }
+}
+
+/** The origin among an action's options, which may carry other keys. */
+export function originOf(options: Partial<ActionOrigin>, fallback: ActionOrigin['actor']): ActionOrigin {
+  const { actor = fallback, via, account, client } = options
+  return {
+    actor,
+    ...(via === undefined ? {} : { via }),
+    ...(account === undefined ? {} : { account }),
+    ...(client === undefined ? {} : { client }),
   }
 }
 

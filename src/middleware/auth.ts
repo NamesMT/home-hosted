@@ -1,11 +1,12 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import type { AuthIdentity, AuthService } from '#src/services/auth'
-import type { HistoryActor } from '#src/shared/contracts'
+import type { ActionOrigin } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { invocation } from '#src/cli/io'
 import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
 import { isLoopbackRequest, requestIp } from '#src/middleware/loopback'
 import { bearerToken, SESSION_COOKIE } from '#src/services/auth'
+import { CLIENT_HEADER, clientLabel } from '#src/shared/client-label'
 
 /**
  * Reachable before sign-in: the session routes, logout so an expired browser can still clear its
@@ -20,6 +21,8 @@ export const PUBLIC_API_PATHS: ReadonlySet<string> = new Set(['/api/auth/login',
  * calls `app.fetch(request)` with none, so no network request can carry it.
  */
 export const INTERNAL_IDENTITY: unique symbol = Symbol('home-hosted.internal-identity')
+/** Who an in-process call is for, beside {@link INTERNAL_IDENTITY}: the channel the outer request came by. */
+export const INTERNAL_ORIGIN: unique symbol = Symbol('home-hosted.internal-origin')
 /** Only the in-process MCP start may request this step after the start guard runs. */
 export const INTERNAL_FREE_PORT: unique symbol = Symbol('home-hosted.internal-free-port')
 
@@ -138,9 +141,20 @@ export function createAuthGuard(deps: AuthGuardDeps): MiddlewareHandler {
 
 export { SESSION_COOKIE }
 
-/** A cookie is a person at the panel; a bearer token is a script or an agent. */
-export function requestActor(c: Context, auth: AuthService): HistoryActor {
-  return requestIdentity(c, auth).method === 'token' ? 'agent' : 'user'
+/** Who asked, for history and the audit log. A cookie is a person at the panel; a bearer token a script or an agent. */
+export function requestOrigin(c: Context, auth: AuthService): ActionOrigin {
+  const injected = (c.env as Record<symbol, unknown> | undefined)?.[INTERNAL_ORIGIN]
+  if (injected !== undefined)
+    return injected as ActionOrigin
+  // The guard's own answer: a request that ended its session no longer resolves to it.
+  const identity = (c.get('identity') as AuthIdentity | undefined) ?? requestIdentity(c, auth)
+  const client = clientLabel(c.req.header(CLIENT_HEADER))
+  return {
+    actor: identity.method === 'token' ? 'agent' : 'user',
+    via: identity.method === 'token' ? 'api' : identity.method === 'cookie' ? 'ui' : 'open',
+    ...(identity.account === undefined ? {} : { account: identity.account.id }),
+    ...(client === undefined ? {} : { client }),
+  }
 }
 
 export { isLoopbackRequest, requestIp } from '#src/middleware/loopback'

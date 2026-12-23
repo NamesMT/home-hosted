@@ -14,10 +14,10 @@ import type { AuthIdentity } from '#src/services/auth'
 import { describeRoute } from 'hono-openapi'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES } from '#src/helpers/openapi'
-import { INTERNAL_IDENTITY } from '#src/middleware/auth'
-import { requireLocalControl } from '#src/middleware/local-control'
+import { INTERNAL_IDENTITY, INTERNAL_ORIGIN } from '#src/middleware/auth'
+import { localOrigin, requireLocalControl } from '#src/middleware/local-control'
 
-/** The CLI on this machine: every scope, and recorded as a person's action, not an agent's. */
+/** The CLI on this machine: every scope. */
 const LOCAL_CLI: AuthIdentity = { authenticated: true, method: null, session: null }
 
 /** Headers that carry a credential or the channel's own key: the forwarded call never needs them. */
@@ -53,7 +53,7 @@ export function createLocalApiRoute(deps: Pick<AppDeps, 'runtimeToken'>, self: A
       method,
       headers,
       ...(body === undefined || body.byteLength === 0 ? {} : { body }),
-    }, { [INTERNAL_IDENTITY]: LOCAL_CLI })
+    }, { [INTERNAL_IDENTITY]: LOCAL_CLI, [INTERNAL_ORIGIN]: localOrigin(c) })
   }
   return appFactory.createApp()
     .get('/api/*', local, doc, forward)

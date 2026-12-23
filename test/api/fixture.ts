@@ -18,6 +18,7 @@ import { WorkspaceError, WorkspaceRegistry } from '#src/config/workspaces'
 import { missingServer } from '#src/helpers/action-result'
 import { ddnsProvider } from '#src/providers/ddns'
 import { AcmeChallengeService } from '#src/services/acme-challenge'
+import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
 import { BackupService } from '#src/services/backups'
 import { DdnsService } from '#src/services/ddns'
@@ -510,6 +511,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     }),
     runtimeToken: 'runtime-token',
     // A real log in the fixture's own home, so a test can read what a call recorded.
+    audit: new AuditLog({ file: path.join(dir, '.hh', '.logs', 'audit.ndjson') }),
     mcpCalls: new McpCallLog({ file: path.join(dir, '.hh', '.logs', 'mcp-calls.ndjson'), onError: () => {} }),
     onShutdown: async (options?: { withPersistent?: boolean }) => {
       shutdowns += 1

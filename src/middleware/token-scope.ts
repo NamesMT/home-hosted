@@ -104,6 +104,8 @@ const RULES: Record<string, TokenScopeRule> = {
   'DELETE /api/host/temperature': { scope: 'config', workspaceScoped: false },
 
   // ── Admin: everything a stolen token would use to take the panel over ──────────────────────────
+  // Every account's doings, in every workspace.
+  'GET /api/audit': { scope: 'admin', workspaceScoped: 'all' },
   'POST /api/settings/ui': { scope: 'admin', workspaceScoped: false },
   'DELETE /api/settings/ui': { scope: 'admin', workspaceScoped: false },
   'POST /api/settings/tls': { scope: 'admin', workspaceScoped: false },

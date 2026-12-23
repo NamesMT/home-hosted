@@ -19,6 +19,7 @@ import { clearRuntime, newToken, readRuntime, runtimeIsAlive, runtimeIsGone, wri
 import { logger } from '#src/helpers/logger'
 import { openBrowser } from '#src/helpers/open'
 import {
+  auditLogPath,
   daemonLogPath,
   dataRoot,
   ensureStateDir,
@@ -42,6 +43,7 @@ import { resolveTemplate } from '#src/helpers/template'
 import { appVersion, packageRoot } from '#src/helpers/version'
 import { isPortFree, listPortHolders } from '#src/providers/port'
 import { AcmeChallengeService } from '#src/services/acme-challenge'
+import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
 import { BackupService } from '#src/services/backups'
 import { ConfigWatch } from '#src/services/config-watch'
@@ -375,6 +377,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     runtimeToken: token,
     // Every MCP tool call, so "what did that agent do" is answerable from the panel.
     mcpCalls: new McpCallLog({ file: mcpCallLogPath, onError: error => logger.warn(`mcp:      a tool call could not be recorded: ${errorMessage(error)}`) }),
+    audit: new AuditLog({ file: auditLogPath, onError: error => logger.warn(`audit:    a change could not be recorded: ${errorMessage(error)}`) }),
     onShutdown: options => shutdown('shutdown requested locally', options),
   })
 

@@ -24,6 +24,8 @@ export interface McpCallRecord {
   via: 'token' | 'cookie' | 'local' | 'unarmed'
   /** The account id, when the caller had one. Never the secret, never the hash. */
   account?: string
+  /** What the caller calls itself; a hint, never proof. */
+  client?: string
   tool: string
   workspace?: string
   /** The id the call named: a server's or a job's. */
@@ -44,14 +46,15 @@ const SAFE_ID = /^[\w.-]{1,64}$/
  */
 const CREDENTIAL_SHAPED = /^hh_|hh_[\w-]{16,}|^[a-z0-9-]+:hh_/i
 
-function safe(value: unknown): string | undefined {
+/** An identifier fit to store, or `undefined`. */
+export function safeId(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_ID.test(value) && !CREDENTIAL_SHAPED.test(value) ? value : undefined
 }
 
 /** One line, keys in a fixed order. `undefined` fields are absent rather than `null`. */
 export function formatCall(record: McpCallRecord): string {
-  const { at, via, account, tool, workspace, id, outcome, code, durationMs } = record
-  return `${JSON.stringify({ at, via, account, tool, workspace, id, outcome, code, durationMs })}\n`
+  const { at, via, account, client, tool, workspace, id, outcome, code, durationMs } = record
+  return `${JSON.stringify({ at, via, account, client, tool, workspace, id, outcome, code, durationMs })}\n`
 }
 
 export interface McpCallLogOptions {
@@ -67,10 +70,11 @@ export class McpCallLog {
     const full: McpCallRecord = {
       ...record,
       at: record.at ?? new Date().toISOString(),
-      account: safe(record.account),
-      workspace: safe(record.workspace),
-      id: safe(record.id),
-      code: safe(record.code),
+      account: safeId(record.account),
+      client: safeId(record.client),
+      workspace: safeId(record.workspace),
+      id: safeId(record.id),
+      code: safeId(record.code),
     }
     try {
       ensureStateDir(path.dirname(this.options.file), 0o700)

@@ -17,6 +17,7 @@ import type { McpApi } from '#src/mcp/tools'
 import type { AuthIdentity } from '#src/services/auth'
 import type { McpCallLog } from '#src/services/mcp-call-log'
 import type { ApiTokenScope } from '#src/shared/api-scopes'
+import type { ActionOrigin } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -25,10 +26,12 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { appVersion } from '#src/helpers/version'
 import { handleMcpMessage, headerMismatch, httpStatusFor, MCP_SCOPE_HEADER, mismatchResponse, parseErrorResponse, requestedVersion } from '#src/mcp/protocol'
 import { McpApiError } from '#src/mcp/tools'
-import { INTERNAL_FREE_PORT, INTERNAL_IDENTITY } from '#src/middleware/auth'
+import { INTERNAL_FREE_PORT, INTERNAL_IDENTITY, INTERNAL_ORIGIN } from '#src/middleware/auth'
 import { requireLocalControl } from '#src/middleware/local-control'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
+import { CLIENT_HEADER, clientLabel } from '#src/shared/client-label'
 import { lazy } from '#src/shared/lazy'
+import { clientName } from '#src/shared/mcp-client-name'
 
 /** How a caller reached the panel, as the call log records it. */
 type McpVia = 'token' | 'cookie' | 'local' | 'unarmed'
@@ -57,7 +60,7 @@ const mcpDoc = {
 }
 
 /** The `/api` calls a tool makes, run in-process as `identity`. */
-function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
+function selfApi(self: AppSelf, c: Context, identity: AuthIdentity, origin: ActionOrigin): McpApi {
   return {
     request: async (method, path, options = {}) => {
       if (self.request === undefined)
@@ -75,7 +78,7 @@ function selfApi(self: AppSelf, c: Context, identity: AuthIdentity): McpApi {
         method,
         headers,
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-      }, { [INTERNAL_IDENTITY]: identity, [INTERNAL_FREE_PORT]: options.freePortBeforeStart })
+      }, { [INTERNAL_IDENTITY]: identity, [INTERNAL_ORIGIN]: origin, [INTERNAL_FREE_PORT]: options.freePortBeforeStart })
       const text = await response.text()
       let body: unknown = null
       try {
@@ -106,16 +109,26 @@ async function answer(c: Context, identity: AuthIdentity, scopes: readonly ApiTo
   catch {
     return c.json(parseErrorResponse(), 400)
   }
+  // `local-mcp` is a stand-in that carries the bridge's narrowed scopes, not an account anyone signed in with.
+  const account = via === 'local' ? undefined : identity.account?.id
+  const client = clientLabel(c.req.header(CLIENT_HEADER)) ?? clientLabel(clientName(message))
+  const origin: ActionOrigin = {
+    actor: 'agent',
+    via: 'mcp',
+    ...(account === undefined ? {} : { account }),
+    ...(client === undefined ? {} : { client }),
+  }
   // One message per POST (2025-06-18 on); an older client's batch is answered item by item.
   const batch = Array.isArray(message) ? message : null
   const context = {
     version: appVersion(),
     scopes,
-    api: selfApi(self, c, identity),
+    api: selfApi(self, c, identity, origin),
     // Who called, and how: the pieces a call log needs that only this layer knows.
     observe: (call: McpCallObservation) => calls?.append({
       via,
       ...(identity.account === undefined ? {} : { account: identity.account.id }),
+      ...(client === undefined ? {} : { client }),
       ...call,
     }),
   }

@@ -8,7 +8,7 @@ import type { OpenedOutput } from '#src/services/supervisor/output'
 import type { PersistentContext } from '#src/services/supervisor/persistent'
 import type { PortContext, SupervisedPids } from '#src/services/supervisor/port-preflight'
 import type { OrphanLivenessCache, OrphanStopRefusal } from '#src/services/supervisor/records'
-import type { FreePortResult, HistoryActor, LogLine, LogStream, NannyExit, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
+import type { ActionOrigin, FreePortResult, LogLine, LogStream, NannyExit, ServerOrphan, ServerStatus, ServerView } from '#src/shared/contracts'
 import { missingServer } from '#src/helpers/action-result'
 import { computeBackoff } from '#src/helpers/backoff'
 import { logger } from '#src/helpers/logger'
@@ -21,7 +21,7 @@ import { spawnManaged, terminate, terminatePid } from '#src/providers/process'
 import { dependenciesOf, dependentsOf, orderByDependencies } from '#src/services/dependencies'
 import { LineSplitter, LogBuffer } from '#src/services/log-buffer'
 import { refuseLingeringStack, stopComposeStack } from '#src/services/supervisor/compose'
-import { createEntry, delay, isActive, isPersistentRun } from '#src/services/supervisor/entry'
+import { createEntry, delay, isActive, isPersistentRun, originOf } from '#src/services/supervisor/entry'
 import {
   awaitReadiness,
   endHealthStreak,
@@ -161,7 +161,7 @@ export class Supervisor {
     return this.entries.get(id)?.logs.list(limit) ?? []
   }
 
-  async startAll(options: { autostartOnly?: boolean, actor?: HistoryActor } = {}): Promise<void> {
+  async startAll(options: { autostartOnly?: boolean } & Partial<ActionOrigin> = {}): Promise<void> {
     // Before anything is started: what a previous panel's record says about the runs it owned.
     await this.reportAwayChildren()
 
@@ -192,7 +192,7 @@ export class Supervisor {
     // Dependencies first. `boot` is the default actor: the "crashed while away" rule keys on it, so a
     // caller's own bulk start must say otherwise.
     for (const config of orderByDependencies(targets)) {
-      await this.start(config.id, { actor: options.actor ?? 'boot' })
+      await this.start(config.id, originOf(options, 'boot'))
     }
   }
 
@@ -209,7 +209,7 @@ export class Supervisor {
   }
 
   /** Stops every entry; a persistent one only when asked, and it says so when left running. */
-  async stopAll(options: { withPersistent?: boolean } = {}): Promise<void> {
+  async stopAll(options: { withPersistent?: boolean } & Partial<ActionOrigin> = {}): Promise<void> {
     const targets = orderByDependencies([...this.entries.values()].map(entry => entry.config)).reverse()
     for (const config of targets) {
       const entry = this.entries.get(config.id)
@@ -218,11 +218,11 @@ export class Supervisor {
           this.log(entry, 'system', 'persistent: left running (stop it explicitly to end it)')
         continue
       }
-      await this.stop(config.id)
+      await this.stop(config.id, options.actor === undefined ? {} : originOf(options, options.actor))
     }
   }
 
-  async start(id: string, options: { retry?: boolean, actor?: HistoryActor } = {}): Promise<StartResult> {
+  async start(id: string, options: { retry?: boolean } & Partial<ActionOrigin> = {}): Promise<StartResult> {
     const entry = this.entries.get(id)
     if (!entry)
       return missingServer(id)
@@ -240,13 +240,13 @@ export class Supervisor {
     // Set before the first await, so two overlapping starts cannot both spawn.
     entry.starting = true
     // A retry is always the panel's own doing, whatever asked for the start.
-    entry.actor = options.retry ? 'policy' : (options.actor ?? 'policy')
+    entry.origin = options.retry ? { actor: 'policy' } : originOf(options, 'policy')
     entry.stoppedByPanel = false
     this.clearRetry(entry)
     if (!options.retry) {
       entry.restarts = 0
       // Only a start someone asked for ends the health sequence: a force restart also arrives as `policy`.
-      if (entry.actor !== 'policy') {
+      if (entry.origin.actor !== 'policy') {
         entry.healthRestarts = 0
         entry.pendingRestart = null
       }
@@ -320,7 +320,7 @@ export class Supervisor {
         return { ok: false, error: recorded.error, reason: recorded.reason }
       // Gone since the panel died: a crash nobody watched, reported at boot only.
       if (recorded.kind === 'gone')
-        reportRecordedChildGone(this.ctx, entry, recorded, { reportAway: entry.actor === 'boot' })
+        reportRecordedChildGone(this.ctx, entry, recorded, { reportAway: entry.origin.actor === 'boot' })
       if (recorded.kind === 'adopt')
         return this.adoptEntry(entry, recorded.pid, 'the child this panel started before it died is still running', recorded.startedAt)
     }
@@ -365,14 +365,14 @@ export class Supervisor {
       this.runPendingLoadInBackground(entry)
   }
 
-  async stop(id: string, options: { actor?: HistoryActor } = {}): Promise<StartResult> {
+  async stop(id: string, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
     const entry = this.entries.get(id)
     if (!entry)
       return missingServer(id)
     return this.stopEntry(entry, options)
   }
 
-  async restart(id: string, options: { actor?: HistoryActor } = {}): Promise<StartResult> {
+  async restart(id: string, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
     // A force restart's owed outcome survives the internal stop; `start()` clears it for a user's restart.
     const owed = this.entries.get(id)?.pendingRestart ?? null
     const stopped = await this.stop(id, options)
@@ -394,7 +394,7 @@ export class Supervisor {
   }
 
   /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */
-  async deploy(id: string): Promise<{ ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }> {
+  async deploy(id: string, options: Partial<ActionOrigin> = {}): Promise<{ ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }> {
     const entry = this.entries.get(id)
     if (!entry)
       return { ok: false, error: `unknown server "${id}"`, code: 'UNKNOWN_SERVER' }
@@ -404,6 +404,8 @@ export class Supervisor {
     if (entry.deploying)
       return { ok: false, error: `server "${id}" is already deploying`, code: 'DEPLOY_RUNNING' }
 
+    // Whoever asked for the deploy, not whoever started the process it replaces.
+    const origin = originOf(options, 'user')
     entry.deploying = true
     entry.deployChild = null
     // The run token the deploy started under, so a stop that bumps it cancels the sequence.
@@ -438,7 +440,7 @@ export class Supervisor {
           ? `deployed ${deploy.steps.length} step${deploy.steps.length === 1 ? '' : 's'}`
           : `deploy failed: ${outcome.error ?? 'unknown'} (step ${outcome.failedStep ?? '?'})`,
         runtimeMs: Date.now() - startedAt,
-        actor: entry.actor,
+        ...origin,
       })
 
       if (!outcome.ok) {
@@ -459,7 +461,7 @@ export class Supervisor {
       // across it so a second deploy cannot start over a service still starting.
       if (deploy.restart !== false && (entry.status === 'running' || entry.status === 'starting')) {
         this.publishServer(entry)
-        const restarted = await this.restart(id, { actor: entry.actor })
+        const restarted = await this.restart(id, origin)
         // Either way the deploy succeeded; saying otherwise would contradict the history event above.
         if (!restarted.ok)
           this.log(entry, 'system', `deployed, but the restart was refused: ${restarted.error ?? 'unknown'}`)
@@ -602,7 +604,7 @@ export class Supervisor {
     })
   }
 
-  private async stopEntry(entry: Entry, options: { actor?: HistoryActor } = {}): Promise<StartResult> {
+  private async stopEntry(entry: Entry, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
     // Overlapping stops join one task: a bare `stopping` flag let one tail clear it while the other still ran.
     if (entry.stopTask !== null)
       return entry.stopTask
@@ -619,10 +621,10 @@ export class Supervisor {
     }
   }
 
-  private async runStop(entry: Entry, options: { actor?: HistoryActor } = {}): Promise<StartResult> {
+  private async runStop(entry: Entry, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
     // Who asked, on the entry for the exit this teardown causes to record. Only a stop *someone asked
     // for* has one: a self-exit, a policy restart and a removed entry's teardown all leave it null.
-    entry.stopActor = options.actor ?? null
+    entry.stopOrigin = options.actor === undefined ? null : originOf(options, options.actor)
     this.clearRetry(entry)
     entry.nextRetryAt = null
 
@@ -648,7 +650,7 @@ export class Supervisor {
       })
       if (result === 'blocked') {
         entry.stopping = false
-        entry.stopActor = null
+        entry.stopOrigin = null
         return { ok: false, error: entry.lastError! }
       }
     }
@@ -679,7 +681,7 @@ export class Supervisor {
     if (entry.adopted && entry.nannyPid !== null && (nannyState === null || nannyState.nannyPid !== entry.nannyPid
       || nannyState.startedAt !== entry.startedAt || !await nannyIsAlive(nannyState, entry.config.id, { statePath: nannyStatePath(this.options.nannyDir, entry.config.id) }))) {
       entry.stopping = false
-      entry.stopActor = null
+      entry.stopOrigin = null
       entry.lastError = 'Could not verify the adopted nanny. No signal was sent.'
       this.publishServer(entry)
       return { ok: false, error: entry.lastError }
@@ -969,7 +971,7 @@ export class Supervisor {
       entry.lastChild = { pid: child.pid, startedAt: entry.startedAt }
       this.ctx.persist(entry)
     }
-    this.options.history.record(entry.config.id, { type: 'start', detail, actor: entry.actor })
+    this.options.history.record(entry.config.id, { type: 'start', detail, ...entry.origin })
     entry.exitCode = null
     entry.exitSignal = null
     entry.nannyExit = null
@@ -1005,9 +1007,9 @@ export class Supervisor {
       this.persistent.consumeExit(entry)
     const nannyExit = entry.nannyExit
     entry.nannyExit = null
-    // Read and cleared with the run: an exit nobody asked for must not inherit the last stop's actor.
-    const stopActor = entry.stopActor
-    entry.stopActor = null
+    // Read and cleared with the run: an exit nobody asked for must not inherit the last stop's origin.
+    const stopOrigin = entry.stopOrigin
+    entry.stopOrigin = null
 
     entry.child = null
     endProcessReadings(entry)
@@ -1037,7 +1039,7 @@ export class Supervisor {
         type: 'exit',
         detail,
         runtimeMs: ranForMs,
-        ...(stopActor === null ? {} : { actor: stopActor }),
+        ...stopOrigin,
       })
     }
 

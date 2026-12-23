@@ -1554,4 +1554,41 @@ describe.concurrent('a stop records who asked for it', () => {
     expect(exits).toHaveLength(1)
     expect(exits[0]!.actor, 'nobody stopped this one').toBeUndefined()
   })
+
+  it('a deploy names who asked for it, not who started the process it replaces', async () => {
+    const { supervisor, history } = await makeSupervisor([{
+      id: 'app',
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      port: null,
+      restart: { enabled: false },
+      health: { enabled: false },
+      deploy: { steps: [{ command: process.execPath, args: ['-e', '0'] }] },
+    }])
+    await supervisor.start('app', { actor: 'user', via: 'ui', account: 'default' })
+    await waitForStatus(supervisor, 'app', 'running')
+    const asked = { actor: 'agent', via: 'api', account: 'agents', client: 'dsh' } as const
+    expect(await supervisor.deploy('app', asked)).toMatchObject({ ok: true })
+
+    const events = history.all().filter(event => event.serverId === 'app')
+    expect(events.map(event => event.type)).toEqual(['start', 'deploy', 'exit', 'start'])
+    expect(events[0]).toMatchObject({ actor: 'user', account: 'default' })
+    for (const event of events.slice(1))
+      expect(event, event.type).toMatchObject(asked)
+  })
+
+  it('a retry is the panel\'s own, whoever asked for the first start', async () => {
+    const { supervisor, history } = await makeSupervisor([{
+      id: 'boom',
+      command: process.execPath,
+      args: ['-e', 'process.exitCode = 1'],
+      port: null,
+      restart: { maxRetries: 1, baseDelayMs: 50, factor: 2, maxDelayMs: 200, resetAfterMs: 60000 },
+      health: { enabled: false },
+    }])
+    await supervisor.start('boom', { actor: 'agent', account: 'agents' })
+    await waitForStatus(supervisor, 'boom', 'crashed')
+    const starts = history.all().filter(event => event.serverId === 'boom' && event.type === 'start')
+    expect(starts.map(event => [event.actor, event.account])).toEqual([['agent', 'agents'], ['policy', undefined]])
+  })
 })

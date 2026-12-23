@@ -64,6 +64,7 @@ const tokenRevokeCommand = defineCommand({
       fail(`which token? \`${invocation()} token revoke <id>\` (ids are in \`${invocation()} token ls\`)`)
     if (!(await openStore()).revokeApiToken(id))
       fail(`no API token with the id "${id}" — \`${invocation()} token ls\` lists them`)
+    await (await import('#src/cli/audit')).auditCli('token revoke', { id })
     if (args.json === true) {
       printJson({ id, revoked: true })
       return
@@ -98,6 +99,7 @@ const tokenCreateCommand = defineCommand({
       fail(error instanceof Error ? error.message : String(error))
     }
 
+    await (await import('#src/cli/audit')).auditCli('token create', { id: created.record.id })
     if (args.json === true) {
       printJson({ id: created.record.id, name: created.record.name, scopes, token: created.token })
       return

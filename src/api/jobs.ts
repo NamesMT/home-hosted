@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { JobsService } from '#src/services/jobs'
-import type { JobEntryView, JobLogView, JobRun, JobsList, LogLine } from '#src/shared/contracts'
+import type { ActionOrigin, JobEntryView, JobLogView, JobRun, JobsList, LogLine } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -11,6 +11,7 @@ import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { requestOrigin } from '#src/middleware/auth'
 import { jobCreateSchema, jobEntryViewSchema, jobLogViewSchema, jobPatchSchema, jobRunDetailSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, serverSecretsSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
@@ -74,8 +75,8 @@ export async function stopJob(jobs: JobsService, id: string): Promise<boolean> {
  * Starts a run, refusing a second copy (`409 JOB_RUNNING`) and an unknown or broken job (`404`).
  * Shared with the local `/_hh` channel so both answer the same.
  */
-export function startJobRun(jobs: JobsService, id: string): { runId: string, finished: Promise<JobRun> } {
-  const started = jobs.start(id, 'manual')
+export function startJobRun(jobs: JobsService, id: string, origin: ActionOrigin): { runId: string, finished: Promise<JobRun> } {
+  const started = jobs.start(id, 'manual', undefined, origin)
   if (started.ok)
     return started
   if (started.reason === 'running')
@@ -225,7 +226,7 @@ export function createJobsRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const query = c.req.valid('query')
-        const { runId, finished } = startJobRun(jobsOf(c), c.req.valid('param').id)
+        const { runId, finished } = startJobRun(jobsOf(c), c.req.valid('param').id, requestOrigin(c, deps.auth))
         if (query.wait !== true)
           return c.json({ runId }, 202)
         let timer: NodeJS.Timeout | undefined

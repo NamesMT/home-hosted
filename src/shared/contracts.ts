@@ -276,6 +276,44 @@ export const jobOutcomeSchema = lazy(() => type('"running" | "ok" | "failed" | "
 export type JobOutcome = typeof jobOutcomeSchema.infer
 
 /** One run, as the job's durable run ledger keeps it. */
+/**
+ * Who caused an event: `policy` is the panel itself, `boot` autostart, `user` a person (a session, or the CLI),
+ * `agent` an API token, an MCP client, or a CLI caller that named itself.
+ */
+const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
+export type HistoryActor = typeof historyActorSchema.infer
+
+/** How a request arrived. `open`: `/api` with authentication off, so nothing identified the caller. */
+const actionChannelSchema = lazy(() => type.enumerated('ui', 'api', 'cli', 'mcp', 'open'))
+export type ActionChannel = typeof actionChannelSchema.infer
+
+/** Who asked for something, carried with it into history, job runs and the audit log. */
+const actionOriginSchema = lazy(() => type({
+  'actor': historyActorSchema,
+  'via?': actionChannelSchema,
+  /** The account that was authenticated. The only proven part. */
+  'account?': 'string',
+  /** What the caller calls itself (`claude-code`, `dsh`). A hint: any caller can send any label. */
+  'client?': 'string',
+}))
+export type ActionOrigin = typeof actionOriginSchema.infer
+
+/** One change someone asked for, as the audit log keeps it. */
+export const auditEntrySchema = lazy(() => type({
+  'at': 'string',
+  'action': 'string',
+  'workspace?': 'string',
+  'id?': 'string',
+  /** Names of the fields a change set; never their values. */
+  'fields?': 'string[]',
+  'outcome': '"ok" | "refused" | "failed"',
+  'status?': 'number',
+  'code?': 'string',
+  'durationMs?': 'number',
+}).merge(actionOriginSchema).onDeepUndeclaredKey('ignore'))
+export type AuditEntry = typeof auditEntrySchema.infer
+export const auditListSchema = lazy(() => type({ entries: auditEntrySchema.array() }).onDeepUndeclaredKey('ignore'))
+
 export const jobRunSchema = lazy(() => type({
   'runId': 'string',
   'trigger': jobTriggerSchema,
@@ -288,7 +326,7 @@ export const jobRunSchema = lazy(() => type({
   'signal': 'string | null',
   /** Why a `spawn-error` run never started. */
   'error?': 'string',
-}).onDeepUndeclaredKey('ignore'))
+}).merge(actionOriginSchema.partial()).onDeepUndeclaredKey('ignore'))
 export type JobRun = typeof jobRunSchema.infer
 
 export const jobEntryViewSchema = lazy(() => type({
@@ -1025,10 +1063,6 @@ export const jobRunDetailSchema = lazy(() => type({
 }).onDeepUndeclaredKey('ignore'))
 export type JobRunDetail = typeof jobRunDetailSchema.infer
 
-/** Who caused an event: `policy` is the panel itself, `user` a session, `agent` an API token, `boot` autostart. */
-const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
-export type HistoryActor = typeof historyActorSchema.infer
-
 const historyEventSchema = lazy(() => type({
   'serverId': 'string',
   'ts': 'number',
@@ -1038,8 +1072,7 @@ const historyEventSchema = lazy(() => type({
   'runtimeMs': 'number?',
   /** How a `deploy` ended. */
   'outcome?': '"ok" | "failed"',
-  'actor?': historyActorSchema,
-}))
+}).merge(actionOriginSchema.partial()))
 export type HistoryEvent = typeof historyEventSchema.infer
 
 const serverHistorySchema = lazy(() => type({

@@ -1,6 +1,6 @@
 import type { JobEntry } from '#src/config/jobs'
 import type { JobRunHandle } from '#src/services/supervisor/job-run'
-import type { JobConfig, JobCreate, JobEntryView, JobRun, JobRunDetail, JobTrigger, LogLine, LogsConfig } from '#src/shared/contracts'
+import type { ActionOrigin, JobConfig, JobCreate, JobEntryView, JobRun, JobRunDetail, JobTrigger, LogLine, LogsConfig } from '#src/shared/contracts'
 import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
@@ -186,7 +186,7 @@ export class JobsService {
   }
 
   /** Starts a run now and answers at once; `finished` resolves (never rejects) when it ends. */
-  start(id: string, trigger: JobTrigger = 'manual', scheduledFor?: number): StartResult {
+  start(id: string, trigger: JobTrigger = 'manual', scheduledFor?: number, origin?: ActionOrigin): StartResult {
     if (this.disposed)
       return { ok: false, reason: 'stopped' }
     const job = this.get(id)
@@ -200,6 +200,7 @@ export class JobsService {
       runId: `${startedAt.toString(36)}${randomBytes(2).toString('hex')}`,
       trigger,
       ...(scheduledFor === undefined ? {} : { scheduledFor }),
+      ...origin,
       startedAt,
       endedAt: null,
       outcome: 'running',

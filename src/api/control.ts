@@ -14,7 +14,7 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { addServerEntry } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
-import { requireLocalControl } from '#src/middleware/local-control'
+import { localOrigin, requireLocalControl } from '#src/middleware/local-control'
 
 import { selectionOf } from '#src/shared/backup-scope'
 import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
@@ -82,7 +82,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.start(c.req.param('id'), { actor: 'user' })
+        const result = await runtime.supervisor.start(c.req.param('id'), localOrigin(c))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -193,7 +193,7 @@ export function createControlRoute(deps: AppDeps) {
       async (c) => {
         const query = c.req.valid('query')
         const { jobs } = workspaceOf(c, deps)
-        const { runId, finished } = startJobRun(jobs, c.req.valid('param').id)
+        const { runId, finished } = startJobRun(jobs, c.req.valid('param').id, localOrigin(c))
         if (query.detach === true)
           return c.json({ runId }, 202)
         return c.json({ runId, run: await finished }, 200)
@@ -231,7 +231,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        await deployAndWait(runtime, c.req.valid('param').id)
+        await deployAndWait(runtime, c.req.valid('param').id, localOrigin(c))
         return c.json({ ok: true })
       },
     )
@@ -330,7 +330,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.stop(c.req.param('id'))
+        const result = await runtime.supervisor.stop(c.req.param('id'), localOrigin(c))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -346,7 +346,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.restart(c.req.param('id'), { actor: 'user' })
+        const result = await runtime.supervisor.restart(c.req.param('id'), localOrigin(c))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )

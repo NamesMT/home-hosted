@@ -148,6 +148,7 @@ const accountCreateCommand = defineCommand({
     catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     }
+    await (await import('#src/cli/audit')).auditCli('account create', { id })
     if (args.json === true) {
       printJson({ id: created.account.id, secret: created.secret })
       return
@@ -185,6 +186,7 @@ const accountSecretCommand = defineCommand({
     const warning = passwordWarning(secret)
 
     store.setAccountSecret(id, secret)
+    await (await import('#src/cli/audit')).auditCli('account secret', { id })
     process.stdout.write(`${green('secret stored')} for ${id} in ${path} (mode 0600)\n`)
     if (warning !== null)
       process.stdout.write(`${paint('33', 'note')} ${warning}\n`)
@@ -212,6 +214,7 @@ const accountRevokeCommand = defineCommand({
     else if (!store.revokeAccount(id)) {
       unknownAccount(id)
     }
+    await (await import('#src/cli/audit')).auditCli('account revoke', { id })
     if (args.json === true) {
       printJson({ id, revoked: true })
       return
@@ -267,6 +270,10 @@ const accountEditCommand = defineCommand({
     catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     }
+    const fields = Object.entries({ enabled, workspaces: workspaceLimit, servers: serverLimit, scopes: scopes ?? undefined, label })
+      .filter(([, value]) => value !== undefined)
+      .map(([name]) => name)
+    await (await import('#src/cli/audit')).auditCli('account edit', { id, fields })
     if (args.json === true) {
       printJson({ account: store.listAccounts().find(account => account.id === id) })
       return
@@ -310,6 +317,7 @@ const accountResetCommand = defineCommand({
       if (reenabled)
         store.updateAccount(target, { enabled: true })
     }
+    await (await import('#src/cli/audit')).auditCli('account reset', { id: target })
     const authOff = !(await openSettings(false)).control.auth.enabled
     if (args.json === true) {
       // A secret the person chose is theirs already; only a generated one is printed.
@@ -334,6 +342,7 @@ const accountDisableAuthCommand = defineCommand({
   async run() {
     const settings = await openSettings(true)
     settings.updateControl({ auth: { enabled: false } })
+    await (await import('#src/cli/audit')).auditCli('account disable-auth')
     process.stdout.write(`${green('authentication off')} — the accounts are kept; \`${invocation()} account enable-auth\` turns it back on\n`)
   },
 })
@@ -347,6 +356,7 @@ const accountEnableAuthCommand = defineCommand({
       fail(`no enabled account could sign in afterwards — \`${invocation()} account reset\` first`)
     const settings = await openSettings(true)
     settings.updateControl({ auth: { enabled: true } })
+    await (await import('#src/cli/audit')).auditCli('account enable-auth')
     process.stdout.write(`${green('authentication on')} — sign in with an account (\`${invocation()} account ls\` lists them)\n`)
   },
 })

@@ -188,6 +188,10 @@ export const mcpCommand = defineCommand({
     }
 
     const { readRuntime, requestControl } = await import('#src/helpers/daemon')
+    const { clientName } = await import('#src/shared/mcp-client-name')
+    const { CLIENT_HEADER, clientLabel } = await import('#src/shared/client-label')
+    // One bridge serves one client, which names itself once, in `initialize`.
+    let client: string | undefined
     await runBridge({
       input: process.stdin,
       output: process.stdout,
@@ -198,7 +202,11 @@ export const mcpCommand = defineCommand({
         const runtime = readRuntime()
         if (runtime === null)
           return null
-        return requestControl(runtime, '/_hh/mcp', 600_000, 'POST', message, scopes === null ? {} : { [MCP_SCOPE_HEADER]: scopes.join(',') })
+        client = clientLabel(clientName(message)) ?? client
+        return requestControl(runtime, '/_hh/mcp', 600_000, 'POST', message, {
+          ...(scopes === null ? {} : { [MCP_SCOPE_HEADER]: scopes.join(',') }),
+          ...(client === undefined ? {} : { [CLIENT_HEADER]: client }),
+        })
       },
     })
   },

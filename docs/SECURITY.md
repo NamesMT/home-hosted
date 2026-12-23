@@ -129,6 +129,24 @@ secrets and the panel's own `.control-secrets.json` in the clear, so downloading
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
 
+### Who changed what
+
+`.hh/.logs/audit.ndjson` (0600, rotated at 5 MiB) has one line for each change asked for over the panel,
+the API, the CLI and MCP, whether it worked or was refused. Global settings → Authentication shows the newest, and
+`GET /api/audit` returns them to an `admin` account with no workspace limit.
+
+- `account` is the account that signed in or sent the token. **It is the only proven part.**
+- `client` is what the caller calls itself: the `x-home-hosted-client` header, an MCP client's own
+  name, or `HHOSTED_CLIENT` for the CLI (which also recognises an agent's shell). Anyone can send any
+  label, so it is a hint and never grants anything. The UIs show it in quotes.
+- `via` is the channel: `ui`, `api`, `cli`, `mcp`, or `open` when authentication is off.
+- Changed fields are listed by name, never by value. Failed sign-ins and calls without a valid
+  credential are left out, so a stranger cannot fill the log.
+- It is a record, not a tamper-proof one: anything running as your user can edit the file, or change the
+  config files directly without a line here.
+
+Server history and job runs carry the same `account`, `via` and `client`.
+
 ### Agent access
 
 **Choose whether the agent is a panel owner.** The skill gives the local invocation, including
@@ -142,7 +160,8 @@ its secret in `.hh/.shared-credential` (0600), so agents share one credential yo
 revoke. Anything running as your user can read that file. This adds no power to a process that can
 already run the owner CLI, but it does give the panel to a sandboxed one that can read your home and
 reach loopback. It starts with `read`, `logs` and `lifecycle`; `config` runs commands, so add it
-deliberately. Every agent looks the same in the history. Use a separate account to tell one apart.
+deliberately. Every agent shares its name in the [audit log](#who-changed-what), told apart only by the
+label each gives itself. Use a separate account when you need proof.
 It is used only while no one else can read it; on Windows, that is up to the folder's permissions.
 Backups leave the file out: after restoring accounts, run `account shared` and rotate it if it is `stale`.
 

@@ -101,6 +101,9 @@ export function createSharedCommand(parse: {
         changed = true
       }
 
+      if (changed)
+        await (await import('#src/cli/audit')).auditCli(`account shared --${rotate ? 'rotate' : 'create'}`, { id: SHARED_ACCOUNT_ID })
+
       const account = shared.view()
       const now = changed ? shared.state() : state
       const url = now === 'ready' ? await localOrigin() : null

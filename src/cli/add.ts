@@ -180,6 +180,7 @@ async function addOffline(entry: Record<string, unknown>, workspace?: string): P
   catch (error) {
     fail(errorMessage(error))
   }
+  await (await import('#src/cli/audit')).auditCli('add', { workspace: id, id: String(entry.id) })
   return id
 }
 

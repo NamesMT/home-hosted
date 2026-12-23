@@ -309,6 +309,9 @@ credential you can scope and revoke.
 - **`credential.kind`** is `session` (a browser cookie), `token` (a bearer credential; `name` is the
   account's label) or `local` (no account in force, and the caller is this machine). `actor` is how a
   history event names it (`user`, `agent`).
+- Send **`x-home-hosted-client: <name>`** to label your calls in history and the audit log
+  (`GET /api/audit`, `admin`). A label is a hint, not an identity: see
+  [Who changed what](SECURITY.md#who-changed-what).
 - **`refused`** lists the actions this credential may **not** take — the moves that would let a
   stolen bearer credential take the panel over. It is empty for a session and for `local`. It is not
   a measure of reduced authority: an `admin` credential can still run any command through an entry.

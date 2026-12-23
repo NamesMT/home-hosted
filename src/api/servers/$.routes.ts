@@ -16,7 +16,7 @@ import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
-import { INTERNAL_FREE_PORT, requestActor } from '#src/middleware/auth'
+import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -166,7 +166,7 @@ export function createServersRoute(deps: AppDeps) {
       async (c) => {
         const runtime = workspaceOf(c, deps)
         // The caller's actor, never `boot`: history says who brought these up.
-        await runtime.supervisor.startAll({ actor: requestActor(c, deps.auth) })
+        await runtime.supervisor.startAll(requestOrigin(c, deps.auth))
         return c.json({ servers: runtime.supervisor.views() })
       },
     )
@@ -181,7 +181,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', stopAllQuery),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false })
+        await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false, ...requestOrigin(c, deps.auth) })
         return c.json({ servers: runtime.supervisor.views() })
       },
     )
@@ -259,7 +259,7 @@ export function createServersRoute(deps: AppDeps) {
         const { id } = c.req.valid('param')
         if ((c.env as Record<symbol, unknown> | undefined)?.[INTERNAL_FREE_PORT] === true)
           await freeServerPort(runtime, id)
-        const result = await runtime.supervisor.start(id, { actor: requestActor(c, deps.auth) })
+        const result = await runtime.supervisor.start(id, requestOrigin(c, deps.auth))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -271,7 +271,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.stop(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
+        const result = await runtime.supervisor.stop(c.req.valid('param').id, requestOrigin(c, deps.auth))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -283,7 +283,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.restart(c.req.valid('param').id, { actor: requestActor(c, deps.auth) })
+        const result = await runtime.supervisor.restart(c.req.valid('param').id, requestOrigin(c, deps.auth))
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -375,11 +375,11 @@ export function createServersRoute(deps: AppDeps) {
         const waiting = c.req.valid('query').wait
         if (waiting === false) {
           // Not awaited: the answer is "accepted", and the log and history carry the outcome.
-          void runtime.supervisor.deploy(id).catch((error: unknown) => logger.error(`the deploy for ${id} failed`, error))
+          void runtime.supervisor.deploy(id, requestOrigin(c, deps.auth)).catch((error: unknown) => logger.error(`the deploy for ${id} failed`, error))
           return c.json({ ok: true }, 202)
         }
 
-        await deployAndWait(runtime, id)
+        await deployAndWait(runtime, id, requestOrigin(c, deps.auth))
         return c.json({ ok: true })
       },
     )
@@ -424,7 +424,7 @@ export function createServersRoute(deps: AppDeps) {
       async (c) => {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        const stopped = await runtime.supervisor.stop(id, { actor: requestActor(c, deps.auth) })
+        const stopped = await runtime.supervisor.stop(id, requestOrigin(c, deps.auth))
         // An entry the supervisor does not know (never synced) has nothing to stop; the store decides 404.
         if (!stopped.ok && statusForAction(stopped) !== 404)
           return c.json(actionAnswer(stopped), 409)

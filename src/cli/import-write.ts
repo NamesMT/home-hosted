@@ -48,4 +48,5 @@ export async function addServerEntryOffline(entry: Record<string, unknown>, work
   if (store.pendingMigrations.length > 0)
     throw new Error(`the config for workspace "${id}" needs \`${invocation()} migrate\` first`)
   addServerEntry(store, entry)
+  await (await import('#src/cli/audit')).auditCli('import', { workspace: id, id: String(entry.id) })
 }

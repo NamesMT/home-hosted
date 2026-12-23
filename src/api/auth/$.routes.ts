@@ -85,6 +85,9 @@ export function createAuthRoute(deps: AppDeps) {
           httpOnly: true,
         }))
 
+        // This route has no guard before it; the audit log reads who signed in from here.
+        const signedIn = { authenticated: true, method: 'cookie', session: null, account: { id: body.id } }
+        ;(c.set as (key: string, value: unknown) => void)('identity', signedIn)
         return c.json(deps.auth.sessionView(true, { kind: 'session' }))
       },
     )

@@ -136,6 +136,8 @@ function historyAnswer(id: string, workspaceId: string, history: ServerHistory):
     at: new Date(event.ts).toISOString(),
     type: event.type,
     ...(event.actor === undefined ? {} : { actor: event.actor }),
+    ...(event.account === undefined ? {} : { account: event.account }),
+    ...(event.client === undefined ? {} : { client: event.client }),
     ...(event.runtimeMs === undefined ? {} : { upMs: event.runtimeMs }),
     ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
   }))

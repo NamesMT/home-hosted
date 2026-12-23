@@ -5,11 +5,13 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
+import process from 'node:process'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { hhDir, runtimePath } from '#src/helpers/paths'
 import { acquireStateLock } from '#src/helpers/restore-lock'
 import { isRuntimeRecord } from '#src/helpers/runtime-record'
 import { processBirth, processLiveness } from '#src/providers/port'
+import { CLIENT_HEADER, clientLabelFromEnv } from '#src/shared/client-label'
 
 export type { Runtime } from '#src/helpers/runtime-record'
 
@@ -234,7 +236,8 @@ export interface ControlAnswer {
 export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 export async function requestControl(runtime: Runtime, path: string, timeoutMs = 150000, method: ControlMethod = 'POST', payload?: unknown, headers: Record<string, string> = {}): Promise<ControlAnswer | null> {
-  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), headers)
+  const client = clientLabelFromEnv(process.env)
+  const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), { ...(client === undefined ? {} : { [CLIENT_HEADER]: client }), ...headers })
   if (answer === null)
     return null
 

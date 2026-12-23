@@ -1,6 +1,7 @@
 import type { AppSelf } from '#src/api/mcp'
 import type { SecretsStore } from '#src/config/secrets'
 import type { AcmeChallengeService } from '#src/services/acme-challenge'
+import type { AuditLog } from '#src/services/audit-log'
 import type { AuthService } from '#src/services/auth'
 import type { BackupService } from '#src/services/backups'
 import type { ControlServer } from '#src/services/control-server'
@@ -12,6 +13,7 @@ import type { TlsStore } from '#src/services/tls'
 import type { UiService } from '#src/services/ui'
 import { compress } from 'hono/compress'
 import { createAcmeChallengeRoute } from '#src/api/acme'
+import { createAuditRoute } from '#src/api/audit'
 import { createAuthRoute } from '#src/api/auth/$.routes'
 import { createBackupsRoute } from '#src/api/backups'
 import { createControlRoute } from '#src/api/control'
@@ -35,6 +37,7 @@ import { createWslTemperatureRoute } from '#src/api/wsl-temperature'
 import { errorHandler } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
+import { createAudit } from '#src/middleware/audit'
 import { createAuthGuard } from '#src/middleware/auth'
 import { createBodyLimitGuard } from '#src/middleware/body-limit'
 import { createHostGuard } from '#src/middleware/host'
@@ -62,6 +65,8 @@ export interface AppDeps {
   runtimeToken: string
   /** Where every dispatched MCP tool call is recorded; absent keeps no log (a test may want that). */
   mcpCalls?: McpCallLog
+  /** Where every change asked for is recorded; absent keeps no log. */
+  audit?: AuditLog
   /** `withPersistent` is `down --with-persistent`: end the persistent entries too. */
   onShutdown: (options?: { withPersistent?: boolean }) => Promise<void>
 }
@@ -89,6 +94,10 @@ export function createRootApp(deps: AppDeps) {
     // Before anything else: a rebound public name must not reach a single route.
     .use('*', createHostGuard(() => [...deps.panel.settings.control.allowedHosts, ...deps.proxy.panelHosts()]))
 
+    // Around the guards, so what they refuse is recorded as well.
+    .use('/_hh/*', createAudit(deps))
+    .use('/api/*', createAudit(deps))
+
     // Outside `/api`: no session, but the `run.json` token and a loopback peer.
     .route('/_hh', createControlRoute(deps))
     .route('/_hh', createMcpLocalRoute(deps, self))
@@ -114,6 +123,7 @@ export function createRootApp(deps: AppDeps) {
     .route('/api', createDdnsRoute(deps))
     .route('/api', createProxyRoute(deps))
     .route('/api', createMetricsRoute(deps))
+    .route('/api', createAuditRoute(deps))
     .route('/api', createBackupsRoute(deps))
     .route('/api/workspaces', createWorkspacesRoute(deps))
     .route('/api/servers', createServersRoute(deps))

@@ -1,7 +1,18 @@
 import type { Context } from 'hono'
+import type { ActionOrigin } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { secretEqual } from '#src/helpers/secret-compare'
 import { isLoopbackRequest } from '#src/middleware/loopback'
+import { CLIENT_HEADER, clientLabel } from '#src/shared/client-label'
+
+/**
+ * Who a `/_hh` call is for. `run.json`'s token proves the owner of this machine's files, not a person: a
+ * caller that names itself is an agent or a tool, and one that does not is taken for a person.
+ */
+export function localOrigin(c: Context): ActionOrigin {
+  const client = clientLabel(c.req.header(CLIENT_HEADER))
+  return { actor: client === undefined ? 'user' : 'agent', via: 'cli', ...(client === undefined ? {} : { client }) }
+}
 
 /** Shared by the CLI, the local MCP bridge and the optional detailed health response. */
 export function localControlRefusal(c: Context, runtimeToken: string): 'INVALID_TOKEN' | 'NOT_LOOPBACK' | null {

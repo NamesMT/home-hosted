@@ -1138,7 +1138,7 @@ describe('lifecycle routes', () => {
     await request(created.app, '/api/servers/start-all', 'POST')
     expect(seen.at(-1), 'a route call is not boot').not.toEqual({ actor: 'boot' })
 
-    expect(seen.at(-1)).toEqual({ actor: 'user' })
+    expect(seen.at(-1)).toEqual({ actor: 'user', via: 'open' })
   })
 
   it('passes withPersistent to stop-all only when it is asked for', async () => {
@@ -1154,7 +1154,7 @@ describe('lifecycle routes', () => {
     const asked = await request(created.app, '/api/servers/stop-all?withPersistent=true', 'POST')
     expect(asked.status).toBe(200)
 
-    expect(seen).toEqual([{ withPersistent: false }, { withPersistent: true }])
+    expect(seen).toMatchObject([{ withPersistent: false, actor: 'user' }, { withPersistent: true, actor: 'user' }])
   })
 })
 

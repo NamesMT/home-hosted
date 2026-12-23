@@ -131,6 +131,7 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
     catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     }
+    await (await import('#src/cli/audit')).auditCli('edit', { workspace: options.workspace, id, fields: Object.keys(patch) })
   }
   if (options.json === true) {
     printJson({ server })
@@ -161,6 +162,7 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
     if (entry.persistent === true)
       fail(`"${id}" is persistent and may still be running without the panel — \`${invocation()} up\`, then remove it`)
     store.removeServer(id)
+    await (await import('#src/cli/audit')).auditCli('rm', { workspace: options.workspace, id })
   }
   if (options.json === true) {
     printJson({ ok: true, id })

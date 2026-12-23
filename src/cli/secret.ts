@@ -168,6 +168,7 @@ async function apply(id: string, workspace: string, domain: 'server' | 'job', bo
     else
       secrets.setServerEnv(id, next)
   }
+  await (await import('#src/cli/audit')).auditCli(`secret (${domain})`, { workspace, id, fields: [...Object.keys(body.set ?? {}), ...(body.unset ?? [])] })
 }
 
 /**

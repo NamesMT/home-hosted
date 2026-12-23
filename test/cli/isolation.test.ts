@@ -95,6 +95,7 @@ describe('the pure-symbol table covers the files that exist', () => {
       'account',
       'account-shared',
       'args',
+      'audit',
       'backup-offline',
       'import',
       'import-plan',

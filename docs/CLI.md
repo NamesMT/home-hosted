@@ -489,6 +489,7 @@ then upgrade.
 - Server commands act in the panel's default workspace; `-w/--workspace <id>` picks another.
 - `--home <dir>` and `--project <dir>` (or `HHOSTED_HOME`/`HHOSTED_PROJECT`) work on every command;
   hints name the command as you ran it, `--home` included, so they can be pasted.
+- `HHOSTED_CLIENT=<name>` labels a script's changes in history and the [audit log](SECURITY.md#who-changed-what).
 - Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
   state files.
 
