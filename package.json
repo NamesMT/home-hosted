@@ -1,7 +1,7 @@
 {
   "name": "home-hosted",
   "type": "module",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "packageManager": "pnpm@12.29.0",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
   "mcpName": "io.github.NamesMT/home-hosted",
@@ -209,6 +209,9 @@
       "Use an account with no workspace limit for the backup policy and the temperature command.",
       "Replace `home-hosted token` with `account`: the command is gone.",
       "After upgrading straight from before 0.15, revoke `default-token` if you do not want that API token."
+    ],
+    "0.26.0": [
+      "Add `--scope read,logs,lifecycle` to any script that runs `account shared --create`, to keep what it granted before."
     ]
   }
 }

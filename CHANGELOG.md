@@ -1,6 +1,34 @@
 # Changelog
 
 
+## v0.26.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.25.0...v0.26.0)
+
+### 🚀 Enhancements
+
+- **cli:** ⚠️  Let the shared agent account install servers and publish them by default ([80edfed3](https://github.com/NamesMT/home-hosted/commit/80edfed3))
+
+### 🩹 Fixes
+
+- **auth:** Keep the accounts and the auth switch from a session or data restore without `admin` ([047c72a5](https://github.com/NamesMT/home-hosted/commit/047c72a5))
+
+### 📦 Build
+
+- **release:** List only the upgrade notes since the last breaking release ([2d06c154](https://github.com/NamesMT/home-hosted/commit/2d06c154))
+
+### ✅ Tests
+
+- Retry a temp folder Windows has not released yet ([cc761ba8](https://github.com/NamesMT/home-hosted/commit/cc761ba8))
+
+#### ⚠️ Breaking Changes
+
+- **cli:** ⚠️  Let the shared agent account install servers and publish them by default ([80edfed3](https://github.com/NamesMT/home-hosted/commit/80edfed3))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.25.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.24.9...v0.25.0)
