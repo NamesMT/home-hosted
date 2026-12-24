@@ -209,6 +209,12 @@ describe('response enums are extensible, request enums are not', () => {
     return found
   }
 
+  it('gives the defaults a request may leave out', async () => {
+    const { paths } = await spec() as any
+    const body = paths['/api/proxy/engine'].post.requestBody.content['application/json'].schema
+    expect(JSON.stringify(body)).toContain('"default"')
+  })
+
   it('widens the enums in a response', async () => {
     const doc = await spec()
     const serverView = (doc.components?.schemas as Record<string, unknown> | undefined)?.ServerView

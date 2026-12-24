@@ -1,7 +1,10 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ResolverReturnType } from 'hono-openapi'
-import { resolver } from 'hono-openapi'
+import { loadVendor, resolver } from 'hono-openapi'
 import { apiErrorSchema } from '#src/shared/contracts'
+
+// The stock converter drops every `default` in some releases, and npm picks the release, not our lockfile.
+loadVendor('arktype', { toJSONSchema: (schema, options) => (schema as unknown as { toJsonSchema: (options?: unknown) => never }).toJsonSchema(options) })
 
 /** A JSON response body for `describeRoute`. Only ArkType (Standard Schema) schemas go in here. */
 export function jsonBody(schema: StandardSchemaV1): { 'application/json': { schema: ResolverReturnType } } {

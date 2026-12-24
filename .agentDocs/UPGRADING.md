@@ -6,6 +6,11 @@ oldest first, above the changelog in the GitHub release body. One bold sentence 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
+## 0.27.0
+
+**In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text.**
+The wording changed: it no longer repeats the refused value, as in `port must be at most 65535 (was 99999)`.
+
 ## 0.26.0
 
 **Add `--scope read,logs,lifecycle` to any script that runs `account shared --create`, to keep what it granted
