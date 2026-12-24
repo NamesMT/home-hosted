@@ -1,8 +1,8 @@
 # Upgrading
 
 What a person must **do** when upgrading, one `## <version>` section per release.
-`scripts/release-notes.mjs` puts every section up to the released version, oldest first, above the
-changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
+`scripts/release-notes.mjs` puts the sections since the last breaking release (0.25.3 starts at 0.25.0),
+oldest first, above the changelog in the GitHub release body. One bold sentence per action, at most one line of detail; a
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 

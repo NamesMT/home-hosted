@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Prints the GitHub release body for one version: every `.agentDocs/UPGRADING.md` section up to it,
- * then the version's CHANGELOG.md section (written earlier by changelogen).
+ * Prints the GitHub release body for one version: the `.agentDocs/UPGRADING.md` sections of its
+ * breaking line up to it (0.25.3 starts at 0.25.0), then the version's CHANGELOG.md section (written earlier by changelogen).
  *
  *   node scripts/release-notes.mjs <version>
  */
@@ -11,6 +11,8 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import semver from 'semver'
 import { upgradingSections } from './upgrading.mjs'
+
+const OLDER = 'Coming from an older release? See [every upgrade note](https://github.com/NamesMT/home-hosted/blob/main/.agentDocs/UPGRADING.md).'
 
 const version = (process.argv[2] ?? '').trim().replace(/^v/, '')
 if (semver.valid(version) !== version) {
@@ -46,14 +48,17 @@ if (!changelog) {
   process.exit(1)
 }
 
-const migrations = upgradingSections(version)
-// Several sections get a sub-heading each, so a reader can tell which release each belongs to.
+/** Below 1.0 a minor may break; from 1.0 only a major. */
+const breakingLine = value => semver.major(value) === 0 ? `0.${semver.minor(value)}` : `${semver.major(value)}`
+
+const migrations = upgradingSections(version).filter(entry => breakingLine(entry.version) === breakingLine(version))
+// Named, unless the only one is this release's own.
 const migration = migrations.length === 0
   ? null
   : migrations
-      .map(entry => (migrations.length === 1 ? entry.body : `### ${entry.version}\n\n${entry.body}`))
+      .map(entry => (migrations.length === 1 && entry.version === version ? entry.body : `### ${entry.version}\n\n${entry.body}`))
       .join('\n\n')
 
 process.stdout.write(migration === null
   ? `${changelog}\n`
-  : `## Upgrading\n\n${migration}\n\n---\n\n${changelog}\n`)
+  : `## Upgrading\n\n${migration}\n\n${OLDER}\n\n---\n\n${changelog}\n`)

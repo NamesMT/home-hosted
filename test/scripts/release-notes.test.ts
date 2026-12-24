@@ -43,13 +43,13 @@ function notes(dir: string, version: string): string {
   return result.stdout
 }
 
-const THREE = [
+const SECTIONS = [
+  { version: '0.16.2', body: '**Restart the proxy.**' },
   { version: '0.16.0', body: '**Jobs left the server entry.** Run `home-hosted migrate`.' },
   { version: '0.15.0', body: '**A password is now an account.** Sign in as `default`.' },
-  { version: '0.14.0', body: '**Exposing the panel needs 12 characters.**' },
 ]
 
-describe('release-notes carries every pending migration', () => {
+describe('release-notes carries the migrations since the last breaking release', () => {
   it('omits later prereleases and the stable release from a preview', () => {
     const dir = project({
       version: '1.0.0-rc.2',
@@ -67,29 +67,23 @@ describe('release-notes carries every pending migration', () => {
   })
 
   it('rejects empty notes even when upgrade instructions exist', () => {
-    const dir = project({ version: '1.0.0', sections: THREE })
+    const dir = project({ version: '1.0.0', sections: SECTIONS })
     fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '## v1.0.0\n \n## v0.9.0\nOld')
     expect(() => notes(dir, '1.0.0')).toThrow(/empty CHANGELOG/)
   })
 
-  it('includes all earlier sections, not only the one whose number matches', () => {
-    const dir = project({ version: '0.16.0', sections: THREE })
-    const body = notes(dir, '0.16.0')
-
-    expect(body).toContain('Jobs left the server entry')
-    expect(body, 'the account migration was dropped').toContain('A password is now an account')
-    expect(body, 'the exposure migration was dropped').toContain('Exposing the panel needs 12 characters')
+  it('lists its own breaking line oldest first, and links to the rest', () => {
+    const body = notes(project({ version: '0.16.3', sections: SECTIONS }), '0.16.3')
+    expect(body).toMatch(/### 0\.16\.0\n[\s\S]*Jobs left[\s\S]*### 0\.16\.2\n[\s\S]*Restart the proxy/)
+    expect(body, 'an earlier line has its own release page').not.toContain('A password is now an account')
+    expect(body).toContain('.agentDocs/UPGRADING.md')
   })
 
-  it('orders them oldest first, which is the order they must be applied', () => {
-    const dir = project({ version: '0.16.0', sections: THREE })
-    const body = notes(dir, '0.16.0')
-
-    const exposure = body.indexOf('Exposing the panel needs 12 characters')
-    const accounts = body.indexOf('A password is now an account')
-    const jobs = body.indexOf('Jobs left the server entry')
-    expect(exposure).toBeLessThan(accounts)
-    expect(accounts).toBeLessThan(jobs)
+  it('takes a major for the line from 1.0 on', () => {
+    const sections = [{ version: '1.2.0', body: '**Since 1.2.**' }, { version: '1.0.0', body: '**Since 1.0.**' }, { version: '0.16.0', body: '**Before 1.0.**' }]
+    const body = notes(project({ version: '1.3.0', sections }), '1.3.0')
+    expect(body).toMatch(/Since 1\.0[\s\S]*Since 1\.2/)
+    expect(body).not.toContain('Before 1.0')
   })
 
   it('leaves out a section for a later release', () => {
@@ -105,18 +99,14 @@ describe('release-notes carries every pending migration', () => {
     expect(body, 'a later release leaked into this body').not.toContain('A future change nobody should read yet')
   })
 
-  it('prints one section without a sub-heading, and several with them', () => {
-    const single = project({ version: '0.14.0', sections: [{ version: '0.14.0', body: '**Only one change.**' }] })
-    expect(notes(single, '0.14.0')).not.toContain('### 0.14.0')
-
-    const many = project({ version: '0.16.0', sections: THREE })
-    const body = notes(many, '0.16.0')
-    for (const version of ['0.14.0', '0.15.0', '0.16.0'])
-      expect(body, `no sub-heading for ${version}`).toContain(`### ${version}`)
+  it('names a section unless it is the release\'s own and the only one', () => {
+    const sections = SECTIONS.slice(1)
+    expect(notes(project({ version: '0.16.0', sections }), '0.16.0')).not.toContain('### 0.16.0')
+    expect(notes(project({ version: '0.16.1', sections }), '0.16.1')).toContain('### 0.16.0')
   })
 
   it('puts the migration above the changelog, not buried under it', () => {
-    const dir = project({ version: '0.16.0', sections: THREE })
+    const dir = project({ version: '0.16.0', sections: SECTIONS })
     const body = notes(dir, '0.16.0')
 
     const upgrading = body.indexOf('## Upgrading')
@@ -128,8 +118,8 @@ describe('release-notes carries every pending migration', () => {
   })
 
   it('ships the changelog alone when nothing needs a migration', () => {
-    const dir = project({ version: '0.14.0', sections: [] })
-    const body = notes(dir, '0.14.0')
+    const dir = project({ version: '0.17.0', sections: SECTIONS })
+    const body = notes(dir, '0.17.0')
     expect(body).toContain('- something')
     expect(body).not.toContain('## Upgrading')
   })

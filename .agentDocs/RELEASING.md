@@ -72,11 +72,11 @@ at **module load**.
 ## Upgrade notes
 
 The CHANGELOG lists what changed, never what a person must do. Anything someone must act on goes in
-[UPGRADING.md](UPGRADING.md) under `## <version>`, and `scripts/release-notes.mjs` lifts every section
-up to the released version into the release body (`test/scripts/release-notes.test.ts`). Write **one
+[UPGRADING.md](UPGRADING.md) under `## <version>`, and `scripts/release-notes.mjs` lifts the sections
+of the released version's breaking line (0.25.3 starts at 0.25.0) into the release body (`test/scripts/release-notes.test.ts`). Write **one
 section for the version actually dispatched**, however many migrations the release contains.
 
-Panels with the update check on show the same notes before anyone upgrades. The workflow runs
+Panels with the update check on show the notes for every release they would skip, before anyone upgrades. The workflow runs
 `node scripts/upgrade-notes.mjs --write <version>`, which copies the **bold sentence opening each
 paragraph** into `package.json#upgradeNotes` (`{ "0.24.0": ["…"] }`) and folds it into the release
 commit; npm serves that field with the version's metadata. Never write the field by hand. So, in a section:
