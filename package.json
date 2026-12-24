@@ -127,8 +127,8 @@
     "arktype": "^2.2.8",
     "citty": "^0.2.2",
     "consola": "^3.4.2",
-    "hono": "^4.13.27",
-    "hono-openapi": "^1.3.5",
+    "hono": "^5.0.5",
+    "hono-openapi": "^1.7.0",
     "srvx": "^1.0.6",
     "std-env": "^4.3.0"
   },

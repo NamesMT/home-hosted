@@ -11,7 +11,7 @@ import { errorHandler } from '#src/helpers/error'
 import { parseOrThrow } from '#src/helpers/validate'
 import { apiErrorSchema } from '#src/shared/contracts'
 
-/** Hono rethrows a thrown primitive instead of calling `onError`, so those branches are reached directly. */
+/** The branches no route can reach on demand. */
 function direct(error: unknown): { status: number, body: ApiErrorBody } {
   let captured: { status: number, body: ApiErrorBody } | null = null
   const context = {
@@ -80,16 +80,8 @@ describe('errorHandler over the wire', () => {
     expect(body.code).toBe('TYPEERROR')
   })
 
-  it('does not reach onError for a thrown primitive — Hono rethrows it', async () => {
-    let caught: unknown = 'nothing was thrown'
-    try {
-      await appThrowing('just a string').request('/')
-    }
-    catch (error) {
-      caught = error
-    }
-
-    expect(caught).toBe('just a string')
+  it('answers a thrown primitive too', async () => {
+    expect(await throughHono('just a string')).toMatchObject({ status: 500, body: { message: 'just a string', code: 'INTERNAL_ERROR' } })
   })
 })
 
@@ -101,7 +93,7 @@ describe('errorHandler branch by branch', () => {
     expect('detail' in body).toBe(false)
   })
 
-  it('stringifies a non-error, which only a direct call can produce', () => {
+  it('stringifies a non-error', () => {
     expect(direct('just a string')).toEqual({ status: 500, body: { message: 'just a string', code: 'INTERNAL_ERROR' } })
     expect(direct(42)).toEqual({ status: 500, body: { message: '42', code: 'INTERNAL_ERROR' } })
     expect(direct(undefined)).toEqual({ status: 500, body: { message: 'undefined', code: 'INTERNAL_ERROR' } })

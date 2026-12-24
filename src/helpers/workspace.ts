@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import type { WorkspaceRuntime } from '#src/services/panel'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
+import { routePath } from 'hono/route'
 import { WorkspaceError } from '#src/config/workspaces'
 import { guardIdentity } from '#src/middleware/auth'
 import { lazy } from '#src/shared/lazy'
@@ -36,7 +37,7 @@ export function workspaceOf(c: Context, deps: { panel: { requireWorkspace: (id?:
   const valid = (c.req.valid as (target: 'query') => { workspace?: unknown } | undefined)('query')
   // A route without the query validator would silently act on the default workspace.
   if (valid === undefined)
-    throw new Error(`${c.req.method} ${c.req.routePath} reads ?workspace= without validate('query', …)`)
+    throw new Error(`${c.req.method} ${routePath(c)} reads ?workspace= without validate('query', …)`)
   const id = typeof valid.workspace === 'string' ? valid.workspace : undefined
   return requireWorkspace(selected => deps.panel.requireWorkspace(selected), id)
 }
