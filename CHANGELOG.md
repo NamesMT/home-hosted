@@ -1,6 +1,28 @@
 # Changelog
 
 
+## v0.27.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.26.0...v0.27.0)
+
+### 🩹 Fixes
+
+- **api:** Publish every default in the OpenAPI spec, whichever converter npm installs ([ce2e842e](https://github.com/NamesMT/home-hosted/commit/ce2e842e))
+
+### 📦 Build
+
+- **deps:** Upgrade to hono 5 ([c3dcf0e5](https://github.com/NamesMT/home-hosted/commit/c3dcf0e5))
+- **deps:** Upgrade to arktype 3 ([450d7f39](https://github.com/NamesMT/home-hosted/commit/450d7f39))
+- **deps:** Upgrade knip 6, eslint-config 10, i18n-micro 2, spreadsheet-i18n 0.4 and every minor ([05f06d1c](https://github.com/NamesMT/home-hosted/commit/05f06d1c))
+
+### ✅ Tests
+
+- Give a slow Windows runner time for two resource samples ([b1cff841](https://github.com/NamesMT/home-hosted/commit/b1cff841))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.26.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.25.0...v0.26.0)

@@ -1,7 +1,7 @@
 {
   "name": "home-hosted",
   "type": "module",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "packageManager": "pnpm@12.29.0",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
   "mcpName": "io.github.NamesMT/home-hosted",
@@ -212,6 +212,9 @@
     ],
     "0.26.0": [
       "Add `--scope read,logs,lifecycle` to any script that runs `account shared --create`, to keep what it granted before."
+    ],
+    "0.27.0": [
+      "In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text."
     ]
   }
 }
