@@ -31,8 +31,9 @@ describe.concurrent('supervisor', () => {
     const signalsAtStart = harness.stateChanges()
 
     const sampledAt: number[] = []
-    // Resources are sampled every 5 s; two distinct samples prove they keep moving.
-    const deadline = Date.now() + 14000
+    // Resources are sampled every 5 s, and reading them is slow on a busy Windows runner; two distinct
+    // samples prove they keep moving.
+    const deadline = Date.now() + 45_000
     while (new Set(sampledAt.filter(value => value > 0)).size < 2 && Date.now() < deadline) {
       sampledAt.push(view(supervisor, 'idle').resources?.sampledAt ?? 0)
       await new Promise(resolve => setTimeout(resolve, 200))
@@ -43,7 +44,7 @@ describe.concurrent('supervisor', () => {
     expect(harness.stateChanges()).toBeGreaterThan(signalsAtStart)
     expect(view(supervisor, 'idle').status).toBe('running')
     expect(view(supervisor, 'idle').health).toBe('disabled')
-  })
+  }, 60_000)
 
   it('detaches from the store when disposed', async () => {
     const harness = await makeSupervisor([])
