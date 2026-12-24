@@ -122,3 +122,20 @@ export function isInsideResolved(parent: string, child: string): boolean {
   // Both sides resolve, so a symlinked ancestor (`/var` on macOS) cancels out.
   return isInside(resolveExisting(path.resolve(parent)), resolveExisting(path.resolve(child)))
 }
+
+/**
+ * Every file name the panel writes a secret into. A secrets document reaches an archive only through
+ * `copySecrets`, so the raw data copy, out or back, refuses these names wherever a declared tree holds them.
+ */
+const SECRET_FILE_NAMES = ['.control-secrets.json', '.secrets.json', '.shared-credential', '.shared-credential.next'] as const
+
+/** The live name, or the temp name `writeFileAtomic` leaves behind if it crashed before the rename. */
+const SECRET_DOCUMENT_NAMES = new RegExp(
+  // `i`, because a case-insensitive filesystem can give the hex suffix back in either case.
+  `^(?:${SECRET_FILE_NAMES.map(name => name.replaceAll('.', '\\.')).join('|')})(?:\\.\\d+\\.[0-9a-f]{8}\\.tmp)?$`,
+  'i',
+)
+
+export function isSecretDocument(name: string): boolean {
+  return SECRET_DOCUMENT_NAMES.test(name)
+}

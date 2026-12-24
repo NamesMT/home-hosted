@@ -13,30 +13,13 @@ import { isInside } from '#src/helpers/path-inside'
 import { ensureStateDir } from '#src/helpers/paths'
 import { appVersion } from '#src/helpers/version'
 import { hookFailure, runBackupHook } from '#src/providers/backup-hook'
-import { MANIFEST, REGISTRY, resolveExisting } from '#src/services/backups/archive-safety'
+import { isSecretDocument, MANIFEST, REGISTRY, resolveExisting } from '#src/services/backups/archive-safety'
 import { declaredData, slugifyPath } from '#src/services/backups/paths'
 import { readText } from '#src/services/backups/sources'
 import { selectionOf } from '#src/shared/backup-scope'
 import { isGeneratedPath } from '#src/shared/generated'
 
 /** Copies what a backup asked for into a staging tree, ending with the manifest. Nothing here writes an archive. */
-
-/**
- * Every file name the panel writes a secret into. A secrets document reaches an archive only through
- * `copySecrets`, so the raw data copy refuses these names wherever a declared tree holds them.
- */
-const SECRET_FILE_NAMES = ['.control-secrets.json', '.secrets.json', '.shared-credential', '.shared-credential.next'] as const
-
-/** The live name, or the temp name `writeFileAtomic` leaves behind if it crashed before the rename. */
-const SECRET_DOCUMENT_NAMES = new RegExp(
-  // `i`, because a case-insensitive filesystem can give the hex suffix back in either case.
-  `^(?:${SECRET_FILE_NAMES.map(name => name.replaceAll('.', '\\.')).join('|')})(?:\\.\\d+\\.[0-9a-f]{8}\\.tmp)?$`,
-  'i',
-)
-
-function isSecretDocument(name: string): boolean {
-  return SECRET_DOCUMENT_NAMES.test(name)
-}
 
 /** True when the tree at `root` contains at least one file (stops at the first). */
 function holdsAnyFile(root: string): boolean {

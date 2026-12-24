@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
-import { requireSession } from '#src/api/session-required'
+import { requireOwner, requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { mergeGroup } from '#src/config/patch'
 import { afterResponse } from '#src/helpers/deferred'
@@ -132,10 +132,9 @@ export function createSettingsRoute(deps: AppDeps) {
       if (proxyExposure !== null)
         throw new DetailedError(proxyExposure, { statusCode: 400, code: 'PROXY_EXPOSURE_BLOCKED' })
 
-      // Switching auth off needs a session, like clearing the password or restoring `global:secrets`;
-      // turning it on stays open to a token.
-      if (patch.control?.auth?.enabled === false)
-        requireSession(c, deps, 'switching authentication off', `${invocation()} account disable-auth`)
+      // Switching auth off is the owner's, like restoring `global:secrets`; turning it on stays open to a token.
+      if (patch.control?.auth?.enabled === false && current.auth.enabled)
+        requireOwner(c, deps, 'switching authentication off', `${invocation()} account disable-auth`)
 
       // Said now, while the page is still connected: the move itself happens after the answer.
       const port = patch.control?.port

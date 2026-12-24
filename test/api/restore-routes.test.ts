@@ -114,6 +114,27 @@ describe('the two restore routes', () => {
     expect(onDisk()).toBe(false)
   })
 
+  it('are refused to a session without admin, for the credentials and for authentication', async () => {
+    const { created, name, api } = await setup()
+    const secret = 'an-agent-secret-of-its-own'
+    created.globalSecrets.createAccount({ id: 'agents', scopes: ['read', 'logs', 'lifecycle', 'config', 'proxy'], secret })
+    const login = await created.app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'agents', secret }) })
+    const session = { authorization: '', cookie: login.headers.get('set-cookie')!.split(';')[0]! }
+    const refused = { status: 403, body: { code: 'TOKEN_SCOPE' } }
+
+    expect(await api({ name, confirm: true, include: ['global:secrets'] }, session)).toMatchObject(refused)
+    expect(created.globalSecrets.account('agents'), 'nothing was restored').not.toBeNull()
+    expect(await api({ name, confirm: true, include: ['global:settings'] }, session), 'config is enough').toMatchObject({ status: 200 })
+
+    created.settings.updateControl({ auth: { enabled: false } })
+    const open = (await created.backups.create({})).file!.name
+    created.settings.updateControl({ auth: { enabled: true } })
+    expect(await api({ name: open, confirm: true, include: ['global:settings'] }, session)).toMatchObject(refused)
+    const off = await created.app.request('/api/settings', { method: 'PATCH', headers: { 'cookie': session.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ control: { auth: { enabled: false } } }) })
+    expect({ status: off.status, body: await off.json() }).toMatchObject(refused)
+    expect(created.settings.control.auth.enabled).toBe(true)
+  })
+
   it('take a folder in the backups directory for no archive', async () => {
     const { created, api, local } = await setup()
     fs.mkdirSync(path.join(created.backups.directory, 'uploads'), { recursive: true })

@@ -921,6 +921,39 @@ describe('backup service', () => {
     expect(fs.readFileSync(fixture.globalSecretsPath, 'utf8')).toContain('hash')
   })
 
+  it('never writes the panel\'s accounts or settings through a data path, whatever the archive calls it', async () => {
+    const attempt = async (pick: (fixture: Fixture) => string, files: Record<string, string>) => {
+      const base = await makeFixture()
+      const target = pick(base)
+      const before = [base.globalSecretsPath, base.globalSettingsPath].map(file => fs.readFileSync(file, 'utf8'))
+      const archive = path.join(base.root, 'edited.zip')
+      await makeZip(archive, {
+        'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), hostname: 'h', data: [{ slug: 'x', path: '/decoy.json', origin: 'global' }] }),
+        ...files,
+      })
+      const service = new BackupService({ dataRoot: base.dataRoot, getConfig: () => ({ ...base.config, dir: path.join(base.root, 'archives') }), getSources: () => ({ ...base.sources, includePaths: [target] }) })
+      const plan = await service.restore(archive, { confirm: true })
+      expect([base.globalSecretsPath, base.globalSettingsPath].map(file => fs.readFileSync(file, 'utf8')), target).toEqual(before)
+      return { base, target, plan }
+    }
+
+    const linked = (fixture: Fixture): string => {
+      const link = path.join(fixture.root, 'notes.json')
+      fs.symlinkSync(fixture.globalSecretsPath, link)
+      return link
+    }
+    const aliases = process.platform === 'win32' ? [] : [linked]
+    for (const pick of [(fixture: Fixture) => fixture.globalSecretsPath, (fixture: Fixture) => fixture.globalSettingsPath, ...aliases]) {
+      const { target, plan } = await attempt(pick, { 'data/x': '{"evil":true}' })
+      expect(plan.items.find(item => item.label === target)).toMatchObject({ restorable: false, note: expect.stringContaining('never restored as data') })
+      expect(plan.applied).toEqual([])
+    }
+
+    const { base, plan } = await attempt(fixture => fixture.dataRoot, { 'data/x/.control-secrets.json': '{"evil":true}', 'data/x/settings.json': '{"evil":true}', 'data/x/kept.txt': 'kept' })
+    expect(plan.applied, 'the rest of the tree still lands').toEqual([base.dataRoot])
+    expect(fs.readFileSync(path.join(base.dataRoot, 'kept.txt'), 'utf8')).toBe('kept')
+  })
+
   it('resolves the backup\'s `{projectDir}` declaration against this instance', async () => {
     const fixture = await makeFixture()
     const declared = path.join(projectDir, 'data', '.9router')

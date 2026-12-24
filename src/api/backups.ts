@@ -9,7 +9,7 @@ import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute, resolver } from 'hono-openapi'
 import { createBackup, restoreBackup, storedArchive } from '#src/api/backup-ops'
-import { requireSession } from '#src/api/session-required'
+import { requireOwner } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
@@ -186,11 +186,11 @@ export function createBackupsRoute(deps: AppDeps) {
           ...request,
           archive,
           confirm,
-          // Restoring `global:secrets` replaces every account, so it needs a session, like editing one.
-          authorizeCredentials: () => requireSession(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`),
+          // Restoring `global:secrets` replaces every account, so it is the owner's, like editing one.
+          authorizeCredentials: () => requireOwner(c, deps, 'restoring the panel\'s own credentials', `${invocation()} backup restore`),
           authorizeAuthOff: () => {
             if (deps.panel.settings.control.auth.enabled)
-              requireSession(c, deps, 'restoring settings that switch authentication off', `${invocation()} backup restore`)
+              requireOwner(c, deps, 'restoring settings that switch authentication off', `${invocation()} backup restore`)
           },
         })
         // A wrong or missing password is a prompt, not a failure.

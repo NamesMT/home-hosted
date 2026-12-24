@@ -120,7 +120,7 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
   }
   catch (error) {
     // The caller's refusal keeps its status; it comes before every write.
-    if (error instanceof DetailedError && error.code === 'SESSION_REQUIRED')
+    if (error instanceof DetailedError && (error.code === 'SESSION_REQUIRED' || error.code === 'TOKEN_SCOPE'))
       throw error
     // Extraction precedes every write, so a rejected password changed nothing.
     if (isInvalidPassword(error))

@@ -4,6 +4,7 @@ import type { AuthIdentity } from '#src/services/auth'
 import { DetailedError } from '@namesmt/utils'
 import { invocation } from '#src/cli/io'
 import { accessRefusal, guardIdentity, requestIdentity } from '#src/middleware/auth'
+import { tokenAllows } from '#src/shared/api-scopes'
 
 /**
  * The one rule for an operation a bearer credential must not perform (it could escalate past its
@@ -27,4 +28,14 @@ export function requireSession(c: Context, deps: Pick<AppDeps, 'auth'>, what: st
       throw refusal
   }
   return identity
+}
+
+/**
+ * `requireSession`, and an account that signed in must hold `admin`: for what would hand over the panel on a
+ * `config` route. No account means `requireSession` let this machine in, which is as trusted as the CLI.
+ */
+export function requireOwner(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint?: string): void {
+  const { account } = requireSession(c, deps, what, hint)
+  if (account !== undefined && !tokenAllows(account.scopes, 'admin'))
+    throw new DetailedError(`${what} needs an account with the \`admin\` scope`, { statusCode: 403, code: 'TOKEN_SCOPE', detail: { needed: 'admin', held: account.scopes } })
 }

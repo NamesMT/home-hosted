@@ -3,7 +3,7 @@ import type { RestoreItem } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { copyTree } from '#src/helpers/copy-tree'
-import { isInsideResolved } from '#src/services/backups/archive-safety'
+import { isInsideResolved, isSecretDocument, resolveExisting } from '#src/services/backups/archive-safety'
 import { declaredData, legacySlug } from '#src/services/backups/paths'
 import { itemWriters } from '#src/services/backups/restore-plan'
 import { selectedBy } from '#src/shared/backup-scope'
@@ -67,6 +67,20 @@ function safeSlug(slug: unknown): string | null {
 }
 
 /**
+ * The panel's accounts, secrets and settings come back only as their own items, which check who asks.
+ * An archive's data is whatever its maker put there, and an entry may declare any path.
+ */
+function panelFiles(ctx: RestoreContext): (destination: string) => boolean {
+  const resolved = (target: string): string => resolveExisting(path.resolve(target))
+  // Case-blind, as the filesystem may be.
+  const settings = resolved(ctx.sources.globalSettingsPath).toLowerCase()
+  return (destination) => {
+    const file = resolved(destination)
+    return isSecretDocument(path.basename(file)) || file.toLowerCase() === settings
+  }
+}
+
+/**
  * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
  * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
  */
@@ -76,6 +90,7 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
 
   const { archiveAll, archiveTargets, instanceTargets } = collectDataTargets(ctx, global)
 
+  const isPanelFile = panelFiles(ctx)
   const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
 
   // Running entries, read at plan time so a dry run names the same paths the apply replaces.
@@ -112,6 +127,11 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
       continue
     }
 
+    if (isPanelFile(target.path)) {
+      addItem({ ...base, note: 'the panel\'s own file, never restored as data' }, null, aliases)
+      continue
+    }
+
     // Recorded at plan time, so a dry run shows what to stop before applying.
     const ownerId = target.origin.split(':')[0] ?? ''
     // The same rule as `addItem`, so an alias counts as covering the path.
@@ -123,7 +143,7 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
       { ...base, restorable: true, ...(target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }) },
       // `cpSync` follows symlinks already in the destination, so each destination is checked where the
       // link resolves; links themselves are never recreated.
-      () => copyTree(from, target.path, (_source, destination) => isInsideResolved(target.path, destination)),
+      () => copyTree(from, target.path, (_source, destination) => isInsideResolved(target.path, destination) && !isPanelFile(destination)),
       aliases,
     )
   }
