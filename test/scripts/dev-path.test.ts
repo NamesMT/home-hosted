@@ -14,7 +14,7 @@ const scratch: string[] = []
 
 afterEach(() => {
   for (const dir of scratch.splice(0))
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 /** `PATH` without the directories that hold node or pnpm: an editor task or a unit may have neither. */
