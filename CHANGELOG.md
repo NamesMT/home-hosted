@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.27.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.27.0...v0.27.1)
+
+### 🔥 Performance
+
+- **ui:** Precompile every schema, so the UIs no longer ship arktype's parser ([626c73e0](https://github.com/NamesMT/home-hosted/commit/626c73e0))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.27.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.26.0...v0.27.0)
