@@ -14,6 +14,10 @@ export default antfu(
   },
   {
     rules: {
+      // Pure line-breaking, over the whole codebase.
+      'antfu/reasonable-newline': 'off',
+      // `errorHandler` answers with the error's name, so the class is part of the API.
+      'unicorn/prefer-type-error': 'off',
       'style/max-statements-per-line': ['error', { max: 2 }],
       /*
        * A component a template uses but never imports compiles, typechecks and renders as an inert

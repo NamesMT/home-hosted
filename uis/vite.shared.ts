@@ -70,7 +70,10 @@ export function createUiConfig(uiDir: string) {
       outDir: 'dist',
       emptyOutDir: true,
       // These UIs are hand-rolled and small; one chunk keeps the first paint cheap.
-      chunkSizeWarningLimit: 900,
+      chunkSizeWarningLimit: 1100,
+      // Reka loads a popover's content on demand. A page open through an upgrade has lost that file, and
+      // its confirmations would not open: keep it all in what the page loads first.
+      rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'reka', test: /node_modules[\\/]reka-ui/ }] } } },
     },
     server: {
       host: '127.0.0.1',

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import RetryCertificateButton from '../src/components/proxy/RetryCertificateButton.vue'
 
@@ -18,8 +18,9 @@ describe('the retry certificate button', () => {
     await button.find('button').trigger('click')
     await nextTick()
 
+    // Reka imports the content on the first open.
+    await vi.waitFor(() => expect(button.text()).toContain('Ask the CA again for git.example.com?'))
     expect(button.emitted('confirm')).toBeUndefined()
-    expect(button.text()).toContain('Ask the CA again for git.example.com?')
   })
 
   it('retries only from the explicit choice, and says what it costs', async () => {

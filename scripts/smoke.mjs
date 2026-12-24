@@ -516,7 +516,9 @@ async function main() {
           noise.push(`console: ${message.text().slice(0, 160)}`)
       })
       page.on('requestfailed', (request) => {
-        if (request.url().startsWith(base))
+        // Leaving a page ends its live stream, which Playwright reports from 1.66 on.
+        const left = request.failure()?.errorText === 'net::ERR_ABORTED' && new URL(request.url()).pathname === '/api/events'
+        if (request.url().startsWith(base) && !left)
           noise.push(`request failed: ${request.url().slice(base.length)} (${request.failure()?.errorText ?? '?'})`)
       })
       return noise

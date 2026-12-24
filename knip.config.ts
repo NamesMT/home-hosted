@@ -20,10 +20,13 @@ const config: KnipConfig = {
     'test/support/changed-since-commit.ts',
   ],
 
-  project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue}', 'uis/shared/**/*.ts'],
+  project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue,css}', 'uis/shared/**/*.ts'],
 
-  // CSS @import and binary-only vue-tsc are invisible to the module graph.
-  ignoreDependencies: ['tailwindcss', 'vue-tsc'],
+  // Run as a binary only.
+  ignoreDependencies: ['vue-tsc'],
+
+  // System programs, each called only where it exists.
+  ignoreBinaries: ['magick', 'openssl', 'rsvg-convert', 'script', 'vm_stat'],
 
   /**
    * UI lib barrels re-export @shared/* for local views; composable refs and types are read by
