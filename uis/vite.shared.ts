@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { precompile } from '@ark/aot/unplugin'
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
@@ -45,6 +46,20 @@ function brandFavicons(): Plugin {
 const devUiPort = Number(process.env.HHOSTED_DEV_UI_PORT ?? 6601)
 const devPanel = process.env.HHOSTED_DEV_PANEL ?? 'http://127.0.0.1:6600'
 
+/** A UI only validates with a schema. The build fails on a read it can see of what this leaves out. */
+const VALIDATE_ONLY = {
+  'meta': false,
+  '~standard': false,
+  'methods': false,
+  'withContext': false,
+  'expression': false,
+  'description': false,
+  'json': false,
+  'toJSON': false,
+  'toJsonSchema': false,
+  '~standard.jsonSchema': false,
+} as const
+
 /**
  * Every UI under `uis/` is a Vite app rooted at its own directory.
  * `@server` is types-only (the typed RPC client) — never import runtime server code.
@@ -54,12 +69,15 @@ export function createUiConfig(uiDir: string) {
     root: uiDir,
     plugins: [
       vue(),
+      // Not in dev, where Vue reads a template through `$setup`, which the precompiler cannot follow.
+      ...(command === 'build' ? [precompile.vite({ preset: 'smallest', prune: false, members: VALIDATE_ONLY, tsconfig: `${uiDir}tsconfig.json` })] : []),
       tailwindcss(),
       brandFavicons(),
       ...(command === 'serve' ? [vueDevTools()] : []),
     ],
     resolve: {
       alias: {
+        '#src/shared/lazy': `${repoRoot}${command === 'build' ? 'uis/precompiled-lazy.ts' : 'src/shared/lazy.ts'}`,
         '@': `${uiDir}src`,
         '@shared': `${repoRoot}src/shared`,
         '@ui-shared': `${repoRoot}uis/shared`,
@@ -70,7 +88,7 @@ export function createUiConfig(uiDir: string) {
       outDir: 'dist',
       emptyOutDir: true,
       // These UIs are hand-rolled and small; one chunk keeps the first paint cheap.
-      chunkSizeWarningLimit: 1100,
+      chunkSizeWarningLimit: 900,
       // Reka loads a popover's content on demand. A page open through an upgrade has lost that file, and
       // its confirmations would not open: keep it all in what the page loads first.
       rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'reka', test: /node_modules[\\/]reka-ui/ }] } } },

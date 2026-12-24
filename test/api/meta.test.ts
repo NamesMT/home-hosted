@@ -149,11 +149,13 @@ describe('panel metadata', () => {
     const created = await fixture({ views: [makeView('web')] })
     const body = await (await created.app.request('/api/meta')).json() as Meta
 
-    const { sseEventNames } = await import('#src/shared/contracts')
-    expect(body.events).toEqual(sseEventNames())
-    expect(sseEventNames(), 'a frame schema lost its literal `type`, so the announcement misses it').toEqual(
-      expect.arrayContaining(['hello', 'state', 'server', 'log', 'ping']),
-    )
+    const { sseLogFrameSchema, ssePingFrameSchema, sseServerFrameSchema, sseStateFrameSchema } = await import('#src/shared/contracts')
+    const names = [sseStateFrameSchema, sseServerFrameSchema, sseLogFrameSchema, ssePingFrameSchema].flatMap((schema) => {
+      // A single literal renders as `const`, a union as `enum`.
+      const { type } = (schema.toJsonSchema() as { properties: { type: { const?: string, enum?: string[] } } }).properties
+      return type.enum ?? [type.const]
+    })
+    expect(body.events, 'the names must be the frames\' own').toEqual(names.sort())
   })
 
   it('refuses an undeclared query key, like every other panel-wide route', async () => {

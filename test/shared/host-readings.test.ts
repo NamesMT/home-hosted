@@ -443,7 +443,7 @@ describe('the fallback bands are the schema defaults', () => {
   })
 
   it('takes its own defaults from the constant, not a second copy', () => {
-    const source = sourceOf('src/shared/contracts.ts')
+    const source = sourceOf('src/shared/contracts/core.ts')
     for (const key of ['diskUsedPercent', 'memoryUsedPercent', 'swapUsedPercent', 'tempCelsius'])
       expect(source, `hostSchema must write ${key}'s default from the constant`).toContain(`= \${HOST_ALERT_DEFAULTS.${key}}`)
   })

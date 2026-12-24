@@ -1,5 +1,5 @@
 import { type } from 'arktype'
-import { lazy } from './lazy'
+import { lazy } from '#src/shared/lazy'
 
 /**
  * Query values parsed at the boundary: anything outside the accepted spellings or bounds is a

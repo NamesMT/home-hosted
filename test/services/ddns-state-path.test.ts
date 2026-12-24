@@ -8,7 +8,7 @@ import { DdnsService } from '#src/services/ddns'
 import { parseDdnsConfig } from '../support/capabilities'
 
 /** The DDNS cache shares .state/ with per-entry files, so its name must be one no server id produces. */
-const SERVER_ID = /^[a-z0-9][a-z0-9_-]*$/ // `serverSchema.id` in src/shared/contracts.ts
+const SERVER_ID = /^[a-z0-9][a-z0-9_-]*$/ // `serverSchema.id` in src/shared/contracts/core.ts
 
 const dirs: string[] = []
 afterEach(() => {

@@ -22,12 +22,12 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 - `src/openapi.ts` — `/openapi/spec.json`, generated from the ArkType schemas the routes validate with,
   and the `/openapi/ui` reference. Both sit outside `/api`: a UI author reads the spec before logging in.
 - `src/api/**` — one file per URL group (`$.routes.ts` = several routes), mirroring the path.
-- `src/shared/` — `contracts.ts` (+ `contracts/` leaf clusters) holds every ArkType schema; `shape.ts`
+- `src/shared/` — `contracts.ts` re-exports every ArkType schema from `contracts/`, which never imports it back; `shape.ts`
   the plain-object predicate; `proxy-form.ts`/`ddns-form.ts` the forms both UIs edit; `fields.ts` the
   server form's textarea round-trips; `error-message.ts` the one rendering of a caught value;
   `cpu-scale.ts` and `host-readings.ts` the reading rules ([READINGS.md](READINGS.md)).
-  **`contracts.ts` keeps the entry groups and the response shapes built on them**: moving those into
-  `contracts/` collapses the inferred types to `{ [x: string]: any }`, which still compiles.
+  **`contracts/core.ts` keeps the entry groups and the response shapes built on them**: splitting those
+  further collapses the inferred types to `{ [x: string]: any }`, which still compiles.
 - `src/config/` — `settings.ts` (`GlobalSettingsStore`: `.hh/settings.json`), `store.ts`
   (`WorkspaceStore`: a workspace's `settings.json` + `servers.config.json`, reporting
   `configError`/`configWarnings` instead of throwing), `jobs.ts` (`jobs.config.json`), `workspaces.ts`
@@ -48,6 +48,11 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 - `src/helpers/` — the bottom of the import graph (may read `providers`, `config`, `middleware`,
   `shared`). `daemon`'s loopback probe bypasses `fetch`, so a self-signed TLS pair still answers.
   Before adding a formatter, reuse `src/shared/ui-format.ts` or an existing one.
+- **The UI builds precompile every schema** (`@ark/aot`, in `uis/vite.shared.ts`), so arktype's parser is not
+  shipped; dev, tests and the server run arktype itself. A schema is defined before it is used, across files too:
+  the build does not catch that, and the page fails to load. A build error names what the precompiler cannot read. The server stays dynamic: its
+  settings schemas render defaults into JSON Schema, which cannot be precompiled yet. `@ark/aot` needs
+  exactly the `arktype` version in the lockfile, so bump both together.
 - `uis/<name>/` — Vite + Vue 3 + Tailwind v4 through `uis/vite.shared.ts`. Aliases: `@` → the UI's
   `src`, `@shared` → `src/shared`, `@ui-shared` → `uis/shared`, `@server` → `src` (**types only**).
   `public/ui.json` is its identity.

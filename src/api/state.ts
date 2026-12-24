@@ -10,7 +10,7 @@ import { appVersion } from '#src/helpers/version'
 import { workspaceLimit } from '#src/helpers/workspace'
 import { requestIdentity } from '#src/middleware/auth'
 import { narrowStateFor } from '#src/services/state'
-import { appStateSchema, metaViewSchema, sseEventNames } from '#src/shared/contracts'
+import { appStateSchema, metaViewSchema, SSE_EVENT_NAMES } from '#src/shared/contracts'
 import { ERROR_CODES } from '#src/shared/error-codes'
 import { lazy } from '#src/shared/lazy'
 import { credentialOf, credentialRefusals } from '#src/shared/meta'
@@ -40,7 +40,7 @@ function metaOf(deps: AppDeps, c: Context): MetaView {
     },
     /** The catalogue's own keys, so a client is never handed a code the panel does not know. */
     errorCodes: Object.keys(ERROR_CODES),
-    events: sseEventNames(),
+    events: [...SSE_EVENT_NAMES],
   }
 }
 

@@ -12,6 +12,7 @@
       "@shared/*": ["../../src/shared/*"],
       "@ui-shared/*": ["../shared/*"],
       "@server/*": ["../../src/*"],
+      "#src/shared/lazy": ["../precompiled-lazy.ts"],
       "#src/*": ["../../src/*"]
     },
     "resolveJsonModule": true,

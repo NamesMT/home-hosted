@@ -142,7 +142,8 @@ version instead. Don't write `tag` or `unix` — this repo's build stamps those.
 
 The repo's own UIs are Vite + Vue apps: `uis/<name>/` holds `index.html`, `src/`, a `tsconfig.json`
 and a `vite.config.ts` calling `createUiConfig` from `uis/vite.shared.ts`, with `public/ui.json`
-naming it. Yours does not have to be Vite — only the output matters.
+naming it. Start from stock's `tsconfig.json`: its `#src/shared/lazy` path is what lets the build
+precompile the schemas. Yours does not have to be Vite — only the output matters.
 
 ```sh
 pnpm dev --ui <name>                      # panel on :6600, your UI's dev server on :6601, /api proxied

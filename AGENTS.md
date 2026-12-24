@@ -39,7 +39,7 @@ Tests mirror the source path under `test/`; `test/api/fixture.ts` builds a full 
 
 | You change… | Also |
 | --- | --- |
-| an API route | schemas in `src/shared/contracts.ts`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts` and `docs/API.md` |
+| an API route | schemas in `src/shared/contracts/`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts` and `docs/API.md` |
 | a server field | `serverSchema` **and** its patch schema; merge keys in `src/config/patch.ts` if nested; `uis/stock/src/components/server/` and `uis/noc-console/src/lib/serverForm.ts`; `docs/SERVERS.md` |
 | a panel/workspace setting | schema + patch; the store (`src/config/settings.ts` or `store.ts`); the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` and `uis/noc-console/src/views/*SettingsView.vue` |
 | a CLI command | `src/cli.ts` (`subCommands`, help text); `docs/CLI.md` and the README table; the agent skill (`src/helpers/agent-skill.ts`) if it names the command |
@@ -91,7 +91,7 @@ These prevent real defects. Break one only with a reason in the commit message.
 
 **API contract**
 - ArkType at every runtime boundary, declared as `lazy(() => type(...))` with no schema call at module
-  level. **Request schemas reject undeclared keys** (query strings included); **response schemas never
+  level, and `lazy` imported from `#src/shared/lazy`: the UI builds swap it to precompile the schemas. **Request schemas reject undeclared keys** (query strings included); **response schemas never
   do**, and a new response field is optional (`'x?'`): an upgraded UI may talk to an older panel and
   vice versa.
 - Every failure is a `DetailedError`, rendered by `src/helpers/error.ts`. Never hand-roll an error body.

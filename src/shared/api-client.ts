@@ -68,9 +68,13 @@ function parsePayload(text: string, ok: boolean): unknown {
   }
 }
 
+/** Named, so the precompiler can tell a payload from a schema. */
+interface RefusalBody { message?: unknown, error?: unknown, code?: unknown }
+
 /** Reads both envelopes: a `DetailedError`'s `message`, then a lifecycle refusal's `{ ok: false, error }`. */
-export function failureMessage(payload: unknown, status: number): string {
-  if (isRecord(payload)) {
+export function failureMessage(answer: unknown, status: number): string {
+  if (isRecord(answer)) {
+    const payload: RefusalBody = answer
     if (typeof payload.message === 'string' && payload.message.length > 0)
       return payload.message
     if (typeof payload.error === 'string' && payload.error.length > 0)
@@ -90,9 +94,10 @@ const REFUSAL_ADVICE: Record<string, string> = {
   DEPENDENCY_FAILED: 'start the entry it depends on first',
 }
 
-export function refusalMessage(payload: unknown): string {
-  if (!isRecord(payload) || payload.ok !== false)
+export function refusalMessage(answer: unknown): string {
+  if (!isRecord(answer) || answer.ok !== false)
     return ''
+  const payload: RefusalBody = answer
   const code = typeof payload.code === 'string' ? payload.code : ''
   const said = typeof payload.error === 'string' && payload.error.length > 0
     ? payload.error

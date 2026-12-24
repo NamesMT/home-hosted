@@ -1,7 +1,6 @@
 /** Backups: the archive list, the capture tree, the restore plan and both request shapes. */
 import { type } from 'arktype'
-import { backupOffsiteSchema, backupScheduleSchema } from '../contracts'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
 import { passwordValueSchema } from './accounts'
 
 /** How the copy of one archive to the second place went. */
@@ -87,6 +86,56 @@ export const backupEntrySchema = lazy(() => type({
   }).array(),
 }))
 export type BackupEntry = typeof backupEntrySchema.infer
+
+/**
+ * What an automatic backup captures: `only` is `--include`, `except` is `--all --exclude`, and a
+ * coarse id covers every leaf under it. An empty `ids` is refused as ambiguous.
+ */
+export const backupScopeSchema = lazy(() => type({
+  mode: '"only" | "except"',
+  ids: type('string >= 1').array().atLeastLength(1),
+}).onUndeclaredKey('reject'))
+export type BackupScope = typeof backupScopeSchema.infer
+
+export const backupScheduleSchema = lazy(() => type({
+  /** 0 turns the schedule off; otherwise the gap between automatic archives. */
+  intervalMs: 'number.integer >= 0 = 0',
+  /** How many automatic archives to keep. Manual ones are never pruned by it. */
+  keep: 'number.integer >= 1 = 7',
+  /** Absent means the whole default scope; not defaulted, so an untouched file stays distinguishable. */
+  scope: backupScopeSchema.optional(),
+  /** Encrypt every automatic archive with the stored backup password; without one the pass fails. */
+  encrypt: 'boolean?',
+}).onUndeclaredKey('reject'))
+export type BackupScheduleConfig = typeof backupScheduleSchema.infer
+
+/** A second is the least that can start a program; a day bounds a hung upload. */
+export const offsiteTimeoutSchema = lazy(() => type('1000 <= number.integer <= 86400000'))
+
+/** Checks a copy after it was sent, with the same placeholders. An empty `command` means no check. */
+const offsiteVerifySchema = lazy(() => type({
+  command: 'string <= 1024 = ""',
+  args: type('string <= 4096').array().atMostLength(64).default(() => []),
+  timeoutMs: offsiteTimeoutSchema.default(3_600_000),
+  /** Its output must also contain the archive's SHA-256, as `sha256sum` and `rclone hashsum` print it. */
+  expectSha256: 'boolean = false',
+}).onUndeclaredKey('reject'))
+
+/**
+ * Sending each finished archive to a second place: one program and its argument list, never a shell.
+ * `{archive}` is the archive's path and `{name}` its file name. No `env` on purpose: this file is no
+ * place for a credential, and rclone, ssh and restic each have their own.
+ */
+export const backupOffsiteSchema = lazy(() => type({
+  enabled: 'boolean = false',
+  command: 'string <= 1024 = ""',
+  args: type('string <= 4096').array().atMostLength(64).default(() => []),
+  timeoutMs: offsiteTimeoutSchema.default(3_600_000),
+  /** An archive can hold secrets, so a plain one stays on the machine unless this says otherwise. */
+  allowUnencrypted: 'boolean = false',
+  verify: offsiteVerifySchema.default(() => ({})),
+}).onUndeclaredKey('reject'))
+export type BackupOffsiteConfig = typeof backupOffsiteSchema.infer
 
 /** The schedule as a response carries it: undeclared keys are accepted at every level (`scope` is nested). */
 export const backupScheduleViewSchema = lazy(() => backupScheduleSchema.onDeepUndeclaredKey('ignore'))

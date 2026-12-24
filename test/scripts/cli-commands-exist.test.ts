@@ -167,7 +167,7 @@ describe('the docs name the dev ports the script really binds', () => {
  */
 describe('every statement of the server id rule matches the schema', () => {
   it('names the same rule in help, docs and the schema', () => {
-    const schema = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts.ts'), 'utf8')
+    const schema = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts', 'core.ts'), 'utf8')
     // The server entry's own id, not the workspace's: anchored on the property so a second schema cannot win.
     const pattern = /^ {2}id: '\/(\^\[[^/]+)\/',$/m.exec(schema)?.[1]
     expect(pattern, 'the server id pattern must be readable, or this scan proves nothing').toBeDefined()
@@ -190,7 +190,7 @@ describe('every statement of the server id rule matches the schema', () => {
 
 describe('a documented sample entry uses fields the schema has', () => {
   function entryFields(): Set<string> {
-    const source = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts.ts'), 'utf8')
+    const source = fs.readFileSync(path.join(root, 'src', 'shared', 'contracts', 'core.ts'), 'utf8')
     const start = source.indexOf('export const serverSchema = lazy(')
     expect(start, 'serverSchema must be readable, or this scan proves nothing').toBeGreaterThan(-1)
     // Up to the closing of this `lazy(...)` — the next top-level `export` after it.

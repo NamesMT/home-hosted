@@ -1,6 +1,6 @@
 /** Accounts: one credential that signs in to the panel and authenticates the API. */
 import { type } from 'arktype'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
 
 /** Must match `API_TOKEN_SCOPES` (`#src/config/secrets`), which the guard reads; `test/shared/contracts.test.ts` pins the two. */
 export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'logs', 'lifecycle', 'config', 'proxy', 'admin'))

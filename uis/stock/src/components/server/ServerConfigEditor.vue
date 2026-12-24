@@ -53,7 +53,7 @@ function formFrom(config: ServerConfig): EditorForm {
   return rest
 }
 
-const form = reactive<EditorForm>(formFrom(props.config))
+const form: EditorForm = reactive(formFrom(props.config))
 const restart = ref<RestartConfig>({ ...props.config.restart })
 // A shallow copy would still alias the live `health.http`, which the frame guard compares against.
 const health = ref<HealthConfig>(cloneHealth(props.config.health))

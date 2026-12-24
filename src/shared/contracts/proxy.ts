@@ -1,6 +1,6 @@
 /** The reverse proxy: routes, certificates, engine state, and the config and patch shapes. */
 import { type } from 'arktype'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
 
 /** One engine ships today; the field keeps a config valid if a second one lands. */
 const proxyEngineSchema = lazy(() => type.enumerated('caddy'))

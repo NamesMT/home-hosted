@@ -46,7 +46,7 @@ const PLACEHOLDERS = ['{port}', '{host}', '{home}', '{projectDir}', '{dataRoot}'
 const panelDefaults = computed(() => control.workspaceById(props.workspaceId)?.defaults)
 const workspaceLabel = computed(() => control.workspaceById(props.workspaceId)?.label ?? t('addServer.thisWorkspace'))
 
-const form = reactive<AddServerForm>(blankAddServerForm(panelDefaults.value))
+const form: AddServerForm = reactive(blankAddServerForm(panelDefaults.value))
 function choosePreset(preset: ServerPreset): void {
   Object.assign(form, applyPreset(preset, {
     ...(panelDefaults.value === undefined ? {} : { defaults: panelDefaults.value }),

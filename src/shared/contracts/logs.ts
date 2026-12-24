@@ -1,8 +1,8 @@
 /** The log shapes: buffered lines, on-disk history, and what a page needs to explain an empty answer. */
 import { type } from 'arktype'
-import { logLineSchema, serverStatusSchema } from '../contracts'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
 import { integerParam } from '../query-params'
+import { logLineSchema, serverStatusSchema } from './core'
 
 /** `GET /api/servers/:id/logs` — the buffered lines, straight from memory: no window, no rotation. */
 export const bufferedLogsResponseSchema = lazy(() => type({

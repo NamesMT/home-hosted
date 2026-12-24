@@ -1,7 +1,7 @@
-/** The SSE frames, and the `event:` names derived from them. */
+/** The SSE frames and their `event:` names. */
 import { type } from 'arktype'
-import { appStateSchema, logLineSchema, serverViewSchema } from '../contracts'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
+import { appStateSchema, logLineSchema, serverViewSchema } from './core'
 
 /** One SSE frame, discriminated by `type`; each is exported because the spec's `GET /api/events` names it in a `oneOf`. */
 export const sseStateFrameSchema = lazy(() => type({
@@ -28,23 +28,8 @@ export const ssePingFrameSchema = lazy(() => type({
   type: '"ping"',
   ts: 'number',
 }).onDeepUndeclaredKey('ignore'))
-/** Every `event:` name the streams send, derived from the frames; a cached function so import never builds the `lazy()` schemas. */
-let sseEventNamesCache: string[] | null = null
-export function sseEventNames(): string[] {
-  if (sseEventNamesCache !== null)
-    return sseEventNamesCache
-  sseEventNamesCache = [
-    ...new Set([sseStateFrameSchema, sseServerFrameSchema, sseLogFrameSchema, ssePingFrameSchema]
-      .flatMap((schema) => {
-        // A single literal renders as `const`, a union as `enum`; the frames use both.
-        const type = (schema.toJsonSchema() as { properties?: { type?: { const?: string, enum?: string[] } } })
-          .properties
-          ?.type
-        return type?.enum ?? (type?.const === undefined ? [] : [type.const])
-      })),
-  ].sort()
-  return sseEventNamesCache
-}
+/** Every `event:` name the streams send: each `type` above (`test/api/meta.test.ts` compares them). */
+export const SSE_EVENT_NAMES = ['hello', 'log', 'ping', 'server', 'state'] as const
 
 export const sseMessageSchema = lazy(() => sseStateFrameSchema.or(sseServerFrameSchema).or(sseLogFrameSchema).or(ssePingFrameSchema))
 export type SseMessage = typeof sseMessageSchema.infer

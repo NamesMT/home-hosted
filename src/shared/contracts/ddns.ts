@@ -1,6 +1,6 @@
 /** Dynamic DNS: accounts and domains, pass results, and provider metadata. */
 import { type } from 'arktype'
-import { lazy } from '../lazy'
+import { lazy } from '#src/shared/lazy'
 
 const ddnsRecordTypeSchema = lazy(() => type.enumerated('A', 'AAAA'))
 export type DdnsRecordType = typeof ddnsRecordTypeSchema.infer

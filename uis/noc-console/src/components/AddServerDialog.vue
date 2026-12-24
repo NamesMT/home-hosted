@@ -41,7 +41,7 @@ function blank(defaults: ServerDefaults | null = workspace.defaults.value) {
   }
 }
 
-const form = reactive(blank())
+const form: ReturnType<typeof blank> = reactive(blank())
 
 /** What a blank buffer field inherits, so the hint cannot lie about the number. */
 const inheritedLogLines = computed(() => workspace.defaults.value?.logBufferLines ?? 500)
