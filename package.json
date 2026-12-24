@@ -124,7 +124,7 @@
   "dependencies": {
     "@namesmt/utils": "^0.5.21",
     "@zip.js/zip.js": "^2.24.0",
-    "arktype": "^2.2.8",
+    "arktype": "^3.0.11",
     "citty": "^0.2.2",
     "consola": "^3.4.2",
     "hono": "^5.0.5",

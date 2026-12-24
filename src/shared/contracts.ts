@@ -640,7 +640,8 @@ export const backupsSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type BackupsConfig = typeof backupsSchema.infer
 
-const allowedHostsSchema = lazy(() => type(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i).array().atMostLength(64))
+// eslint-disable-next-line regexp/use-ignore-case -- JSON Schema cannot carry a flag, so `toJsonSchema` throws on one
+const allowedHostsSchema = lazy(() => type(/^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/).array().atMostLength(64))
 
 export const controlSchema = lazy(() => type({
   label: '1 <= string <= 60 = "home-hosted"',

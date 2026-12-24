@@ -9,6 +9,9 @@ trustPolicyExclude:
 shellEmulator: true
 
 overrides:
+  # hono-openapi's converters only call `schema.toJsonSchema()`, which arktype 3 has
+  '@standard-community/standard-json>arktype:peer': ^2.1.20 || ^3.0.0
+  '@standard-community/standard-openapi>arktype:peer': ^2.1.20 || ^3.0.0
   is-core-module: npm:@nolyfill/is-core-module@^1.0.39
 
 allowBuilds:
@@ -17,3 +20,7 @@ allowBuilds:
   # reka-ui's transitive dep needs its postinstall to pick the Vue 2/3 build
   unrs-resolver: true
   vue-demi: true
+
+permissions:
+  arktype:
+    skills: false

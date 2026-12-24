@@ -38,8 +38,6 @@ export interface ConfigParse<T> {
 
 type Validator = (input: unknown) => unknown
 
-const UNDECLARED = 'must be removed'
-
 function deleteAtPath(root: Record<string, unknown>, path: readonly (string | number)[]): void {
   let node: unknown = root
   for (const key of path.slice(0, -1)) {
@@ -73,19 +71,19 @@ export function parseTolerant(
     if (!(parsed instanceof type.errors))
       return { value: parsed, error: null }
 
-    const problems = parsed as unknown as Array<{ path: (string | number)[], problem: string }>
-    const removable = problems.filter(problem => problem.problem === UNDECLARED)
+    const removable = parsed.issues.filter(issue => issue.code === 'undeclared')
     if (removable.length === 0)
       return { value: null, error: parsed.summary }
 
     if (!isRecord(candidate))
       return { value: null, error: parsed.summary }
 
-    for (const problem of removable) {
-      const at = `${prefix}.${problem.path.join('.')}`
+    for (const issue of removable) {
+      const path = issue.path as unknown as (string | number)[]
+      const at = `${prefix}.${path.join('.')}`
       if (!unknownKeys.includes(at))
         unknownKeys.push(at)
-      deleteAtPath(candidate, problem.path)
+      deleteAtPath(candidate, path)
     }
   }
 

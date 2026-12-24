@@ -28,6 +28,7 @@ function normalizeIssues(error: StandardSchemaV1.FailureResult['issues']): Array
     const path = (issue.path ?? [])
       .map(segment => (typeof segment === 'object' && segment !== null && 'key' in segment ? String(segment.key) : String(segment)))
       .join('.')
-    return { path, message: issue.message }
+    // The message alone does not say which field, and many clients show only that.
+    return { path, message: path === '' ? issue.message : `${path} ${issue.message}` }
   })
 }
