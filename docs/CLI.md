@@ -76,11 +76,15 @@ none of them makes its own:
 
 ```bash
 home-hosted account shared                        # its state, scopes and local address — never the secret
-home-hosted account shared --create               # asks first; read, logs and lifecycle unless --scope says more
+home-hosted account shared --create               # asks first; every scope but admin, unless --scope says otherwise
 home-hosted account shared --rotate               # a fresh secret; copies of the old one stop working
 home-hosted account shared --header http://127.0.0.1:3999 | curl -q --noproxy '*' -sS -H @- http://127.0.0.1:3999/api/state
 ```
 
+- `--create` grants `read`, `logs`, `lifecycle`, `config` and `proxy`, so agents can install a server and
+  publish it. `config` runs commands as you; for less, pass `--scope read,logs,lifecycle`. With `-w`,
+  `proxy` is left out, because it covers the whole panel. An account made earlier keeps its scopes:
+  `account edit agents --scope read,logs,lifecycle,config,proxy` gives it these.
 - `--create` and `--rotate` ask first; without a terminal they need `--yes`. Neither prints the secret.
   Creating it again changes nothing, and `--scope` on an existing one is refused: use `account edit agents`.
 - `--header <url>` is the only way to read the secret. It writes to a pipe only, never a terminal or a

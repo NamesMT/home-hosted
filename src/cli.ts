@@ -207,7 +207,7 @@ const ACCOUNT_SECTION: OptionSection = {
     ['revoke <id>', 'delete it; its sessions end immediately'],
     ['reset [id]', 'the recovery path: a fresh secret (or HHOSTED_SECRET) for an admin account, enabled'],
     ['shared', 'the one account every agent on this machine uses: its state, never its secret'],
-    ['shared --create [--yes]', 'create it, after asking (default scopes: read, logs, lifecycle)'],
+    ['shared --create [--yes]', 'create it, after asking (default: every scope but admin; with -w, no proxy either)'],
     ['shared --rotate [--yes]', 'replace its secret, after asking'],
     ['shared --header <url>', 'print its Authorization header into a pipe, never on a terminal'],
     ['disable-auth', 'switch the guard off; the accounts are kept'],

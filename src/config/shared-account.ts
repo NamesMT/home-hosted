@@ -6,6 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { acquireStateLock } from '#src/helpers/restore-lock'
+import { PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { generateAccountSecret } from './accounts'
 
 /**
@@ -21,8 +22,13 @@ export function isProgramAccount(id: string): boolean {
   return id === SHARED_ACCOUNT_ID || id === 'dsh-home-hosted'
 }
 
-/** No `config`: that scope can run commands, so a person asks for it by name. */
-export const SHARED_ACCOUNT_SCOPES: readonly ApiTokenScope[] = ['read', 'logs', 'lifecycle']
+/** Enough to install a server and publish it. Never `admin`: a person grants that by name. */
+const SHARED_ACCOUNT_SCOPES: readonly ApiTokenScope[] = ['read', 'logs', 'lifecycle', 'config', 'proxy']
+
+/** What the account gets when nobody names scopes. A workspace limit drops those that would ignore it. */
+export function defaultSharedScopes(workspaceLimited: boolean): ApiTokenScope[] {
+  return SHARED_ACCOUNT_SCOPES.filter(scope => !workspaceLimited || !(PANEL_WIDE_SCOPES as readonly string[]).includes(scope))
+}
 
 /**
  * - `none` — no such account;

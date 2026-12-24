@@ -125,6 +125,11 @@ describe('renderAgentSkill', () => {
     expect(body).toContain('Docker container')
   })
 
+  it('has the user agree to what the shared account grants, and to making a service public', () => {
+    expect(body).toMatch(/run any command on this machine \(`config`\) and publish\s+services \(`proxy`\)\. Only after an explicit yes/)
+    expect(body).toMatch(/reachable from the LAN or the internet\*\*, tell the user\s+the address[^.]+get a yes/)
+  })
+
   /**
    * The skill is installed on a machine, but the panel it names need not be on that machine: an agent
    * may be told to manage a panel on another host with no shell there at all. That reader needs an

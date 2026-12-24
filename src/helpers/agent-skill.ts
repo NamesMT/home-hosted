@@ -73,9 +73,10 @@ hh_local GET state
 \`\`\`
 
 - **\`none\`:** ask the user to set it up once for all their agents. They can run
-  \`{{hh}} account shared --create\`, or tell you to. Say what it grants: \`read\`, \`logs\` and
-  \`lifecycle\` on every workspace. Only after an explicit yes to that, run it with \`--yes\`. Add
-  \`--scope\` only for access they named; \`config\` can run commands on this machine.
+  \`{{hh}} account shared --create\`, or tell you to. Say what it grants on every workspace:
+  every scope but \`admin\`, so agents can run any command on this machine (\`config\`) and publish
+  services (\`proxy\`). Only after an explicit yes to that, run it with \`--yes\`. If they want less,
+  add \`--scope read,logs,lifecycle\`; name \`admin\` only if they did.
 - **\`unheld\`, \`stale\` or \`disabled\`:** report it and ask. \`--rotate\` breaks every copy of the old
   secret, and \`disabled\` was the user's choice.
 - **\`403\`:** the account lacks that scope. Ask; do not widen it or switch to owner access.
@@ -207,6 +208,11 @@ readiness. If a request times out, inspect state before retrying; jobs can repea
 | Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
 | Reverse proxy | \`GET /api/proxy\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
 | Backup | \`GET /api/backups\` | Review the restore plan before confirming any overwrite. |
+
+**Before a route or a wider bind makes a service reachable from the LAN or the internet**, tell the user
+the address, who will be able to reach it and whether it has its own sign-in, and get a yes, unless they
+already asked for exactly that. The proxy adds no sign-in, so warn them before publishing a database, or an
+admin page without one.
 
 For LAN or proxy access, keep authentication enabled and replace the first-run secret.
 Recommend a long, unique secret. Never weaken authentication to fix a connection issue.

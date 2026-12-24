@@ -139,18 +139,25 @@ describe('account shared', () => {
     expect(JSON.parse(report.stdout)).toMatchObject({ id: 'agents', state: 'none', changed: false })
     const refused = run('--create')
     expect(refused.status).toBe(1)
-    expect(refused.stderr).toContain('read, logs, lifecycle')
+    expect(refused.stderr).toContain('read, logs, lifecycle, config, proxy; every workspace')
+    expect(refused.stderr).toContain('run any command as you and publish services')
+    const narrower = run('--create', '--scope', 'read,logs,lifecycle')
+    expect(narrower.stderr).toContain('read, logs, lifecycle; every workspace')
+    expect(narrower.stderr).not.toContain('Those agents and tools')
+    const limited = run('--create', '-w', 'default')
+    expect(limited.stderr, 'proxy would ignore the limit').toContain('read, logs, lifecycle, config; default')
+    expect(limited.stderr).not.toContain('publish services')
     expect(refused.stderr).toContain('--yes')
     expect(store.account('agents')).toBeNull()
     expect(fs.existsSync(file)).toBe(false)
   })
 
-  it('creates it once with least access, printing no secret, and never widens it on a repeat', () => {
+  it('creates it once without admin, printing no secret, and never widens it on a repeat', () => {
     const created = run('--create', '--yes', '--json')
     expect(created.status, created.stderr).toBe(0)
     expect(created.output).not.toMatch(SECRET)
     const report = JSON.parse(created.stdout) as Report
-    expect(report).toMatchObject({ state: 'ready', changed: true, file, scopes: ['read', 'logs', 'lifecycle'] })
+    expect(report).toMatchObject({ state: 'ready', changed: true, file, scopes: ['read', 'logs', 'lifecycle', 'config', 'proxy'] })
     expect(report.url, 'no panel is answering').toBeUndefined()
 
     const before = fs.readFileSync(file, 'utf8')
@@ -158,10 +165,12 @@ describe('account shared', () => {
     expect(JSON.parse(again.stdout)).toMatchObject({ state: 'ready', changed: false })
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
 
+    expect(run('--rotate').stderr).toMatch(/Those agents and tools can then run any command as you .*\. Anything holding a copy of the old one/)
+
     const widened = run('--create', '--yes', '--scope', 'admin')
     expect(widened.status).toBe(1)
     expect(widened.stderr).toContain('account edit agents')
-    expect(store.account('agents')!.scopes).toEqual(['read', 'logs', 'lifecycle'])
+    expect(store.account('agents')!.scopes).toEqual(['read', 'logs', 'lifecycle', 'config', 'proxy'])
   })
 
   it('hands out no credential while no panel answers for it', () => {
@@ -213,7 +222,9 @@ describe('account shared against a running panel', () => {
     const authorization = header.stdout.trim().slice('Authorization: '.length)
     const call = async (route: string, method = 'GET'): Promise<number> => (await fetch(`${url}/api/${route}`, { method, headers: { authorization, 'content-type': 'application/json' }, ...(method === 'GET' ? {} : { body: '{}' }) })).status
     expect(await call('state')).toBe(200)
-    expect(await call('settings', 'PATCH'), 'config was not granted').toBe(403)
+    expect(await call('settings', 'PATCH'), 'config is granted').toBe(200)
+    expect(await call('proxy', 'PATCH'), 'proxy is granted').toBe(200)
+    expect(await call('audit'), 'admin is not').toBe(403)
 
     expect(cli(['account', 'shared', '--rotate', '--yes', '--home', live]).status).toBe(0)
     expect(await call('state'), 'the old secret stops working at once').toBe(401)

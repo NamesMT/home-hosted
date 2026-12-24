@@ -58,7 +58,8 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
 - **Managing credentials over the API needs a session.** Creating, editing or revoking an account requires
   a signed-in session whose account holds `admin` (`403 SESSION_REQUIRED` / `TOKEN_SCOPE`); so do
   switching authentication off, installing a custom UI, and restoring an archive that carries
-  `global:secrets`. This checks the route, not what a command running as the panel owner can do.
+  `global:secrets`. A restore never writes the accounts or the panel's settings as a server's data either.
+  This checks the route, not what a command running as the panel owner can do.
 - **Three refusals keep the panel reachable**: you cannot revoke or disable the account you are signed
   in as (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`), or the last enabled
   `admin` (`LAST_ADMIN`).
@@ -166,10 +167,13 @@ new account to inspect or control the panel.
 **One account for the agents you trust.** `home-hosted account shared --create` makes `agents` and keeps
 its secret in `.hh/.shared-credential` (0600), so agents share one credential you can see, narrow and
 revoke. Anything running as your user can read that file. This adds no power to a process that can
-already run the owner CLI, but it does give the panel to a sandboxed one that can read your home and
-reach loopback. It starts with `read`, `logs` and `lifecycle`; `config` runs commands, so add it
-deliberately. Every agent shares its name in the [audit log](#who-changed-what), told apart only by the
-label each gives itself. Use a separate account when you need proof.
+already run the owner CLI, but a sandboxed one that can read your home and reach loopback gets the
+panel, and with `config` a way to run commands outside its sandbox. The account starts with every scope
+but `admin`, so agents can install servers and publish them: `config` runs any command as you, and
+`proxy` can put a service on the internet. The panel asks nobody before such a change, so pass
+`--scope read,logs,lifecycle` if your agents should not make them.
+Every agent shares its name in the [audit log](#who-changed-what), told apart only by the label each
+gives itself. Use a separate account when you need proof.
 It is used only while no one else can read it; on Windows, that is up to the folder's permissions.
 Backups leave the file out: after restoring accounts, run `account shared` and rotate it if it is `stale`.
 

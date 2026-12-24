@@ -19,6 +19,15 @@ async function localOrigin(): Promise<string | null> {
   return await answersForThisHome(runtime.probeUrl) ? new URL(runtime.probeUrl).origin : null
 }
 
+/** What a scope name alone does not tell the person agreeing to it. */
+function consequences(scopes: readonly string[]): string {
+  const can = [
+    ...(scopes.includes('config') || scopes.includes('admin') ? ['run any command as you'] : []),
+    ...(scopes.includes('proxy') || scopes.includes('admin') ? ['publish services through the reverse proxy'] : []),
+  ]
+  return can.length === 0 ? '' : ` Those agents and tools can then ${can.join(' and ')}.`
+}
+
 export function createSharedCommand(parse: {
   scopes: (raw: unknown) => string[] | null
   workspaces: (raw: unknown) => string[] | undefined
@@ -29,7 +38,7 @@ export function createSharedCommand(parse: {
       create: { type: 'boolean', description: 'create it, after asking' },
       rotate: { type: 'boolean', description: 'replace its secret, after asking' },
       header: { type: 'string', description: 'print its Authorization header into a pipe, for the panel at this URL' },
-      scope: { type: 'string', description: 'with --create: its scopes (default: read,logs,lifecycle)' },
+      scope: { type: 'string', description: 'with --create: its scopes (default: read,logs,lifecycle,config,proxy; no proxy with -w)' },
       workspace: { type: 'string', alias: 'w', description: 'with --create: limit it to these workspaces (comma-separated)' },
       yes: { type: 'boolean', alias: 'y', description: 'create or rotate without asking' },
       json: { type: 'boolean', description: 'print one document on stdout' },
@@ -48,7 +57,7 @@ export function createSharedCommand(parse: {
         fail('--header prints one header line, not JSON')
 
       const { SecretsStore } = await import('#src/config/secrets')
-      const { SHARED_ACCOUNT_ID, SHARED_ACCOUNT_SCOPES, SharedAccount } = await import('#src/config/shared-account')
+      const { defaultSharedScopes, SHARED_ACCOUNT_ID, SharedAccount } = await import('#src/config/shared-account')
       const { globalSecretsPath, sharedCredentialPath } = await import('#src/helpers/paths')
       const shared = new SharedAccount(new SecretsStore(globalSecretsPath, undefined, 'global'), sharedCredentialPath)
       const state = shared.state()
@@ -80,10 +89,10 @@ export function createSharedCommand(parse: {
       if (create && state !== 'ready') {
         if (state !== 'none')
           fail(remedy)
-        const scopes = (parse.scopes(args.scope) ?? [...SHARED_ACCOUNT_SCOPES]) as ApiTokenScope[]
         const workspaces = parse.workspaces(args.workspace)
+        const scopes = (parse.scopes(args.scope) ?? defaultSharedScopes(workspaces !== undefined)) as ApiTokenScope[]
         const limit = workspaces === undefined ? 'every workspace' : workspaces.join(', ')
-        const what = `Create the "${SHARED_ACCOUNT_ID}" account (${scopes.join(', ')}; ${limit}) for every agent and tool you run on this machine?`
+        const what = `Create the "${SHARED_ACCOUNT_ID}" account (${scopes.join(', ')}; ${limit}) for every agent and tool you run on this machine?${consequences(scopes)}`
         if (!await confirmed(what, args.yes === true))
           fail('nothing was created')
         attempt(() => shared.create({ scopes, ...(workspaces === undefined ? {} : { workspaces }) }))
@@ -96,7 +105,7 @@ export function createSharedCommand(parse: {
       if (rotate) {
         if (state === 'none' || state === 'disabled')
           fail(remedy)
-        if (!await confirmed(`Replace the "${SHARED_ACCOUNT_ID}" secret, and let every agent and tool you run on this machine use the account (${shared.view()?.scopes.join(', ')})? Anything holding a copy of the old one stops working.`, args.yes === true))
+        if (!await confirmed(`Replace the "${SHARED_ACCOUNT_ID}" secret, and let every agent and tool you run on this machine use the account (${shared.view()?.scopes.join(', ')})?${consequences(shared.view()?.scopes ?? [])} Anything holding a copy of the old one stops working.`, args.yes === true))
           fail('nothing was changed')
         attempt(() => shared.rotate())
         changed = true
