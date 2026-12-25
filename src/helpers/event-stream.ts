@@ -1,8 +1,8 @@
 import type { Context } from 'hono'
-import type { AuthService } from '#src/services/auth'
+import type { AuthIdentity, AuthService } from '#src/services/auth'
 import { streamSSE } from 'hono/streaming'
 import { frameKey, sseChannel } from '#src/helpers/sse'
-import { accessRefusal, requestIdentity } from '#src/middleware/auth'
+import { accessRefusal, guardIdentity, requestIdentity } from '#src/middleware/auth'
 
 const PING_INTERVAL_MS = 15_000
 
@@ -24,8 +24,9 @@ export interface StreamResumeOptions {
  * The one way a route serves server-sent events.
  *
  * The auth guard only sees the request that opens a stream, so the stream re-asks `accessRefusal` on
- * every ping and whenever a credential changes, and ends when refused. The re-check never slides the
- * session: an open tab must not keep an idle session alive.
+ * every ping and whenever a credential changes. It ends when refused, and when what the caller may do is no
+ * longer what the guards let in (a temporary scope ran out): a client reconnects, and is judged again. The
+ * re-check never slides the session: an open tab must not keep an idle session alive.
  */
 export function serveEventStream(
   c: Context,
@@ -42,8 +43,13 @@ export function serveEventStream(
       wake?.()
     }
 
+    const access = ({ account }: AuthIdentity): string => JSON.stringify([account?.scopes, account?.workspaces, account?.servers])
+    const admitted = access(guardIdentity(c) ?? requestIdentity(c, auth, { slide: false }))
     const recheck = (): void => {
-      if (!channel.closed && accessRefusal(c, auth, requestIdentity(c, auth, { slide: false })) !== null)
+      if (channel.closed)
+        return
+      const identity = requestIdentity(c, auth, { slide: false })
+      if (accessRefusal(c, auth, identity) !== null || access(identity) !== admitted)
         end()
     }
     const stopWatchingAuth = auth.onCredentialsChanged(recheck)

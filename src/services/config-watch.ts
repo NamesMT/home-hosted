@@ -1,6 +1,7 @@
 import type { FSWatcher } from 'node:fs'
 import fs from 'node:fs'
 import path from 'node:path'
+import { asNoRequest } from '#src/config/change-log'
 
 /**
  * Tells the caller when the config file *may* have changed; the store decides whether it did. The
@@ -84,7 +85,7 @@ export class ConfigWatch {
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null
       if (!this.disposed)
-        this.options.onChange()
+        asNoRequest(this.options.onChange)
     }, this.debounceMs)
     this.debounceTimer.unref()
   }

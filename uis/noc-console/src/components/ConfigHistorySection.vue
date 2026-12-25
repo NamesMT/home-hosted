@@ -51,7 +51,7 @@ const { changes, loading, busy, error, warnings, refresh, undo } = useConfigHist
               {{ formatDateTime(change.at) }}
             </td>
             <td>
-              {{ originLabel(change) }}
+              {{ originLabel(change) || 'the panel' }}
               <span v-if="change.undoes !== undefined" class="chip">undo</span>
             </td>
             <td class="mono">

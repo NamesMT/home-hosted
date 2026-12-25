@@ -45,7 +45,7 @@ const { changes, loading, busy, error, warnings, refresh, undo } = useConfigHist
         <div class="min-w-0 flex-1">
           <p class="flex flex-wrap items-baseline gap-x-2">
             <span class="text-faint">{{ formatDateTime(change.at) }}</span>
-            <span class="text-ink">{{ originLabel(change) }}</span>
+            <span class="text-ink">{{ originLabel(change) || t('settings.history.byPanel') }}</span>
             <ToneBadge v-if="change.undoes !== undefined" tone="neutral">
               {{ t('settings.history.wasUndo') }}
             </ToneBadge>

@@ -38,6 +38,8 @@ type Entry = Record<string, unknown> & { id: string }
 /** Written by the panel on every save; never a person's change. */
 const STAMPS = new Set(['$schema', 'meta'])
 const KEEP = 200
+/** How long after a CLI save the panel may still read it as a hand edit. */
+const SAME_SAVE_MS = 5 * 60_000
 
 function isKeyed(value: unknown): value is Entry[] {
   return Array.isArray(value)
@@ -57,7 +59,7 @@ export function diffConfig(before: unknown, after: unknown, at: string[] = []): 
     return [...new Set([...Object.keys(before), ...Object.keys(after)])]
       .filter(key => at.length > 0 || !STAMPS.has(key))
       // A group or list set for the first time is walked too, so that a later change beside it is no conflict.
-      .flatMap(key => diffConfig(before[key] ?? (at.length === 0 && isRecord(after[key]) ? {} : at.length <= 1 && isKeyed(after[key]) ? [] : undefined), after[key], [...at, key]))
+      .flatMap(key => diffConfig(Object.hasOwn(before, key) ? before[key] : at.length === 0 && isRecord(after[key]) ? {} : at.length <= 1 && isKeyed(after[key]) ? [] : undefined, after[key], [...at, key]))
   }
   if (isKeyed(before) && isKeyed(after) && sameOrder(before, after)) {
     return [...new Set([...before, ...after].map(entry => entry.id))].flatMap((id) => {
@@ -118,6 +120,11 @@ export function asChangeOf<T>(origin: ActionOrigin, work: () => T, undoes = cont
   return context.run({ origin, ...(undoes === undefined ? {} : { undoes }) }, work)
 }
 
+/** For a file read again because someone edited it: whoever's request noticed is not who did. */
+export function asNoRequest<T>(work: () => T): T {
+  return context.exit(work)
+}
+
 /** For a CLI command that writes the files itself: the rest of this process is that caller. */
 export function recordAsCli(client: string | undefined): void {
   context.enterWith({ origin: { actor: client === undefined ? 'user' : 'agent', via: 'cli', ...(client === undefined ? {} : { client }) } })
@@ -131,15 +138,21 @@ export class ConfigChangeLog {
     return new ConfigChangeLog(path.join(path.dirname(configFile), '.logs', 'config-changes.ndjson'))
   }
 
-  /** Oldest first. A line torn by a crash is skipped. */
+  /** The last `KEEP`, oldest first. A line torn by a crash is skipped. */
   all(): ConfigChangeRecord[] {
-    let text: string
+    return this.parse(this.text()).slice(-KEEP)
+  }
+
+  private text(): string {
     try {
-      text = fs.readFileSync(this.path, 'utf8')
+      return fs.readFileSync(this.path, 'utf8')
     }
     catch {
-      return []
+      return ''
     }
+  }
+
+  private parse(text: string): ConfigChangeRecord[] {
     return text.split('\n').flatMap((line) => {
       try {
         const record = JSON.parse(line) as ConfigChangeRecord
@@ -160,10 +173,16 @@ export class ConfigChangeLog {
     const at = Date.now()
     const record: ConfigChangeRecord = { id: `${at.toString(36)}${randomBytes(3).toString('hex')}`, at, file, ...origin, ...(undoes === undefined ? {} : { undoes }), diffs }
     try {
-      const kept = this.all()
+      const text = this.text()
+      const kept = this.parse(text)
+      const last = kept.at(-1)
+      // The CLI wrote the file and recorded it, and the panel then read the same change.
+      if (options.edited === true && last?.via === 'cli' && last.file === file && at - last.at < SAME_SAVE_MS && isDeepStrictEqual(last.diffs, JSON.parse(JSON.stringify(diffs))))
+        return
       ensureStateDir(path.dirname(this.path))
       if (kept.length < KEEP * 1.25)
-        fs.appendFileSync(this.path, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+        // After a torn line, or this record would be lost with it.
+        fs.appendFileSync(this.path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${JSON.stringify(record)}\n`, { mode: 0o600 })
       else
         writeFileAtomic(this.path, [...kept.slice(1 - KEEP), record].map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 })
     }

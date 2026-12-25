@@ -26,7 +26,7 @@ Panel state and health.
 | `GET /api/settings/workspace` | One workspace's own settings: server defaults, logs and notifications. | `read` | ✅ |
 | `PATCH /api/settings/workspace` | Edit one workspace's server defaults, logs and notifications. | `config` | ✅ |
 | `GET /api/settings/history` | What changed in the panel-wide settings and the reverse proxy, newest first. | `config` |  |
-| `POST /api/settings/history/:id/undo` | Undo one change to the panel-wide settings or the reverse proxy. Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again. The undo is a change of its own, which can be undone. | `config` |  |
+| `POST /api/settings/history/:id/undo` | Undo one change to the panel-wide settings or the reverse proxy. Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again, and it goes to the end of the list. The undo is a change of its own, which can be undone. | `config` |  |
 | `GET /api/host/temperature` | Whether the WSL temperature bridge is set up, and what it last read. `supported: false` anywhere but WSL2: hide the control. | `read` |  |
 | `POST /api/host/temperature` | Write the WSL helper script and point the temperature command at it. Query: `download`. | `config` |  |
 | `DELETE /api/host/temperature` | Stop using the helper and delete it. | `config` |  |
@@ -84,7 +84,7 @@ Live and persisted logs.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/logs` | Every server in one workspace with its on-disk log files. | `logs` | ✅ |
-| `GET /api/logs/:id` | Persisted log lines, with search, a stream filter and cursors. `tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`. Query: `after`, `before`, `search`, `since`, `stream`, `tail`. | `logs` | ✅ |
+| `GET /api/logs/:id` | Persisted log lines, with search, a stream filter and cursors. `tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line: both are exclusive, a cursor is `<ts>:<n>` (the `n`th line of millisecond `ts`), and a bare `<ts>` stands for that whole millisecond. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`. Query: `after`, `before`, `search`, `since`, `stream`, `tail`. | `logs` | ✅ |
 | `DELETE /api/logs/:id` | Delete the persisted logs of one server. | `lifecycle` | ✅ |
 | `GET /api/logs/:id/download` | Download one rotated log file. `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). Query: `file`. | `logs` | ✅ |
 
@@ -105,8 +105,8 @@ The ownership boundary: one scope per setup.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/config-history` | What changed in one workspace's servers, jobs and settings, newest first. The last 200 changes, hand edits made while the panel runs included. `changedSince` names what was edited again, which an undo would discard. | `config` | ✅ |
-| `POST /api/config-history/:id/undo` | Undo one change to a workspace's servers, jobs or settings. Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again. The undo is a change of its own, which can be undone. | `config` | ✅ |
-| `GET /api/workspaces` | Every workspace, with its live state. | `read` |  |
+| `POST /api/config-history/:id/undo` | Undo one change to a workspace's servers, jobs or settings. Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again, and it goes to the end of the list. The undo is a change of its own, which can be undone. | `config` | ✅ |
+| `GET /api/workspaces` | Every workspace, with its live state. An account with a `workspaces` limit gets only its own. | `read` |  |
 | `POST /api/workspaces` | Create a workspace. | `config` |  |
 | `PATCH /api/workspaces/:id` | Rename a workspace. | `config` |  |
 | `DELETE /api/workspaces/:id` | Stop and remove a workspace. | `config` |  |
@@ -137,7 +137,7 @@ Sessions and the panel accounts.
 | `POST /api/auth/logout` | Drop the session cookie. | — |  |
 | `POST /api/auth/accounts` | Create an account (signed-in session required). The secret is returned **once**; only a hash is stored. Omit `secret` to have the panel generate one. | `admin` |  |
 | `GET /api/auth/accounts` | Every account, without its secret (signed-in session required). `servers` absent is every server and `[]` is none. `scopes` lists every scope and whether a workspace limit narrows it. | `admin` |  |
-| `PATCH /api/auth/accounts/:id` | Change an account's label, scopes, limits, enabled flag or temporary access (session required). `temporary` adds scopes for up to 7 days: `{ scopes, minutes }`. It replaces a grant still running, and `null` ends it. An account that holds `admin` only this way cannot manage accounts, switch authentication off or install a UI. Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`). | `admin` |  |
+| `PATCH /api/auth/accounts/:id` | Change an account's label, scopes, limits, enabled flag or temporary access (session required). `temporary` adds scopes for up to 7 days: `{ scopes, minutes }`. It replaces a grant still running, and `null` ends it. `null` for `workspaces` or `servers` lifts that limit, and `servers: []` allows none. An account that holds `admin` only this way cannot manage accounts, switch authentication off or install a UI. Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`). | `admin` |  |
 | `DELETE /api/auth/accounts/:id` | Revoke an account, and end its sessions (signed-in session required). Refused for the account that is asking (`CANNOT_REVOKE_SELF`), the last account that can sign in (`LAST_ACCOUNT`), and the last enabled account with `admin` (`LAST_ADMIN`) — each would lock the panel. | `admin` |  |
 | `POST /api/auth/accounts/me/secret` | Set a new secret for the signed-in account (signed-in session required). Needs the current one: `{ currentSecret, newSecret }`. Keeps the session that made the change and ends the account's others. | `read` |  |
 | `DELETE /api/auth/password` | Turn authentication off (signed-in session required). The accounts stay on disk — this switches the guard off, so the next start is unarmed until an account signs in again. | `admin` |  |
@@ -226,6 +226,7 @@ The panel certificate.
 | `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
 | `UNKNOWN_CHANGE` | 404 | no config change has that id; only the last 200 of each history are kept |
 | `CHANGED_SINCE` | 409 | the setting an undo would put back changed again since; `detail.paths` names it |
+| `NOTHING_TO_UNDO` | 409 | the change set nothing the panel uses: the order of entries, an unknown key, or a value that is the default anyway |
 | `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
 | `SERVER_EXISTS` | 409 | a server with this id already exists in the workspace |
 | `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |

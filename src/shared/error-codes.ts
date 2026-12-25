@@ -45,6 +45,7 @@ export const ERROR_CODES = {
   CONFIG_CHANGED_ON_DISK: { status: 409, meaning: 'the config file was edited since the panel read it; it reloads, so retry' },
   UNKNOWN_CHANGE: { status: 404, meaning: 'no config change has that id; only the last 200 of each history are kept' },
   CHANGED_SINCE: { status: 409, meaning: 'the setting an undo would put back changed again since; `detail.paths` names it' },
+  NOTHING_TO_UNDO: { status: 409, meaning: 'the change set nothing the panel uses: the order of entries, an unknown key, or a value that is the default anyway' },
   UNKNOWN_WORKSPACE: { status: 404, meaning: '`?workspace=` names no workspace this panel has' },
   SERVER_EXISTS: { status: 409, meaning: 'a server with this id already exists in the workspace' },
   INVALID_SERVER: { status: 400, meaning: 'the store refused the entry as written; the message names the field' },

@@ -1,3 +1,4 @@
+import type { ConfigDiff } from '#src/config/change-log'
 import type { ConfigFileKind } from '#src/shared/contracts'
 import { isDeepStrictEqual } from 'node:util'
 import { parseTolerant } from '#src/config/parse'
@@ -15,6 +16,18 @@ export interface UndoCall {
 
 type Fields = Record<string, unknown>
 type Entry = Fields & { id: string }
+
+/** The differences one call takes back together: one entry of a list, or what one settings route owns. */
+export function undoSteps(file: ConfigFileKind, diffs: readonly ConfigDiff[]): ConfigDiff[][] {
+  const steps = new Map<string, ConfigDiff[]>()
+  for (const diff of diffs) {
+    const group = diff.path[0]
+    const step = file === 'servers' || file === 'jobs' ? diff.path[1] ?? '' : group === 'proxy' || group === 'ddns' ? group : 'rest'
+    steps.set(step, [...(steps.get(step) ?? []), diff])
+  }
+  // The panel's own settings last: they may move the listener.
+  return [...steps].sort(([left], [right]) => Number(left === 'rest') - Number(right === 'rest')).map(([, step]) => step)
+}
 
 /**
  * The calls that turn `current` into `next`, both as the file holds them. Undoing goes through the same
@@ -48,7 +61,6 @@ export function undoCalls(file: ConfigFileKind, current: Fields, next: Fields): 
       }
       return [
         ...(proxy === undefined ? [] : [{ method: 'PATCH' as const, path: '/api/proxy', body: proxy }]),
-        // Last: it may move the listener.
         ...(Object.keys(patch).length === 0 ? [] : [{ method: 'PATCH' as const, path: '/api/settings', body: patch }]),
       ]
     }

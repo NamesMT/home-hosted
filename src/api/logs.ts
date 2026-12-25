@@ -144,7 +144,7 @@ export function createLogsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['logs'],
         summary: 'Persisted log lines, with search, a stream filter and cursors',
-        description: '`tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`.',
+        description: '`tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line: both are exclusive, a cursor is `<ts>:<n>` (the `n`th line of millisecond `ts`), and a bare `<ts>` stands for that whole millisecond. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`.',
         responses: { 200: { description: 'Lines', content: jsonBody(logHistoryViewSchema) }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', historyQuery),

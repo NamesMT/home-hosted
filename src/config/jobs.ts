@@ -1,6 +1,6 @@
 import type { JobConfig } from '#src/shared/contracts'
 import { type } from 'arktype'
-import { ConfigChangeLog } from '#src/config/change-log'
+import { asNoRequest, ConfigChangeLog } from '#src/config/change-log'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { ConfigError } from '#src/config/settings'
 import { writeFileAtomic } from '#src/helpers/atomic'
@@ -150,7 +150,7 @@ export class JobStore {
 
   /** The entries a write builds on, after a fresh look; refuses a file it cannot parse (someone's unfinished edit). */
   private writableEntries(): unknown[] {
-    this.refresh()
+    asNoRequest(() => this.refresh())
     const { fileError } = this.read()
     if (fileError !== null)
       throw new ConfigError(`${fileError} — fix the file first; it was left untouched`, 'INVALID_CONFIG')

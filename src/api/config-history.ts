@@ -5,7 +5,7 @@
 import type { Context } from 'hono'
 import type { AppSelf } from '#src/api/mcp'
 import type { AppDeps } from '#src/app'
-import type { ConfigChangeLog, ConfigChangeRecord } from '#src/config/change-log'
+import type { ConfigChangeLog, ConfigChangeRecord, ConfigDiff } from '#src/config/change-log'
 import type { AuthIdentity } from '#src/services/auth'
 import type { UndoCall } from '#src/services/config-undo'
 import type { WorkspaceRuntime } from '#src/services/panel'
@@ -19,7 +19,7 @@ import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { guardIdentity, INTERNAL_IDENTITY, INTERNAL_ORIGIN, requestOrigin } from '#src/middleware/auth'
-import { undoCalls } from '#src/services/config-undo'
+import { undoCalls, undoSteps } from '#src/services/config-undo'
 import { configHistorySchema, configUndoneSchema } from '#src/shared/contracts'
 import { secretLookingEnv } from '#src/shared/env-secrets'
 import { lazy } from '#src/shared/lazy'
@@ -35,7 +35,10 @@ const MASK = '••••••'
 /** The live config shows such a value; a history would go on showing it after it was moved out. */
 function masked(value: unknown, path: readonly string[] = []): unknown {
   const name = path.at(-1)
-  if (typeof value === 'string' && name !== undefined && path.at(-2) === 'env' && secretLookingEnv({ [name]: value }).length > 0)
+  // A webhook's: one often carries a bearer token.
+  if (name === 'headers' && typeof value === 'string' && value !== '')
+    return MASK
+  if (typeof value === 'string' && name !== undefined && ['env', 'dataEnvs'].includes(path.at(-2)!) && secretLookingEnv({ [name]: value }).length > 0)
     return MASK
   if (Array.isArray(value))
     return value.map(entry => masked(entry, []))
@@ -64,7 +67,8 @@ export function createConfigHistoryRoute(deps: AppDeps, self: AppSelf) {
     const url = new URL(path, c.req.url)
     if (workspace !== undefined)
       url.searchParams.set('workspace', workspace)
-    const origin = c.req.header('origin')
+    // For the address the panel moves to. A bearer client's would be refused: the inner call shows no bearer header.
+    const origin = identity.method === 'token' ? undefined : c.req.header('origin')
     const response = await self.request!(url.href, {
       method,
       headers: { 'host': c.req.header('host') ?? url.host, 'content-type': 'application/json', ...(origin === undefined ? {} : { origin }) },
@@ -83,32 +87,50 @@ export function createConfigHistoryRoute(deps: AppDeps, self: AppSelf) {
     if (record === undefined || content === undefined)
       throw new DetailedError(`no config change has the id "${id}" — only the last 200 are kept`, { statusCode: 404, code: 'UNKNOWN_CHANGE' })
 
-    const current = content()
-    const { next, conflicts } = undoDiffs(current, record.diffs)
-    if (conflicts.length > 0) {
-      const paths = conflicts.map(path => path.join('.'))
-      throw new DetailedError(`${paths.join(', ')} changed again since — undo the later change first, or edit it yourself`, { statusCode: 409, code: 'CHANGED_SINCE', detail: { paths } })
+    const names = (diffs: readonly ConfigDiff[]): string => diffs.map(diff => diff.path.join('.')).join(', ')
+    /** Against the content of this moment: a call can wait for a server to stop, and others save meanwhile. */
+    const callsFor = (diffs: ConfigDiff[]): UndoCall[] => {
+      const current = content()
+      const { next, conflicts } = undoDiffs(current, diffs)
+      if (conflicts.length > 0) {
+        const paths = conflicts.map(path => path.join('.'))
+        throw new DetailedError(`${paths.join(', ')} changed again since — undo the later change first, or edit it yourself`, { statusCode: 409, code: 'CHANGED_SINCE', detail: { paths } })
+      }
+      return undoCalls(record.file, current, next as Record<string, unknown>)
     }
 
-    const undone: ConfigUndone = { ok: true, warnings: [] }
-    const done: UndoCall[] = []
+    callsFor(record.diffs)
+    const steps = undoSteps(record.file, record.diffs)
+    // An order of entries, a key this release does not know, or a value that is the default anyway: no route sets those.
+    const idle = record.diffs.filter(diff => callsFor([diff]).length === 0)
+    const useful = steps.filter(step => callsFor(step).length > 0)
+    if (useful.length === 0)
+      throw new DetailedError(`undoing ${names(record.diffs)} would change nothing the panel does: it is the default anyway, an order of entries, or a key this release does not use — edit the file to change it`, { statusCode: 409, code: 'NOTHING_TO_UNDO' })
+
+    const undone: ConfigUndone = { ok: true, warnings: idle.length === 0 ? [] : [`left as it is, because it makes no difference to the panel: ${names(idle)}`] }
+    // A list is one difference only when its order changed; the calls set entries, not their places.
+    const reordered = record.diffs.filter(diff => diff.path.length === 1 && Array.isArray(diff.before) && !idle.includes(diff))
+    if (reordered.length > 0)
+      undone.warnings.push(`the order was not put back: ${names(reordered)}`)
+    const done: ConfigDiff[] = []
     await asChangeOf(requestOrigin(c, deps.auth), async () => {
-      for (const step of undoCalls(record.file, current, next as Record<string, unknown>)) {
-        let answer: Record<string, unknown>
+      for (const step of useful) {
         try {
-          answer = await call(c, step, runtime?.id)
+          for (const next of callsFor(step)) {
+            const answer = await call(c, next, runtime?.id)
+            if (typeof answer.applyError === 'string')
+              undone.warnings.push(`saved, but the reverse proxy did not apply it: ${answer.applyError}`)
+            if (answer.rebinding === true)
+              undone.move = { rebinding: true, targetUrl: answer.targetUrl as string | null, control: { url: (answer.control as { url: string }).url } }
+          }
+          done.push(...step)
         }
         catch (error) {
-          // A change over several entries stops at the first refusal; what was undone is listed as its own change.
+          // What was undone before a refusal stays, and is listed as changes of its own.
           if (done.length > 0 && error instanceof Error)
-            error.message = `${error.message} (undone before that: ${done.map(({ path }) => path.replace('/api/', '')).join(', ')})`
+            error.message = `${error.message} (already taken back: ${names(done)})`
           throw error
         }
-        done.push(step)
-        if (typeof answer.applyError === 'string')
-          undone.warnings.push(`saved, but the reverse proxy did not apply it: ${answer.applyError}`)
-        if (answer.rebinding === true)
-          undone.move = { rebinding: true, targetUrl: answer.targetUrl as string | null, control: { url: (answer.control as { url: string }).url } }
       }
     }, record.id)
     if (runtime !== undefined)
@@ -124,10 +146,10 @@ export function createConfigHistoryRoute(deps: AppDeps, self: AppSelf) {
       200: { description: 'Undone', get content() { return jsonBody(configUndoneSchema) } },
       400: ERROR_RESPONSES[400],
       404: { description: 'No such change (`UNKNOWN_CHANGE`)' },
-      409: { description: 'The same setting changed again since (`CHANGED_SINCE`; `detail.paths`)' },
+      409: { description: 'The same setting changed again since (`CHANGED_SINCE`; `detail.paths`), or it set nothing the panel uses (`NOTHING_TO_UNDO`)' },
     },
   }
-  const undoDescription = 'Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again. The undo is a change of its own, which can be undone.'
+  const undoDescription = 'Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again, and it goes to the end of the list. The undo is a change of its own, which can be undone.'
   const workspaceFiles = (runtime: WorkspaceRuntime): Files => ({
     servers: () => runtime.store.raw.servers,
     settings: () => runtime.store.raw.settings,

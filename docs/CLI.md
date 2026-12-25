@@ -339,10 +339,14 @@ Each change shows who made it and every value before and after. **Undo takes bac
 later changes to other settings stay. It is refused when the same setting changed again since. An undo is a
 change too, so undoing it redoes the first one. Both UIs have the same list in their settings pages.
 
-- Undoing an added server or job stops and removes it. Bringing back a removed one does not start it, and
-  does not return its secret values, logs or files: `undo` names the secrets to set again.
+- Undoing an added server or job stops and removes it. Bringing back a removed one puts it at the end of
+  the list, does not start it, and does not return its secret values, logs or files: `undo` names the
+  secrets to set again.
 - The last 200 changes of each workspace and of the panel are kept, in `.logs/config-changes.ndjson` beside
-  the config (0600). A value stays there after you change it.
+  the config (0600). A value stays there after you change it. The list hides webhook headers and `env`
+  values whose name looks like a secret's, but not `args`.
+- What makes no difference to the panel is left in the file, and `undo` names it: a value that is the
+  default anyway, the order of a list of servers, or a key this release does not use.
 - An edit to a config file is recorded while the panel runs, not while it is stopped.
 - Accounts, secrets, certificates and workspaces (adding, renaming, removing) have no undo.
 

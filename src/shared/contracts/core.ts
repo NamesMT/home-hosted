@@ -772,7 +772,7 @@ const backupSchedulePatchSchema = lazy(() => type({
   keep: 'number.integer >= 1?',
   /** `null` clears it back to the full default scope; omitted leaves it as it is. */
   scope: backupScopeSchema.or(type('null')).optional(),
-  encrypt: 'boolean?',
+  encrypt: 'boolean | null?',
 }).onUndeclaredKey('reject'))
 
 const backupOffsitePatchSchema = lazy(() => type({
@@ -795,7 +795,8 @@ const backupsPatchSchema = lazy(() => type({
   keep: 'number.integer >= 1?',
   includePaths: type('string[]').optional(),
   schedule: backupSchedulePatchSchema.optional(),
-  offsite: backupOffsitePatchSchema.optional(),
+  /** `null` forgets the whole setup. */
+  offsite: backupOffsitePatchSchema.or(type('null')).optional(),
 }).onUndeclaredKey('reject'))
 
 const logsPatchSchema = lazy(() => type({

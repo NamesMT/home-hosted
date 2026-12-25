@@ -138,8 +138,8 @@ export async function runStatus(json: boolean): Promise<void> {
     ['project', runtime.projectDir],
     ['state', `${runtime.dataRoot} ${dim('(--home; config, secrets, logs and backups are under .hh/)')}`],
     ['log', runtime.logFile],
-    // Shown only when the directory exists; the filename convention is part of the answer.
-    ['serverlogs', fs.existsSync(serverLogsDir) ? `${serverLogsDir} (one file per server: <id>.log)` : serverLogsDir],
+    // The filename convention, once there is a log it describes.
+    ['serverlogs', fs.existsSync(serverLogsDir) && fs.readdirSync(serverLogsDir).some(name => name.endsWith('.log')) ? `${serverLogsDir} (one file per server: <id>.log)` : serverLogsDir],
     ['ui', ui.custom ? `custom — ${uiLabel} (revert with \`${invocation()} ui-revert\`)` : 'stock'],
   ]
   const initial = authRequired === false ? null : await firstRunPasswordState()

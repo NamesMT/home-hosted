@@ -1,5 +1,6 @@
 import type { ConfigChange, ConfigUndone } from '#src/shared/contracts'
 import type { Fixture } from './fixture'
+import fs from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeFixture } from './fixture'
 
@@ -91,6 +92,56 @@ describe('a workspace\'s config history', () => {
     expect(created.store.raw.servers.servers).toEqual([WEB])
   })
 
+  it('keeps what someone else saves while a server is stopping', async () => {
+    const { created, send } = await panel({ servers: [{ id: 'b', command: 'node' }] })
+    // One hand edit: `b` relabelled and `c` added.
+    const raw = { ...created.store.raw.servers, servers: [{ id: 'b', command: 'node', label: 'B' }, { id: 'c', command: 'node' }] }
+    fs.writeFileSync(created.store.path, JSON.stringify(raw))
+    created.store.reloadFromDisk()
+    const { stop } = created.supervisor
+    created.supervisor.stop = async (id) => {
+      created.store.updateServer('b', { port: 5555 })
+      return stop(id)
+    }
+    await undoLast(send)
+    expect(created.store.raw.servers.servers).toEqual([{ id: 'b', command: 'node', port: 5555 }])
+  })
+
+  it('says so when there is nothing it could take back', async () => {
+    const { created, send } = await panel({ servers: [{ id: 'a', command: 'node' }, { id: 'b', command: 'node' }] })
+    const { servers } = created.store.raw.servers as { servers: unknown[] }
+    fs.writeFileSync(created.store.path, JSON.stringify({ ...created.store.raw.servers, servers: [...servers].reverse() }))
+    created.store.reloadFromDisk()
+    const [reordered] = await changes(send)
+    const refused = await send('POST', `/api/config-history/${reordered!.id}/undo`)
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ code: 'NOTHING_TO_UNDO' })
+  })
+
+  it('names the part of a change it leaves', async () => {
+    const { created, send } = await panel({ servers: [{ id: 'a', command: 'node' }, { id: 'b', command: 'node' }] })
+    fs.writeFileSync(created.store.path, JSON.stringify({ ...created.store.raw.servers, servers: [{ id: 'b', command: 'deno' }, { id: 'a', command: 'node' }] }))
+    created.store.reloadFromDisk()
+    expect((await undoLast(send)).warnings).toEqual(['the order was not put back: servers'])
+    expect(created.store.getServer('b')!.command).toBe('node')
+
+    const { logs, ...settings } = created.store.raw.settings as { logs?: object }
+    fs.writeFileSync(created.store.settingsPath, JSON.stringify({ ...settings, logs: { ...logs, keep: 7, futureKey: 1 } }))
+    created.store.reloadFromDisk()
+    expect((await undoLast(send)).warnings).toEqual(['left as it is, because it makes no difference to the panel: logs.futureKey'])
+    expect(created.store.logs.keep).toBe(3)
+  })
+
+  it('works for a bearer client that sends an origin of its own', async () => {
+    const { created } = await panel({ servers: [WEB] })
+    const { secret } = created.globalSecrets.createAccount({ id: 'tool', scopes: ['config'] })
+    const headers = { 'content-type': 'application/json', 'authorization': `Bearer tool:${secret}`, 'origin': 'https://elsewhere.example' }
+    await ok(await created.app.request('/api/servers/web', { method: 'PATCH', headers, body: '{"port":4000}' }))
+    const { changes: [last] } = await (await created.app.request('/api/config-history', { headers })).json() as { changes: ConfigChange[] }
+    await ok(await created.app.request(`/api/config-history/${last!.id}/undo`, { method: 'POST', headers }))
+    expect(created.store.getServer('web')!.port).toBe(3000)
+  })
+
   it('undoes a job added, edited and removed', async () => {
     const { created, send } = await panel()
     const jobs = created.workspaces.get('default')!.runtime.jobs
@@ -128,6 +179,11 @@ describe('a workspace\'s config history', () => {
     const text = JSON.stringify(await changes(send))
     expect(text).toContain('dev')
     expect(text).not.toContain('hunter2')
+
+    await ok(await send('PATCH', '/api/settings/workspace', { notifications: { destinations: [{ id: 'hook', kind: 'webhook', url: 'https://example.com/hook', headers: 'Authorization: Bearer hunter2' }] } }))
+    const hooked = JSON.stringify(await changes(send))
+    expect(hooked).toContain('example.com/hook')
+    expect(hooked).not.toContain('hunter2')
   })
 
   it('is read with `config`, inside the account\'s workspaces', async () => {
@@ -149,6 +205,11 @@ describe('the panel-wide history', () => {
     const before = structuredClone(created.settings.config)
     await ok(await send('PATCH', '/api/settings', { host: { diskUsedPercent: 50 }, backups: { keep: 3, schedule: { intervalMs: 7_200_000 } } }))
     await undoLast(send, HISTORY)
+    expect(created.settings.config).toEqual(before)
+
+    // The two backup settings without a default: undoing has to clear them.
+    await ok(await send('PATCH', '/api/settings', { backups: { schedule: { encrypt: false }, offsite: { command: 'true', args: ['{archive}'] } } }))
+    expect((await undoLast(send, HISTORY)).warnings).toEqual([])
     expect(created.settings.config).toEqual(before)
 
     const route = (id: string) => ({ id, host: `${id}.lan`, target: 'external', url: 'http://10.0.0.5:80' })

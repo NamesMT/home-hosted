@@ -53,6 +53,13 @@ describe('diffConfig and undoDiffs', () => {
     expect(undoDiffs(later, diffs)).toEqual({ next: { host: { dir: 'x' }, proxy: { routes: [{ id: 'b' }] } }, conflicts: [] })
   })
 
+  it('takes a stored null for a value, not for something missing', () => {
+    const quiet = { id: 'web', command: 'node', port: null, label: null }
+    const diffs = diffConfig({ servers: [quiet] }, { servers: [{ ...quiet, command: 'deno' }] })
+    expect(diffs.map(diff => diff.path.join('.'))).toEqual(['servers.web.command'])
+    expect(undoDiffs({ servers: [{ ...quiet, command: 'deno' }] }, diffs).next).toEqual({ servers: [quiet] })
+  })
+
   it('refuses to put a field back into an entry that is gone', () => {
     const diffs = diffConfig({ servers: [web] }, { servers: [{ ...web, port: 3001 }] })
     expect(undoDiffs({ servers: [] }, diffs).conflicts).toEqual([['servers', 'web', 'port']])
@@ -86,6 +93,30 @@ describe('what the stores record', () => {
     expect(log.all()).toHaveLength(1)
   })
 
+  it('credits a hand edit to no one\'s request, and records what the CLI wrote once', () => {
+    const { store, log } = stores()
+    const edit = (servers: unknown[]): void => fs.writeFileSync(store.path, JSON.stringify({ ...JSON.parse(fs.readFileSync(store.path, 'utf8')) as object, servers }))
+    const jobs = new JobStore(path.join(path.dirname(store.path), 'jobs.config.json'))
+    jobs.read()
+    fs.writeFileSync(jobs.path, JSON.stringify({ jobs: [{ id: 'mine', command: 'node' }] }))
+    asChangeOf({ actor: 'agent', via: 'api', account: 'bob' }, () => jobs.add({ id: 'bobs', command: 'node' } as never))
+    expect(log.all()).toMatchObject([{ via: 'file', diffs: [{ path: ['jobs', 'mine'] }] }, { account: 'bob', diffs: [{ path: ['jobs', 'bobs'] }] }])
+
+    const cli = new WorkspaceStore('default', store.settingsPath, store.path)
+    cli.load()
+    asChangeOf({ actor: 'user', via: 'cli' }, () => cli.addServer(web))
+    store.reloadFromDisk()
+    expect(log.all().slice(2)).toMatchObject([{ via: 'cli', diffs: [{ path: ['servers', 'web'] }] }])
+    edit([])
+    store.reloadFromDisk()
+    edit([web])
+    store.reloadFromDisk()
+    expect(log.all().slice(3)).toHaveLength(2)
+    // The same edit again, after one the panel was not running to see.
+    log.record('servers', { servers: [] }, { servers: [web] }, { edited: true })
+    expect(log.all().slice(3)).toHaveLength(3)
+  })
+
   it('does not take a jobs file that cannot be read for one with no jobs', () => {
     const file = path.join(temp(), 'jobs.config.json')
     const jobs = new JobStore(file)
@@ -104,8 +135,15 @@ describe('what the stores record', () => {
     for (let port = 1; port <= 260; port++)
       log.record('servers', { port: port - 1 }, { port })
     const kept = log.all()
-    expect(kept.length).toBeLessThanOrEqual(250)
+    expect(kept).toHaveLength(200)
     expect(kept.at(-1)!.diffs[0]!.after).toBe(260)
-    expect(kept.length).toBeGreaterThanOrEqual(200)
+  })
+
+  it('loses only the line a crash tore', () => {
+    const log = new ConfigChangeLog(path.join(temp(), '.logs', 'x.ndjson'))
+    log.record('servers', { port: 1 }, { port: 2 })
+    fs.appendFileSync(log.path, '{"id":"torn"')
+    log.record('servers', { port: 2 }, { port: 3 })
+    expect(log.all().map(record => record.diffs[0]!.after)).toEqual([2, 3])
   })
 })

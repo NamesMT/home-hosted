@@ -162,7 +162,7 @@ export function createSettingsRoute(deps: AppDeps) {
         throw new DetailedError('store a backup password before switching the encryption of automatic backups on', { statusCode: 400, code: 'INVALID_SETTINGS' })
 
       const offsite = patch.backups?.offsite
-      if (offsite !== undefined) {
+      if (offsite !== undefined && offsite !== null) {
         const next = backupOffsiteSchema.assert(mergeGroup(settings.backups.offsite ?? {}, offsite))
         const problem = next.enabled ? offsiteProblem(next) : null
         if (problem !== null)

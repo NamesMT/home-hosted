@@ -191,6 +191,27 @@ describe('temporary access', () => {
     expect(await response.json()).toMatchObject({ code: 'LAST_ADMIN' })
   })
 
+  it('ends a live feed that only the grant allowed', async () => {
+    const { created, cookie } = await signedIn()
+    const { secret } = created.globalSecrets.createAccount({ id: 'edge', scopes: ['proxy'] })
+    await send(created, cookie, 'PATCH', '/api/auth/accounts/edge', { temporary: { scopes: ['read'], minutes: 60 } })
+    const headers = { authorization: `Bearer edge:${secret}` }
+    const response = await created.app.request('/api/events', { headers })
+    expect(response.status).toBe(200)
+    const reader = response.body!.getReader()
+    expect((await reader.read()).done).toBe(false)
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + HOUR + 1 })
+    // What the ping does every 15 s.
+    created.auth.notifyCredentialsChanged()
+    const ended = (async () => {
+      while (!(await reader.read()).done);
+      return true
+    })()
+    expect(await ended).toBe(true)
+    expect((await created.app.request('/api/events', { headers })).status).toBe(403)
+  })
+
   it('ends at once on request, and refuses a length out of range', async () => {
     const { created, cookie, asAgent } = await granted()
     expect((await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { temporary: null })).status).toBe(200)

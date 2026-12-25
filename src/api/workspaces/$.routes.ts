@@ -37,6 +37,7 @@ export function createWorkspacesRoute(deps: AppDeps) {
       describeRoute({
         tags: ['workspaces'],
         summary: 'Every workspace, with its live state',
+        description: 'An account with a `workspaces` limit gets only its own.',
         responses: { 200: { description: 'The workspaces', content: jsonBody(workspacesResponse) } },
       }),
       // Every workspace is listed (the selector needs them), but each entry carries its full view, so a
