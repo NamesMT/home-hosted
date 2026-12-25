@@ -1,9 +1,11 @@
 import type { ChildProcess } from 'node:child_process'
 import type { DeployFailure, ServerConfig } from '#src/shared/contracts'
 import path from 'node:path'
+import process from 'node:process'
+import { expandEnvRecord, loadEnvFile, resolveEnvFilePath } from '#src/helpers/env-file'
 import { projectDir } from '#src/helpers/paths'
-import { resolveTemplates } from '#src/helpers/template'
-import { forceKillTree, resolveCommand, resolveCwd, spawnManaged } from '#src/providers/process'
+import { resolveRecord, resolveTemplates } from '#src/helpers/template'
+import { forceKillTree, resolveCommand, resolveCwd, spawnManaged, withoutEnv } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
 import { safeLine, StepOutput } from '#src/services/step-output'
@@ -42,10 +44,33 @@ export interface DeployContext {
   env: (withhold: readonly string[]) => Record<string, string>
   /** The entry's config now: `env` reads the live one, so a secret declared mid-deploy is withheld too. */
   current?: () => ServerConfig
-  /** More values to mask in a failed step's last lines; the step's own secrets are masked anyway. */
+  /** The entry's stored secrets, to mask in a failed step's last lines; those in an environment are found here. */
   secrets?: () => readonly string[]
   spawn?: typeof spawnManaged
   now?: () => number
+}
+
+/**
+ * Secret values from every layer a variable can come from, for the mask only: a step can print one it was
+ * not given (a build that loads the same env file), or one that a higher layer replaced.
+ */
+function secretsInEnvironments(configs: Iterable<ServerConfig>, stepEnv: Record<string, string>, withheld: readonly string[]): string[] {
+  const values = new Set<string>()
+  for (const config of configs) {
+    const names = [...withheld, ...config.secretEnv ?? []]
+    const envFile = config.envFile ?? ''
+    const fileEnv = envFile.length === 0 ? {} : loadEnvFile(resolveEnvFilePath(envFile, resolveCwd(config.cwd))).env
+    const own = expandEnvRecord(resolveRecord(config.env ?? {}, serverTemplateVars(config)), { ...process.env, ...fileEnv })
+    for (const layer of [{ ...process.env }, own, fileEnv, stepEnv] as Array<Record<string, string>>) {
+      const undeclared = withoutEnv(layer, names)
+      const looking = new Set(secretLookingEnv(undeclared))
+      for (const [name, value] of Object.entries(layer)) {
+        if (!Object.hasOwn(undeclared, name) || looking.has(name))
+          values.add(value)
+      }
+    }
+  }
+  return [...values]
 }
 
 /**
@@ -93,8 +118,8 @@ export async function runDeploy(
     let env: Record<string, string> = {}
     const printed = new StepOutput()
     const failure = (how: Pick<DeployFailure, 'exitCode' | 'timedOut'> = {}): DeployFailure => {
-      const named = [...secretLookingEnv(env), ...config.secretEnv ?? []].map(name => env[name] ?? '')
-      const secrets = [...named, ...context.secrets?.() ?? []]
+      const configs = new Set([config, context.current?.() ?? config])
+      const secrets = [...secretsInEnvironments(configs, env, withhold), ...context.secrets?.() ?? []]
       const line = [step.command, ...args].join(' ').replace(/\s+/g, ' ')
       return { step: position, steps: deploy.steps.length, command: safeLine(line, secrets), ...how, output: printed.tail(secrets) }
     }

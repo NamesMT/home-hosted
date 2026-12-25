@@ -33,13 +33,16 @@ export class StepOutput {
   private lines: string[] = []
 
   push(line: string): void {
+    // A colour reset or cursor move alone must not push a line out that a person can read.
+    if (shown(line).length === 0)
+      return
     this.lines.push(line)
     if (this.lines.length > MAX_LINES)
       this.lines.shift()
   }
 
   tail(secrets: readonly string[]): string[] {
-    const lines = this.lines.map(line => safeLine(line, secrets)).filter(line => line.length > 0)
+    const lines = this.lines.map(line => safeLine(line, secrets))
     let bytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0)
     while (bytes > MAX_BYTES)
       bytes -= Buffer.byteLength(lines.shift()!) + 1

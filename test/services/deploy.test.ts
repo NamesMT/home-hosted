@@ -162,6 +162,29 @@ describe('running a deploy', () => {
       expect(failure.output).toEqual([`${'x'.repeat(395)}***`, '*** *** *** *** production'])
       expect(failure.command).not.toContain('stored-secret')
     })
+
+    it('mask a secret the step inherits from the panel, and the withheld ones of every layer', async () => {
+      const dir = await scratch()
+      const { config } = configWith(dir, [js('console.log([process.env.HH_TEST_TOKEN, process.env.HH_TEST_DB, "from-panel", "from-file", "from-plain", "file-key", "visible"].join(" ")); process.exitCode = 1')])
+      fs.writeFileSync(path.join(dir, '.env'), 'HH_TEST_DB=from-file\nSOME_API_KEY=file-key\nMODE=visible\n')
+      process.env.HH_TEST_TOKEN = 'inherited-token'
+      process.env.HH_TEST_DB = 'from-panel'
+      try {
+        const entry = { ...config as object, envFile: '.env', env: { HH_TEST_DB: 'from-plain' }, secretEnv: ['HH_TEST_DB'] }
+        const outcome = await runDeploy(entry as never, { cancelled: () => false }, { log: () => {}, env: () => ({}) })
+        // The first `HH_TEST_DB` is empty: masking a value never hands it to the step.
+        expect(outcome.failure!.output).toEqual(['***  *** *** *** *** visible'])
+      }
+      finally {
+        delete process.env.HH_TEST_TOKEN
+        delete process.env.HH_TEST_DB
+      }
+    })
+
+    it('are not pushed out by lines that only hold control sequences', async () => {
+      const failure = await failing([js('console.log("REAL ERROR"); for (let i = 0; i < 20; i++) console.log("\\x1b[0m"); process.exitCode = 1')])
+      expect(failure.output).toEqual(['REAL ERROR'])
+    })
   })
 
   it('refuses an entry with no steps', async () => {

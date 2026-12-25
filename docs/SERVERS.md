@@ -207,11 +207,13 @@ most 15, each cut at 400 characters, 4 KiB in all. The whole output is in the se
   and is told that the output was left out. Today every scope that can deploy also includes `logs`.
 - Terminal control sequences are removed, and of a line redrawn with `\r` (a progress bar) only the last
   state is kept.
-- These values appear as `***`: the server's stored secrets, whether or not the step got them, and any
-  variable of the step whose name looks like a secret (`*_TOKEN`, `*_PASSWORD`, …) or is in `secretEnv`.
+- These values appear as `***`, whether or not the step got them: the server's stored secrets, and any
+  variable whose name looks like a secret (`*_TOKEN`, `*_PASSWORD`, …) or is in `secretEnv`, from the
+  entry's `env`, its `envFile` or the environment the panel (or, with the panel down, the command) was
+  started in.
 - **The mask is a safety net, not a guarantee.** It finds only the exact value. It misses one that is
   encoded, escaped, or split over lines, one shorter than 6 characters, and any secret the panel does not
-  know, such as one a step reads from a file or a variable with an ordinary name. **The server's log is
+  know, such as one a step reads from another file or a variable with an ordinary name. **The server's log is
   not masked.**
 
 </details>
