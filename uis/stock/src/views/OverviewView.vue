@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Activity, CircleAlert, Play, Plus, Server as ServerIcon, Timer } from '@lucide/vue'
 import { needsAttention } from '@shared/server-attention'
+import { serverKey } from '@shared/server-key'
 import { sumReadings } from '@shared/server-readings'
 import { computed, ref } from 'vue'
 import ActivityFeed from '@/components/server/ActivityFeed.vue'
@@ -177,7 +178,7 @@ const uptime = computed(() => {
       <div v-else class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ServerCard
           v-for="server in servers"
-          :key="server.id"
+          :key="serverKey(workspace.activeId.value, server.id)"
           :server="server"
           :workspace-id="workspace.activeId.value"
           :series="workspace.seriesOf(server.id)"

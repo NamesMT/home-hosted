@@ -4,7 +4,7 @@ import type { Patch } from '@shared/patch-diff'
 import { parseBind, serverPatchSchema } from '@shared/contracts'
 import { moveEnvToSecret } from '@shared/env-secrets'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
-import { fillSnapshot, liveConfigUpdate, serverEditPatch, serverEditPayload } from '@shared/server-form'
+import { fillSnapshot, liveConfigUpdate, serverEditPatch, serverEditPayload, unclosedStepQuote } from '@shared/server-form'
 import { type } from 'arktype'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
@@ -172,6 +172,13 @@ async function save(): Promise<void> {
 
   if (form.bind === 'custom' && parseBind(form.customBind.trim()) === null) {
     error.value = 'a custom bind must be an IPv4 address, "local" or "lan"'
+    configChangesOpen.value = false
+    return
+  }
+
+  const quote = unclosedStepQuote(form)
+  if (quote !== null) {
+    error.value = `deploy steps: a ${quote} is never closed`
     configChangesOpen.value = false
     return
   }

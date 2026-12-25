@@ -50,8 +50,7 @@ describe('a failed deploy on the card', () => {
     expect(text).toContain('the reason')
   })
 
-  it('says when the lines were left out, and still reads an older panel\'s refusal', async () => {
-    expect(await deployed({ ...step, outputHidden: true })).toContain('may not read this server\'s logs')
+  it('still reads an older panel\'s refusal', async () => {
     expect(await deployed()).toContain('step 2 exited with code 1')
   })
 })

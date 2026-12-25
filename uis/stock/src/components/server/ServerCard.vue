@@ -460,8 +460,7 @@ function openDetail(): void {
         <span class="break-words">{{ deployError }}</span>
         <template v-if="deployFailure">
           <code class="block break-all font-mono text-muted">{{ deployFailure.command }}</code>
-          <span v-if="deployFailure.outputHidden" class="block text-muted">{{ t('serverDeploy.outputHidden') }}</span>
-          <template v-else-if="deployFailure.output?.length">
+          <template v-if="deployFailure.output?.length">
             <span class="block text-muted">{{ t('serverDeploy.lastLines') }}</span>
             <code class="block whitespace-pre-wrap break-all font-mono text-ink">{{ deployFailure.output.join('\n') }}</code>
           </template>

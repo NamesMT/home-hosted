@@ -3,7 +3,7 @@ import type { ServerEditForm } from '#src/shared/server-form'
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { serverPatchSchema, serverSchema } from '#src/shared/contracts'
-import { liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload } from '#src/shared/server-form'
+import { liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload, unclosedStepQuote } from '#src/shared/server-form'
 
 function config(overrides: Record<string, unknown> = {}): ServerConfig {
   const parsed = serverSchema({ id: 'web', command: 'node', port: 4000, ...overrides })
@@ -33,6 +33,18 @@ describe('the shared server edit form', () => {
     expect(serverEditPatch(form, filled).deploy).toEqual({ ...filled.deploy, secretEnv: ['TOKEN'] })
     form.deploySteps = 'sh -c "make all"'
     expect(serverEditPatch(form, filled).deploy).toMatchObject({ steps: [{ command: 'sh', args: ['-c', 'make all'], timeoutMs: 9000 }] })
+  })
+
+  it('changes only the edited deploy step, and refuses a quote that is never closed', () => {
+    const steps = [{ command: 'sh', args: ['-c', 'set -e\npnpm build'] }, { command: 'git', args: ['pull'], timeoutMs: 9000 }]
+    const filled = config({ deploy: { steps } })
+    const form = serverEditForm(filled)
+    form.deploySteps = form.deploySteps.replace('pull', 'fetch')
+    expect(serverEditPatch(form, filled).deploy).toMatchObject({ steps: [steps[0], { ...steps[1], args: ['fetch'] }] })
+
+    form.deploySteps = 'sh -c "pnpm i && pnpm build'
+    expect(unclosedStepQuote(form)).toBe('"')
+    expect(serverPatchSchema(serverEditPayload(form, filled)), 'nothing guessed is ever sent').toBeInstanceOf(type.errors)
   })
 
   it('treats a cleared box as "nothing decided", never as 0', () => {

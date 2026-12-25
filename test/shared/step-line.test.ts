@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinStepLine, splitStepLine } from '#src/shared/step-line'
+import { joinStepLine, splitStepLine, splitStepLines } from '#src/shared/step-line'
 
 function words(line: string): unknown {
   const split = splitStepLine(line)
@@ -14,7 +14,14 @@ describe('a deploy step on one line', () => {
   })
 
   it('refuses a quote that is never closed', () => {
-    expect(words('sh -c "git pull')).toEqual({ error: 'a " is never closed' })
+    expect(words('sh -c "git pull')).toEqual({ error: 'a " is never closed', quote: '"' })
+  })
+
+  it('reads a box of steps, where a line break inside quotes belongs to the argument', () => {
+    const steps = [['sh', '-c', `set -e\n\nit's`], ['git', 'pull']]
+    const read = splitStepLines(`\n${steps.map(joinStepLine).join('\n\n')}\n`)
+    expect(Array.isArray(read) && read.map(step => step.map(word => word.text))).toEqual(steps)
+    expect(splitStepLines('git pull\nsh -c "make\ngit push')).toMatchObject({ quote: '"' })
   })
 
   it('writes any words as a line that reads back the same', () => {

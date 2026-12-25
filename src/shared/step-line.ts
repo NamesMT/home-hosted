@@ -9,7 +9,7 @@ export interface LineWord {
   quoted: boolean
 }
 
-export function splitStepLine(line: string): LineWord[] | { error: string } {
+export function splitStepLine(line: string): LineWord[] | { error: string, quote: string } {
   const words: LineWord[] = []
   let word: LineWord | null = null
   let quote: string | null = null
@@ -38,10 +38,25 @@ export function splitStepLine(line: string): LineWord[] | { error: string } {
     }
   }
   if (quote !== null)
-    return { error: `a ${quote} is never closed` }
+    return { error: `a ${quote} is never closed`, quote }
   if (word !== null)
     words.push(word)
   return words
+}
+
+/** One step per line; a line break inside quotes belongs to the argument. */
+export function splitStepLines(text: string): LineWord[][] | { error: string, quote: string } {
+  const steps: LineWord[][] = []
+  let open = ''
+  let problem: { error: string, quote: string } | null = null
+  for (const line of text.split('\n')) {
+    const words = splitStepLine(open + line)
+    problem = Array.isArray(words) ? null : words
+    open = Array.isArray(words) ? '' : `${open}${line}\n`
+    if (Array.isArray(words) && words.length > 0)
+      steps.push(words)
+  }
+  return problem ?? steps
 }
 
 /** The line `splitStepLine` reads back as exactly these words. */

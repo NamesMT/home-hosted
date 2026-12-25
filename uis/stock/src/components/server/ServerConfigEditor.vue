@@ -5,7 +5,7 @@ import type { ServerEditForm } from '@shared/server-form'
 import { serverPatchSchema } from '@shared/contracts'
 import { moveEnvToSecret } from '@shared/env-secrets'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
-import { fillSnapshot, liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload } from '@shared/server-form'
+import { fillSnapshot, liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload, unclosedStepQuote } from '@shared/server-form'
 import { type } from 'arktype'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import EnvSecretWarning from '@/components/server/EnvSecretWarning.vue'
@@ -144,7 +144,10 @@ watch(() => props.config, (next) => {
 })
 
 async function save(): Promise<void> {
-  error.value = null
+  const quote = unclosedStepQuote(form)
+  error.value = quote === null ? null : t('serverDeploy.unclosedQuote', { quote })
+  if (quote !== null)
+    return
   saving.value = true
   try {
     const parsed = serverPatchSchema(serverEditPayload(wholeForm(), filled.value))

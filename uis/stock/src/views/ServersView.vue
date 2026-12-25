@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Play, Plus, Search, Server as ServerIcon, X } from '@lucide/vue'
 import { needsAttention } from '@shared/server-attention'
+import { serverKey } from '@shared/server-key'
 import { computed, ref } from 'vue'
 import AddServerDialog from '@/components/server/AddServerDialog.vue'
 import ServerCard from '@/components/server/ServerCard.vue'
@@ -183,7 +184,7 @@ const filterOptions = computed(() => FILTERS.map(option => ({
     <div v-else class="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <ServerCard
         v-for="server in visible"
-        :key="server.id"
+        :key="serverKey(workspace.activeId.value, server.id)"
         :server="server"
         :workspace-id="workspace.activeId.value"
         :series="workspace.seriesOf(server.id)"

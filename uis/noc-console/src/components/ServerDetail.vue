@@ -318,10 +318,7 @@ async function clearBuffer(): Promise<void> {
         {{ deployError.text }}
         <template v-if="deployError.failure">
           <pre class="crash-lines faint">{{ deployError.failure.command }}</pre>
-          <template v-if="deployError.failure.outputHidden">
-            your account may not read this server's logs, so the step's output is not shown
-          </template>
-          <template v-else-if="deployError.failure.output?.length">
+          <template v-if="deployError.failure.output?.length">
             its last lines:
             <pre class="crash-lines">{{ deployError.failure.output.join('\n') }}</pre>
           </template>

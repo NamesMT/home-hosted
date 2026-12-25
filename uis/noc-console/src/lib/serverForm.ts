@@ -225,7 +225,7 @@ const COMMON = {
   loadArgs: { label: 'args — one per line', control: 'textarea', rows: 2, enabledBy: 'loadEnabled', full: true },
   loadEnv: { label: 'env — KEY=value per line', control: 'textarea', rows: 2, enabledBy: 'loadEnabled', full: true },
   secretEnv: { label: 'secret env names', control: 'textarea', rows: 2, placeholder: 'e.g. DATABASE_URL', hint: 'one name per line — set each value in the boxes right below; values live in the workspace secrets file, never in this config', full: true },
-  deploySteps: { label: 'deploy steps', control: 'textarea', rows: 3, placeholder: 'e.g. git pull', hint: 'one step per line: command arg "an arg with spaces". A failed step stops the sequence and leaves the running process alone', full: true },
+  deploySteps: { label: 'deploy steps', control: 'textarea', rows: 3, placeholder: 'e.g. git pull', hint: 'one step per line: command arg "an arg with spaces"; a line break inside quotes belongs to the argument. A failed step stops the sequence and leaves the running process alone', full: true },
   deployRestart: { label: 'restart after a successful deploy', control: 'check' },
   deploySecretEnv: { label: 'secrets the steps may read', control: 'textarea', rows: 2, placeholder: 'e.g. REGISTRY_TOKEN', hint: 'one name per line, from secret env names. Steps get no other secret; the deploy log names the ones left out', full: true },
 } satisfies Partial<Record<FieldKey, FieldSpec>>

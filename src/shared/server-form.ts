@@ -5,7 +5,7 @@ import { commaList, envToText, linesToArray, textToEnv } from './fields'
 import { repairNumbers } from './form-repair'
 import { diffServerConfig } from './patch-diff'
 import { isRecord } from './shape'
-import { joinStepLine, splitStepLine } from './step-line'
+import { joinStepLine, splitStepLines } from './step-line'
 import { msToSeconds, secondsToMs } from './ui-format'
 
 /**
@@ -176,22 +176,27 @@ function deployStepLines(config: ServerConfig): string {
   return (config.deploy?.steps ?? []).map(step => joinStepLine([step.command, ...step.args])).join('\n')
 }
 
+/** The quote the step box never closes, for the page to refuse the save with. */
+export function unclosedStepQuote(form: Pick<ServerEditForm, 'deploySteps'>): string | null {
+  const steps = splitStepLines(form.deploySteps)
+  return Array.isArray(steps) ? null : steps.quote
+}
+
 /**
  * `null` removes the group (the schema refuses an empty step list). A step's `cwd`/`timeoutMs` are
  * kept from the config by position.
  */
 function deployPayload(form: ServerEditForm, filled: ServerConfig) {
-  const lines = linesToArray(form.deploySteps)
-  if (lines.length === 0)
+  const steps = splitStepLines(form.deploySteps)
+  if (Array.isArray(steps) && steps.length === 0)
     return null
   const secretEnv = linesToArray(form.deploySecretEnv)
   return {
-    // An untouched box is the stored steps: an argument holding a line break has no one-line form.
-    steps: form.deploySteps === deployStepLines(filled)
-      ? filled.deploy?.steps
-      : lines.map((line, index) => {
-          const words = splitStepLine(line)
-          const [command = '', ...args] = Array.isArray(words) ? words.map(word => word.text) : line.split(/\s+/)
+    // Steps that cannot be read are never guessed at: the schema refuses an empty list too.
+    steps: !Array.isArray(steps)
+      ? []
+      : steps.map((words, index) => {
+          const [command = '', ...args] = words.map(word => word.text)
           const previous = filled.deploy?.steps[index]
           return {
             command,

@@ -35,6 +35,18 @@ function valueOf(wrapper: ReturnType<typeof mount>, label: string): string {
 }
 
 describe('server config editor', () => {
+  it('refuses a deploy step whose quote is never closed, and sends nothing', async () => {
+    const sent = vi.fn()
+    vi.stubGlobal('fetch', sent)
+    const wrapper = mount(ServerConfigEditor, { props: { serverId: 'demo', workspaceId, config: demoConfig() } })
+    await inputFor(wrapper, 'Steps, one per line').setValue('sh -c "make')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('a " is never closed')
+    expect(sent).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
   it('never writes into the live config it was given', async () => {
     const config = demoConfig()
     const wrapper = mount(ServerConfigEditor, { props: { serverId: 'demo', workspaceId, config } })
