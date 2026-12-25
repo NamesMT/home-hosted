@@ -51,6 +51,10 @@ describe.concurrent('server declarations from the CLI, panel down', () => {
     expect(refused).toMatchObject({ status: 1, stdout: '' })
     expect(refused.stderr).toContain('deploy.secretEnv names "OTHER"')
     expect((await runCli(['edit', 'web', '--deploy-step'])).status).toBe(1)
+
+    const cleared = await runCli(['edit', 'web', '--unset', 'deploy.secretEnv'])
+    expect(cleared.status, cleared.output).toBe(0)
+    expect(await deploy()).toMatchObject({ steps: [{ command: 'make', args: [] }], secretEnv: [] })
   })
 
   it('warns about a secret in plain env without printing it, and prints commands that move it', async ({ runCli }) => {

@@ -49,6 +49,24 @@ describe('the deploy route', () => {
     expect((await patch({ deploy, secretEnv: ['NPM_TOKEN'] })).status).toBe(200)
   })
 
+  it('keeps deploy.secretEnv when an older client replaces deploy without it, and clears it on an empty list', async () => {
+    const created = await fixture()
+    const steps = [{ command: 'true' }]
+    const save = async (body: unknown) => {
+      const response = await created.app.request('/api/servers/web', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      expect(response.status).toBe(200)
+      return (await response.json() as { server: { deploy?: { secretEnv?: string[], restart?: boolean } } }).server.deploy
+    }
+    await save({ secretEnv: ['NPM_TOKEN', 'OTHER'], deploy: { steps, secretEnv: ['NPM_TOKEN', 'OTHER'] } })
+    expect(await save({ label: 'renamed', deploy: { steps, restart: false } })).toMatchObject({ restart: false, secretEnv: ['NPM_TOKEN', 'OTHER'] })
+    // That client cannot show the field, so a name it stops declaring must not block its save.
+    expect(await save({ secretEnv: ['NPM_TOKEN'], deploy: { steps } })).toMatchObject({ secretEnv: ['NPM_TOKEN'] })
+    expect(await save({ deploy: { steps, secretEnv: [] } })).toMatchObject({ secretEnv: [] })
+    await save({ deploy: { steps, secretEnv: ['NPM_TOKEN'] } })
+    await save({ deploy: null })
+    expect(await save({ deploy: { steps } })).not.toHaveProperty('secretEnv')
+  })
+
   it('accepts ?wait=false with 202, so a caller that will watch the stream is told the truth', async () => {
     const created = await fixture()
     const response = await created.app.request('/api/servers/web/deploy?wait=false', { method: 'POST' })

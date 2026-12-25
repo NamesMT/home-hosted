@@ -231,7 +231,8 @@ environment. When a step needs one, name it in `deploy.secretEnv`:
 ```
 
 The deploy log names what was withheld, never a value: `the steps run without DATABASE_URL`. A name must
-also be in the entry's own `secretEnv`; anything else is refused on save.
+also be in the entry's own `secretEnv`; anything else is refused on save. A `PATCH` replaces `deploy` as a
+whole, but one that leaves `deploy.secretEnv` out keeps the stored names; send `[]` to clear them.
 
 <details>
 <summary>What is withheld, and what is not</summary>

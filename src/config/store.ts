@@ -16,7 +16,7 @@ import { type } from 'arktype'
 import { invocation } from '#src/cli/io'
 import { planConfigMigrations, UNSTAMPED_SCHEMA } from '#src/config/migrations'
 import { parseServersFile, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
-import { applyPatch, DDNS_MERGE_KEYS, EMPTY_MERGE_KEYS, NOTIFICATION_MERGE_KEYS, SERVER_MERGE_KEYS } from '#src/config/patch'
+import { applyPatch, DDNS_MERGE_KEYS, EMPTY_MERGE_KEYS, keepDeploySecretEnv, NOTIFICATION_MERGE_KEYS, SERVER_MERGE_KEYS } from '#src/config/patch'
 import {
   ddnsConfigSchema,
   defaultsSchema,
@@ -310,7 +310,9 @@ export class WorkspaceStore {
 
     const draft = structuredClone(this.rawServers)
     const entry = (draft.servers as Record<string, unknown>[])[index]!
+    const before = { ...entry }
     applyPatch(entry, patch as Record<string, unknown>, SERVER_MERGE_KEYS)
+    keepDeploySecretEnv(before, entry)
 
     const validated = this.validateServer(entry, `servers[${index}]`)
     this.commitServers(draft)
