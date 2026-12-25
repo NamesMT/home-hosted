@@ -167,7 +167,7 @@ describe('cli io — interactive', () => {
     }
   })
 
-  it('reads a hidden answer the same way, and re-prints the question as you type', async () => {
+  it('reads a hidden answer the same way', async () => {
     const { promptHidden } = await import('#src/cli/io')
     const restoreIn = feed('s3cret\n')
     const restoreOut = silenceStdout()
@@ -180,7 +180,7 @@ describe('cli io — interactive', () => {
     }
   })
 
-  it('keeps a hidden prompt off stdout, which may be a file', async () => {
+  it('keeps a hidden prompt off stdout, which may be a file, and its answer off the screen', async () => {
     const { promptHidden } = await import('#src/cli/io')
     const restoreIn = feed('s3cret\n')
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
@@ -188,6 +188,8 @@ describe('cli io — interactive', () => {
     try {
       await promptHidden('Password: ')
       expect(stdout.mock.calls).toEqual([])
+      // Not even for a moment: what is cleared afterwards can stay in the scrollback.
+      expect(stderr.mock.calls.join('')).toBe('Password: \n')
     }
     finally {
       stdout.mockRestore()

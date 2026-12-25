@@ -15,6 +15,12 @@ Steps no longer get those values, so a private `pnpm install` or a migration fai
 **A script that runs `home-hosted deploy` now waits until the server is healthy and exits 1 if it is not.**
 Pass `--no-wait` to return once the restart was started. A refused restart exits 1 either way; it used to exit 0.
 
+**Run `home-hosted down` before `home-hosted service install`: it is now refused while the panel is running.**
+It used to write a service that could not start beside that panel and was retried every few seconds.
+
+**After each update of the proxy engine on Linux, run its `setcap` command again if it uses ports 80 and 443.**
+The permission belongs to the replaced file. This was always so; the panel now says it.
+
 ## 0.27.0
 
 **In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text.**

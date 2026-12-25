@@ -1,5 +1,6 @@
 import process from 'node:process'
 import readline from 'node:readline'
+import { Writable } from 'node:stream'
 import { shellQuote } from '#src/helpers/shell'
 
 /**
@@ -113,19 +114,15 @@ function ask(question: string, output: NodeJS.WritableStream, hidden = false): P
   if (input.readableEnded)
     return Promise.resolve(null)
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input, output, ...(hidden ? { terminal: true } : {}) })
-    const redraw = (): void => {
-      readline.clearLine(output, 0)
-      readline.cursorTo(output, 0)
-      output.write(question)
-    }
+    // Clearing what readline echoed comes too late for a pasted line, so nothing it writes is shown.
+    const silent = new Writable({ write: (_chunk, _encoding, done) => done() })
+    const rl = readline.createInterface(hidden ? { input, output: silent, terminal: true } : { input, output })
     let answer: string | null = null
     const take = (line: string): void => {
       answer = line
       rl.close()
     }
     rl.once('close', () => {
-      input.off('data', redraw)
       if (hidden || answer === null)
         output.write('\n')
       resolve(answer)
@@ -135,7 +132,7 @@ function ask(question: string, output: NodeJS.WritableStream, hidden = false): P
       process.exit(130)
     })
     if (hidden)
-      input.on('data', redraw)
+      output.write(question)
     // A last line with no newline arrives as `line`, not through the question.
     rl.once('line', take)
     rl.question(question, take)
@@ -154,8 +151,7 @@ export function prompt(question: string, output: NodeJS.WritableStream = process
 }
 
 /**
- * Reads a line with echo suppressed, so the password never lands in scrollback. On stderr: readline still
- * writes what is typed before it is cleared, and stdout may be a file.
+ * Reads a line with echo suppressed, so the password never lands in scrollback. On stderr: stdout may be a file.
  */
 export function promptHidden(question: string): Promise<string> {
   return needAnswer(question, process.stderr, true)
