@@ -456,7 +456,7 @@ function removeCertificate(certificate: ProxyCertificateView): void {
 
             <!-- Only while a configured port needs it; 4480/4443 bind without it. -->
             <p v-if="setcap && privileged" class="note">
-              a privileged port needs this once on linux: <code>{{ setcap }}</code>
+              a privileged port needs this on linux, and again after every engine update: <code>{{ setcap }}</code>
             </p>
 
             <div class="actions actions--start">
@@ -581,7 +581,7 @@ function removeCertificate(certificate: ProxyCertificateView): void {
               </div>
 
               <p v-if="privileged" class="note note--warn">
-                a port below 1024 needs a privileged bind. grant it once with
+                a port below 1024 needs a privileged bind. grant it with
                 <code v-if="setcap">{{ setcap }}</code><code v-else>setcap</code>
                 and restart the engine, or keep {{ UNPRIVILEGED_HTTP_PORT }}/{{ UNPRIVILEGED_HTTPS_PORT }} and forward
                 80/443 from your router.

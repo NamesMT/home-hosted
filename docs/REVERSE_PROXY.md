@@ -47,6 +47,10 @@ one of them. Binding below 1024 needs a privilege. On Linux:
 sudo setcap 'cap_net_bind_service=+ep' "$HHOSTED_HOME/.hh/.proxy/bin/hh-caddy"
 ```
 
+**Run it again after every engine install or update.** The permission belongs to the file, and an update
+puts a new file in its place, so the engine then fails to bind `80` and `443` until you do.
+`home-hosted proxy install` prints the command.
+
 Otherwise use **4480/4443** — one click in the page, or `httpPort`/`httpsPort` — and forward
 `80 → 4480` and `443 → 4443` on your router.
 
