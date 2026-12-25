@@ -198,7 +198,10 @@ export const mcpCommand = defineCommand({
         if (runtime === null)
           return null
         client = clientLabel(clientName(message)) ?? client
-        return requestControl(runtime, '/_hh/mcp', 600_000, 'POST', message, {
+        const { deployedByMcp, deployLimitOf } = await import('#src/cli/deploy-limit')
+        const deploy = deployedByMcp(message)
+        const timeoutMs = deploy === null ? 600_000 : await deployLimitOf(runtime, deploy.id, deploy.workspace)
+        return requestControl(runtime, '/_hh/mcp', timeoutMs, 'POST', message, {
           ...(scopes === null ? {} : { [MCP_SCOPE_HEADER]: scopes.join(',') }),
           ...(client === undefined ? {} : { [CLIENT_HEADER]: client }),
         })

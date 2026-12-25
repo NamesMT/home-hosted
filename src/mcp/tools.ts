@@ -517,7 +517,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'deploy_server',
     title: 'Deploy a server',
-    description: 'Run declared deploy steps. A running service normally restarts unless deploy.restart is false. Success covers the steps, not the restart: verify with get_server and server_logs.',
+    description: 'Run declared deploy steps. A running service normally restarts unless deploy.restart is false. Success covers the steps; `restart.outcome` says whether the restart was started, refused or skipped. Started is not healthy: verify with get_server and server_logs.',
     scope: 'lifecycle',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     input: oneServer,

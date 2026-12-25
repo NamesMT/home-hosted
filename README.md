@@ -376,7 +376,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
 | `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value |
 | `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
-| `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps; list, run or read scheduled jobs |
+| `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; list, run or read scheduled jobs |
 | `home-hosted logs [<id>]` / `usage` | the panel's console or one server's log (`--search`, `--stream`, `--since`); CPU and memory per server |
 | `home-hosted backup` | `list`, `create`, `restore` — works with the panel stopped |
 | `home-hosted account` | accounts for people and scripts, without a browser |

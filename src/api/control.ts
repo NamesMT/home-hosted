@@ -17,7 +17,7 @@ import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { localOrigin, requireLocalControl } from '#src/middleware/local-control'
 import { selectionOf } from '#src/shared/backup-scope'
-import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
+import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, deployResultSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
@@ -231,14 +231,13 @@ export function createControlRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Run a server\'s deploy steps and wait for the outcome (local token required)',
-        responses: { 200: { description: 'Deployed', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
+        responses: { 200: { description: 'The steps ran; `restart` says what became of the restart', content: jsonBody(deployResultSchema) }, 400: ERROR_RESPONSES[400], 403: FORBIDDEN, 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] },
       }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        await deployAndWait(runtime, c.req.valid('param').id, localOrigin(c))
-        return c.json({ ok: true })
+        return c.json(await deployAndWait(runtime, c.req.valid('param').id, localOrigin(c)))
       },
     )
 

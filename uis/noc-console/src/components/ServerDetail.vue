@@ -142,7 +142,9 @@ async function runDeploy(): Promise<void> {
   busy.value = true
   deployError.value = null
   try {
-    await control.deploy(props.workspaceId, props.server.id)
+    const { restart } = await control.deploy(props.workspaceId, props.server.id)
+    if (restart?.outcome === 'refused')
+      deployError.value = `the steps finished, but the restart was refused: ${restart.error ?? ''}`
   }
   catch (caught) {
     deployError.value = caught instanceof Error ? caught.message : String(caught)

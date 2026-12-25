@@ -140,8 +140,11 @@ const deploy = computed(() => props.server.deploy)
  */
 async function runDeploy(): Promise<void> {
   busy.value = true
+  deployError.value = null
   try {
-    await control.deploy(props.workspaceId, props.server.id)
+    const { restart } = await control.deploy(props.workspaceId, props.server.id)
+    if (restart?.outcome === 'refused')
+      deployError.value = t('serverDeploy.restartRefused', { reason: restart.error ?? '' })
   }
   catch (caught) {
     // The refusal is already a sentence that names the step, so it is shown as it is.

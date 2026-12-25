@@ -1,5 +1,5 @@
 import type { Outcome } from '@shared/action-outcome'
-import type { LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
+import type { DeployResponse, LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { MaybeRefOrGetter, Ref } from 'vue'
 import type { AppStateView } from '@/lib/api'
 import type { ServerSeries } from '@/lib/telemetry'
@@ -219,9 +219,10 @@ export function useControlPlane() {
      * Runs the deploy steps and waits. The refusal carries its own sentence, so it is thrown rather
      * than toasted: the card shows it where the button is.
      */
-    deploy: async (workspaceId: string, id: string): Promise<void> => {
-      await api.deployServer(id, workspaceId)
+    deploy: async (workspaceId: string, id: string): Promise<DeployResponse> => {
+      const result = await api.deployServer(id, workspaceId)
       await refresh()
+      return result
     },
     startAll: (workspaceId: string) => run(() => api.startAll(workspaceId), { title: t('toast.startAllFailed'), success: t('toast.startAllStarted') }),
     /** Stops a process the panel started that no entry owns any more. */

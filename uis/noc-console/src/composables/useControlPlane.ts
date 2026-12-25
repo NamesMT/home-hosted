@@ -1,5 +1,5 @@
 import type { Outcome } from '@shared/action-outcome'
-import type { AppState, Bind, LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
+import type { AppState, Bind, DeployResponse, LogLine, ServerView, SettingsPatch, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { ServerSeries } from '@shared/live-series'
 import type { ActionResult, BackupsView } from '@/lib/api'
 import type { ServerRef } from '@/lib/servers'
@@ -189,13 +189,15 @@ export function useControlPlane() {
      * Runs an entry's deploy steps and waits. The refusal names the step and is **thrown**, not
      * flashed: the detail view shows it beside the button.
      */
-    async deploy(workspaceId: string, id: string): Promise<void> {
+    async deploy(workspaceId: string, id: string): Promise<DeployResponse> {
       const key = serverKey(workspaceId, id)
       inFlight.add(key)
       try {
-        await api.deployServer(id, workspaceId)
-        flash(`${id}: deployed`)
+        const result = await api.deployServer(id, workspaceId)
+        if (result.restart?.outcome !== 'refused')
+          flash(`${id}: deployed`)
         await useControlPlane().refresh()
+        return result
       }
       finally {
         inFlight.delete(key)

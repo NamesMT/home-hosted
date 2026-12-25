@@ -207,15 +207,28 @@ home-hosted secret unset app DATABASE_URL
 
 ## Deploying
 
-`deploy` runs an entry's `deploy` steps ([SERVERS.md](./SERVERS.md#deploying)), **waits**, and exits 1
-if a step fails.
+`deploy` runs an entry's `deploy` steps ([SERVERS.md](./SERVERS.md#deploying)), restarts it, and
+**waits until the new process is healthy**. It exits 1 if a step fails, the restart is refused, or the
+server crashes, is stopped or does not get healthy in time.
 
 ```bash
-home-hosted deploy web              # every step, then a restart
-home-hosted deploy web --json       # { server, ok, failedStep?, error?, durationMs }
+home-hosted deploy web              # every step, a restart, then healthy
+home-hosted deploy web --no-wait    # return once the restart was started
+home-hosted deploy web --json       # { server, ok, deployed, restart, status?, health?, error? }
 ```
 
-With the panel down it runs the same steps, records the deploy in the
+- **Healthy** is the entry's own health check. With the check off, its port must answer; with no port, it
+  must stay up for a second.
+- **How long:** each step has its own `timeoutMs`. The wait after them is the entry's
+  `health.startTimeoutMs`, plus the time an http check needs to call a server unhealthy.
+- **The steps and the server are separate results.** When the server does not come up, the message says
+  that the steps succeeded, and with `--json` `deployed` is `true` while `ok` is `false`. A failed step
+  prints no document, only the reason on stderr.
+- A server that was stopped, or has `deploy.restart` off, is not restarted, so there is nothing to wait
+  for and the command exits 0. A panel older than the CLI does not report its restart: the command says
+  so instead of waiting.
+
+With the panel down it runs the same steps (`--json` is then `{ server, ok, failedStep?, error?, durationMs }`), records the deploy in the
 [audit log](SECURITY.md#who-changed-what) and says nothing was restarted. A workspace that is no longer
 declared is refused, even with its files still on disk.
 
@@ -488,7 +501,7 @@ expect.
   serves), `starting`, or what went wrong with the last error. Still starting is not an error.
 - **Verify the result.** Without `waitSeconds`, start and restart acknowledge the request, not readiness.
   After them, or after a deploy, check `get_server` for status and health. A deploy can succeed even if
-  its restart is refused. `stop_server` names dependents still running. After `run_job`, match the
+  its restart is refused; its answer says so in `restart.outcome`. `stop_server` names dependents still running. After `run_job`, match the
   returned `runId` to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.

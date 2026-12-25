@@ -1,18 +1,71 @@
+import type { DeployWait } from '#src/cli/server'
+import type { DeployResponse } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { declaredElsewhere, plainId, unknownRefusal } from '#src/cli/server-ref'
 
 /**
- * `home-hosted deploy <id>` — run an entry's deploy steps; waits, and exits 1 on failure. Through the
- * panel when it runs, else the same `runDeploy` the panel calls.
+ * `home-hosted deploy <id>` — run an entry's deploy steps, then wait until the restarted server is
+ * healthy; exits 1 when either fails. Through the panel when it runs, else the same `runDeploy` the
+ * panel calls.
  */
 
 export const deployArgs = {
   id: { type: 'positional', required: true, description: 'the server id' },
   workspace: { type: 'string', alias: 'w', description: 'the workspace that owns it' },
+  wait: { type: 'boolean', negativeDescription: 'return once the restart was started, without waiting for the server to be healthy' },
   json: { type: 'boolean', description: 'print one document on stdout' },
 } as const
+
+type Restart = NonNullable<DeployResponse['restart']>
+
+/** What the restart came to. The steps ran by now, so every failure here says so. */
+async function reportRestart(id: string, workspace: string | undefined, restart: Restart | undefined, options: { json: boolean, wait: boolean }): Promise<void> {
+  const { workspaceFlag } = await import('#src/cli/entry-ref')
+  const flag = workspaceFlag(workspace)
+  const notes: string[] = []
+  let problem = restart?.outcome === 'refused' ? `the restart was refused: ${restart.error ?? 'unknown'}` : null
+  let seen: DeployWait = {}
+
+  if (restart === undefined) {
+    notes.push(`this panel is older and does not report the restart, so nothing was waited for — check with \`${invocation()} show ${id}${flag}\``)
+  }
+  else if (restart.outcome === 'skipped') {
+    notes.push('not restarted: `deploy.restart` is off, or it was not running before')
+  }
+  else if (restart.outcome === 'started' && (!options.wait || restart.startedAt === undefined)) {
+    notes.push('restarted, not waited for')
+  }
+  else if (restart.outcome === 'started') {
+    const { awaitDeployed } = await import('#src/cli/server')
+    seen = await awaitDeployed(id, workspace, restart.startedAt!, text => options.json ? undefined : process.stdout.write(`${dim(text)}\n`))
+    problem = seen.error === undefined ? null : `the restarted server is not up: ${seen.error}`
+  }
+
+  if (options.json) {
+    printJson({
+      server: id,
+      ok: problem === null,
+      deployed: true,
+      ...(restart === undefined ? {} : { restart: { outcome: restart.outcome, ...(restart.error === undefined ? {} : { error: restart.error }) } }),
+      ...(seen.view?.status === undefined ? {} : { status: seen.view.status }),
+      ...(seen.view?.health === undefined ? {} : { health: seen.view.health }),
+      ...(problem === null ? {} : { error: problem }),
+    })
+    if (problem !== null)
+      process.exitCode = 1
+    return
+  }
+  if (problem !== null) {
+    const tail = seen.tail ?? []
+    fail(`the deploy steps of ${id} succeeded, but ${problem}${tail.length === 0 ? '' : ` — its last output:\n${tail.map(line => `  ${line}`).join('\n')}`}\nthe whole log: \`${invocation()} logs ${id}${flag}\``)
+  }
+  const health = seen.view?.health
+  process.stdout.write(`${green('deployed')} ${id}${seen.view === undefined ? '' : ` — running${health === 'healthy' ? ', healthy' : ''}`}\n`)
+  for (const note of notes)
+    process.stdout.write(`${dim(note)}\n`)
+}
 
 export const deployCommand = defineCommand({
   meta: { name: 'deploy' },
@@ -30,19 +83,20 @@ export const deployCommand = defineCommand({
     const where = workspace === undefined || workspace.length === 0 ? '' : `?workspace=${encodeURIComponent(workspace)}`
 
     if (live) {
-      const answer = await requestControl(recorded, `/_hh/servers/${encodeURIComponent(id)}/deploy${where}`, 600_000, 'POST')
-      if (answer === null)
-        fail(`the control panel is not answering on ${recorded.probeUrl}`)
+      const { deployLimitOf } = await import('#src/cli/deploy-limit')
+      const limitMs = await deployLimitOf(recorded, id, workspace)
+      const answer = await requestControl(recorded, `/_hh/servers/${encodeURIComponent(id)}/deploy${where}`, limitMs, 'POST')
+      if (answer === null) {
+        fail(await runtimeIsAlive(recorded)
+          ? `the panel did not answer the deploy within ${Math.round(limitMs / 60_000)} minutes; it may still be running — \`${invocation()} logs ${id}\` shows it`
+          : `the control panel is not answering on ${recorded.probeUrl}`)
+      }
       if (answer.status !== 200) {
         const body = answer.body as { message?: string, code?: string } | null
         const message = body?.message ?? `the panel answered ${answer.status}`
         fail(body?.code === 'UNKNOWN_SERVER' ? await unknownRefusal(message, { kind: 'server', id, command: 'deploy' }) : message)
       }
-      if (args.json === true) {
-        printJson({ server: id, ok: true })
-        return
-      }
-      process.stdout.write(`${green('deployed')} ${id}\n`)
+      await reportRestart(id, workspace, (answer.body as DeployResponse | null)?.restart, { json: args.json === true, wait: args.wait !== false })
       return
     }
 

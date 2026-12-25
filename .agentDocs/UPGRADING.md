@@ -12,6 +12,9 @@ update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand a
 Steps no longer get those values, so a private `pnpm install` or a migration fails until you do:
 `home-hosted edit <id> --set 'deploy.secretEnv=["NPM_TOKEN"]'`. The deploy log names what was withheld. `envFile` still reaches the steps.
 
+**A script that runs `home-hosted deploy` now waits until the server is healthy and exits 1 if it is not.**
+Pass `--no-wait` to return once the restart was started. A refused restart exits 1 either way; it used to exit 0.
+
 ## 0.27.0
 
 **In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text.**

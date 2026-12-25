@@ -149,6 +149,19 @@ const deployStatusSchema = lazy(() => type({
   'lastError?': 'string',
 }))
 
+/** A finished deploy. `ok` is about the steps; `restart` (absent from an older panel) is what followed them. */
+export const deployResultSchema = lazy(() => type({
+  'ok': 'boolean',
+  'restart?': type({
+    /** `skipped`: `restart` is off, or the server was not up before the deploy. */
+    'outcome': '"started" | "refused" | "skipped"',
+    'error?': 'string',
+    /** When the new process began, so a caller watching it can tell it from a later one. */
+    'startedAt?': 'number',
+  }),
+}))
+export type DeployResponse = typeof deployResultSchema.infer
+
 const bootstrapSchema = lazy(() => type({
   command: 'string',
   args: type('string[]').default(() => []),

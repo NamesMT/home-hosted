@@ -19,7 +19,7 @@ import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
-import { actionResultSchema, bufferedLogsResponseSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
+import { actionResultSchema, bufferedLogsResponseSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
 
@@ -28,7 +28,6 @@ const serverResponse = lazy(() => type({ server: serverViewSchema }))
 const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
 /** `?wait=false` answers at once; omitted means wait for the outcome, which is what a script wants. */
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
-const deployResultSchema = lazy(() => type({ ok: 'boolean' }))
 const bufferedLogsQuery = lazy(() => logQuerySchema.merge(workspaceQuerySchema))
 /** The stream route's query: the workspace, plus `?since=<seq>` for a `fetch`-based reader. */
 const streamQuery = lazy(() => type({
@@ -355,7 +354,7 @@ export function createServersRoute(deps: AppDeps) {
         tags: ['servers'],
         summary: 'Run the deploy steps, then restart (waits for the outcome by default)',
         responses: {
-          200: { description: 'Deployed', content: jsonBody(deployResultSchema) },
+          200: { description: 'The steps ran; `restart` says what became of the restart', content: jsonBody(deployResultSchema) },
           202: { description: 'Started, with `?wait=false`; the outcome is in the log and history', content: jsonBody(okResponseSchema) },
           400: { description: 'The entry has no deploy steps (`NO_DEPLOY`)', content: ERROR_RESPONSES[400].content },
           404: ERROR_RESPONSES[404],
@@ -376,8 +375,7 @@ export function createServersRoute(deps: AppDeps) {
           return c.json({ ok: true }, 202)
         }
 
-        await deployAndWait(runtime, id, requestOrigin(c, deps.auth))
-        return c.json({ ok: true })
+        return c.json(await deployAndWait(runtime, id, requestOrigin(c, deps.auth)))
       },
     )
 

@@ -137,7 +137,8 @@ interface LooseServerAnswer {
   health?: string
   lastError?: string | null
   restarts?: number
-  config?: { port?: number | null, health?: { startTimeoutMs?: number } }
+  startedAt?: number | null
+  config?: { port?: number | null, health?: { enabled?: boolean, mode?: string, startTimeoutMs?: number, intervalMs?: number, timeoutMs?: number, unhealthyThreshold?: number } }
 }
 
 /** The entry's live view, or null when the panel cannot say (an old panel, a transient error). */
@@ -346,6 +347,65 @@ async function confirmStarted(id: string, workspace?: string): Promise<LooseServ
   const shown = tail.length === 0 ? '' : `\n${tail.map(line => `  ${line}`).join('\n')}`
   const headline = `server "${label(id, workspace)}" did not stay up — ${why}`
   refuse(`${headline}${tail.length === 0 ? '' : ' — its last output:'}${shown}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``, { headline, view })
+}
+
+export interface DeployWait {
+  view?: LooseServerAnswer
+  /** Why it is not up, when it is not. */
+  error?: string
+  /** Its last output, for a run that ended. */
+  tail?: string[]
+}
+
+/**
+ * Watches the run a deploy started (`startedAt`) until it is healthy, or up when nothing checks it.
+ * Stricter than `start`: a crash the panel already retries, a stop and an unhealthy server all end it.
+ */
+export async function awaitDeployed(id: string, workspace: string | undefined, startedAt: number, announce: (text: string) => void): Promise<DeployWait> {
+  const { readRuntime } = await import('#src/helpers/daemon')
+  const began = Date.now()
+  let announced = false
+  for (;;) {
+    const runtime = readRuntime()
+    const read = runtime === null ? null : await readView(runtime, id, workspace)
+    if (read === null)
+      return { error: 'the panel stopped answering during the wait' }
+    if (read.status !== 200)
+      return { error: read.view.message ?? `the panel answered ${read.status}` }
+    const { view } = read
+    const health = view.config?.health
+    const hasPort = typeof view.config?.port === 'number'
+    const checked = hasPort && health?.enabled !== false
+    const readyMs = hasPort ? health?.startTimeoutMs ?? 20_000 : START_SETTLE_MS
+    // An http check starts once the port answers, and takes this long to call it unhealthy.
+    const probesMs = checked && health?.mode === 'http' ? (health.unhealthyThreshold ?? 3) * ((health.intervalMs ?? 0) + (health.timeoutMs ?? 0)) : 0
+    const limitMs = readyMs + probesMs + READY_SLACK_MS
+    const waited = Date.now() - began
+
+    if (!announced) {
+      announced = true
+      const goal = checked ? `healthy on port ${view.config!.port}` : hasPort ? `accepting connections on port ${view.config!.port}` : 'up (it has no port to check)'
+      announce(`steps finished; waiting until ${label(id, workspace)} is ${goal}, at most ${Math.ceil(limitMs / 1000)}s`)
+    }
+
+    // First: a stop leaves the old run's `startedAt` behind.
+    if (view.status === 'stopped' || view.status === 'stopping')
+      return { view, error: view.lastError ? view.lastError : 'it was stopped during the wait' }
+    if (view.status === 'crashed' || view.status === 'backoff' || view.status === 'conflict')
+      return { view, error: view.lastError ? view.lastError : `status is ${view.status}`, tail: await lastErrorLines(id, workspace) }
+    if (view.startedAt !== startedAt)
+      return { view, error: 'the new process ended and another one was started', tail: await lastErrorLines(id, workspace) }
+    if (view.status === 'running') {
+      if (!checked ? hasPort || waited >= START_SETTLE_MS : view.health === 'healthy')
+        return { view }
+      // A slow boot can fail its first checks, so the verdict counts once its start window is over.
+      if (view.health === 'unhealthy' && waited >= readyMs)
+        return { view, error: `it is running but unhealthy after ${Math.round(waited / 1000)}s` }
+    }
+    if (waited >= limitMs)
+      return { view, error: `it is not healthy after ${Math.round(waited / 1000)}s` }
+    await delay(POLL_MS)
+  }
 }
 
 const CRASH_TAIL_LINES = 5

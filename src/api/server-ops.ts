@@ -1,5 +1,5 @@
 import type { WorkspaceRuntime } from '#src/services/panel'
-import type { ActionOrigin } from '#src/shared/contracts'
+import type { ActionOrigin, DeployResponse } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { unknownServerError } from '#src/helpers/action-result'
 
@@ -37,11 +37,14 @@ export function writeServerSecrets(runtime: WorkspaceRuntime, id: string, body: 
     runtime.secrets.setServerEnv(id, { ...runtime.secrets.serverEnv(id), ...body.set })
 }
 
-/** A failed deploy as the API answers it: each refusal names itself, so a script branches on the code. */
-export async function deployAndWait(runtime: WorkspaceRuntime, id: string, origin: ActionOrigin): Promise<void> {
+/**
+ * A deploy as the API answers it. A failed step is an error whose code a script branches on; a refused
+ * restart is not, because the steps did run: `restart` carries it.
+ */
+export async function deployAndWait(runtime: WorkspaceRuntime, id: string, origin: ActionOrigin): Promise<DeployResponse> {
   const result = await runtime.supervisor.deploy(id, origin)
   if (result.ok)
-    return
+    return { ok: true, ...(result.restart === undefined ? {} : { restart: result.restart }) }
   const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409
   throw new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
 }

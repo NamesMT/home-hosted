@@ -133,7 +133,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 | supervise a new service | \`{{hh}} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`{{hh}} start <id>\` |
 | change fields | \`{{hh}} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
 | remove one | \`{{hh}} rm <id> --yes\` (stops it first; ask the user before you do) |
-| run declared deploy steps | \`{{hh}} deploy <id>\` |
+| run declared deploy steps, wait until healthy | \`{{hh}} deploy <id>\` |
 | short-lived jobs | \`{{hh}} job ls\`, \`{{hh}} job run <id>\`, \`{{hh}} job runs <id>\`, \`{{hh}} job log <id>\` |
 | schedule a command | \`{{hh}} job add <id> --schedule "<cron>" -- <program> [args…]\` |
 | inspect backups | \`{{hh}} backup list\` |
@@ -203,7 +203,7 @@ readiness. If a request times out, inspect state before retrying; jobs can repea
 
 | Task | Read first | Check after changing |
 | --- | --- | --- |
-| Server | \`GET /api/servers/<id>\` or \`{{hh}} show <id>\` | Check status, port and health. \`starting\` is pending; deploy success does not prove restart. Inspect logs on failure. |
+| Server | \`GET /api/servers/<id>\` or \`{{hh}} show <id>\` | Check status, port and health. \`starting\` is pending; over the API, deploy success does not prove restart. Inspect logs on failure. |
 | Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`{{hh}} job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
 | Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
 | Reverse proxy | \`GET /api/proxy\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |

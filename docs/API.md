@@ -220,7 +220,7 @@ and `/healthz` operation with its body and responses.
 | `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200); its body must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `DELETE` stops the entry first and keeps it when the stop fails (`409`, with the lifecycle `code`). See `restartRequired` below | ✅ |
 | `PUT /api/servers/:id/secrets` | `{ set?, unset? }` — the entry's secret environment values, write-only. A name the entry does not declare in `secretEnv` is refused | ✅ |
 | `POST /api/servers/:id/{start,stop,restart,free-port,clear-logs}` | lifecycle; `free-port` asks whatever holds the port to stop (a supervised holder is refused) | ✅ |
-| `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the outcome; `?wait=false` answers `202` instead (`NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED`) | ✅ |
+| `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, which suits a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server (`NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED`) | ✅ |
 | `POST /api/servers/orphans/:id/stop` | stop a process the panel started that no entry claims any more (listed on the workspace view) | ✅ |
 | `POST /api/servers/{start-all,stop-all}` | the whole workspace (`?withPersistent=true` includes persistent entries) | ✅ |
 | `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |

@@ -51,7 +51,7 @@ const SYNOPSIS: Record<string, string> = {
   'workspace': 'home-hosted workspace ls|add|rename|rm [<id>] [--label <name>] [--yes] [--json]',
   'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--stdin] [--workspace <id>] [--json]',
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
-  'deploy': 'home-hosted deploy <id> [--workspace <id>] [--json]',
+  'deploy': 'home-hosted deploy <id> [--no-wait] [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
 }
 
@@ -83,7 +83,7 @@ const SUMMARIES: Record<string, string> = {
   'workspace': 'list, add, rename or remove workspaces',
   'secret': 'a server\'s secret environment — the names are listed, the values never printed',
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
-  'deploy': 'run an entry\'s deploy steps and report the outcome',
+  'deploy': 'run an entry\'s deploy steps, then wait until it is up and healthy again',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
   'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
 }
@@ -388,6 +388,7 @@ const DEPLOY_SECTION: OptionSection = {
   heading: 'Options for deploy',
   lines: [
     ['<id>', 'the server whose `deploy` steps to run'],
+    ['--no-wait', 'return once the restart was started, without waiting for the server to be healthy'],
     ['-w, --workspace <id>', 'the workspace that owns it (default: the default workspace)'],
     ['--json', 'print one document on stdout'],
   ],

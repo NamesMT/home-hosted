@@ -1,5 +1,5 @@
 import type { Entry, StartResult, SupervisorContext } from '#src/services/supervisor/entry'
-import type { ActionOrigin } from '#src/shared/contracts'
+import type { ActionOrigin, DeployResponse } from '#src/shared/contracts'
 import { originOf, statusOf } from '#src/services/supervisor/entry'
 import { resolveSpawn } from '#src/services/supervisor/spawn'
 
@@ -8,7 +8,8 @@ export interface DeployContext extends SupervisorContext {
   restart: (id: string, origin: ActionOrigin) => Promise<StartResult>
 }
 
-export interface DeployResult { ok: boolean, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }
+/** `ok` is the steps' outcome alone; `restart` says what became of the restart after them. */
+export interface DeployResult { ok: boolean, restart?: DeployResponse['restart'], error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }
 
 /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */
 export async function deployEntry(ctx: DeployContext, entry: Entry, options: Partial<ActionOrigin>): Promise<DeployResult> {
@@ -79,12 +80,15 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       ctx.publishServer(entry)
       const restarted = await ctx.restart(id, origin)
       // Either way the deploy succeeded; saying otherwise would contradict the history event above.
-      if (!restarted.ok)
-        ctx.log(entry, 'system', `deployed, but the restart was refused: ${restarted.error ?? 'unknown'}`)
-      return { ok: true }
+      if (!restarted.ok) {
+        const error = restarted.error ?? 'unknown'
+        ctx.log(entry, 'system', `deployed, but the restart was refused: ${error}`)
+        return { ok: true, restart: { outcome: 'refused', error } }
+      }
+      return { ok: true, restart: { outcome: 'started', ...(entry.startedAt === null ? {} : { startedAt: entry.startedAt }) } }
     }
     ctx.publishServer(entry)
-    return { ok: true }
+    return { ok: true, restart: { outcome: 'skipped' } }
   }
   finally {
     entry.deploying = false

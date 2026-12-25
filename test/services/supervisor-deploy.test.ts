@@ -180,6 +180,47 @@ describe('the environment a step runs with', () => {
   }, 45_000)
 })
 
+describe('what a deploy says about its restart', () => {
+  const entry = (extra: Record<string, unknown> = {}): never => ({
+    id: 'app',
+    command: process.execPath,
+    args: ['-e', 'setInterval(() => {}, 1000)'],
+    port: null,
+    restart: { enabled: false },
+    health: { enabled: false },
+    ...extra,
+    deploy: { steps: [{ command: process.execPath, args: ['-e', ''] }], ...extra.deploy as object },
+  }) as never
+
+  it('names the run it started, and a restart that was not wanted', async () => {
+    const { supervisor, store } = await makeSupervisor([])
+    store.addServer(entry())
+    expect(await supervisor.deploy('app'), 'it was not running').toEqual({ ok: true, restart: { outcome: 'skipped' } })
+
+    await supervisor.start('app')
+    const result = await supervisor.deploy('app')
+    expect(result).toEqual({ ok: true, restart: { outcome: 'started', startedAt: view(supervisor, 'app').startedAt } })
+  }, 45_000)
+
+  it('reports a refused restart, while the deploy itself stays a success everywhere it is recorded', async () => {
+    const harness = await makeSupervisor([])
+    const { supervisor, store, history, dir } = harness
+    const cwd = path.join(dir, 'release')
+    fs.mkdirSync(cwd)
+    store.addServer(entry({ cwd, deploy: { steps: [{ command: process.execPath, args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(path.join(dir, 'ran'))}, "")`], cwd: dir }] } }))
+    store.addServer({ id: 'db', command: process.execPath, enabled: false } as never)
+    await supervisor.start('app')
+    await waitForStatus(supervisor, 'app', 'running')
+    store.updateServer('app', { dependsOn: ['db'] })
+
+    const result = await supervisor.deploy('app')
+    expect(result).toEqual({ ok: true, restart: { outcome: 'refused', error: expect.stringContaining('dependency "db"') } })
+    expect(view(supervisor, 'app').deploy).toMatchObject({ lastOutcome: 'ok' })
+    expect(view(supervisor, 'app').deploy).not.toHaveProperty('lastError')
+    expect(history.all().filter(event => event.type === 'deploy').map(event => event.outcome)).toEqual(['ok'])
+  }, 45_000)
+})
+
 describe('a deploy that a stop interrupts', () => {
   it('records and reports it as stopped, not as failed', async () => {
     const harness = await makeSupervisor([])

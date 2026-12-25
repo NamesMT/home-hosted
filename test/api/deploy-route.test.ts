@@ -32,6 +32,23 @@ describe('the deploy route', () => {
     expect([400, 404]).toContain(response.status)
   })
 
+  it('answers 200 for steps that ran, and carries a refused restart apart from them', async () => {
+    const created = await fixture()
+    const response = await created.app.request('/api/servers/web/deploy', { method: 'POST' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, restart: { outcome: 'refused', error: 'port 8080 is taken' } })
+  })
+
+  it('refuses to save a deploy secret the entry does not declare', async () => {
+    const created = await fixture()
+    const patch = (body: unknown) => created.app.request('/api/servers/web', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const deploy = { steps: [{ command: 'true' }], secretEnv: ['NPM_TOKEN'] }
+    const refused = await patch({ deploy })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ code: 'INVALID_SERVER', message: expect.stringContaining('deploy.secretEnv names "NPM_TOKEN"') })
+    expect((await patch({ deploy, secretEnv: ['NPM_TOKEN'] })).status).toBe(200)
+  })
+
   it('accepts ?wait=false with 202, so a caller that will watch the stream is told the truth', async () => {
     const created = await fixture()
     const response = await created.app.request('/api/servers/web/deploy?wait=false', { method: 'POST' })
