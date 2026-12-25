@@ -167,7 +167,7 @@ export async function extractZip(
       }
 
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      await entry.getData(Writable.toWeb(fs.createWriteStream(target, { mode: 0o600 })) as unknown as ZipDataOutput, writeOptions(entry, options.password))
+      await entry.getData(Writable.toWeb(fs.createWriteStream(target, { mode: 0o600 })) as unknown as ZipDataOutput, readOptions(entry, options.password))
       const mode = permissionBits(entry.unixMode)
       if (mode !== null) {
         try {
@@ -193,8 +193,9 @@ export async function extractZip(
   return { skipped }
 }
 
-function writeOptions(entry: FileEntry, password: string | undefined): { password?: string } {
-  return entry.encrypted && password !== undefined ? { password } : {}
+/** The checksum is compared on every read: a damaged archive must fail rather than restore damaged data. */
+function readOptions(entry: FileEntry, password: string | undefined): { checkCrc32: true, password?: string } {
+  return { checkCrc32: true, ...(entry.encrypted && password !== undefined ? { password } : {}) }
 }
 
 async function open(file: string, password?: string): Promise<ZipReader<unknown>> {
