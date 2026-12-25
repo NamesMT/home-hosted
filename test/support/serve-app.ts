@@ -16,7 +16,7 @@ export async function serveApp(app: App, servers: http.Server[], before: (method
       chunks.push(chunk as Buffer)
     const canned = await before(req.method!, req.url!)
     const answer = canned !== undefined
-      ? Response.json(canned, { status: 'status' in canned ? canned.status as number : 'code' in canned ? 500 : 200 })
+      ? Response.json(canned, { status: 'status' in canned && typeof canned.status === 'number' ? canned.status : 'code' in canned ? 500 : 200 })
       : await app.request(`http://127.0.0.1${req.url}`, {
           method: req.method,
           headers: { 'x-home-hosted-token': 'runtime-token', 'content-type': 'application/json' },

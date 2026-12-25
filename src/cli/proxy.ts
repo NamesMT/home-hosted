@@ -38,11 +38,11 @@ async function changeRoutes(edit: (routes: ProxyRoute[]) => ProxyRoute[] | Promi
     const { routes } = (await readView()).config
     const answer = await panelApi('PATCH', '/api/proxy', { query: { ifRoutes: routesTag(routes) }, body: { routes: await edit(routes) } })
     if (answer === null)
-      return fail(`home-hosted is not running — ${WHY}, so start it with \`${invocation()} up\``)
+      fail(`home-hosted is not running — ${WHY}, so start it with \`${invocation()} up\``)
     if (answer.body.code !== 'ROUTES_CHANGED')
       return answered(answer) as unknown as ProxyView
   }
-  return fail('the routes keep changing — nothing was saved, so try again')
+  fail('the routes keep changing — nothing was saved, so try again')
 }
 
 function requireId(raw: unknown, usage: string): string {

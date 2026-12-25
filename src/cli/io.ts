@@ -156,7 +156,9 @@ function ask(question: string, output: NodeJS.WritableStream, hidden = false): P
 }
 
 async function needAnswer(question: string, output: NodeJS.WritableStream, hidden: boolean, severalLines = ''): Promise<string> {
-  const answer = await ask(question, output, hidden).catch(() => fail(severalLines))
+  const answer = await ask(question, output, hidden).catch(() => {
+    fail(severalLines)
+  })
   if (answer === null)
     fail('no answer — the input ended first')
   return answer
