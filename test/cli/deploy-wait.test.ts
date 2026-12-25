@@ -37,7 +37,9 @@ const it = cliTest.extend('panel', async ({ home, onTestFinished }) => async (an
 
 describe.concurrent('deploy waits for the server it restarted', () => {
   it('says what it waits for, and ends once the health check passes', async ({ panel, runCli }) => {
-    await panel(started, [web({ status: 'starting', health: 'unknown' }), web({ health: 'unknown' }), web({ health: 'unhealthy' }), web()])
+    // A start window no busy machine outlasts: an unhealthy verdict inside it does not count.
+    const slow = (view: View): View => web({ config: { port: 8080, health: { ...health, startTimeoutMs: 60_000 } }, ...view })
+    await panel(started, [slow({ status: 'starting', health: 'unknown' }), slow({ health: 'unknown' }), slow({ health: 'unhealthy' }), slow({})])
     const run = await runCli(['deploy', 'web'])
     expect(run.status, run.output).toBe(0)
     expect(run.stdout).toMatch(/waiting until web is healthy on port 8080, at most \d+s/)

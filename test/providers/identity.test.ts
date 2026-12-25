@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identifyHolders, matchesSpawn, processArgv, splitCommandLine } from '#src/providers/identity'
 
 const cwd = process.cwd()
@@ -22,8 +22,8 @@ afterEach(() => {
 })
 
 /** A live process whose argv is this entry's, with the env marker deliberately scrubbed. */
-function successorWithoutMarker(args: string[] = entrySpawn.args): Promise<number> {
-  return new Promise((resolve, reject) => {
+async function successorWithoutMarker(args: string[] = entrySpawn.args): Promise<number> {
+  const pid = await new Promise<number>((resolve, reject) => {
     const env = { ...process.env }
     delete env.HHOSTED_SERVER_ID
     const child = spawn(process.execPath, args, { env, stdio: 'ignore' })
@@ -33,6 +33,10 @@ function successorWithoutMarker(args: string[] = entrySpawn.args): Promise<numbe
     else
       resolve(child.pid)
   })
+  // Its command line reads as empty until the new program is loaded. Windows has none to read.
+  if (process.platform !== 'win32')
+    await vi.waitFor(async () => expect(await processArgv(pid)).not.toBeNull(), 5000)
+  return pid
 }
 
 describe('splitCommandLine', () => {
