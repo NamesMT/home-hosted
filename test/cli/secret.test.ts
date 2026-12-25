@@ -140,3 +140,51 @@ describe.concurrent('home-hosted secret', () => {
     }
   })
 })
+
+describe.concurrent('secret set --declare, with no panel', () => {
+  const declared = (home: string, file = 'servers.config.json') => {
+    const config = JSON.parse(fs.readFileSync(path.join(home, '.hh', 'default', file), 'utf8')) as Record<string, Array<{ secretEnv?: string[] }>>
+    return (config.servers ?? config.jobs)![0]!.secretEnv
+  }
+  const store = (home: string) => new SecretsStore(path.join(home, '.hh', 'default', '.secrets.json'), undefined, 'workspace')
+
+  it('adds the name and stores the value, for a server and a job', async ({ home, runCli }) => {
+    const set = await runCli(['secret', 'set', 'app', 'NEW_KEY', '--declare', '--stdin', '--json'], `${SECRET}\n`)
+    expect(set.status, set.stderr).toBe(0)
+    expect(JSON.parse(set.stdout)).toMatchObject({ name: 'NEW_KEY', stored: true, nameAdded: true })
+    expect(set.output).not.toContain('pa55')
+    expect(declared(home)).toEqual(['DATABASE_URL', 'EMPTY_ONE', 'NEW_KEY'])
+    expect(store(home).serverEnv('app')).toEqual({ NEW_KEY: SECRET })
+    // A second time the name is there: only the value changes.
+    expect(JSON.parse((await runCli(['secret', 'set', 'app', 'NEW_KEY', '--declare', '--stdin', '--json'], 'other\n')).stdout)).not.toHaveProperty('nameAdded')
+    expect(declared(home)).toEqual(['DATABASE_URL', 'EMPTY_ONE', 'NEW_KEY'])
+
+    fs.writeFileSync(path.join(home, '.hh', 'default', 'jobs.config.json'), JSON.stringify({ meta: { writtenBy: 'test', schema: 1 }, jobs: [{ id: 'nightly', command: './backup.sh' }] }))
+    const job = await runCli(['secret', 'set', 'nightly', 'TOKEN', '--declare', '--stdin'], 'job-value\n')
+    expect(job.status, job.stderr).toBe(0)
+    expect(declared(home, 'jobs.config.json')).toEqual(['TOKEN'])
+    expect(store(home).jobEnv('nightly')).toEqual({ TOKEN: 'job-value' })
+  })
+
+  it('names that command in the refusal, and changes nothing', async ({ home, runCli }) => {
+    const refused = await runCli(['secret', 'set', 'app', 'TYPO', '--stdin', '-w', 'default'], 'x\n')
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain('secret set app TYPO --declare --stdin -w default')
+    const badName = await runCli(['secret', 'set', 'app', 'not-a-name', '--declare', '--stdin'], 'x\n')
+    expect(badName.stderr).toContain('not an environment-variable name')
+    const wrongCommand = await runCli(['secret', 'unset', 'app', 'NEW', '--declare'])
+    expect(wrongCommand.stderr).toContain('--declare only goes with')
+    expect(declared(home)).toEqual(['DATABASE_URL', 'EMPTY_ONE'])
+  })
+
+  it('takes the name back when the value cannot be stored', async ({ home, runCli }) => {
+    const file = path.join(home, '.hh', 'default', '.secrets.json')
+    fs.writeFileSync(file, '{ broken')
+    const failed = await runCli(['secret', 'set', 'app', 'NEW_KEY', '--declare', '--stdin'], `${SECRET}\n`)
+    expect(failed.status).toBe(1)
+    expect(failed.stderr).toContain('"NEW_KEY" was not declared either')
+    expect(failed.output).not.toContain('pa55')
+    expect(declared(home)).toEqual(['DATABASE_URL', 'EMPTY_ONE'])
+    expect(fs.readFileSync(file, 'utf8')).toBe('{ broken')
+  })
+})

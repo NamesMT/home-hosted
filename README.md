@@ -374,7 +374,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted show <id> [--events <n>]` / `edit <id> --set key=value` / `rm <id>` | read (with its health and past events), change any field of, or remove a server — with the panel up or down |
 | `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |
 | `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
-| `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value |
+| `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value (`set --declare` adds a new name) |
 | `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
 | `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; list, run or read scheduled jobs |
 | `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |

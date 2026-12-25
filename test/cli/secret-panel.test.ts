@@ -1,7 +1,11 @@
-import { expect, it } from 'vitest'
+import type { ServerStatus } from '#src/shared/contracts'
+import { expect, it, onTestFinished } from 'vitest'
+import { makeFixture, makeView } from '../api/fixture'
 import { cliPanelFixture } from '../support/cli-panel-fixture'
+import { runCliAsync } from '../support/run-cli'
+import { serveApp } from '../support/serve-app'
 
-const { runCli, routes, writeRuntime } = await cliPanelFixture()
+const { home, runCli, routes, servers, writeRuntime } = await cliPanelFixture()
 
 it('names the workspace on every request: without one, a panel uses its first', async () => {
   const { url, asked } = await routes({
@@ -14,4 +18,37 @@ it('names the workspace on every request: without one, a panel uses its first', 
   const about = asked.filter(request => /servers|jobs/.test(request))
   expect(about.length).toBeGreaterThanOrEqual(3)
   expect(about.filter(request => !request.includes('workspace=default'))).toEqual([])
+})
+
+/** The real routes over one server, which declares nothing yet. */
+async function panelWith(status: ServerStatus, before?: Parameters<typeof serveApp>[2]) {
+  const config = { id: 'app', command: 'node' }
+  const fixture = await makeFixture({ servers: [config], views: [makeView('app', { status, config: { ...config, secretEnv: [] } as never })] })
+  onTestFinished(() => fixture.cleanup())
+  writeRuntime(await serveApp(fixture.app, servers, before))
+  return fixture
+}
+
+const set = (...args: string[]) => runCliAsync(['secret', 'set', 'app', 'KEY', '--stdin', ...args], { home, input: 'the-value\n' })
+
+it('declares the name and stores the value through a running panel', async () => {
+  const fixture = await panelWith('stopped')
+  const refused = await set()
+  expect(refused.status).toBe(1)
+  expect(refused.stderr).toContain('secret set app KEY --declare --stdin')
+  expect(fixture.store.getServer('app')!.secretEnv).toEqual([])
+
+  const done = await set('--declare')
+  expect(done.status, done.stderr).toBe(0)
+  expect(done.output).not.toContain('the-value')
+  expect(fixture.store.getServer('app')!.secretEnv).toEqual(['KEY'])
+  expect(fixture.secrets.serverEnv('app')).toEqual({ KEY: 'the-value' })
+})
+
+it('takes the name back when the panel refuses the value', async () => {
+  const fixture = await panelWith('stopped', (method, path) => path.includes('/secrets/') ? { code: 'X', message: 'the disk is full' } : undefined)
+  const failed = await set('--declare')
+  expect(failed.status).toBe(1)
+  expect(failed.stderr).toMatch(/the disk is full — so "KEY" was not declared either/)
+  expect(fixture.store.getServer('app')!.secretEnv).toEqual([])
 })

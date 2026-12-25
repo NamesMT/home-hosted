@@ -49,7 +49,7 @@ const SYNOPSIS: Record<string, string> = {
   'edit': 'home-hosted edit <id> [--set <key=value>]… [--unset <key>]… [--deploy-step <command>]… [--patch <file|->] [--dry-run] [--workspace <id>] [--json]',
   'rm': 'home-hosted rm <id> [--yes] [--workspace <id>] [--json]',
   'workspace': 'home-hosted workspace ls|add|rename|rm [<id>] [--label <name>] [--yes] [--json]',
-  'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--stdin] [--workspace <id>] [--json]',
+  'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--declare] [--stdin] [--workspace <id>] [--json]',
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'deploy': 'home-hosted deploy <id> [--no-wait] [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
@@ -365,6 +365,7 @@ const SECRET_SECTION: OptionSection = {
   heading: 'Commands for secret',
   lines: [
     ['set <id> NAME', 'store a value: prompts without echo, or read one line from --stdin'],
+    ['--declare', 'with set: add NAME to the entry\'s `secretEnv` first, when it is new'],
     ['unset <id> NAME', 'forget the value (the name stays declared in the entry)'],
     ['ls <id>', 'the declared names, and which of them have a value'],
     ['<id>', 'a server or a job — both declare `secretEnv`'],

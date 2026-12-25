@@ -1,5 +1,6 @@
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { workspaceFlag } from '#src/cli/entry-ref'
 import { bold, dim, fail, green, invocation, printJson, promptHidden } from '#src/cli/io'
 import { declaredElsewhere, plainId } from '#src/cli/server-ref'
 import { errorMessage } from '#src/shared/error-message'
@@ -92,6 +93,7 @@ async function controlList(
   return ((answer.body as Record<string, unknown> | null)?.[key] as Array<{ id: string, config?: { secretEnv?: string[] }, secretEnv?: string[] }> | undefined) ?? []
 }
 
+/** Throws the refusal, so a caller can undo what it did before. */
 async function apply(id: string, workspace: string, domain: 'server' | 'job', body: { set?: Record<string, string>, unset?: string[] }, runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
   if (runtime !== null) {
     const { requestControl } = await import('#src/helpers/daemon')
@@ -100,16 +102,16 @@ async function apply(id: string, workspace: string, domain: 'server' | 'job', bo
     const path = domain === 'job' ? '/_hh/jobs/secrets' : '/_hh/servers/secrets'
     const answer = await requestControl(runtime, `${path}/${encodeURIComponent(id)}${where}`, 15_000, 'POST', body)
     if (answer === null)
-      fail(`the control panel is not answering on ${runtime.probeUrl}`)
+      throw new Error(`the control panel is not answering on ${runtime.probeUrl}`)
     if (answer.status === 404) {
       // A 404 also means an old panel without this route; its `code` tells them apart.
       const message = answer.body as { message?: string, code?: string } | null
       if (message?.code === 'UNKNOWN_JOB' || message?.code === 'UNKNOWN_SERVER')
-        fail(message.message ?? `unknown ${domain} "${id}"`)
-      fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which cannot write ${domain} secrets from the CLI — restart it on this release`)
+        throw new Error(message.message ?? `unknown ${domain} "${id}"`)
+      throw new Error(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which cannot write ${domain} secrets from the CLI — restart it on this release`)
     }
     if (answer.status !== 200)
-      fail((answer.body as { message?: string } | null)?.message ?? `the panel answered ${answer.status}`)
+      throw new Error((answer.body as { message?: string } | null)?.message ?? `the panel answered ${answer.status}`)
     return
   }
 
@@ -133,6 +135,42 @@ async function apply(id: string, workspace: string, domain: 'server' | 'job', bo
       secrets.setServerEnv(id, next)
   }
   await (await import('#src/cli/audit')).auditCli(`secret (${domain})`, { workspace, id, fields: [...Object.keys(body.set ?? {}), ...(body.unset ?? [])] })
+}
+
+/** Replaces the entry's list of secret names, as `edit --set secretEnv=…` does. Throws the refusal. */
+async function declareNames(id: string, { workspace, domain }: SecretContext, secretEnv: string[], runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
+  if (runtime !== null) {
+    const { requestControl } = await import('#src/helpers/daemon')
+    const answer = await requestControl(runtime, `/_hh/api/${domain}s/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspace)}`, 15_000, 'PATCH', { secretEnv })
+    if (answer === null || answer.status >= 300)
+      throw new Error((answer?.body as { message?: string } | null)?.message ?? `the control panel did not answer on ${runtime.probeUrl}`)
+    return
+  }
+  if (domain === 'job') {
+    const [{ JobStore }, { workspaceJobsPath }] = await Promise.all([import('#src/config/jobs'), import('#src/helpers/paths')])
+    new JobStore(workspaceJobsPath(workspace)).update(id, { secretEnv })
+  }
+  else {
+    const { openWorkspaceStore } = await import('#src/cli/offline-store')
+    const { store } = await openWorkspaceStore(workspace)
+    store.updateServer(id, { secretEnv })
+  }
+  await (await import('#src/cli/audit')).auditCli(domain === 'job' ? 'job edit' : 'edit', { workspace, id, fields: ['secretEnv'] })
+}
+
+/**
+ * Declares a name and stores its value. The name goes first, because a value nothing declares is
+ * refused; it is taken back when the value cannot be stored.
+ */
+async function declareAndStore(id: string, name: string, value: string, context: SecretContext, runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
+  await declareNames(id, context, [...context.secretEnv, name], runtime)
+  try {
+    await apply(id, context.workspace, context.domain, { set: { [name]: value } }, runtime)
+  }
+  catch (error) {
+    const undone = await declareNames(id, context, context.secretEnv, runtime).then(() => true, () => false)
+    fail(`${errorMessage(error)} — ${undone ? `so "${name}" was not declared either` : `"${name}" is now declared in ${id}'s secretEnv but has no value; run the same command again`}`)
+  }
 }
 
 /**
@@ -170,6 +208,7 @@ export const secretCommand = defineCommand({
     id: { type: 'positional', required: false, description: 'the server or job id' },
     name: { type: 'positional', required: false, description: 'the variable name' },
     stdin: { type: 'boolean', description: 'read the value from stdin instead of prompting' },
+    declare: { type: 'boolean', description: 'with set: add the name to the entry\'s secretEnv when it is not there yet' },
     workspace: { type: 'string', alias: 'w', description: 'the workspace that owns it' },
     json: { type: 'boolean', description: 'print one document on stdout' },
   },
@@ -183,6 +222,9 @@ export const secretCommand = defineCommand({
     if (id.length === 0)
       fail(`which server or job? \`${invocation()} secret ${command} <id>${command === 'ls' ? '' : ' NAME'}\``)
     plainId(id, `secret ${command}`, name.length === 0 ? '' : ` ${name}`)
+
+    if (args.declare === true && command !== 'set')
+      fail(`--declare only goes with \`secret set\`: \`secret ${command}\` declares no name`)
 
     const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
     const recorded = readRuntime()
@@ -204,7 +246,7 @@ export const secretCommand = defineCommand({
         return
       }
       if (context.secretEnv.length === 0) {
-        process.stdout.write(`no secret environment is declared for ${bold(id)} — add names to \`secretEnv\` first\n`)
+        process.stdout.write(`no secret environment is declared for ${bold(id)} — \`${invocation()} secret set ${id} NAME --declare${workspaceFlag(workspace)}\` declares one\n`)
         return
       }
       for (const declared of context.secretEnv) {
@@ -217,19 +259,29 @@ export const secretCommand = defineCommand({
     if (name.length === 0)
       fail(`which variable? \`${invocation()} secret ${command} ${id} NAME\``)
     // Refuse an undeclared name before asking for a value.
-    if (!context.secretEnv.includes(name))
-      fail(`"${name}" is not declared in ${id}'s secretEnv — add it to the entry's \`secretEnv\` first (declared: ${context.secretEnv.length === 0 ? 'none' : context.secretEnv.join(', ')})`)
+    const undeclared = !context.secretEnv.includes(name)
+    if (undeclared && !/^[A-Z_]\w*$/i.test(name))
+      fail(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
+    if (undeclared && args.declare !== true) {
+      const hint = command === 'set' ? ` — if the name is right, \`${invocation()} secret set ${id} ${name} --declare${args.stdin === true ? ' --stdin' : ''}${workspaceFlag(workspace)}\` declares it and stores the value` : ''
+      fail(`"${name}" is not declared in ${id}'s secretEnv (declared: ${context.secretEnv.length === 0 ? 'none' : context.secretEnv.join(', ')})${hint}`)
+    }
 
     // `stored`, not `set`: in `ls --json` that is the list of names.
-    const document = { [context.domain]: id, workspace: context.workspace, name, stored: command === 'set' }
+    const document = { [context.domain]: id, workspace: context.workspace, name, stored: command === 'set', ...(undeclared ? { nameAdded: true } : {}) }
     if (command === 'set') {
       const value = await readValue(id, name, args.stdin === true)
-      await apply(id, context.workspace, context.domain, { set: { [name]: value } }, runtime)
+      // Read again: the list may have changed while the prompt was open.
+      const fresh = undeclared ? await readContext(command, id, context.workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime) : context
+      if (fresh.secretEnv.includes(name))
+        await apply(id, fresh.workspace, fresh.domain, { set: { [name]: value } }, runtime)
+      else
+        await declareAndStore(id, name, value, fresh, runtime)
       if (args.json === true) {
         printJson(document)
         return
       }
-      process.stdout.write(`${green('set')} ${bold(name)} on ${id}${runtime === null ? dim(' (the panel is not running; it reads this on its next start)') : ''}\n`)
+      process.stdout.write(`${green(undeclared ? 'declared and set' : 'set')} ${bold(name)} on ${id}${runtime === null ? dim(' (the panel is not running; it reads this on its next start)') : ''}\n`)
       return
     }
 

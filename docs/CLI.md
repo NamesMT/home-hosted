@@ -184,11 +184,12 @@ for a `persistent` entry, which may still be running without it. `rm` keeps the 
 ## Secret environment
 
 Only a secret's **name** goes in an entry, in `secretEnv`; the value lives in the workspace's secrets
-file. Declare the name first (`add … --secret-env NAME`, the panel's form, or the config), then:
+file. Declare the name first (`add … --secret-env NAME`, the panel's form, or `--declare` below), then:
 
 ```bash
 home-hosted secret set app DATABASE_URL          # prompts without echo
 printf '%s\n' "$DATABASE_URL" | home-hosted secret set app DATABASE_URL --stdin
+home-hosted secret set app API_KEY --declare     # a new name: declares it and stores the value
 home-hosted secret ls app                        # the names, and which have a value
 home-hosted secret unset app DATABASE_URL
 ```
@@ -196,9 +197,12 @@ home-hosted secret unset app DATABASE_URL
 - The id can be a server or a **job** ([JOBS.md](./JOBS.md#a-jobs-secret-environment)). It resolves to
   a server first; a server and a job sharing an id keep separate values, and `ls --json` names which
   one answered.
-- `set` refuses an undeclared name **before** it asks for a value, and refuses a blank value (use
-  `unset`).
-- `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after `set`.
+- `set` refuses an undeclared name **before** it asks for a value, because it is usually a typo; the
+  refusal prints the `--declare` command to use when it is not. A blank value is refused (use `unset`).
+- `--declare` adds the name to the entry's `secretEnv`, then stores the value, with the panel up or down.
+  When the value cannot be stored, the name is taken out again.
+- `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after
+  `set`, and `nameAdded` is `true` when `--declare` added the name.
 - **No command prints a value** — not `ls`, not `--json`, not an error.
 - `add` and `edit` warn when a variable set in plain `env` is named like a secret (`*_TOKEN`,
   `*_PASSWORD`, `*_SECRET`, `*_API_KEY`, `*_PRIVATE_KEY`, …) and print the commands that move it. They
