@@ -25,6 +25,12 @@ describe('secrets in arguments and text', () => {
       .toEqual([`--password=${M}`, `DB_PASSWORD=${M}`, `--token=${M}`, `{"password": ${M}, "port": 80}`])
   })
 
+  it('hides a dotted name inside text, and a password the length limit cuts', () => {
+    expect(maskSecretArgs(['-c', 'helm install x --set auth.password=abc'])).toEqual(['-c', `helm install x --set auth.password=${M}`])
+    const [long] = maskSecretArgs([`${'x '.repeat(3980)}postgres://me:${'hunter2'.repeat(20)}@db/app`])
+    expect(long).toMatch(/postgres:\/\/me:•+…$/)
+  })
+
   it.each(['a=1&', '.-a', '-a ', 'a-', '://', '://a:', 'a: ', '-a  ', '"', 'authorization:', 'a_'])('reads a long value of %j quickly', (part) => {
     const started = performance.now()
     maskSecretArgs([part.repeat(40_000)])

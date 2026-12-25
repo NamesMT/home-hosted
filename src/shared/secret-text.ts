@@ -11,7 +11,7 @@ const MAX_CHARS = 8000
 const URL_TOKEN = /(:\/\/)(?=[^\s/:@]*\d)([^\s/:@]{16,})(?=@)/g
 
 /** What comes before a value: `--db-password `, `--token=`, `API_KEY=`, `X-Api-Key: `, `"password":`. */
-const NAME = /(?<![\w.-])(?:(-{1,2}[a-z][\w.-]*)(?:=|\s+(?![\s-]))|([a-z_][\w-]*)(?:=|["']\s*:\s*|:\s+))/gi
+const NAME = /(?<![\w.-])(?:(-{1,2}[a-z][\w.-]*)(?:=|\s+(?![\s-]))|([a-z_][\w.-]*)(?:=|["']\s*:\s*|:\s+))/gi
 const VALUE = /"(?:[^"\\]|\\.)*"|'[^']*'|\S+/y
 /** One whole argument that is a name and its value, which then runs to the end, spaces and quotes included. */
 const NAMED_ARGUMENT = /^(-{0,2}[a-z_][\w.-]*)(=|:\s)([\s\S]+)$/i
@@ -47,12 +47,14 @@ function maskNamed(text: string): string {
 }
 
 export function maskSecretText(text: string): string {
-  const masked = maskNamed(text.slice(0, MAX_CHARS)
+  const long = text.length > MAX_CHARS
+  // The cut can fall inside a URL's password, which is known by the `@` after it.
+  const masked = maskNamed((long ? `${text.slice(0, MAX_CHARS)}@` : text)
     .replace(AUTHORIZATION, `Authorization: ${SECRET_MASK}`)
     .replace(URL_TOKEN, `$1${SECRET_MASK}`)
     .replace(URL_PASSWORD, (whole, before: string, password: string) =>
       /^\$\{\w+\}$/.test(password) ? whole : `${before}${SECRET_MASK}`))
-  return text.length > MAX_CHARS ? `${masked}…` : masked
+  return long ? `${masked.replace(/@$/, '')}…` : masked
 }
 
 /** An argument list: the value of `--token` is the item after it. */
