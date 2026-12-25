@@ -10,10 +10,12 @@ describe('secrets in arguments and text', () => {
     [['-c', 'app --verbose --token "a b" --env DB_PASSWORD=abc && echo ok'], ['-c', `app --verbose --token ${M} --env DB_PASSWORD=${M} && echo ok`]],
     [['-H', 'Authorization: Bearer abc', 'X-Api-Key: abc'], ['-H', `Authorization: ${M}`, `X-Api-Key: ${M}`]],
     [['postgres://me:p@ss@db/app'], [`postgres://me:${M}@db/app`]],
+    [['--token', '-abc123def456ghi', 'https://ghp_abc123def456ghi@github.com/o/r.git'], ['--token', M, `https://${M}@github.com/o/r.git`]],
+    [['PGPASSWORD=abc', '-d', '{"password":"abc"}'], [`PGPASSWORD=${M}`, '-d', `{"password":${M}}`]],
   ])('hides them in %j', (args, shown) => expect(maskSecretArgs(args)).toEqual(shown))
 
   it.each([
-    [['--token', '--port', '80']],
+    [['--token', '--port', '80', 'ssh://git@github.com/o/r2']],
     [['--token', '${TOKEN}', '--password-file', '/run/pw', '--max-tokens', '100']],
     [['server.js', '--host=0.0.0.0', 'https://example.com:8080/a@b', 'postgres://me:${DB_PASS}@db/app']],
   ])('leaves %j alone', args => expect(maskSecretArgs(args)).toEqual(args))

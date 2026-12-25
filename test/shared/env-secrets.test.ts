@@ -4,7 +4,7 @@ import { envSecretWarning, moveEnvToSecret, secretLookingEnv } from '#src/shared
 const flagged = (name: string, ...value: [unknown?]): boolean => secretLookingEnv({ [name]: value.length === 0 ? 'x9' : value[0] }).length === 1
 
 describe('secretLookingEnv', () => {
-  it.each(['BOT_TOKEN', 'TOKEN', 'DB_PASSWORD', 'SMTP_PASS', 'JWT_SECRET', 'OPENAI_API_KEY', 'APIKEY', 'SSH_PRIVATE_KEY', 'AWS_SECRET_ACCESS_KEY', 'db_password', 'DB_PWD', 'SECRET_KEY_BASE'])('flags %s', (name) => {
+  it.each(['BOT_TOKEN', 'TOKEN', 'DB_PASSWORD', 'SMTP_PASS', 'JWT_SECRET', 'OPENAI_API_KEY', 'APIKEY', 'SSH_PRIVATE_KEY', 'AWS_SECRET_ACCESS_KEY', 'db_password', 'DB_PWD', 'PGPASSWORD', 'SECRET_KEY_BASE'])('flags %s', (name) => {
     expect(flagged(name)).toBe(true)
   })
 

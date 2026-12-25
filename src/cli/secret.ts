@@ -1,4 +1,5 @@
 import type { SecretValuesPatch } from '#src/config/entry-secrets'
+import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { workspaceFlag } from '#src/cli/entry-ref'
@@ -94,14 +95,14 @@ async function controlList(
   return ((answer.body as Record<string, unknown> | null)?.[key] as Array<{ id: string, config?: { secretEnv?: string[] }, secretEnv?: string[] }> | undefined) ?? []
 }
 
-/** With `declare`, the panel writes the name and its value in one step, so a parallel `set` loses neither. */
+/** With `declare`, the name and its value are written in one step, so a parallel `set` loses neither. */
 async function apply(id: string, { workspace, domain }: SecretContext, body: SecretValuesPatch, runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
   if (runtime !== null) {
     const { requestControl } = await import('#src/helpers/daemon')
     const where = `?workspace=${encodeURIComponent(workspace)}`
     // A job writes through its own route, to `jobEnv`, never the server map of the same name.
-    const path = domain === 'job' ? '/_hh/jobs/secrets' : '/_hh/servers/secrets'
-    const answer = await requestControl(runtime, `${path}/${encodeURIComponent(id)}${where}`, 15_000, 'POST', body)
+    const route = domain === 'job' ? '/_hh/jobs/secrets' : '/_hh/servers/secrets'
+    const answer = await requestControl(runtime, `${route}/${encodeURIComponent(id)}${where}`, 15_000, 'POST', body)
     if (answer === null)
       fail(`the control panel is not answering on ${runtime.probeUrl}`)
     if (answer.status === 404) {
@@ -121,18 +122,27 @@ async function apply(id: string, { workspace, domain }: SecretContext, body: Sec
 
   const [{ SecretsStore }, paths] = await Promise.all([import('#src/config/secrets'), import('#src/helpers/paths')])
   const secrets = new SecretsStore(paths.workspaceSecretsPath(workspace), undefined, 'workspace')
-  const { auditCli } = await import('#src/cli/audit')
   const { jobSecretEntry, serverSecretEntry, writeEntrySecrets } = await import('#src/config/entry-secrets')
-  if (domain === 'job') {
-    const { JobStore } = await import('#src/config/jobs')
-    const jobs = new JobStore(paths.workspaceJobsPath(workspace))
-    writeEntrySecrets(jobSecretEntry(jobs, secrets, id), body)
+  const { waitForStateLock } = await import('#src/helpers/restore-lock')
+  // Several of these at once would each write the list of names from their own copy of the config.
+  const lock = waitForStateLock(path.dirname(paths.workspaceSecretsPath(workspace)), 'secret-names.lock', 'write a secret', 10_000)
+  if (lock === null)
+    fail('another command is still writing a secret here — try again in a moment')
+  try {
+    if (domain === 'job') {
+      const { JobStore } = await import('#src/config/jobs')
+      writeEntrySecrets(jobSecretEntry(new JobStore(paths.workspaceJobsPath(workspace)), secrets, id), body)
+    }
+    else {
+      const { openWorkspaceStore } = await import('#src/cli/offline-store')
+      const { store } = await openWorkspaceStore(workspace, { write: body.declare === true })
+      writeEntrySecrets(serverSecretEntry(store, secrets, id), body)
+    }
   }
-  else {
-    const { openWorkspaceStore } = await import('#src/cli/offline-store')
-    const { store } = await openWorkspaceStore(workspace, { write: body.declare === true })
-    writeEntrySecrets(serverSecretEntry(store, secrets, id), body)
+  finally {
+    lock.release()
   }
+  const { auditCli } = await import('#src/cli/audit')
   if (body.declare === true)
     await auditCli(domain === 'job' ? 'job edit' : 'edit', { workspace, id, fields: ['secretEnv'] })
   await auditCli(`secret (${domain})`, { workspace, id, fields: [...Object.keys(body.set ?? {}), ...(body.unset ?? [])] })

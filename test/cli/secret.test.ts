@@ -166,6 +166,15 @@ describe.concurrent('secret set --declare, with no panel', () => {
     expect(store(home).jobEnv('nightly')).toEqual({ TOKEN: 'job-value' })
   })
 
+  it('keeps every name and value of several run at once, for a job too', async ({ home, runCli }) => {
+    fs.writeFileSync(path.join(home, '.hh', 'default', 'jobs.config.json'), JSON.stringify({ meta: { writtenBy: 'test', schema: 1 }, jobs: [{ id: 'nightly', command: './backup.sh' }] }))
+    const names = ['A', 'B', 'C', 'D', 'E', 'F']
+    const runs = await Promise.all(names.map(name => runCli(['secret', 'set', 'nightly', name, '--declare', '--stdin'], `value-${name}\n`)))
+    expect(runs.map(run => run.status), runs.map(run => run.stderr).join()).toEqual(names.map(() => 0))
+    expect(declared(home, 'jobs.config.json')!.toSorted()).toEqual(names)
+    expect(Object.keys(store(home).jobEnv('nightly')).sort()).toEqual(names)
+  })
+
   it('names that command in the refusal, and changes nothing', async ({ home, runCli }) => {
     const refused = await runCli(['secret', 'set', 'app', 'TYPO', '--stdin', '-w', 'default'], 'x\n')
     expect(refused.status).toBe(1)

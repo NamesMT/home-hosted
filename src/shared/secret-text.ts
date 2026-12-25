@@ -7,12 +7,17 @@ export const SECRET_MASK = '••••••'
 /** Anyone who may edit an entry chooses how long its values are, so only this much of one is read and shown. */
 const MAX_CHARS = 8000
 
+/** `scheme://token@`, with no password: long and mixed, so not somebody's name. */
+const URL_TOKEN = /(:\/\/)(?=[^\s/:@]*\d)([^\s/:@]{16,})(?=@)/g
+
 /** What comes before a value: `--db-password `, `--token=`, `API_KEY=`, `X-Api-Key: `, `"password":`. */
 const NAME = /(?<![\w.-])(?:(-{1,2}[a-z][\w.-]*)(?:=|\s+(?![\s-]))|([a-z_][\w-]*)(?:=|["']\s*:\s*|:\s+))/gi
 const VALUE = /"(?:[^"\\]|\\.)*"|'[^']*'|\S+/y
 /** One whole argument that is a name and its value, which then runs to the end, spaces and quotes included. */
 const NAMED_ARGUMENT = /^(-{0,2}[a-z_][\w.-]*)(=|:\s)([\s\S]+)$/i
 const FLAG = /^-{1,2}[a-z][\w.-]*$/i
+/** After a secret-looking flag this is a value, not the next flag: one dash, and too long for a name. */
+const DASHED_VALUE = /^-[^-].{11,}$/s
 /** Whatever follows, scheme included. */
 const AUTHORIZATION = /\bauthorization:[^"']+/gi
 /** `scheme://user:password@`. */
@@ -44,6 +49,7 @@ function maskNamed(text: string): string {
 export function maskSecretText(text: string): string {
   const masked = maskNamed(text.slice(0, MAX_CHARS)
     .replace(AUTHORIZATION, `Authorization: ${SECRET_MASK}`)
+    .replace(URL_TOKEN, `$1${SECRET_MASK}`)
     .replace(URL_PASSWORD, (whole, before: string, password: string) =>
       /^\$\{\w+\}$/.test(password) ? whole : `${before}${SECRET_MASK}`))
   return text.length > MAX_CHARS ? `${masked}…` : masked
@@ -53,7 +59,7 @@ export function maskSecretText(text: string): string {
 export function maskSecretArgs(args: readonly string[]): string[] {
   return args.map((arg, index) => {
     const flag = args[index - 1]
-    if (flag !== undefined && FLAG.test(flag) && !arg.startsWith('-') && looksSecret(flag, arg))
+    if (flag !== undefined && FLAG.test(flag) && (!arg.startsWith('-') || DASHED_VALUE.test(arg)) && looksSecret(flag, arg))
       return SECRET_MASK
     const [, name, separator, value] = NAMED_ARGUMENT.exec(arg) ?? []
     return name !== undefined && looksSecret(name, value!) ? `${name}${separator}${SECRET_MASK}` : maskSecretText(arg)

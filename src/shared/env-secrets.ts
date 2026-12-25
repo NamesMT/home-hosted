@@ -7,7 +7,7 @@ import { linesToArray } from './fields'
  */
 
 /** The name has to end in the word, so `*_TOKEN_URL`, `*_PASSWORD_FILE` and `MAX_TOKENS` pass. */
-const SECRET_NAME = /(?:^|_)(?:TOKEN|PASSWORD|PASSWD|PASS|PASSPHRASE|SECRET|API_?KEY|(?:PRIVATE|SECRET|ACCESS|ENCRYPTION)_KEY|SECRET_KEY_BASE)$|_PWD$/i
+const SECRET_NAME = /(?:^|_)(?:TOKEN|PASSWORD|PASSWD|PASS|PASSPHRASE|SECRET|API_?KEY|(?:PRIVATE|SECRET|ACCESS|ENCRYPTION)_KEY|SECRET_KEY_BASE)$|_PWD$|^PGPASSWORD$/i
 /** Meant to be seen: `NEXT_PUBLIC_API_KEY`, `STRIPE_PUBLISHABLE_API_KEY`. */
 const PUBLIC_NAME = /(?:^|_)(?:PUBLIC|PUBLISHABLE)(?:_|$)/i
 /** Holds no secret: nothing, a switch (`REQUIRE_PASSWORD=true`), a mounted secret's path, or only a `${VAR}` reference. */

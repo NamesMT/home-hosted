@@ -157,7 +157,7 @@ export function acquireRestoreLock(hhDir: string, action = 'restore'): RestoreLo
   return acquireStateLock(hhDir, 'restore.lock', action)
 }
 
-export type StateLockName = 'restore.lock' | 'run.lock' | 'shared-account.lock' | 'secrets.lock' | 'backup-copy.lock'
+export type StateLockName = 'restore.lock' | 'run.lock' | 'shared-account.lock' | 'secrets.lock' | 'secret-names.lock' | 'backup-copy.lock'
 
 /** The same lock for a write that takes milliseconds: waits for its turn, `null` when it never came. */
 export function waitForStateLock(hhDir: string, name: StateLockName, action: string, waitMs: number): RestoreLock | null {
