@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import AccountsSection from '@/components/AccountsSection.vue'
 import AuditSection from '@/components/AuditSection.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import TwoStepSettings from '@/components/TwoStepSettings.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useSession } from '@/composables/useSession'
 
@@ -113,6 +114,7 @@ async function turnAuthOff(): Promise<void> {
           </button>
         </div>
 
+        <TwoStepSettings />
         <AccountsSection :workspaces="workspaces" :servers="declaredServers" />
         <AuditSection />
 

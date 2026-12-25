@@ -1,10 +1,11 @@
 import type { SessionView } from '@shared/contracts'
+import { RequestError } from '@shared/api-client'
 import { errorMessage } from '@shared/error-message'
 import { readonly, ref } from 'vue'
 
 export interface SessionClient {
   fetchSession: () => Promise<SessionView>
-  login: (id: string, secret: string) => Promise<SessionView>
+  login: (id: string, secret: string, code?: string) => Promise<SessionView>
   logout: () => Promise<unknown>
   setMySecret: (current: string | undefined, next: string) => Promise<unknown>
   disableAuth: () => Promise<unknown>
@@ -14,6 +15,8 @@ export interface SessionClient {
 export function createSession(client: SessionClient) {
   const session = ref<SessionView | null>(null)
   const error = ref<string | null>(null)
+  /** The id and secret were right, and the account also wants a code. */
+  const needsCode = ref(false)
 
   async function refresh(): Promise<void> {
     try {
@@ -24,14 +27,20 @@ export function createSession(client: SessionClient) {
     }
   }
 
-  async function login(id: string, secret: string): Promise<boolean> {
+  async function login(id: string, secret: string, code?: string): Promise<boolean> {
     error.value = null
     try {
-      session.value = await client.login(id, secret)
+      session.value = await client.login(id, secret, needsCode.value ? code : undefined)
+      needsCode.value = false
       return true
     }
     catch (caught) {
-      error.value = errorMessage(caught)
+      const refusal = caught instanceof RequestError ? caught.code : undefined
+      // Asking for the code is the next step, not a failure.
+      if (refusal !== 'SECOND_STEP_REQUIRED')
+        error.value = errorMessage(caught)
+      if (refusal !== 'LOGIN_THROTTLED')
+        needsCode.value = refusal === 'SECOND_STEP_REQUIRED' || refusal === 'SECOND_STEP_WRONG'
       return false
     }
   }
@@ -76,6 +85,7 @@ export function createSession(client: SessionClient) {
   return {
     session: readonly(session),
     error: readonly(error),
+    needsCode: readonly(needsCode),
     refresh,
     login,
     logout,

@@ -135,13 +135,16 @@ Sessions and the panel accounts.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/auth/session` | Who this request is, and how the panel is protected. | — |  |
-| `POST /api/auth/login` | Exchange an account id and secret for a session cookie. | — |  |
+| `POST /api/auth/login` | Exchange an account id and secret for a session cookie. An account with two-step sign-in answers `SECOND_STEP_REQUIRED` until `code` comes with them: the code its app shows, or a recovery code. | — |  |
 | `POST /api/auth/logout` | Drop the session cookie. | — |  |
 | `POST /api/auth/accounts` | Create an account (signed-in session required). The secret is returned **once**; only a hash is stored. Omit `secret` to have the panel generate one. | `admin` |  |
 | `GET /api/auth/accounts` | Every account, without its secret (signed-in session required). `servers` absent is every server and `[]` is none. `scopes` lists every scope and whether a workspace limit narrows it. | `admin` |  |
 | `PATCH /api/auth/accounts/:id` | Change an account's label, scopes, limits, enabled flag or temporary access (session required). `temporary` adds scopes for up to 7 days: `{ scopes, minutes }`. It replaces a grant still running, and `null` ends it. `null` for `workspaces` or `servers` lifts that limit, and `servers: []` allows none. An account that holds `admin` only this way cannot manage accounts, switch authentication off or install a UI. Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`). | `admin` |  |
 | `DELETE /api/auth/accounts/:id` | Revoke an account, and end its sessions (signed-in session required). Refused for the account that is asking (`CANNOT_REVOKE_SELF`), the last account that can sign in (`LAST_ACCOUNT`), and the last enabled account with `admin` (`LAST_ADMIN`) — each would lock the panel. | `admin` |  |
 | `POST /api/auth/accounts/me/secret` | Set a new secret for the signed-in account (signed-in session required). Needs the current one: `{ currentSecret, newSecret }`. Keeps the session that made the change and ends the account's others. | `read` |  |
+| `POST /api/auth/accounts/me/two-step` | Start two-step sign-in for the signed-in account (signed-in session required). Answers a new secret for an authenticator app. Nothing is on until `…/two-step/confirm` gets a code made with it, within 10 minutes. | `read` |  |
+| `DELETE /api/auth/accounts/me/two-step` | Switch two-step sign-in off for the signed-in account (signed-in session required). Needs the secret and a code, or a recovery code. With both lost, the command `account edit <id> --no-two-step` on the machine does it. | `read` |  |
+| `POST /api/auth/accounts/me/two-step/confirm` | Switch two-step sign-in on with a first code (signed-in session required). Answers ten recovery codes, **once**. The account's other sessions end, and its secret no longer works as a bearer credential. | `read` |  |
 | `DELETE /api/auth/password` | Turn authentication off (signed-in session required). The accounts stay on disk — this switches the guard off, so the next start is unarmed until an account signs in again. | `admin` |  |
 
 ### notifications
@@ -215,6 +218,9 @@ The panel certificate.
 | `AUTH_UNARMED` | 401 | authentication is on but no password is set, and the caller is not this machine |
 | `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
 | `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
+| `SECOND_STEP_REQUIRED` | 401 | the id and secret were right, and this account also needs a code: sign in again with `code` |
+| `TWO_STEP_ON` | 409 | two-step sign-in is on for this account already |
+| `SECOND_STEP_WRONG` | 401 | the code is wrong, was used before or has expired |
 | `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`) — this used to be `LOGIN_FAILED` with a 429 |
 | `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not a bearer credential (this machine passes while authentication is off or has no account) |
 | `TOKEN_SCOPE` | 403 | the account's scopes do not cover this route, or its workspace or server limit excludes it; `detail` names what it needed and what it holds |

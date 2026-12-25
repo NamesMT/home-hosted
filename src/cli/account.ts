@@ -107,9 +107,10 @@ const accountLsCommand = defineCommand({
       const scope = account.scopes.join(',')
       const limit = account.workspaces === undefined ? 'all workspaces' : account.workspaces.join(',')
       const servers = account.servers === undefined ? '' : ` · servers ${account.servers.length === 0 ? 'none' : account.servers.join(',')}`
+      const twoStep = account.twoStep === true ? ' · two-step sign-in' : ''
       const temporary = account.temporary === undefined ? '' : ` · also ${temporaryText(account.temporary)}`
       const state = account.enabled ? (account.isDefault ? 'first-run' : 'enabled') : 'disabled'
-      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}${servers}${temporary}`)}\n`)
+      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}${servers}${twoStep}${temporary}`)}\n`)
     }
     process.stdout.write(`${dim('a secret is shown once, at creation or when it is set — only a hash is kept')}\n`)
   },
@@ -235,6 +236,7 @@ const accountEditCommand = defineCommand({
     label: labelArg,
     enable: { type: 'boolean', description: 're-enable a disabled account' },
     disable: { type: 'boolean', description: 'refuse this account\'s credential without deleting it' },
+    twoStep: { type: 'boolean', negativeDescription: 'switch its two-step sign-in off, for a lost phone and lost recovery codes' },
     json: jsonArg,
   },
   async run({ args }) {
@@ -243,6 +245,9 @@ const accountEditCommand = defineCommand({
       fail(`which account? \`${invocation()} account edit monitor --scope read\``)
     if (args.enable === true && args.disable === true)
       fail('--enable and --disable contradict each other')
+    if (args.twoStep === true)
+      fail('two-step sign-in is switched on in the panel, signed in as that account: Global settings → Authentication')
+    const twoStepOff = args.twoStep === false
     const scopes = parseScopes(args.scope)
     const enabled = args.enable === true ? true : args.disable === true ? false : undefined
     // `-w ""` clears the limit; an absent flag keeps it.
@@ -253,14 +258,16 @@ const accountEditCommand = defineCommand({
       ? undefined
       : asked.kind === 'clear' ? null : asked.kind === 'none' ? [] : asked.ids
     const label = typeof args.label === 'string' ? args.label : undefined
-    if (enabled === undefined && workspaceLimit === undefined && serverLimit === undefined && scopes === null && label === undefined)
-      fail('nothing to change: pass --scope, -w/--workspace, --servers, --label, --enable or --disable')
+    if (enabled === undefined && workspaceLimit === undefined && serverLimit === undefined && scopes === null && label === undefined && !twoStepOff)
+      fail('nothing to change: pass --scope, -w/--workspace, --servers, --label, --enable, --disable or --no-two-step')
     const { store } = await openStore()
     if (store.account(id) === null)
       unknownAccount(id)
     if (enabled === false)
       requireOtherSignIn(store, id)
     try {
+      if (twoStepOff)
+        store.setTwoStep(id, null)
       store.updateAccount(id, {
         ...(enabled === undefined ? {} : { enabled }),
         ...(workspaceLimit === undefined ? {} : { workspaces: workspaceLimit }),
@@ -272,7 +279,7 @@ const accountEditCommand = defineCommand({
     catch (error) {
       fail(errorMessage(error))
     }
-    const fields = Object.entries({ enabled, workspaces: workspaceLimit, servers: serverLimit, scopes: scopes ?? undefined, label })
+    const fields = Object.entries({ enabled, workspaces: workspaceLimit, servers: serverLimit, scopes: scopes ?? undefined, label, twoStep: twoStepOff ? false : undefined })
       .filter(([, value]) => value !== undefined)
       .map(([name]) => name)
     await (await import('#src/cli/audit')).auditCli('account edit', { id, fields })
@@ -356,6 +363,8 @@ const accountResetCommand = defineCommand({
     }
     else {
       store.setAccountSecret(target, secret)
+      // The phone may be what was lost.
+      store.setTwoStep(target, null)
       // Resetting a disabled account is a person locked out who means to sign in with it.
       if (reenabled)
         store.updateAccount(target, { enabled: true })

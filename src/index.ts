@@ -331,6 +331,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     },
     recentChanges: () => audit.recent(100),
   })
+  auth.onNotice = line => accessAlerts.note(line)
   auth.onUsed = (accountId, ip) => accessAlerts.used(accountId, ip)
 
   // The panel and backups need each other; one closure bridges the pair.

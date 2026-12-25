@@ -173,7 +173,7 @@ describe('auth service', () => {
     seedAccount(auth, secrets, 'a-good-password')
 
     const outcome = auth.login('default', 'nope', '127.0.0.1')
-    expect(outcome).toEqual({ ok: false, status: 401, error: 'invalid account id or secret' })
+    expect(outcome).toEqual({ ok: false, status: 401, code: 'LOGIN_FAILED', error: 'invalid account id or secret' })
   })
 
   it('refuses to log in when no account can sign in', async () => {

@@ -18,8 +18,8 @@ describe('an uploaded UI\'s metadata', () => {
   })
 
   it('leaves them out in the console too', () => {
-    const source = readFileSync(path.join(process.cwd(), 'uis/noc-console/src/views/GlobalSettingsView.vue'), 'utf8')
+    const source = readFileSync(path.join(process.cwd(), 'uis/noc-console/src/components/InterfaceSettings.vue'), 'utf8')
     expect(source).not.toMatch(/uploadedAt \?\? 0/)
-    expect(source).toMatch(/v-if="uiStatus\.meta\.files !== undefined"/)
+    expect(source).toMatch(/v-if="ui\.meta\.files !== undefined"/)
   })
 })

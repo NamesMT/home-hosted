@@ -16,3 +16,5 @@ login.sessionNote,Sessions stay signed in for {duration} after the last visit �
 login.servedFromThisMachine,served from this machine,phục vụ từ máy này,由此机器提供服务,このマシンから配信,servido desde esta máquina,이 컴퓨터에서 제공됨,обслуживается с этой машины,servi depuis cette machine,von dieser Maschine ausgeliefert
 login.accountId,Account id,Id tài khoản,账户 ID,アカウント ID,ID de la cuenta,계정 ID,Идентификатор аккаунта,Identifiant du compte,Konto-ID
 login.password,Secret,Bí mật,机密,シークレット,Secreto,비밀,Секрет,Secret,Geheimnis
+login.code,Code from your authenticator app,Mã từ ứng dụng xác thực,身份验证器应用中的代码,認証アプリのコード,Código de tu app de autenticación,인증 앱의 코드,Код из приложения-аутентификатора,Code de votre application d’authentification,Code aus Ihrer Authenticator-App
+login.codeHint,No phone? Enter a recovery code.,Không có điện thoại? Nhập một mã khôi phục.,手机不在身边？请输入恢复代码。,スマートフォンがない場合は回復コードを入力してください。,¿Sin el teléfono? Introduce un código de recuperación.,휴대폰이 없나요? 복구 코드를 입력하세요.,Нет телефона? Введите код восстановления.,Pas de téléphone ? Saisissez un code de récupération.,Kein Telefon zur Hand? Geben Sie einen Wiederherstellungscode ein.

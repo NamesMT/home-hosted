@@ -119,7 +119,9 @@ export const sessionViewSchema = lazy(() => type({
   /** Whether any account exists. Kept for a client that branched on the old token field. */
   'apiTokenSet': 'boolean?',
   'usingDefaultPassword': 'boolean',
+  /** Who is signed in, and whether that takes a second step. */
   'accountId?': 'string',
+  'twoStep?': 'boolean',
   /** Never sent over the API (the first-run password is shown on the machine), so always absent. */
   'defaultPassword?': 'string',
   'sessionTtlMs': 'number',

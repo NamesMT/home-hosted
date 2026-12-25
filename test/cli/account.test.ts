@@ -173,3 +173,26 @@ describe('account grant', () => {
     expect(refused.stderr).toContain(message)
   })
 })
+
+describe('two-step sign-in', () => {
+  it('is shown by ls, and switched off by edit or reset for someone locked out', () => {
+    const dir = home()
+    const file = path.join(dir, '.hh', '.control-secrets.json')
+    expect(runCli(['account', 'create', 'owner'], { home: dir }).status).toBe(0)
+    const lock = (): void => {
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { accounts: Array<Record<string, unknown>> }
+      stored.accounts[0]!.twoStep = { secret: 'GEZDGNBVGY3TQOJQ', recovery: ['a-hash'] }
+      fs.writeFileSync(file, JSON.stringify(stored))
+    }
+    lock()
+    const shown = runCli(['account', 'ls'], { home: dir }).stdout
+    expect(shown).toContain('two-step sign-in')
+    expect(runCli(['account', 'ls', '--json'], { home: dir }).stdout).not.toMatch(/GEZD|a-hash/)
+    expect(runCli(['account', 'edit', 'owner', '--two-step'], { home: dir }).stderr).toContain('switched on in the panel')
+    for (const args of [['edit', 'owner', '--no-two-step'], ['reset', 'owner']]) {
+      lock()
+      expect(runCli(['account', ...args], { home: dir }).status).toBe(0)
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('twoStep')
+    }
+  }, 60_000)
+})

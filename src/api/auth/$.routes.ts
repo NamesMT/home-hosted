@@ -11,13 +11,14 @@ import { AccountError, scopeCatalogue } from '#src/config/secrets'
 import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
+import { totpUri } from '#src/helpers/totp'
 import { validate } from '#src/helpers/validator'
 import { requestIdentity, SESSION_COOKIE } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { requestIp } from '#src/middleware/loopback'
 import { checkExposure, checkProxyExposure } from '#src/services/exposure'
 import { tokenAllows } from '#src/shared/api-scopes'
-import { accountCreatedBodySchema, accountCreateSchema, accountIdBodySchema, accountListSchema, accountPatchSchema, accountSecretSchema, loginSchema, okResponseSchema, sessionViewSchema } from '#src/shared/contracts'
+import { accountCreatedBodySchema, accountCreateSchema, accountIdBodySchema, accountListSchema, accountPatchSchema, accountSecretSchema, loginSchema, okResponseSchema, recoveryCodesSchema, sessionViewSchema, twoStepConfirmSchema, twoStepEndSchema, twoStepSetupSchema, twoStepStartSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { credentialOf } from '#src/shared/meta'
 
@@ -40,7 +41,7 @@ export function createAuthRoute(deps: AppDeps) {
       }),
       (c) => {
         const identity = requestIdentity(c, deps.auth)
-        return c.json(deps.auth.sessionView(identity.authenticated, credentialOf(identity)))
+        return c.json(deps.auth.sessionView(identity.authenticated, credentialOf(identity), identity.session?.accountId))
       },
     )
 
@@ -49,10 +50,11 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Exchange an account id and secret for a session cookie',
+        description: 'An account with two-step sign-in answers `SECOND_STEP_REQUIRED` until `code` comes with them: the code its app shows, or a recovery code.',
         responses: {
           200: { description: 'Signed in', content: jsonBody(sessionViewSchema) },
           400: ERROR_RESPONSES[400],
-          401: { description: 'Wrong account id or secret (`LOGIN_FAILED`)' },
+          401: { description: 'Wrong account id or secret (`LOGIN_FAILED`), or the code is missing (`SECOND_STEP_REQUIRED`) or wrong (`SECOND_STEP_WRONG`)' },
           409: { description: 'No account can sign in yet (`LOGIN_FAILED`)' },
           429: { description: 'Too many failed attempts (`LOGIN_THROTTLED`); `Retry-After` and `detail.retryAfterMs` say when to try again' },
         },
@@ -65,15 +67,14 @@ export function createAuthRoute(deps: AppDeps) {
       validate('json', loginSchema),
       (c) => {
         const body: LoginRequest = c.req.valid('json')
-        const outcome = deps.auth.login(body.id, body.secret, requestIp(c))
+        const outcome = deps.auth.login(body.id, body.secret, requestIp(c), body.code)
 
         if (!outcome.ok) {
           if (outcome.retryAfterMs !== undefined)
             c.header('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)))
-          // A throttle is its own code: waiting fixes it, retyping does not.
           throw new DetailedError(outcome.error, {
             statusCode: outcome.status,
-            code: outcome.status === 429 ? 'LOGIN_THROTTLED' : 'LOGIN_FAILED',
+            code: outcome.code,
             ...(outcome.retryAfterMs === undefined ? {} : { detail: { retryAfterMs: outcome.retryAfterMs } }),
           })
         }
@@ -88,7 +89,7 @@ export function createAuthRoute(deps: AppDeps) {
         // This route has no guard before it; the audit log reads who signed in from here.
         const signedIn = { authenticated: true, method: 'cookie', session: null, account: { id: body.id } }
         ;(c.set as (key: string, value: unknown) => void)('identity', signedIn)
-        return c.json(deps.auth.sessionView(true, { kind: 'session' }))
+        return c.json(deps.auth.sessionView(true, { kind: 'session' }, body.id))
       },
     )
 
@@ -230,21 +231,70 @@ export function createAuthRoute(deps: AppDeps) {
       }),
       validate('json', accountSecretSchema),
       (c) => {
-        const identity = requireSession(c, deps, 'changing an account secret', `${invocation()} account secret <id>`)
-        const accountId = identity.account?.id
-        if (accountId === undefined)
-          throw new DetailedError('a session must belong to an account', { statusCode: 403, code: 'SESSION_REQUIRED' })
         const body = c.req.valid('json')
+        const { accountId, token } = requireSelf(c, deps, 'changing an account secret', body.currentSecret)
 
-        if (!deps.auth.verifyAccountSecret(accountId, body.currentSecret))
-          throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
-
-        deps.auth.setAccountSecret(accountId, body.newSecret, { keepToken: identity.session?.token ?? null })
+        deps.auth.setAccountSecret(accountId, body.newSecret, { keepToken: token })
 
         // A secret that is not enforced protects nothing, so a first setup enables auth.
         if (!deps.panel.settings.control.auth.enabled)
           deps.panel.settings.updateControl({ auth: { enabled: true } })
 
+        return c.json({ ok: true })
+      },
+    )
+
+    .post(
+      '/auth/accounts/me/two-step',
+      describeRoute({
+        tags: ['auth'],
+        summary: 'Start two-step sign-in for the signed-in account (signed-in session required)',
+        description: 'Answers a new secret for an authenticator app. Nothing is on until `…/two-step/confirm` gets a code made with it, within 10 minutes.',
+        responses: { 200: { description: 'For the app: as text, and as the `otpauth:` address a QR code holds', content: jsonBody(twoStepSetupSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' }, 409: { description: 'It is on already (`TWO_STEP_ON`)' } },
+      }),
+      validate('json', twoStepStartSchema),
+      (c) => {
+        const { accountId } = requireSelf(c, deps, 'two-step sign-in', c.req.valid('json').currentSecret)
+        if (deps.secrets.account(accountId)?.twoStep !== undefined)
+          throw new DetailedError('two-step sign-in is on already — switch it off first to move it to another app', { statusCode: 409, code: 'TWO_STEP_ON' })
+        const secret = deps.auth.startTwoStep(accountId)
+        return c.json({ secret, uri: totpUri(secret, accountId, deps.panel.settings.control.label) })
+      },
+    )
+
+    .post(
+      '/auth/accounts/me/two-step/confirm',
+      describeRoute({
+        tags: ['auth'],
+        summary: 'Switch two-step sign-in on with a first code (signed-in session required)',
+        description: 'Answers ten recovery codes, **once**. The account\'s other sessions end, and its secret no longer works as a bearer credential.',
+        responses: { 200: { description: 'On', content: jsonBody(recoveryCodesSchema) }, 400: ERROR_RESPONSES[400], 401: { description: 'The code does not match, or the set-up is too old (`SECOND_STEP_WRONG`)' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
+      }),
+      validate('json', twoStepConfirmSchema),
+      (c) => {
+        const { accountId, token } = requireSelf(c, deps, 'two-step sign-in')
+        const recoveryCodes = deps.auth.confirmTwoStep(accountId, c.req.valid('json').code, token)
+        if (recoveryCodes === null)
+          throw new DetailedError('that code does not match — check the clock of the phone and of this machine, or start again', { statusCode: 401, code: 'SECOND_STEP_WRONG' })
+        return c.json({ recoveryCodes })
+      },
+    )
+
+    .delete(
+      '/auth/accounts/me/two-step',
+      describeRoute({
+        tags: ['auth'],
+        summary: 'Switch two-step sign-in off for the signed-in account (signed-in session required)',
+        description: 'Needs the secret and a code, or a recovery code. With both lost, the command `account edit <id> --no-two-step` on the machine does it.',
+        responses: { 200: { description: 'Off', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`CURRENT_PASSWORD_WRONG`, `SECOND_STEP_WRONG`, or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' }, 429: { description: 'Too many wrong codes (`LOGIN_THROTTLED`)' } },
+      }),
+      validate('json', twoStepEndSchema),
+      (c) => {
+        const { currentSecret, code } = c.req.valid('json')
+        const { accountId, token } = requireSelf(c, deps, 'two-step sign-in', currentSecret)
+        const refused = deps.auth.endTwoStep(accountId, code, token)
+        if (refused !== null)
+          throw new DetailedError(refused.error, { statusCode: refused.status, code: refused.code })
         return c.json({ ok: true })
       },
     )
@@ -280,6 +330,17 @@ export function createAuthRoute(deps: AppDeps) {
         return c.json({ ok: true })
       },
     )
+}
+
+/** The signed-in account, changing itself; with `currentSecret` it proves it is still its owner at the keyboard. */
+function requireSelf(c: Context, deps: AppDeps, what: string, currentSecret?: string): { accountId: string, token: string | null } {
+  const identity = requireSession(c, deps, what, `${invocation()} account secret <id>`)
+  const accountId = identity.account?.id
+  if (accountId === undefined)
+    throw new DetailedError('a session must belong to an account', { statusCode: 403, code: 'SESSION_REQUIRED' })
+  if (currentSecret !== undefined && !deps.auth.verifyAccountSecret(accountId, currentSecret))
+    throw new DetailedError('the current secret is incorrect', { statusCode: 401, code: 'CURRENT_PASSWORD_WRONG' })
+  return { accountId, token: identity.session?.token ?? null }
 }
 
 /** A session whose account holds `admin`. Creating an account is a privilege escalation otherwise. */

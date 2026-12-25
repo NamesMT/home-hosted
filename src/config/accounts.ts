@@ -1,5 +1,5 @@
 import type { ApiTokenScope, TemporaryScopes } from '#src/shared/api-scopes'
-import type { AccountRecord, SecretsFile } from './secrets'
+import type { AccountRecord, SecretsFile, TwoStepRecord } from './secrets'
 import crypto from 'node:crypto'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
@@ -89,6 +89,15 @@ export function readIds(value: unknown): string[] | undefined {
  * The accounts, read tolerantly. A record with no scopes means `read`, an absent `enabled` means
  * enabled (a pre-0.15 account could not be disabled), and a duplicate id keeps the first.
  */
+/** What cannot be read still counts as switched on, with nothing that opens it: damage must not drop the second step. */
+function readTwoStep(value: unknown): TwoStepRecord {
+  const record = isRecord(value) ? value : {}
+  return {
+    secret: typeof record.secret === 'string' ? record.secret : '',
+    recovery: Array.isArray(record.recovery) ? record.recovery.filter(entry => typeof entry === 'string') : [],
+  }
+}
+
 export function readAccounts(value: unknown): AccountRecord[] {
   if (!Array.isArray(value))
     return []
@@ -119,6 +128,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(servers === undefined ? {} : { servers }),
       ...(temporary === undefined ? {} : { temporary }),
+      ...(entry.twoStep === undefined ? {} : { twoStep: readTwoStep(entry.twoStep) }),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
       ...(typeof entry.initial === 'string' ? { initial: entry.initial } : {}),
       ...(entry.short === true ? { short: true } : {}),

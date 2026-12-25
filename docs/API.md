@@ -21,8 +21,8 @@ API.
 
 | Client | Credential |
 | --- | --- |
-| A browser UI served by the panel | the `hh_session` cookie from `POST /api/auth/login` with `{ id, secret }` |
-| Anything else | `Authorization: Bearer <id>:<secret>` (a value with no `:` is refused) |
+| A browser UI served by the panel | the `hh_session` cookie from `POST /api/auth/login` with `{ id, secret }`, plus `code` when that answers `401 SECOND_STEP_REQUIRED` |
+| Anything else | `Authorization: Bearer <id>:<secret>` (a value with no `:` is refused, and so is an account with [two-step sign-in](./SECURITY.md#accounts-sessions-and-lockout)) |
 
 ```bash
 home-hosted account create monitor --scope read   # prints the secret once; only a hash is stored

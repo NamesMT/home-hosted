@@ -10,6 +10,8 @@ export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'logs', 'l
 export const loginSchema = lazy(() => type({
   id: '1 <= string <= 64',
   secret: '1 <= string <= 512',
+  /** From the authenticator app, or a recovery code; asked for with `SECOND_STEP_REQUIRED`. */
+  code: '1 <= string <= 64?',
 }).onUndeclaredKey('reject'))
 export type LoginRequest = typeof loginSchema.infer
 
@@ -23,6 +25,20 @@ export const accountSecretSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type AccountSecretRequest = typeof accountSecretSchema.infer
 
+/** Starting two-step sign-in for the signed-in account. */
+export const twoStepStartSchema = lazy(() => type({ currentSecret: passwordValueSchema }).onUndeclaredKey('reject'))
+
+/** What the app needs, as text and as the `otpauth:` address a QR code holds. Nothing is on until a code confirms it. */
+export const twoStepSetupSchema = lazy(() => type({ secret: 'string', uri: 'string' }))
+export type TwoStepSetup = typeof twoStepSetupSchema.infer
+
+export const twoStepConfirmSchema = lazy(() => type({ code: '1 <= string <= 64' }).onUndeclaredKey('reject'))
+
+/** Shown once; each opens the account one time without the app. */
+export const recoveryCodesSchema = lazy(() => type({ recoveryCodes: 'string[]' }))
+
+export const twoStepEndSchema = lazy(() => type({ currentSecret: passwordValueSchema, code: '1 <= string <= 64' }).onUndeclaredKey('reject'))
+
 export const accountViewSchema = lazy(() => type({
   'id': 'string',
   'label': 'string',
@@ -35,6 +51,8 @@ export const accountViewSchema = lazy(() => type({
   'servers?': 'string[]',
   /** Extra scopes held until `until` (ms); absent when there are none, and once they ended. */
   'temporary?': { scopes: apiTokenScopeSchema.array(), until: 'number' },
+  /** Signing in also takes a code, and the bearer credential is refused; absent when off. */
+  'twoStep?': 'boolean',
   'enabled': 'boolean',
   'isDefault': 'boolean',
   /** Advisory length flag recorded at hashing time. */

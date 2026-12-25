@@ -320,6 +320,7 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
               <span v-if="account.label !== account.id" class="faint label">{{ account.label }}</span>
               <span v-if="account.isDefault" class="chip chip--warn">first-run</span>
               <span v-if="!account.enabled" class="chip">disabled</span>
+              <span v-if="account.twoStep" class="chip chip--ok">two-step</span>
             </td>
             <td class="mono">
               {{ account.scopes.map(scopeMark).join(', ') }}

@@ -7,10 +7,11 @@ import { useSession } from '@/composables/useSession'
 const route = useRoute()
 const router = useRouter()
 const control = useControlPlane()
-const { session, error, login } = useSession()
+const { session, error, needsCode, login } = useSession()
 
 const accountId = ref('')
 const password = ref('')
+const code = ref('')
 const submitting = ref(false)
 
 const firstRun = computed(() => session.value?.passwordSet === false)
@@ -20,11 +21,16 @@ const exposed = computed(() => control.control.value?.auth.exposed === true)
 const blockedReason = computed(() => control.control.value?.auth.blockedReason ?? null)
 const controlUrl = computed(() => control.control.value?.url ?? '')
 
+function focusCode(node: { el: unknown }): void {
+  (node.el as HTMLInputElement).focus()
+}
+
 async function submit(): Promise<void> {
   submitting.value = true
   try {
-    if (await login(accountId.value, password.value)) {
+    if (await login(accountId.value, password.value, code.value)) {
       password.value = ''
+      code.value = ''
       await control.refresh()
       /*
        * The guard sends an unauthenticated visitor here with `?next=<page>`. Without one, `/` is
@@ -55,7 +61,7 @@ async function submit(): Promise<void> {
       <form class="login__body" @submit.prevent="submit">
         <p v-if="firstRun" class="note note--warn">
           No password is set, so nothing protects this panel. Set one under Settings, or run
-          <code>home-hosted set-password</code> on the machine itself.
+          <code>home-hosted account reset</code> on the machine itself.
         </p>
         <p v-else-if="noAuth" class="note note--warn">
           Authentication is off or has no password to check — the panel is not asking for one.
@@ -101,6 +107,20 @@ async function submit(): Promise<void> {
             placeholder="the account's secret"
             required
           >
+        </label>
+
+        <label v-if="needsCode" class="field">
+          <span class="field__label">code</span>
+          <input
+            v-model="code"
+            type="text"
+            autocomplete="one-time-code"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            @vue:mounted="focusCode"
+          >
+          <span class="field__hint">from your authenticator app, or a recovery code</span>
         </label>
 
         <button type="submit" class="btn btn--primary" :disabled="submitting || password.length === 0 || accountId.length === 0">

@@ -8,6 +8,7 @@ import AuditSection from '@/components/settings/AuditSection.vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
 import { numberModel, secondsModel } from '@/components/settings/settingsForm'
+import TwoStepSection from '@/components/settings/TwoStepSection.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import NumberField from '@/components/ui/NumberField.vue'
@@ -209,4 +210,6 @@ async function clearPasswordValue(): Promise<void> {
       </template>
     </FieldGroup>
   </form>
+
+  <TwoStepSection />
 </template>

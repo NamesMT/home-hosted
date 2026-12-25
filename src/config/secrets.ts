@@ -94,6 +94,8 @@ export interface AccountRecord {
   temporary?: TemporaryScopes
   /** Absent means every server; present, the only ids a start, stop or restart may name. */
   servers?: string[]
+  /** Set while signing in also takes a code from an authenticator app; its bearer credential is then refused. */
+  twoStep?: TwoStepRecord
   /** A disabled account cannot sign in and its bearer credential is refused, but it is not deleted. */
   enabled: boolean
   /** Set while this account holds the panel's boot-generated first-run secret. */
@@ -104,6 +106,13 @@ export interface AccountRecord {
   createdAt: number
   updatedAt: number
   lastUsedAt?: number
+}
+
+export interface TwoStepRecord {
+  /** Shared with the app, so unlike the account's own secret it cannot be stored as a hash. */
+  secret: string
+  /** Hashes of the unused recovery codes. */
+  recovery: string[]
 }
 
 /** A grant as it is asked for: a length, so the panel's clock alone decides when it ends. */
@@ -520,9 +529,10 @@ export class SecretsStore {
 
   listAccounts(): AccountView[] {
     const now = Date.now()
-    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, temporary, ...rest }) => ({
+    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, temporary, twoStep, ...rest }) => ({
       ...rest,
       ...(temporary === undefined || temporary.until <= now ? {} : { temporary }),
+      ...(twoStep === undefined ? {} : { twoStep: true }),
       isDefault: rest.isDefault === true,
       short: rest.short === true,
     }))
@@ -591,6 +601,33 @@ export class SecretsStore {
       next[index] = record
       this.writeAccounts(next)
       return record
+    })
+  }
+
+  /** Switches two-step sign-in on or, with `null`, off. `false` when no such id. Ends the account's sessions, as a new secret does. */
+  setTwoStep(id: string, twoStep: TwoStepRecord | null, now = Date.now()): boolean {
+    return this.changeAccount(id, ({ twoStep: _old, ...rest }) => ({ ...rest, ...(twoStep === null ? {} : { twoStep }), updatedAt: now }))
+  }
+
+  /** Spends a recovery code. `false` when it is not one of the unused ones; throws when it could not be written off. */
+  spendRecoveryCode(id: string, hash: string): boolean {
+    let spent = false
+    this.changeAccount(id, (record) => {
+      spent = record.twoStep?.recovery.includes(hash) === true
+      return spent ? { ...record, twoStep: { ...record.twoStep!, recovery: record.twoStep!.recovery.filter(entry => entry !== hash) } } : null
+    })
+    return spent
+  }
+
+  private changeAccount(id: string, change: (record: AccountRecord) => AccountRecord | null): boolean {
+    return this.exclusive(() => {
+      const existing = this.accounts
+      const index = existing.findIndex(entry => entry.id === id)
+      const next = index === -1 ? null : change(existing[index]!)
+      if (next === null)
+        return false
+      this.writeAccounts(existing.with(index, next))
+      return true
     })
   }
 

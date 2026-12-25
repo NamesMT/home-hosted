@@ -347,6 +347,9 @@ function when(ms: number | undefined): string {
                 <span v-if="!account.enabled" class="ml-1.5 rounded-full bg-line px-1.5 py-px text-2xs text-muted">
                   {{ t('settings.accounts.disabled') }}
                 </span>
+                <span v-if="account.twoStep" class="ml-1.5 rounded-full bg-ok-soft px-1.5 py-px text-2xs text-ok">
+                  {{ t('settings.twoStep.badge') }}
+                </span>
               </td>
               <td class="py-1.5 pr-2 font-mono text-2xs">
                 {{ account.scopes.map(scopeMark).join(', ') }}

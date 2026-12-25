@@ -14,6 +14,9 @@ unset variable widened the route to its whole host. `proxy on --email ""` is ref
 **Expect a message when an account, a sign-in setting or a proxy route changes; switch off `onAccess` where you do not want it.**
 The first use of each account from another machine's network after the upgrade is announced once too.
 
+**Before going back to an older release, know that it ignores two-step sign-in: the secret alone then signs in.**
+It can also drop the setting from the file, so check it in Global settings → Authentication after upgrading again.
+
 ## 0.28.0
 
 **If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.**

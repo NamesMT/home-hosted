@@ -1,5 +1,5 @@
 /** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
-import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
+import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, TwoStepSetup, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
 import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
 import { parseState } from './live-frames'
@@ -37,7 +37,7 @@ export interface RestoreOptions {
 export class RequestError extends Error {
   override name = 'RequestError'
 
-  constructor(message: string, readonly detail: unknown) {
+  constructor(message: string, readonly detail: unknown, readonly code?: string) {
     super(message)
   }
 }
@@ -57,7 +57,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw new AuthRequiredError()
     if (response.status === 401 && isRecord(payload) && typeof payload.code === 'string' && LOCAL_ONLY_CODES.has(payload.code))
       throw new LocalOnlyError(failureMessage(payload, response.status), payload.code)
-    throw new RequestError(failureMessage(payload, response.status), isRecord(payload) ? payload.detail : undefined)
+    throw new RequestError(failureMessage(payload, response.status), isRecord(payload) ? payload.detail : undefined, isRecord(payload) && typeof payload.code === 'string' ? payload.code : undefined)
   }
 
   return payload as T
@@ -189,6 +189,7 @@ export interface AccountRow {
   servers?: string[]
   /** Extra scopes held until `until` (ms). */
   temporary?: { scopes: string[], until: number }
+  twoStep?: boolean
   enabled: boolean
   isDefault: boolean
   short: boolean
@@ -237,6 +238,18 @@ export function updateAccount(id: string, body: { label?: string, scopes?: strin
 
 export function revokeAccount(id: string): Promise<{ ok: boolean }> {
   return request(`/api/auth/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function startTwoStep(currentSecret: string): Promise<TwoStepSetup> {
+  return request('/api/auth/accounts/me/two-step', { method: 'POST', body: JSON.stringify({ currentSecret }) })
+}
+
+export function confirmTwoStep(code: string): Promise<{ recoveryCodes: string[] }> {
+  return request('/api/auth/accounts/me/two-step/confirm', { method: 'POST', body: JSON.stringify({ code }) })
+}
+
+export function endTwoStep(currentSecret: string, code: string): Promise<{ ok: boolean }> {
+  return request('/api/auth/accounts/me/two-step', { method: 'DELETE', body: JSON.stringify({ currentSecret, code }) })
 }
 
 /** Changes **your own** secret, proving the current one. */
@@ -295,8 +308,8 @@ export async function installProxyEngine(version = ''): Promise<ProxyView> {
   return proxyView(await request<unknown>('/api/proxy/engine', { method: 'POST', body: JSON.stringify({ version }) }))
 }
 
-export function login(id: string, secret: string): Promise<SessionView> {
-  const parsed = outgoing(loginSchema, { id, secret })
+export function login(id: string, secret: string, code?: string): Promise<SessionView> {
+  const parsed = outgoing(loginSchema, { id, secret, ...(code === undefined ? {} : { code }) })
   return request<SessionView>('/api/auth/login', { method: 'POST', body: JSON.stringify(parsed) })
 }
 

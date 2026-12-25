@@ -44,6 +44,7 @@ home-hosted account create admin                  # a new account; the secret is
 home-hosted account create monitor --scope read   # a monitor that cannot start or change anything
 home-hosted account ls                            # ids, labels, scopes — never a secret
 home-hosted account edit monitor --disable        # refuse it without deleting it (--enable undoes it)
+home-hosted account edit admin --no-two-step       # lost the phone and the recovery codes
 home-hosted account edit agent --servers gateway  # limit direct starts, stops, restarts and deploys
 home-hosted account grant agents --scope admin --for 1h  # extra scopes that end by themselves (--end: now)
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
@@ -69,7 +70,7 @@ limit covers, and does not:
 `revoke` refuses the last account that can sign in. `reset` is what to run when you cannot sign in at
 all: on the machine that runs the panel, it writes a fresh generated secret and prints it
 (`HHOSTED_SECRET` sets your own, held to the same length rule as `account secret`). With no id it picks
-an `admin` account, never a read-only one, and an account it resets is enabled again. `--json` on
+an `admin` account, never a read-only one, and an account it resets is enabled again, without two-step sign-in. `--json` on
 `create`, `ls`, `edit`, `revoke`, `reset` and `shared` prints one document.
 
 **`account shared`** is one account, `agents`, for every agent and tool you run on this machine, so

@@ -11,15 +11,16 @@ import { useSession } from '@/composables/useSession'
 import { t } from '@/i18n'
 import { cn } from '@/lib/cn'
 import { formatDuration } from '@/lib/format'
-import { inputClass, labelClass } from '@/lib/ui'
+import { hintClass, inputClass, labelClass } from '@/lib/ui'
 
 const route = useRoute()
 const router = useRouter()
 const control = useControlPlane()
-const { session, error, login, refresh } = useSession()
+const { session, error, needsCode, login, refresh } = useSession()
 
 const accountId = ref('')
 const password = ref('')
+const code = ref('')
 const submitting = ref(false)
 const revealed = ref(false)
 
@@ -49,11 +50,16 @@ const subtitle = computed(() => {
   return t('login.subtitle')
 })
 
+function focusCode(node: { el: unknown }): void {
+  (node.el as HTMLInputElement).focus()
+}
+
 async function submit(): Promise<void> {
   submitting.value = true
   try {
-    if (await login(accountId.value, password.value)) {
+    if (await login(accountId.value, password.value, code.value)) {
       password.value = ''
+      code.value = ''
       const next = typeof route.query.next === 'string' ? route.query.next : '/'
       await router.push(next)
     }
@@ -162,6 +168,25 @@ onMounted(async () => {
             </div>
           </div>
 
+          <div v-if="needsCode" class="flex flex-col gap-1.5">
+            <label for="hh-code" :class="labelClass">{{ t('login.code') }}</label>
+            <input
+              id="hh-code"
+              v-model="code"
+              type="text"
+              autocomplete="one-time-code"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+              aria-describedby="hh-code-hint"
+              :class="inputClass"
+              @vue:mounted="focusCode"
+            >
+            <p id="hh-code-hint" :class="hintClass">
+              {{ t('login.codeHint') }}
+            </p>
+          </div>
+
           <p v-if="error" class="rounded-control border border-danger/25 bg-danger-soft px-2.5 py-2 text-xs text-danger">
             {{ error }}
           </p>
@@ -195,7 +220,7 @@ onMounted(async () => {
             <p class="text-2xs leading-4 text-warn">
               <TransText k="login.noPasswordWarning">
                 <template #command>
-                  <code class="rounded bg-black/10 px-1 py-0.5 font-mono dark:bg-white/10">home-hosted set-password</code>
+                  <code class="rounded bg-black/10 px-1 py-0.5 font-mono dark:bg-white/10">home-hosted account reset</code>
                 </template>
               </TransText>
             </p>

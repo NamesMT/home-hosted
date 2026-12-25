@@ -85,6 +85,7 @@ function snapshotOf({ accounts, control, proxy }: WatchedAccess): Snapshot {
       workspaces: account.workspaces === undefined ? 'all' : text(account.workspaces),
       servers: account.servers === undefined ? 'all' : text(account.servers),
       temporary: account.temporary === undefined ? 'none' : `${account.temporary.scopes.join(', ')} until ${new Date(account.temporary.until).toISOString()}`,
+      twoStep: account.twoStep === undefined ? 'off' : 'on',
       // Only tells one secret from the next.
       secret: crypto.createHash('sha256').update(account.hash).digest('hex').slice(0, 16),
     }
@@ -178,6 +179,12 @@ export class AccessAlerts {
     const arrival = Object.hasOwn(this.record.arrivals, accountId) ? this.record.arrivals[accountId]! : { ips: [], count: 0, notBefore: 0, pause: 0 }
     this.record.arrivals[accountId] = { ...arrival, ips: [...arrival.ips, ip!].slice(0, 3), count: arrival.count + 1 }
     this.settling = true
+    this.save()
+  }
+
+  /** Something else about an account that its owner should hear of. */
+  note(line: string): void {
+    this.add([line])
     this.save()
   }
 

@@ -67,6 +67,17 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   also accepts at most 100 failed sign-ins per 10 minutes, whatever address they claim; past that every
   sign-in — a correct one too — is `429` until the window closes. `home-hosted account reset` on the
   machine always works. A wrong bearer credential counts per client address too, and answers `401`.
+- **Two-step sign-in** (Global settings → Authentication) makes one account also need a code from an
+  authenticator app, so a stolen secret alone opens nothing:
+  - Its secret is then refused as a **bearer credential**. Give scripts an account of their own.
+  - Ten recovery codes, shown once, each replace the app one time. Using one sends a
+    [panel access alert](./NOTIFICATIONS.md).
+  - Five wrong codes pause the account's second step for a minute, twice as long each time up to an hour,
+    from every address. That sends an alert too, because whoever guesses codes has the secret.
+  - Lost both? `home-hosted account edit <id> --no-two-step` on the machine switches it off, and so does
+    `account reset`. Like every CLI command it needs the machine's user, not a panel sign-in.
+  - The app's key is stored readable in `.hh/.control-secrets.json` (mode 0600), as checking a code needs it,
+    and is in every backup that includes the panel's secrets.
 - **Upgrading removes no access.** An older release's password and API tokens become accounts on
   first read: the password becomes `default` with every scope, and each token an account with its own id
   and scopes (the single pre-0.14 token is `default` too, with every scope). A token whose id is taken
