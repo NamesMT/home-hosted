@@ -235,7 +235,7 @@ export class AccessAlerts {
           ...lines.slice(0, LISTED),
           ...(lines.length > LISTED ? [`and ${lines.length - LISTED} more`] : []),
           ...(pendingSince === null ? [] : this.askedFor(pendingSince)),
-          `If this was not you: \`${invocation()} audit\` shows who asked, and \`${invocation()} account revoke <id>\` closes an account.`,
+          `If this was not you: Global settings → Authentication lists every change and who asked, and \`${invocation()} account revoke <id>\` closes an account.`,
         ].join('\n'),
       })
     }

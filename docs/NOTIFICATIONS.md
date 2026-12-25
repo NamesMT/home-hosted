@@ -99,7 +99,8 @@ workspace's** destinations get them. Switch the toggle off where you do not want
     (`trustProxy`), every request seems to come from the proxy.
 
   It compares what is stored, so a change made by the CLI, by hand or while the panel was off counts too.
-  Someone with the `config` scope can switch this alert off first: `home-hosted audit` still records it.
+  Someone with the `config` scope can switch this alert off first; the
+  [audit log](./SECURITY.md#who-changed-what) still records it.
 - What was sent is kept in `.hh/.alerts/`, so a panel restart repeats nothing.
 - The cooldown below does not apply to these three. A message no destination accepted is tried again
   after 5 minutes, then ever more slowly, up to once a day.
