@@ -1,38 +1,32 @@
 <script setup lang="ts">
-import type { AuthStatus, BackupScope, BackupsView, ConfigUndone, ControlView } from '@shared/contracts'
+import type { AuthStatus, BackupScope, ConfigUndone, ControlView } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
 import type { ListenerMove } from '@ui-shared/followMove'
 import type { Ref } from 'vue'
-import type { BackupFile, BackupPathEntry, SettingsSaved, SettingsView } from '@/lib/api'
+import type { SettingsSaved, SettingsView } from '@/lib/api'
 import { offsiteForm } from '@shared/backup-offsite-form'
 import { errorMessage } from '@shared/error-message'
 import { arrayToLines } from '@shared/fields'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { msToSeconds, secondsToMsOr } from '@shared/ui-format'
 import { followMove, moveKept, moveTarget } from '@ui-shared/followMove'
-import { useBackupSelection } from '@ui-shared/useBackupSelection'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import AccountsSection from '@/components/AccountsSection.vue'
-import AuditSection from '@/components/AuditSection.vue'
-import BackupDialog from '@/components/BackupDialog.vue'
+import BackupSettings from '@/components/BackupSettings.vue'
 import BindField from '@/components/BindField.vue'
 import ConfigHistorySection from '@/components/ConfigHistorySection.vue'
-import ConfirmButton from '@/components/ConfirmButton.vue'
-import OffsiteCopy from '@/components/OffsiteCopy.vue'
-import RestoreDialog from '@/components/RestoreDialog.vue'
-import ScheduleEncryption from '@/components/ScheduleEncryption.vue'
-import ScheduleScope from '@/components/ScheduleScope.vue'
+import InterfaceSettings from '@/components/InterfaceSettings.vue'
+import PasswordSettings from '@/components/PasswordSettings.vue'
+import PathsSettings from '@/components/PathsSettings.vue'
+import TlsSettings from '@/components/TlsSettings.vue'
 import ToggleSwitch from '@/components/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useReviewSheet } from '@/composables/useReviewSheet'
-import { useSession } from '@/composables/useSession'
 import { changesOpen, flash } from '@/composables/useUi'
 import * as api from '@/lib/api'
-import { describeCopy, describeScope } from '@/lib/backupSelection'
-import { formatBytes, formatChangeValue, formatDateTime } from '@/lib/format'
+import { formatChangeValue, formatDateTime } from '@/lib/format'
 import { secondsOf } from '@/lib/forms'
 import { authConfig, buildGlobalPatch, repairGlobalForm } from '@/lib/settingsPatch'
 
@@ -41,11 +35,9 @@ import { authConfig, buildGlobalPatch, repairGlobalForm } from '@/lib/settingsPa
  * workspace and live on the workspace settings page.
  */
 const control = useControlPlane()
-const sessionApi = useSession()
 
 const state = computed(() => control.appState.value)
 const controlView = computed<ControlView | null>(() => control.control.value)
-const workspaces = computed(() => control.workspaces.value)
 /** What the last update check learned; `null` while it is off. */
 const updateState = computed(() => {
   const update = control.update.value
@@ -54,9 +46,6 @@ const updateState = computed(() => {
   const checked = update.checkedAt === null ? 'no update check has succeeded yet' : `last update check ${formatDateTime(update.checkedAt)}: latest is ${update.latest ?? '—'}`
   return update.error === null ? checked : `${checked} · the last attempt failed: ${update.error}`
 })
-/** Every declared server with its workspace: the account form's server grant names ids across them. */
-const declaredServers = computed(() => workspaces.value.flatMap(workspace => workspace.servers.map(server => ({ workspaceId: workspace.id, id: server.id }))))
-
 /** The panel's own *config* (not the derived view) drives the host/backups forms. */
 const settings = ref<SettingsView | null>(null)
 const settingsMessage = ref<string | null>(null)
@@ -161,12 +150,6 @@ function fillBackups(): boolean {
   return true
 }
 
-/** The scope dialog: opened from the backups block, written into the form on apply. */
-const scopeOpen = ref(false)
-
-/** What the saved scope is, in one line. */
-const scopeSummary = computed(() => describeScope(form.backups.scheduleScope))
-
 function blockSnapshot(block: FormBlock): unknown {
   switch (block) {
     case 'control': return { ...form.control }
@@ -206,10 +189,6 @@ const bindSeed = computed(() => {
 })
 
 const liveAddress = computed(() => controlView.value?.url ?? '—')
-const tlsAddress = computed(() => {
-  const view = controlView.value
-  return view ? `${view.protocol}://${view.bindHost}:${view.port}` : '—'
-})
 
 const passwordSet = computed(() => controlView.value?.auth.passwordSet === true)
 const blockedReason = computed(() => controlView.value?.auth.blockedReason ?? null)
@@ -371,243 +350,11 @@ async function saveSettings(): Promise<void> {
   }
 }
 
-const currentPassword = ref('')
-const newPassword = ref('')
-const confirmPassword = ref('')
-const passwordMessage = ref<string | null>(null)
-const passwordError = ref<string | null>(null)
-const passwordSaving = ref(false)
-
-async function savePassword(): Promise<void> {
-  passwordError.value = null
-  passwordMessage.value = null
-
-  if (newPassword.value !== confirmPassword.value) {
-    passwordError.value = 'the two passwords do not match'
-    return
-  }
-  if (newPassword.value.length === 0) {
-    passwordError.value = 'enter a new password'
-    return
-  }
-
-  passwordSaving.value = true
-  try {
-    const failure = await sessionApi.setMySecret(passwordSet.value ? currentPassword.value : undefined, newPassword.value)
-    if (failure !== null) {
-      passwordError.value = failure
-      return
-    }
-    currentPassword.value = ''
-    newPassword.value = ''
-    confirmPassword.value = ''
-    passwordMessage.value = 'password updated — other sessions were signed out'
-  }
-  finally {
-    passwordSaving.value = false
-  }
-}
-
-async function turnAuthOff(): Promise<void> {
-  passwordError.value = null
-  passwordMessage.value = null
-  const failure = await sessionApi.disableAuth()
-  if (failure !== null)
-    passwordError.value = failure
-  else passwordMessage.value = 'password cleared and authentication disabled'
-}
-
-const backupBusy = ref(false)
-const backupMessage = ref<string | null>(null)
-const backupError = ref<string | null>(null)
-const createBackupOpen = ref(false)
-const restoreOpen = ref(false)
-/** Which archive the restore dialog starts on; `null` lets it pick. */
-const restoreSource = ref<{ kind: 'stored', name: string } | null>(null)
-
-/** The capture model and the archives on disk; see `useBackupSelection` for why they are fetched. */
-const selection = useBackupSelection(() => api.fetchBackups())
-
-// Page content, so fetched with the page: one fetch serves the list, the tree and the scope editor.
-onMounted(() => { void selection.load() })
-const backupsView = computed<BackupsView | null>(() => control.backups.value)
-
-// A copy ends long after its archive appeared, so the list's copy status is fetched again when it does.
-watch(() => [backupsView.value?.copies?.running, backupsView.value?.copies?.last?.at].join(), () => { void selection.load() })
-
-/** Every declared data path, flattened out of the two-level entry tree. */
-const backupPaths = computed<BackupPathEntry[]>(() =>
-  (selection.selection.value?.entries ?? []).flatMap(entry =>
-    entry.items
-      .filter(item => item.kind === 'data')
-      .map<BackupPathEntry>(item => ({
-        id: item.id,
-        path: item.path ?? item.label,
-        origin: item.origin ?? entry.label,
-        included: item.included,
-        note: item.note,
-      })),
-  ),
-)
-const backupFiles = computed<BackupFile[]>(() => selection.selection.value?.files ?? [])
-
-function openRestore(name?: string): void {
-  restoreSource.value = name === undefined ? null : { kind: 'stored', name }
-  restoreOpen.value = true
-}
-
-/** Open the capture dialog, fetching the tree it edits if this page has not got it yet. */
-function openCreateBackup(): void {
-  void selection.load()
-  createBackupOpen.value = true
-}
-
-/** Open the scope dialog, which edits the same tree. */
-function openScope(): void {
-  void selection.load()
-  scopeOpen.value = true
-}
-
-/** What the last created archive wants a person to look at (an empty declared path, say). */
-const backupWarnings = ref<string[]>([])
-
-function onBackupDone(result: string, warnings: string[] = []): void {
-  backupError.value = null
-  backupMessage.value = result
-  backupWarnings.value = warnings
-  // The archive list is the selection's, not the frame's.
-  selection.invalidate()
-  void control.refresh()
-}
-
-function onRestoreDone(result: string): void {
-  backupError.value = null
-  backupMessage.value = result
-  backupWarnings.value = []
-  void control.refresh()
-}
-
-async function changeBackup(change: () => Promise<unknown>): Promise<void> {
-  backupBusy.value = true
-  backupError.value = null
-  try {
-    await change()
-    await selection.load()
-    await control.refresh()
-  }
-  catch (caught) {
-    backupError.value = errorMessage(caught)
-  }
-  finally {
-    backupBusy.value = false
-  }
-}
-
-const removeBackup = (name: string): Promise<void> => changeBackup(() => api.deleteBackup(name))
-const copyBackup = (name: string): Promise<void> => changeBackup(() => api.copyBackup(name))
-
-const certInput = ref('')
-const keyInput = ref('')
-const tlsMessage = ref<string | null>(null)
-const tlsError = ref<string | null>(null)
-
-async function readFileInto(event: Event, target: 'cert' | 'key'): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file)
-    return
-  const text = await file.text()
-  if (target === 'cert')
-    certInput.value = text
-  else keyInput.value = text
-}
-
-async function uploadCertificate(): Promise<void> {
-  tlsError.value = null
-  tlsMessage.value = null
-  try {
-    const result = await api.uploadTls(certInput.value, keyInput.value)
-    certInput.value = ''
-    keyInput.value = ''
-    tlsMessage.value = 'certificate stored'
-    if (await followPanel(result, tlsMessage, tlsError))
-      await control.refresh()
-  }
-  catch (caught) {
-    tlsError.value = errorMessage(caught)
-  }
-}
-
-async function removeCertificate(): Promise<void> {
-  tlsError.value = null
-  tlsMessage.value = null
-  try {
-    const result = await api.clearTls()
-    tlsMessage.value = 'certificate removed'
-    if (await followPanel(result, tlsMessage, tlsError))
-      await control.refresh()
-  }
-  catch (caught) {
-    tlsError.value = errorMessage(caught)
-  }
-}
-
 const globalSettingsPath = computed(() => control.settingsPath.value ?? '—')
-const panelUrl = computed(() => controlView.value?.url ?? '—')
-
-const uiFile = ref<File | null>(null)
-const uiBusy = ref(false)
-const uiMessage = ref<string | null>(null)
-const uiError = ref<string | null>(null)
-/** `/api/settings` is the only payload that carries the installed-UI status. */
-const uiStatus = computed(() => settings.value?.ui ?? null)
-
-function pickUiFile(event: Event): void {
-  uiFile.value = (event.target as HTMLInputElement).files?.[0] ?? null
-}
 
 function applyUiStatus(ui: SettingsView['ui']): void {
   if (settings.value !== null)
     settings.value = { ...settings.value, ui }
-}
-
-async function installUi(): Promise<void> {
-  if (uiFile.value === null) {
-    uiError.value = 'choose a .zip first'
-    return
-  }
-  uiBusy.value = true
-  uiError.value = null
-  uiMessage.value = null
-  try {
-    const result = await api.uploadUi(uiFile.value)
-    applyUiStatus(result.ui)
-    uiFile.value = null
-    uiMessage.value = `installed ${result.meta?.name ?? 'UI'} — refresh to load it`
-  }
-  catch (caught) {
-    uiError.value = errorMessage(caught)
-  }
-  finally {
-    uiBusy.value = false
-  }
-}
-
-async function revertUi(): Promise<void> {
-  uiBusy.value = true
-  uiError.value = null
-  uiMessage.value = null
-  try {
-    const result = await api.revertUi()
-    applyUiStatus(result.ui)
-    uiMessage.value = result.removed ? 'stock UI restored — refresh to load it' : 'no custom UI was installed'
-  }
-  catch (caught) {
-    uiError.value = errorMessage(caught)
-  }
-  finally {
-    uiBusy.value = false
-  }
 }
 </script>
 
@@ -682,62 +429,7 @@ async function revertUi(): Promise<void> {
         </div>
       </section>
 
-      <section class="pane">
-        <div class="pane__head">
-          <span class="pane__title">interface</span>
-          <span class="view__spacer" />
-          <span v-if="uiStatus?.custom" class="chip chip--accent">custom ui</span>
-          <span v-else class="chip chip--neutral">stock ui</span>
-        </div>
-        <div class="pane__body">
-          <div class="group">
-            <p class="note">
-              Upload a static build as a <code>.zip</code> with <code>index.html</code> at the
-              root to replace the panel UI; it may come from any framework. Reverting puts the
-              bundled stock panel back.
-            </p>
-            <div class="grid grid--wide">
-              <label class="field">
-                <span class="field__label">install a ui build (.zip)</span>
-                <input type="file" accept=".zip,application/zip" @change="pickUiFile">
-              </label>
-              <label class="field">
-                <span class="field__label">installed into</span>
-                <input :value="uiStatus?.dir ?? '—'" disabled>
-              </label>
-            </div>
-            <div v-if="uiStatus?.meta" class="row">
-              <span class="faint">current:</span>
-              <span class="mono">{{ uiStatus.meta.name }}</span>
-              <!-- A part the metadata does not record is left out: absent is never 0 (or 1970). -->
-              <span v-if="uiStatus.meta.version != null" class="faint">v{{ uiStatus.meta.version }}</span>
-              <span v-if="uiStatus.meta.files !== undefined" class="faint">· {{ uiStatus.meta.files }} files</span>
-              <span v-if="uiStatus.meta.uploadedAt !== undefined" class="faint">· {{ formatDateTime(uiStatus.meta.uploadedAt) }}</span>
-            </div>
-            <p v-if="uiError" class="note note--error">
-              {{ uiError }}
-            </p>
-            <p v-if="uiMessage" class="note note--ok">
-              {{ uiMessage }}
-            </p>
-            <div class="actions actions--start">
-              <ConfirmButton
-                v-if="uiStatus?.custom"
-                label="Revert to stock"
-                confirm-label="Confirm revert"
-                tone="danger"
-                title="Delete the uploaded UI?"
-                hint="It is deleted, not archived — re-installing means uploading the zip again."
-                :disabled="uiBusy"
-                @confirm="revertUi"
-              />
-              <button type="button" class="btn btn--sm btn--primary" :disabled="uiBusy || uiFile === null" @click="installUi">
-                Install UI
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <InterfaceSettings :ui="settings?.ui ?? null" @changed="applyUiStatus" />
 
       <section class="pane">
         <div class="pane__head">
@@ -799,66 +491,7 @@ async function revertUi(): Promise<void> {
         </div>
       </section>
 
-      <section class="pane">
-        <div class="pane__head">
-          <span class="pane__title">password</span>
-          <span class="view__spacer" />
-          <span class="faint">{{ passwordSet ? 'change or clear' : 'set one to enable auth' }}</span>
-        </div>
-        <div class="pane__body">
-          <div class="group">
-            <div class="grid">
-              <label v-if="passwordSet" class="field">
-                <span class="field__label">current password</span>
-                <input v-model="currentPassword" type="password" autocomplete="current-password">
-              </label>
-              <label class="field">
-                <span class="field__label">new password</span>
-                <input v-model="newPassword" type="password" autocomplete="new-password">
-              </label>
-              <label class="field">
-                <span class="field__label">repeat new password</span>
-                <input v-model="confirmPassword" type="password" autocomplete="new-password">
-                <span v-if="confirmPassword.length > 0 && confirmPassword !== newPassword" class="field__hint danger">does not match</span>
-              </label>
-            </div>
-
-            <p v-if="newPassword.length > 0 && newPassword.length < 8" class="note note--warn">
-              That is a short password. It is allowed, but only you can guess it — exposure
-              beyond <code>127.0.0.1</code> stays available once the default is replaced.
-            </p>
-            <p v-if="passwordError" class="note note--error">
-              {{ passwordError }}
-            </p>
-            <p v-if="passwordMessage" class="note note--ok">
-              {{ passwordMessage }}
-            </p>
-
-            <div class="actions actions--start">
-              <ConfirmButton
-                v-if="passwordSet"
-                label="Clear password"
-                confirm-label="Confirm clear"
-                tone="danger"
-                :title="exposed ? 'Refused while the panel is reachable beyond loopback' : 'Removes the password and disables auth'"
-                @confirm="turnAuthOff"
-              />
-              <button type="button" class="btn btn--sm btn--primary" :disabled="passwordSaving" @click="savePassword">
-                {{ passwordSet ? 'Update password' : 'Set password and enable auth' }}
-              </button>
-            </div>
-
-            <AccountsSection :workspaces="workspaces" :servers="declaredServers" />
-            <AuditSection />
-
-            <!-- A note, and **no controls**: the table above creates, lists and revokes tokens. -->
-            <p class="note">
-              Scripts and apps send a token as <code>Authorization: Bearer …</code>. Changing the
-              password does not revoke one; revoke it in the table above.
-            </p>
-          </div>
-        </div>
-      </section>
+      <PasswordSettings :password-set="passwordSet" :exposed="exposed" />
 
       <section class="pane">
         <div class="pane__head">
@@ -922,338 +555,11 @@ async function revertUi(): Promise<void> {
         </div>
       </section>
 
-      <section class="pane">
-        <div class="pane__head">
-          <span class="pane__title">backups</span>
-          <span class="view__spacer" />
-          <span class="mono faint">{{ backupsView?.dir ?? '—' }}</span>
-        </div>
-        <div class="pane__body">
-          <div class="group">
-            <div class="grid">
-              <ToggleSwitch v-model="form.backups.enabled" label="allow backups" />
-              <label class="field">
-                <span class="field__label">keep</span>
-                <input v-model.number="form.backups.keep" inputmode="numeric">
-              </label>
-              <ToggleSwitch v-model="form.backups.scheduleEnabled" label="automatic backups" />
-              <template v-if="form.backups.scheduleEnabled">
-                <label class="field">
-                  <span class="field__label">every (hours)</span>
-                  <input v-model.number="form.backups.scheduleHours" inputmode="numeric">
-                </label>
-                <label class="field">
-                  <span class="field__label">keep automatic</span>
-                  <input v-model.number="form.backups.scheduleKeep" inputmode="numeric">
-                </label>
-                <div class="field grid__full">
-                  <span class="field__label">what an automatic backup contains</span>
-                  <div class="actions actions--start">
-                    <span class="mono faint">{{ scopeSummary }}</span>
-                    <button type="button" class="btn btn--xs" :disabled="backupsView === null" @click="openScope()">
-                      choose…
-                    </button>
-                  </div>
-                  <span class="field__hint">
-                    Leave it alone for everything — which is also what covers a workspace added later.
-                  </span>
-                </div>
-                <!-- Absent on an older panel, which would refuse the setting. -->
-                <ScheduleEncryption
-                  v-if="backupsView?.schedulePasswordSet !== undefined"
-                  v-model:encrypt="form.backups.scheduleEncrypt"
-                  :password-set="backupsView.schedulePasswordSet"
-                  @changed="control.refresh()"
-                />
-              </template>
-              <!-- Absent on an older panel, which would refuse the setting. -->
-              <OffsiteCopy v-if="backupsView?.copies !== undefined" v-model:form="form.backups.offsite" :copies="backupsView.copies" />
-              <label class="field grid__full">
-                <span class="field__label">extra paths <small>one per line</small></span>
-                <textarea v-model="form.backups.includePaths" rows="2" spellcheck="false" placeholder="{home}/myapp-data" />
-              </label>
-            </div>
-            <p class="note">
-              Config, secrets and TLS are captured unless a backup leaves them out. Data paths come
-              from each entry's <code>dataEnvs</code> (see the server editor) and
-              <code>backupPaths</code>; a path already covered by a declared parent is skipped.
-              <template v-if="backupPaths.length > 0">
-                <br>Declared:
-                <template v-for="entry in backupPaths" :key="`${entry.origin}:${entry.path}`">
-                  <code>{{ entry.path }}</code>
-                  <em v-if="!entry.included" class="warn"> (skipped — {{ entry.note }})</em>
-                  <em v-else class="dim"> ({{ entry.origin }})</em>{{ ' ' }}
-                </template>
-              </template>
-            </p>
-          </div>
+      <BackupSettings v-model:form="form.backups" />
 
-          <div v-if="form.backups.enabled" class="group">
-            <div class="group__head">
-              <span class="group__title">create</span>
-              <span class="group__note">pick what the archive captures before it is written</span>
-            </div>
-            <div class="actions actions--start">
-              <button
-                type="button"
-                class="btn btn--sm btn--primary"
-                :disabled="backupsView === null"
-                @click="openCreateBackup()"
-              >
-                create backup…
-              </button>
-            </div>
-          </div>
-          <div v-else class="group">
-            <p class="note note--warn">
-              Backups are off — nothing new is archived. Archives already on disk stay
-              downloadable and restorable.
-            </p>
-          </div>
+      <TlsSettings v-model:enabled="form.control.tlsEnabled" :view="controlView" :follow="followPanel" />
 
-          <div class="group">
-            <div class="group__head">
-              <span class="group__title">archives</span>
-              <span class="view__spacer" />
-              <span class="faint">{{ backupFiles.length }} file{{ backupFiles.length === 1 ? '' : 's' }}</span>
-            </div>
-            <div v-if="backupFiles.length > 0" class="tblwrap">
-              <table class="tbl">
-                <thead>
-                  <tr>
-                    <th class="tbl__keep">
-                      archive
-                    </th>
-                    <th class="num">
-                      size
-                    </th>
-                    <th>
-                      created
-                    </th>
-                    <th class="tbl__actions">
-                      actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="file in backupFiles" :key="file.name">
-                    <td class="id tbl__keep">
-                      {{ file.name }}
-                      <span v-if="file.encrypted" class="chip chip--warn">encrypted</span>
-                      <div v-if="file.copy !== undefined" class="dim">
-                        {{ describeCopy(file.copy) }}
-                      </div>
-                    </td>
-                    <td class="num">
-                      {{ formatBytes(file.sizeBytes) }}
-                    </td>
-                    <td class="dim">
-                      {{ formatDateTime(file.createdAt) }}
-                    </td>
-                    <td class="tbl__actions">
-                      <span class="rowbtns">
-                        <a class="btn btn--xs" :href="api.backupDownloadUrl(file.name)">download</a>
-                        <button type="button" class="btn btn--xs" :disabled="backupBusy" @click="openRestore(file.name)">
-                          restore
-                        </button>
-                        <button v-if="backupsView?.offsite?.enabled === true" type="button" class="btn btn--xs" :disabled="backupBusy || file.copy?.status === 'running'" @click="copyBackup(file.name)">
-                          copy off-site
-                        </button>
-                        <ConfirmButton
-                          label="delete"
-                          confirm-label="confirm"
-                          tone="danger"
-                          :disabled="backupBusy"
-                          @confirm="removeBackup(file.name)"
-                        />
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-else class="empty">
-              No archives yet.
-            </p>
-          </div>
-
-          <div class="group">
-            <div class="group__head">
-              <span class="group__title">restore</span>
-              <span class="group__note">a plan lists what the archive holds before anything is written</span>
-            </div>
-            <div class="actions actions--start">
-              <button type="button" class="btn btn--sm" :disabled="backupsView === null" @click="openRestore()">
-                restore from an archive…
-              </button>
-            </div>
-          </div>
-
-          <p v-if="backupError" class="note note--error">
-            {{ backupError }}
-          </p>
-          <p v-if="backupMessage" class="note note--ok">
-            {{ backupMessage }}
-          </p>
-          <div v-if="backupMessage && backupWarnings.length > 0" class="note note--warn">
-            the archive was written; worth a look:
-            <ul>
-              <li v-for="warning in backupWarnings" :key="warning">
-                {{ warning }}
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section class="pane">
-        <div class="pane__head">
-          <span class="pane__title">tls</span>
-          <span class="view__spacer" />
-          <span v-if="controlView?.tls.certPresent" class="chip chip--ok">certificate present</span>
-          <span v-else class="chip chip--neutral">no certificate</span>
-        </div>
-        <div class="pane__body">
-          <div class="group">
-            <div class="grid">
-              <ToggleSwitch v-model="form.control.tlsEnabled" label="serve the panel over https" />
-              <label class="field">
-                <span class="field__label">live address</span>
-                <input :value="tlsAddress" disabled>
-              </label>
-            </div>
-
-            <div v-if="controlView?.tls.error" class="note note--error">
-              {{ controlView.tls.error }}
-            </div>
-            <p v-else-if="controlView?.tls.certPresent" class="note note--ok">
-              {{ controlView.tls.subject }}
-              <br>
-              issued by {{ controlView.tls.issuer ?? '—' }} · expires {{ controlView.tls.validTo?.slice(0, 10) }} ({{ controlView.tls.daysRemaining }} days) · key matches: {{ controlView.tls.keyMatches ? 'yes' : 'no' }}
-              <br>
-              <code>{{ controlView.tls.fingerprint }}</code>
-            </p>
-            <p v-else class="note">
-              No certificate uploaded. Upload a PEM pair (a self-signed one is fine for a
-              home network) and tick the box above to serve https.
-            </p>
-          </div>
-
-          <div class="group">
-            <div class="group__head">
-              <span class="group__title">upload a pem pair</span>
-            </div>
-            <div class="grid grid--wide">
-              <label class="field">
-                <span class="field__label">certificate file (.pem/.crt)</span>
-                <input type="file" accept=".pem,.crt,.cer,text/plain" @change="readFileInto($event, 'cert')">
-              </label>
-              <label class="field">
-                <span class="field__label">private key file (.pem/.key)</span>
-                <input type="file" accept=".pem,.key,text/plain" @change="readFileInto($event, 'key')">
-              </label>
-              <label class="field grid__full">
-                <span class="field__label">or paste the certificate</span>
-                <textarea v-model="certInput" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----" />
-              </label>
-              <label class="field grid__full">
-                <span class="field__label">or paste the private key</span>
-                <textarea v-model="keyInput" rows="3" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----" />
-              </label>
-            </div>
-
-            <p v-if="tlsError" class="note note--error">
-              {{ tlsError }}
-            </p>
-            <p v-if="tlsMessage" class="note note--ok">
-              {{ tlsMessage }}
-            </p>
-
-            <div class="actions actions--start">
-              <ConfirmButton
-                v-if="controlView?.tls.certPresent"
-                label="Remove certificate"
-                confirm-label="Confirm remove"
-                tone="danger"
-                title="Delete this certificate pair?"
-                hint="TLS stays on but has nothing to serve, so the panel falls back to http once the listener rebinds."
-                @confirm="removeCertificate"
-              />
-              <button
-                type="button"
-                class="btn btn--sm btn--primary"
-                :disabled="certInput.trim().length === 0 || keyInput.trim().length === 0"
-                @click="uploadCertificate"
-              >
-                Save certificate
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="pane">
-        <div class="pane__head">
-          <span class="pane__title">paths</span>
-          <span class="view__spacer" />
-          <span class="faint">read-only</span>
-        </div>
-        <div class="pane__body">
-          <div class="group">
-            <div class="stack">
-              <div class="row">
-                <span class="faint paths__key">data root</span>
-                <code class="truncate" :title="control.dataRoot.value">{{ control.dataRoot.value || '—' }}</code>
-              </div>
-              <div class="row">
-                <span class="faint paths__key">settings</span>
-                <code class="truncate" :title="globalSettingsPath">{{ globalSettingsPath }}</code>
-              </div>
-              <div class="row">
-                <span class="faint paths__key">project</span>
-                <code class="truncate" :title="control.projectDir.value">{{ control.projectDir.value || '—' }}</code>
-              </div>
-              <div class="row">
-                <span class="faint paths__key">panel</span>
-                <code class="truncate" :title="panelUrl">{{ panelUrl }}</code>
-              </div>
-            </div>
-
-            <div class="group__head">
-              <span class="group__title">workspace files</span>
-              <span class="group__note">each workspace owns its own config, settings and logs</span>
-            </div>
-            <div v-for="workspace in workspaces" :key="workspace.id" class="stack">
-              <div class="row">
-                <span class="faint paths__key truncate">{{ workspace.label }}</span>
-                <span class="mono truncate" :title="workspace.configPath">{{ workspace.configPath }}</span>
-              </div>
-              <div class="row">
-                <span class="faint paths__key truncate">{{ workspace.id }} settings</span>
-                <span class="mono truncate" :title="workspace.settingsPath">{{ workspace.settingsPath }}</span>
-              </div>
-              <div class="row">
-                <span class="faint paths__key truncate">{{ workspace.id }} logs</span>
-                <span class="mono truncate" :title="workspace.logsDir">{{ workspace.logsDir }}</span>
-              </div>
-            </div>
-
-            <div class="group__head">
-              <span class="group__title">diagnostics</span>
-            </div>
-            <div class="row">
-              <a class="btn btn--xs" href="/openapi/ui" target="_blank" rel="noreferrer">openapi browser</a>
-              <a class="btn btn--xs" href="/openapi/spec.json" target="_blank" rel="noreferrer">openapi spec</a>
-              <a class="btn btn--xs" href="/healthz" target="_blank" rel="noreferrer">healthz</a>
-              <a class="btn btn--xs" href="/api/metrics" target="_blank" rel="noreferrer">prometheus metrics</a>
-            </div>
-            <p class="note">
-              <code>/healthz</code> and <code>/openapi/*</code> answer without a session;
-              <code>/api/metrics</code> uses this one.
-            </p>
-          </div>
-        </div>
-      </section>
+      <PathsSettings :settings-path="globalSettingsPath" />
 
       <section class="pane">
         <div class="pane__head">
@@ -1321,32 +627,9 @@ async function revertUi(): Promise<void> {
       </div>
     </div>
   </div>
-
-  <BackupDialog
-    :open="createBackupOpen"
-    :selection="selection.selection.value"
-    @close="createBackupOpen = false"
-    @done="onBackupDone"
-  />
-  <RestoreDialog
-    :open="restoreOpen"
-    :files="backupFiles"
-    :initial="restoreSource"
-    @close="restoreOpen = false"
-    @done="onRestoreDone"
-  />
-  <ScheduleScope
-    v-model:scope="form.backups.scheduleScope"
-    :open="scopeOpen"
-    :selection="selection.selection.value"
-    @close="scopeOpen = false"
-  />
 </template>
 
 <style scoped>
-.paths__key {
-  min-width: 8rem;
-}
 .settings-note {
   margin: 0.5rem 0.75rem;
 }

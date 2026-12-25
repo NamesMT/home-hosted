@@ -6,6 +6,7 @@ import { describeScope, schedulePatch } from '../src/lib/backupSelection'
 /** The source assertions at the end catch the view growing its own copy back, which the module tests cannot. */
 
 const VIEW = readFileSync(new URL('../src/views/GlobalSettingsView.vue', import.meta.url), 'utf8')
+const BACKUPS = readFileSync(new URL('../src/components/BackupSettings.vue', import.meta.url), 'utf8')
 const PATCH_POLICY = readFileSync(new URL('../src/lib/settingsPatch.ts', import.meta.url), 'utf8')
 
 function stored(overrides: Partial<BackupScheduleConfig> = {}): BackupScheduleConfig {
@@ -81,12 +82,12 @@ describe('the schedule in a settings patch', () => {
 
 describe('the page keeps using them', () => {
   it('reads both from the module instead of re-inlining them', () => {
-    expect(VIEW, 'the summary must come from the module').toContain('describeScope(')
+    expect(BACKUPS, 'the summary must come from the module').toContain('describeScope(')
     // The schedule patch lives in `@/lib/settingsPatch`: assert that module calls it and the view reaches it.
     expect(PATCH_POLICY, 'the schedule patch must be called').toContain('schedulePatch(')
     expect(VIEW, 'the view must go through the extracted policy').toContain('buildGlobalPatch')
-    expect(VIEW).not.toContain('everything (the default scope)')
-    expect(VIEW, 'the view must not compare scopes itself').not.toMatch(/sameScope\(/)
+    expect(BACKUPS).not.toContain('everything (the default scope)')
+    expect(VIEW + BACKUPS, 'the view must not compare scopes itself').not.toMatch(/sameScope\(/)
     expect(PATCH_POLICY, 'the policy must not compare scopes itself either').not.toMatch(/sameScope\(/)
   })
 })
