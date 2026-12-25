@@ -24,6 +24,12 @@ describe('a deploy step on one line', () => {
     expect(splitStepLines('git pull\nsh -c "make\ngit push')).toMatchObject({ quote: '"' })
   })
 
+  it('reads a long quoted script in one pass', () => {
+    const started = performance.now()
+    expect(splitStepLines(`sh -c '${'echo hello\n'.repeat(20_000)}'`)).toHaveLength(1)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('writes any words as a line that reads back the same', () => {
     const cases = [['pnpm', 'build'], ['sh', '-c', 'a b'], ['x', '', `it's`, 'say "hi"', String.raw`C:\a b\\`, String.raw`\"'`]]
     for (const list of cases)

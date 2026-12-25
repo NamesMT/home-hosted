@@ -94,7 +94,7 @@ async function controlList(
   return ((answer.body as Record<string, unknown> | null)?.[key] as Array<{ id: string, config?: { secretEnv?: string[] }, secretEnv?: string[] }> | undefined) ?? []
 }
 
-/** With `declare`, the name and its value are written in one step, so a parallel `set` loses neither. */
+/** With `declare`, the panel writes the name and its value in one step, so a parallel `set` loses neither. */
 async function apply(id: string, { workspace, domain }: SecretContext, body: SecretValuesPatch, runtime: import('#src/helpers/daemon').Runtime | null): Promise<void> {
   if (runtime !== null) {
     const { requestControl } = await import('#src/helpers/daemon')

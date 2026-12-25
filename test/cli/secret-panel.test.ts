@@ -46,6 +46,7 @@ it('declares the name and stores the value through a running panel', async () =>
   expect(done.output).not.toContain('the-value')
   expect(fixture.store.getServer('app')!.secretEnv).toEqual(['KEY'])
   expect(fixture.secrets.serverEnv('app')).toEqual({ KEY: 'the-value' })
+  expect(fixture.store.changeLog.all()).toMatchObject([{ via: 'cli', diffs: [{ path: ['servers', 'app', 'secretEnv'] }] }])
 })
 
 it('takes the name back when the panel cannot store the value', async () => {

@@ -1,6 +1,6 @@
 /* eslint-disable no-template-curly-in-string */
 import { describe, expect, it } from 'vitest'
-import { SECRET_MASK as M, maskSecretArgs, maskSecretText } from '#src/shared/secret-text'
+import { SECRET_MASK as M, maskSecretArgs } from '#src/shared/secret-text'
 
 describe('secrets in arguments and text', () => {
   it.each([
@@ -18,9 +18,14 @@ describe('secrets in arguments and text', () => {
     [['server.js', '--host=0.0.0.0', 'https://example.com:8080/a@b', 'postgres://me:${DB_PASS}@db/app']],
   ])('leaves %j alone', args => expect(maskSecretArgs(args)).toEqual(args))
 
-  it('stays fast on a long line', () => {
+  it('hides a whole argument value, spaces and quotes included, and one in JSON', () => {
+    expect(maskSecretArgs(['--password=correct horse battery', 'DB_PASSWORD=my pass phrase', `--token=it's-secret`, '{"password": "x", "port": 80}']))
+      .toEqual([`--password=${M}`, `DB_PASSWORD=${M}`, `--token=${M}`, `{"password": ${M}, "port": 80}`])
+  })
+
+  it.each(['a=1&', '.-a', '-a ', 'a-', '://', '://a:', 'a: ', '-a  ', '"', 'authorization:', 'a_'])('reads a long value of %j quickly', (part) => {
     const started = performance.now()
-    maskSecretText(`${'-a '.repeat(20_000)}${'a-'.repeat(20_000)}${'://'.repeat(20_000)}`)
-    expect(performance.now() - started).toBeLessThan(1000)
+    maskSecretArgs([part.repeat(40_000)])
+    expect(performance.now() - started).toBeLessThan(500)
   })
 })

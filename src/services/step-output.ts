@@ -20,13 +20,20 @@ function maskable(secrets: readonly string[]): string[] {
   return [...new Set(parts)].filter(value => value.length >= MIN_SECRET_CHARS).sort((a, b) => b.length - a.length)
 }
 
-export function maskSecrets(text: string, secrets: readonly string[]): string {
+/** `torn` says which ends can hold part of a secret, which no longer matches the whole value. */
+export function maskSecrets(text: string, secrets: readonly string[], torn: TornLine = { start: false, end: false }): string {
   const found: Array<[from: number, to: number]> = []
   for (const secret of maskable(secrets)) {
     for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1))
       found.push([at, at + secret.length])
+    for (let size = 1; size < secret.length; size++) {
+      if (torn.start && text.startsWith(secret.slice(-size)))
+        found.push([0, size])
+      if (torn.end && text.endsWith(secret.slice(0, size)))
+        found.push([text.length - size, text.length])
+    }
   }
-  // Two values can overlap, and masking one first would leave the rest of the other.
+  // Values can overlap, and masking one first would leave the rest of the other.
   let masked = ''
   let end = 0
   for (const [from, to] of found.sort((a, b) => a[0] - b[0])) {
@@ -35,21 +42,6 @@ export function maskSecrets(text: string, secrets: readonly string[]): string {
     end = Math.max(end, to)
   }
   return masked + text.slice(end)
-}
-
-/** Drops what a torn end can hold of a secret: that part no longer matches the whole value. */
-function withoutTornSecret(text: string, torn: TornLine, secrets: readonly string[]): string {
-  let start = 0
-  let end = 0
-  for (const secret of maskable(secrets)) {
-    for (let size = 1; size < secret.length; size++) {
-      if (torn.start && text.startsWith(secret.slice(-size)))
-        start = Math.max(start, size)
-      if (torn.end && text.endsWith(secret.slice(0, size)))
-        end = Math.max(end, size)
-    }
-  }
-  return `${torn.start ? '…' : ''}${text.slice(start, Math.max(start, text.length - end))}`
 }
 
 /** Cleaned, masked, then cut: cutting first could leave part of a secret that no longer matches. */
@@ -76,7 +68,7 @@ export class StepOutput {
   }
 
   tail(secrets: readonly string[]): string[] {
-    const lines = this.lines.map(({ text, torn }) => cut(maskSecrets(withoutTornSecret(shown(text), torn, secrets), secrets)))
+    const lines = this.lines.map(({ text, torn }) => cut(`${torn.start ? '…' : ''}${maskSecrets(shown(text), secrets, torn)}`))
     let bytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0)
     while (bytes > MAX_BYTES)
       bytes -= Buffer.byteLength(lines.shift()!) + 1

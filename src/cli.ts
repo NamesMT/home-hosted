@@ -437,7 +437,7 @@ const PROXY_SECTION: OptionSection = {
     ['-w, --workspace <id>', 'the workspace of --server (default: the default workspace)'],
     ['--url <url>', 'forward to an http(s) address outside the panel'],
     ['--panel', 'forward to this control panel (needs authentication and your own secret)'],
-    ['--path <prefix>', 'only this path of the host, e.g. /app; an empty string clears it'],
+    ['--path <prefix>', 'only this path of the host, e.g. /app; / is the whole host'],
     ['--tls <mode>', 'auto (default: a certificate is obtained), off (plain HTTP) or manual (an uploaded pair)'],
     ['--json', 'print one document on stdout; `applyError` means saved but not applied, exit 1'],
   ],

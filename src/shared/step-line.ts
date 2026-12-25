@@ -9,54 +9,60 @@ export interface LineWord {
   quoted: boolean
 }
 
-export function splitStepLine(line: string): LineWord[] | { error: string, quote: string } {
-  const words: LineWord[] = []
+interface Unclosed { error: string, quote: string }
+
+/** One step per line; a line break inside quotes belongs to the argument. */
+export function splitStepLines(text: string): LineWord[][] | Unclosed {
+  const steps: LineWord[][] = []
+  let words: LineWord[] = []
   let word: LineWord | null = null
   let quote: string | null = null
-  for (let index = 0; index < line.length; index++) {
-    const char = line[index]!
+  const endWord = (): void => {
+    if (word !== null)
+      words.push(word)
+    word = null
+  }
+  const endStep = (): void => {
+    endWord()
+    if (words.length > 0)
+      steps.push(words)
+    words = []
+  }
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
     if (quote === null && /\s/.test(char)) {
-      if (word !== null)
-        words.push(word)
-      word = null
+      if (char === '\n')
+        endStep()
+      else
+        endWord()
       continue
     }
-    word ??= { text: '', quoted: false }
+    const current: LineWord = word ??= { text: '', quoted: false }
     if (quote === null && (char === '"' || char === '\'')) {
       quote = char
-      word.quoted = true
+      current.quoted = true
     }
     else if (char === quote) {
       quote = null
     }
-    else if (quote === '"' && char === '\\' && line[index + 1] === '"') {
-      word.text += '"'
+    else if (quote === '"' && char === '\\' && text[index + 1] === '"') {
+      current.text += '"'
       index += 1
     }
     else {
-      word.text += char
+      current.text += char
     }
   }
   if (quote !== null)
     return { error: `a ${quote} is never closed`, quote }
-  if (word !== null)
-    words.push(word)
-  return words
+  endStep()
+  return steps
 }
 
-/** One step per line; a line break inside quotes belongs to the argument. */
-export function splitStepLines(text: string): LineWord[][] | { error: string, quote: string } {
-  const steps: LineWord[][] = []
-  let open = ''
-  let problem: { error: string, quote: string } | null = null
-  for (const line of text.split('\n')) {
-    const words = splitStepLine(open + line)
-    problem = Array.isArray(words) ? null : words
-    open = Array.isArray(words) ? '' : `${open}${line}\n`
-    if (Array.isArray(words) && words.length > 0)
-      steps.push(words)
-  }
-  return problem ?? steps
+/** The words of one step; a line break is a space. */
+export function splitStepLine(line: string): LineWord[] | Unclosed {
+  const steps = splitStepLines(line)
+  return Array.isArray(steps) ? steps.flat() : steps
 }
 
 /** The line `splitStepLine` reads back as exactly these words. */

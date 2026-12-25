@@ -17,7 +17,7 @@ interface SecretEntry {
   /** The entry's `secretEnv` as it stands now. */
   declared: () => readonly string[]
   redeclare: (secretEnv: string[]) => void
-  stored: () => Record<string, string>
+  /** Merges over what is stored. */
   store: (values: Record<string, string>) => void
   forget: (names: string[]) => void
 }
@@ -27,7 +27,6 @@ export function serverSecretEntry(store: Pick<WorkspaceStore, 'getServer' | 'upd
     owner: 'server',
     declared: () => store.getServer(id)?.secretEnv ?? [],
     redeclare: secretEnv => store.updateServer(id, { secretEnv }),
-    stored: () => secrets.serverEnv(id),
     store: values => secrets.setServerEnv(id, values),
     forget: names => secrets.unsetServerEnv(id, names),
   }
@@ -43,7 +42,6 @@ export function jobSecretEntry(jobs: Jobs, secrets: SecretsStore, id: string): S
     owner: 'job',
     declared: () => jobs.get(id)?.secretEnv ?? [],
     redeclare: secretEnv => jobs.update(id, { secretEnv }),
-    stored: () => secrets.jobEnv(id),
     store: values => secrets.setJobEnv(id, values),
     forget: names => secrets.unsetJobEnv(id, names),
   }
@@ -64,7 +62,7 @@ function requireDeclared(names: string[], { owner, declared }: SecretEntry): voi
 /**
  * A name the entry does not declare is refused, so a stale value from a former entry of the same id
  * never reaches a child. `set` merges over what is stored, so `unset` and `set` in one call is a replace.
- * Synchronous, so no other request's names or values fall between the read and the write.
+ * Synchronous, so in the panel no other request's names fall between the read and the write.
  */
 export function writeEntrySecrets(entry: SecretEntry, { set = {}, unset = [], declare = false }: SecretValuesPatch): void {
   const names = Object.keys(set)
@@ -76,7 +74,7 @@ export function writeEntrySecrets(entry: SecretEntry, { set = {}, unset = [], de
     if (unset.length > 0)
       entry.forget(unset)
     if (names.length > 0)
-      entry.store({ ...entry.stored(), ...set })
+      entry.store(set)
   }
   catch (error) {
     // A name with no value would read as declared and forgotten.

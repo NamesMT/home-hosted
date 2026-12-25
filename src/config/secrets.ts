@@ -777,7 +777,7 @@ export class SecretsStore {
     return Object.keys(this.load().serverEnv[serverId] ?? {}).sort()
   }
 
-  /** A replacement, not a merge. Names are validated again here, the last point before a child's env is built. */
+  /** Merged over what is stored, under the file's lock. Names are validated again here, the last point before a child's env is built. */
   setServerEnv(serverId: string, values: Record<string, string>): void {
     this.setEnvOf('serverEnv', 'a server', serverId, values)
   }
@@ -807,14 +807,14 @@ export class SecretsStore {
       // The panel-wide secrets file must never gain a workspace's values.
       if (this.scope === 'global')
         throw new Error(`${what}'s secret environment belongs to its workspace — a global secrets file cannot hold one`)
-      const clean: Record<string, string> = {}
+      const current = this.load()
+      const merged = { ...current[map][id] }
       for (const [name, value] of Object.entries(values)) {
         if (!/^[A-Z_]\w*$/i.test(name))
           throw new Error(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
-        clean[name] = value
+        merged[name] = value
       }
-      const current = this.load()
-      this.save({ ...current, [map]: { ...current[map], [id]: clean } })
+      this.save({ ...current, [map]: { ...current[map], [id]: merged } })
     })
   }
 

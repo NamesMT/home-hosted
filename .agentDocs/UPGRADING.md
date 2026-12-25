@@ -6,6 +6,11 @@ oldest first, above the changelog in the GitHub release body. One bold sentence 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
+## 0.29.0
+
+**In a script, clear a proxy route's path with `proxy edit <id> --path /`.** `--path ""` is now refused, because an
+unset variable widened the route to its whole host. `proxy on --email ""` is refused too.
+
 ## 0.28.0
 
 **If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.**

@@ -31,6 +31,13 @@ describe('proxy routes', () => {
     expect(proxy.config.routes.map(route => route.id).sort()).toEqual(['a', 'b', 'c', 'd', 'nas'])
   })
 
+  it('refuses a misspelt ifRoutes instead of ignoring it', async () => {
+    const { app } = await panel()
+    const patch = (query: string) => app.request(`/api/proxy?${query}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{"routes":[]}' })
+    expect((await patch('ifRoute=x')).status).toBe(400)
+    expect(await (await patch('ifRoutes=x')).json()).toMatchObject({ code: 'ROUTES_CHANGED' })
+  })
+
   it('refuses an empty path, and takes / for the whole host', async () => {
     const { proxy } = await panel()
     proxy.update({ routes: [{ ...NAS, path: 'admin' }] })

@@ -76,14 +76,14 @@ describe('the workspace store keeps the values out of the config', () => {
     expect(store.serverEnvNames('web').sort()).toEqual(['API_KEY', 'DATABASE_URL'])
   })
 
-  it('replaces the set for one server without touching another', async () => {
+  it('merges over the values of one server without touching another', async () => {
     const dir = await scratch()
     const store = new SecretsStore(path.join(dir, '.secrets.json'), undefined, 'workspace')
     store.setServerEnv('web', { A: '1' })
     store.setServerEnv('api', { B: '2' })
     store.setServerEnv('web', { C: '3' })
 
-    expect(store.serverEnv('web')).toEqual({ C: '3' })
+    expect(store.serverEnv('web')).toEqual({ A: '1', C: '3' })
     expect(store.serverEnv('api'), 'another server keeps its values').toEqual({ B: '2' })
   })
 

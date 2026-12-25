@@ -43,6 +43,7 @@ import { createAudit } from '#src/middleware/audit'
 import { createAuthGuard, requestOrigin } from '#src/middleware/auth'
 import { createBodyLimitGuard } from '#src/middleware/body-limit'
 import { createHostGuard } from '#src/middleware/host'
+import { localOrigin } from '#src/middleware/local-control'
 import { createTokenScopeGuard } from '#src/middleware/token-scope'
 import { setupOpenAPI } from '#src/openapi'
 
@@ -100,6 +101,8 @@ export function createRootApp(deps: AppDeps) {
     .use('/_hh/*', createAudit(deps))
     .use('/api/*', createAudit(deps))
 
+    // What a request saves is recorded in the config history as its caller's.
+    .use('/_hh/*', (c, next) => c.req.method === 'GET' ? next() : asChangeOf(localOrigin(c), next))
     // Outside `/api`: no session, but the `run.json` token and a loopback peer.
     .route('/_hh', createControlRoute(deps))
     .route('/_hh', createMcpLocalRoute(deps, self))
@@ -111,7 +114,6 @@ export function createRootApp(deps: AppDeps) {
     .use('/api/*', createAuthGuard({ auth: deps.auth }))
     // After the auth guard, so the identity is resolved.
     .use('/api/*', createTokenScopeGuard({ defaultWorkspaceId: () => deps.panel.defaultId() }))
-    // What a request saves is recorded in the config history as its caller's.
     .use('/api/*', (c, next) => c.req.method === 'GET' ? next() : asChangeOf(requestOrigin(c, deps.auth), next))
     // After the guards, so an anonymous caller is refused on identity, not size.
     .use('/api/*', createBodyLimitGuard())

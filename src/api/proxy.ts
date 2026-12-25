@@ -25,7 +25,7 @@ import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
 import { validateProxyConfig } from '#src/shared/proxy-validate'
 
-const patchQuery = lazy(() => type({ 'ifRoutes?': 'string' }))
+const patchQuery = lazy(() => type({ 'ifRoutes?': 'string' }).onUndeclaredKey('reject'))
 const certificateParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 
 /** The patch, merged into the live config as the store will, so what is validated is what is committed. */

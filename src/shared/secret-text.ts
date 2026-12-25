@@ -4,8 +4,14 @@ import { secretLookingEnv } from './env-secrets'
 
 export const SECRET_MASK = '••••••'
 
-/** A flag and its value (`--db-password x`, `--token=x`), an assignment (`API_KEY=x`) or a header (`X-Api-Key: x`). */
-const NAMED_VALUE = /(?<![\w-])(-{1,2}[a-z][\w.-]*(?:=|\s+(?!-))|[a-z_][\w-]*(?:=|:\s+))("[^"]*"|'[^']*'|[^\s"']+)/gi
+/** Anyone who may edit an entry chooses how long its values are, so only this much of one is read and shown. */
+const MAX_CHARS = 8000
+
+/** What comes before a value: `--db-password `, `--token=`, `API_KEY=`, `X-Api-Key: `, `"password":`. */
+const NAME = /(?<![\w.-])(?:(-{1,2}[a-z][\w.-]*)(?:=|\s+(?![\s-]))|([a-z_][\w-]*)(?:=|["']\s*:\s*|:\s+))/gi
+const VALUE = /"(?:[^"\\]|\\.)*"|'[^']*'|\S+/y
+/** One whole argument that is a name and its value, which then runs to the end, spaces and quotes included. */
+const NAMED_ARGUMENT = /^(-{0,2}[a-z_][\w.-]*)(=|:\s)([\s\S]+)$/i
 const FLAG = /^-{1,2}[a-z][\w.-]*$/i
 /** Whatever follows, scheme included. */
 const AUTHORIZATION = /\bauthorization:[^"']+/gi
@@ -15,22 +21,41 @@ const URL_PASSWORD = /(:\/\/[^\s/:@]*:)([^\s/]+)(?=@)/g
 /** `--dbPassword`, `db-password` and `X-Api-Key` read as the variable they would be. */
 function looksSecret(name: string, value: string): boolean {
   const variable = name.replace(/^-+/, '').replace(/([a-z])([A-Z])/g, '$1_$2').replace(/[.-]/g, '_')
-  return secretLookingEnv({ [variable]: value.replace(/^(["'])(.*)\1$/, '$2') }).length > 0
+  return secretLookingEnv({ [variable]: value.replace(/^(["'])([\s\S]*)\1$/, '$2') }).length > 0
+}
+
+function maskNamed(text: string): string {
+  let masked = ''
+  let end = 0
+  NAME.lastIndex = 0
+  for (let match = NAME.exec(text); match !== null; match = NAME.exec(text)) {
+    const from = NAME.lastIndex
+    VALUE.lastIndex = from
+    const value = VALUE.exec(text)?.[0]
+    if (value === undefined || !looksSecret(match[1] ?? match[2]!, value))
+      continue
+    masked += `${text.slice(end, from)}${SECRET_MASK}`
+    end = from + value.length
+    NAME.lastIndex = end
+  }
+  return masked + text.slice(end)
 }
 
 export function maskSecretText(text: string): string {
-  return text
+  const masked = maskNamed(text.slice(0, MAX_CHARS)
     .replace(AUTHORIZATION, `Authorization: ${SECRET_MASK}`)
     .replace(URL_PASSWORD, (whole, before: string, password: string) =>
-      /^\$\{\w+\}$/.test(password) ? whole : `${before}${SECRET_MASK}`)
-    .replace(NAMED_VALUE, (_whole, lead: string, value: string) =>
-      `${lead}${looksSecret(lead.replace(/[\s:=]+$/, ''), value) ? SECRET_MASK : maskSecretText(value)}`)
+      /^\$\{\w+\}$/.test(password) ? whole : `${before}${SECRET_MASK}`))
+  return text.length > MAX_CHARS ? `${masked}…` : masked
 }
 
 /** An argument list: the value of `--token` is the item after it. */
 export function maskSecretArgs(args: readonly string[]): string[] {
   return args.map((arg, index) => {
     const flag = args[index - 1]
-    return flag !== undefined && FLAG.test(flag) && !arg.startsWith('-') && looksSecret(flag, arg) ? SECRET_MASK : maskSecretText(arg)
+    if (flag !== undefined && FLAG.test(flag) && !arg.startsWith('-') && looksSecret(flag, arg))
+      return SECRET_MASK
+    const [, name, separator, value] = NAMED_ARGUMENT.exec(arg) ?? []
+    return name !== undefined && looksSecret(name, value!) ? `${name}${separator}${SECRET_MASK}` : maskSecretText(arg)
   })
 }

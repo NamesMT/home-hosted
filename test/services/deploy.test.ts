@@ -171,13 +171,16 @@ describe('running a deploy', () => {
         { secrets: () => ['TORNSECRETVALUE1', secret] },
       )
       expect(failure.output!.join('\n')).not.toMatch(/VALUE1|TORN/)
-      expect(failure.output!.at(-1)).toBe('… the end')
+      expect(failure.output!.at(-1)).toBe('…*** the end')
       expect(failure.command).toMatch(/\*\*\*$/)
     })
 
     it('mask two secrets that overlap', async () => {
       const failure = await failing([js('console.log("a abcdefghijkl b"); process.exitCode = 1')], [], { secrets: () => ['abcdefgh', 'efghijkl'] })
       expect(failure.output).toEqual(['a *** b'])
+      // One that starts a torn piece, whose first letters end another.
+      const { maskSecrets } = await import('#src/services/step-output')
+      expect(maskSecrets('hunter2xyz tail', ['hunter2xyz', 'openhunt'], { start: true, end: false })).toBe('*** tail')
     })
 
     it('mask a secret the step inherits from the panel, and the withheld ones of every layer', async () => {
