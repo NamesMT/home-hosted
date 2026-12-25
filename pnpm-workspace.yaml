@@ -24,3 +24,5 @@ allowBuilds:
 permissions:
   arktype:
     skills: false
+  vue-router:
+    skills: false

@@ -22,6 +22,9 @@ const config: KnipConfig = {
 
   project: ['src/**/*.ts', 'test/**/*.ts', 'uis/*/src/**/*.{ts,vue,css}', 'uis/shared/**/*.ts'],
 
+  // Written by the test that requires it.
+  ignoreUnresolved: ['./once.cjs'],
+
   // Run as a binary only.
   ignoreDependencies: ['vue-tsc'],
 
