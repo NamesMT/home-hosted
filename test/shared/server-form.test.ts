@@ -23,6 +23,16 @@ describe('the shared server edit form', () => {
     expect(serverEditPatch(serverEditForm(filled), filled)).toEqual({})
   })
 
+  it('leaves deploy steps alone unless their box changed, whatever their arguments hold', () => {
+    const filled = config({ secretEnv: ['TOKEN'], deploy: { steps: [{ command: 'sh', args: ['-c', 'git pull && make', 'two\nlines'], timeoutMs: 9000 }] } })
+    const form = serverEditForm(filled)
+    form.label = 'Web'
+    expect(serverEditPatch(form, filled)).toEqual({ label: 'Web' })
+
+    form.deploySteps = 'sh -c "make all"'
+    expect(serverEditPatch(form, filled).deploy).toMatchObject({ steps: [{ command: 'sh', args: ['-c', 'make all'], timeoutMs: 9000 }] })
+  })
+
   it('treats a cleared box as "nothing decided", never as 0', () => {
     const filled = config({ stop: { graceMs: 8000 }, restart: { maxRetries: 4 } })
     const form: ServerEditForm = serverEditForm(filled)

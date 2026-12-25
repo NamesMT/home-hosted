@@ -5,6 +5,7 @@ import { commaList, envToText, linesToArray, textToEnv } from './fields'
 import { repairNumbers } from './form-repair'
 import { diffServerConfig } from './patch-diff'
 import { isRecord } from './shape'
+import { joinStepLine, splitStepLine } from './step-line'
 import { msToSeconds, secondsToMs } from './ui-format'
 
 /**
@@ -62,7 +63,7 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   envFile: string
   /** Secret variable **names**, one per line — never a value; values use their own write-only route. */
   secretEnv: string
-  /** One deploy step per line: `command arg arg`. */
+  /** One deploy step per line: `command arg "an arg with spaces"`. */
   deploySteps: string
   deployRestart: boolean
   /** MiB; blank is "no guard". */
@@ -106,7 +107,7 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     dependsOn: config.dependsOn.join(', '),
     envFile: config.envFile,
     secretEnv: (config.secretEnv ?? []).join('\n'),
-    deploySteps: (config.deploy?.steps ?? []).map(step => [step.command, ...step.args].join(' ')).join('\n'),
+    deploySteps: deployStepLines(config),
     deployRestart: config.deploy?.restart !== false,
     maxRssMb: config.resources.maxRssBytes > 0 ? Math.round(config.resources.maxRssBytes / 1024 / 1024) : null,
     port: config.port ?? null,
@@ -167,26 +168,35 @@ function lifecycle<T>(group: object, filled: T): T {
   return repairNumbers(read, filled as Record<string, unknown>) as T
 }
 
+/** The steps as the box shows them. */
+function deployStepLines(config: ServerConfig): string {
+  return (config.deploy?.steps ?? []).map(step => joinStepLine([step.command, ...step.args])).join('\n')
+}
+
 /**
  * `null` removes the group (the schema refuses an empty step list). A step's `cwd`/`timeoutMs` are
  * kept from the config by position.
  */
-function deployPayload(text: string, restart: boolean, filled: ServerConfig) {
-  const lines = linesToArray(text)
+function deployPayload(form: ServerEditForm, filled: ServerConfig) {
+  const lines = linesToArray(form.deploySteps)
   if (lines.length === 0)
     return null
   return {
-    steps: lines.map((line, index) => {
-      const [command = '', ...args] = line.split(/\s+/)
-      const previous = filled.deploy?.steps[index]
-      return {
-        command,
-        args,
-        ...(previous?.cwd === undefined ? {} : { cwd: previous.cwd }),
-        ...(previous?.timeoutMs === undefined ? {} : { timeoutMs: previous.timeoutMs }),
-      }
-    }),
-    restart,
+    // An untouched box is the stored steps: an argument holding a line break has no one-line form.
+    steps: form.deploySteps === deployStepLines(filled)
+      ? filled.deploy?.steps
+      : lines.map((line, index) => {
+          const words = splitStepLine(line)
+          const [command = '', ...args] = Array.isArray(words) ? words.map(word => word.text) : line.split(/\s+/)
+          const previous = filled.deploy?.steps[index]
+          return {
+            command,
+            args,
+            ...(previous?.cwd === undefined ? {} : { cwd: previous.cwd }),
+            ...(previous?.timeoutMs === undefined ? {} : { timeoutMs: previous.timeoutMs }),
+          }
+        }),
+    restart: form.deployRestart,
   }
 }
 
@@ -209,7 +219,7 @@ export function serverEditPayload(form: ServerEditForm, filled: ServerConfig): P
     dependsOn: commaList(form.dependsOn),
     envFile: form.envFile.trim(),
     secretEnv: linesToArray(form.secretEnv),
-    deploy: deployPayload(form.deploySteps, form.deployRestart, filled),
+    deploy: deployPayload(form, filled),
     resources: { maxRssBytes: Number.isFinite(maxRssMb) && maxRssMb > 0 ? Math.round(maxRssMb * 1024 * 1024) : 0 },
     port: isBlankInput(form.port) ? null : readFormNumber(form.port),
     bind: form.bind.trim(),
