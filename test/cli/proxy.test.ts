@@ -24,6 +24,22 @@ async function panel(before?: Parameters<typeof serveApp>[2]): Promise<Fixture> 
 }
 
 describe('proxy routes', () => {
+  it('keeps every route of several changes at once', async () => {
+    const { proxy } = await panel()
+    const runs = await Promise.all(['a', 'b', 'c', 'd'].map(id => runCli(['proxy', 'add', id, '--host', `${id}.lan`, '--url', 'http://10.0.0.6'])))
+    expect(runs.map(run => run.status), runs.map(run => run.stderr).join()).toEqual([0, 0, 0, 0])
+    expect(proxy.config.routes.map(route => route.id).sort()).toEqual(['a', 'b', 'c', 'd', 'nas'])
+  })
+
+  it('refuses an empty path, and takes / for the whole host', async () => {
+    const { proxy } = await panel()
+    proxy.update({ routes: [{ ...NAS, path: 'admin' }] })
+    expect((await runCli(['proxy', 'edit', 'nas', '--path', ''])).stderr).toContain('--path needs a value')
+    expect(proxy.config.routes[0]!.path).toBe('admin')
+    expect((await runCli(['proxy', 'edit', 'nas', '--path', '/'])).status).toBe(0)
+    expect(proxy.config.routes[0]!.path).toBe('')
+  })
+
   it('adds one beside the stored ones, and lists it with its target and state', async () => {
     const { proxy } = await panel()
     const added = await runCli(['proxy', 'add', 'app', '--host', 'app.lan', '--server', 'web', '-w', 'media', '--path', 'x', '--tls', 'off'])

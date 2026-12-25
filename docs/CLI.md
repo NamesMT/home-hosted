@@ -200,6 +200,7 @@ home-hosted secret unset app DATABASE_URL
   one answered.
 - `set` refuses an undeclared name **before** it asks for a value, because it is usually a typo; the
   refusal prints the `--declare` command to use when it is not. A blank value is refused (use `unset`).
+- The prompt takes one line. Pipe a value of several lines, such as a key file, in with `--stdin`.
 - `--declare` adds the name to the entry's `secretEnv` and stores the value in one step, with the panel up or down.
   When the value cannot be stored, the name is taken out again.
 - `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after
@@ -298,7 +299,7 @@ home-hosted proxy on --email me@example.com --http-port 4480 --https-port 4443
 home-hosted proxy add git --host git.example.com --server gitea # to a managed server; -w <workspace>
 home-hosted proxy add nas --host nas.lan --url http://10.0.0.5:8080 --tls off
 home-hosted proxy ls                                            # hostname, target, state, certificate
-home-hosted proxy edit git --path /git                          # only the fields named change
+home-hosted proxy edit git --path /git                          # only the fields named change; --path / is the whole host
 home-hosted proxy disable git                                   # stays configured; enable brings it back
 home-hosted proxy rm git                                        # asks; --yes
 home-hosted proxy status                                        # the engine, its ports, its last error

@@ -104,6 +104,9 @@ export function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** How long after a hidden line the rest of a paste may take to arrive. */
+const PASTE_SETTLE_MS = 50
+
 /**
  * One line from the terminal, or `null` when the input ends first (Ctrl-D, an exhausted pipe). Ctrl-C ends
  * the command: a raw-mode terminal hands it to readline, which would only close and let the command go on.
@@ -113,18 +116,31 @@ function ask(question: string, output: NodeJS.WritableStream, hidden = false): P
   // An ended stream never says so again, so readline would wait for ever.
   if (input.readableEnded)
     return Promise.resolve(null)
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     // Clearing what readline echoed comes too late for a pasted line, so nothing it writes is shown.
     const silent = new Writable({ write: (_chunk, _encoding, done) => done() })
     const rl = readline.createInterface(hidden ? { input, output: silent, terminal: true } : { input, output })
     let answer: string | null = null
+    let settling: ReturnType<typeof setTimeout> | undefined
+    let several = false
     const take = (line: string): void => {
-      answer = line
-      rl.close()
+      // A pasted key would lose all but its first line, and nothing on screen shows that.
+      several ||= answer !== null && line.trim().length > 0
+      answer ??= line
+      if (!hidden)
+        return rl.close()
+      clearTimeout(settling)
+      settling = setTimeout(() => {
+        several ||= rl.line.trim().length > 0
+        rl.close()
+      }, PASTE_SETTLE_MS)
     }
     rl.once('close', () => {
+      clearTimeout(settling)
       if (hidden || answer === null)
         output.write('\n')
+      if (hidden && several)
+        reject(new Error('more than one line'))
       resolve(answer)
     })
     rl.once('SIGINT', () => {
@@ -134,13 +150,13 @@ function ask(question: string, output: NodeJS.WritableStream, hidden = false): P
     if (hidden)
       output.write(question)
     // A last line with no newline arrives as `line`, not through the question.
-    rl.once('line', take)
+    rl.on('line', take)
     rl.question(question, take)
   })
 }
 
-async function needAnswer(question: string, output: NodeJS.WritableStream, hidden: boolean): Promise<string> {
-  const answer = await ask(question, output, hidden)
+async function needAnswer(question: string, output: NodeJS.WritableStream, hidden: boolean, severalLines = ''): Promise<string> {
+  const answer = await ask(question, output, hidden).catch(() => fail(severalLines))
   if (answer === null)
     fail('no answer — the input ended first')
   return answer
@@ -153,8 +169,8 @@ export function prompt(question: string, output: NodeJS.WritableStream = process
 /**
  * Reads a line with echo suppressed, so the password never lands in scrollback. On stderr: stdout may be a file.
  */
-export function promptHidden(question: string): Promise<string> {
-  return needAnswer(question, process.stderr, true)
+export function promptHidden(question: string, instead = 'enter it as one line'): Promise<string> {
+  return needAnswer(question, process.stderr, true, `that was more than one line, and this prompt takes one, so nothing was stored — ${instead}`)
 }
 
 /** A yes/no question that defaults to no; input that ends is a no. */

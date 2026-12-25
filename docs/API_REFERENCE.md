@@ -173,7 +173,7 @@ The reverse proxy: engine, routes and certificates.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/proxy` | Reverse proxy policy, engine and resolved routes. An account with a `workspaces` limit sees only its own workspaces' routes and DNS accounts. | `read` |  |
-| `PATCH /api/proxy` | Change the reverse proxy settings or its route table. A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer's `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. | `proxy` |  |
+| `PATCH /api/proxy` | Change the reverse proxy settings or its route table. A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer's `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client's, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`). Query: `ifRoutes`. | `proxy` |  |
 | `POST /api/proxy/engine` | Install or update the proxy engine. An engine that installed but did not apply the configuration answers `200` with `applyError`. | `proxy` |  |
 | `POST /api/proxy/start` | Start the proxy engine. | `proxy` |  |
 | `POST /api/proxy/stop` | Stop the proxy engine. | `proxy` |  |
@@ -227,6 +227,7 @@ The panel certificate.
 | `UNKNOWN_CHANGE` | 404 | no config change has that id; only the last 200 of each history are kept |
 | `CHANGED_SINCE` | 409 | the setting an undo would put back changed again since; `detail.paths` names it |
 | `NOTHING_TO_UNDO` | 409 | the change set nothing the panel uses: the order of entries, an unknown key, or a value that is the default anyway |
+| `ROUTES_CHANGED` | 409 | the proxy's routes are no longer the ones `?ifRoutes=` names; read them again |
 | `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
 | `SERVER_EXISTS` | 409 | a server with this id already exists in the workspace |
 | `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |

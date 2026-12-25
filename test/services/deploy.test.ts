@@ -175,6 +175,11 @@ describe('running a deploy', () => {
       expect(failure.command).toMatch(/\*\*\*$/)
     })
 
+    it('mask two secrets that overlap', async () => {
+      const failure = await failing([js('console.log("a abcdefghijkl b"); process.exitCode = 1')], [], { secrets: () => ['abcdefgh', 'efghijkl'] })
+      expect(failure.output).toEqual(['a *** b'])
+    })
+
     it('mask a secret the step inherits from the panel, and the withheld ones of every layer', async () => {
       const dir = await scratch()
       const { config } = configWith(dir, [js('console.log([process.env.HH_TEST_TOKEN, process.env.HH_TEST_DB, "from-panel", "from-file", "from-plain", "file-key", "visible"].join(" ")); process.exitCode = 1')])

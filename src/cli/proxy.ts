@@ -9,8 +9,9 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { parseEntryRef } from '#src/cli/entry-ref'
 import { bold, confirmed, dim, fail, green, invocation, paint, printJson, refusal } from '#src/cli/io'
-import { requirePanelApi } from '#src/cli/panel-api'
+import { answered, panelApi, requirePanelApi } from '#src/cli/panel-api'
 import { decimalPort } from '#src/cli/values'
+import { routesTag } from '#src/helpers/routes-tag'
 import { shellQuote } from '#src/helpers/shell'
 
 const WHY = 'the panel owns the routes and the engine'
@@ -28,9 +29,20 @@ async function patchProxy(body: ProxyPatch): Promise<ProxyView> {
   return await requirePanelApi('PATCH', '/api/proxy', { body, why: WHY }) as unknown as ProxyView
 }
 
-/** The API replaces the table whole, so it is read right before the write: never before a question. */
-async function changeRoutes(edit: (routes: ProxyRoute[]) => ProxyRoute[]): Promise<ProxyView> {
-  return await patchProxy({ routes: edit((await readView()).config.routes) })
+/**
+ * The API replaces the table whole, so it is read right before the write (never before a question), and
+ * read again when someone else changed it in between. A panel from before `ifRoutes` ignores it.
+ */
+async function changeRoutes(edit: (routes: ProxyRoute[]) => ProxyRoute[] | Promise<ProxyRoute[]>): Promise<ProxyView> {
+  for (let tries = 0; tries < 20; tries++) {
+    const { routes } = (await readView()).config
+    const answer = await panelApi('PATCH', '/api/proxy', { query: { ifRoutes: routesTag(routes) }, body: { routes: await edit(routes) } })
+    if (answer === null)
+      return fail(`home-hosted is not running — ${WHY}, so start it with \`${invocation()} up\``)
+    if (answer.body.code !== 'ROUTES_CHANGED')
+      return answered(answer) as unknown as ProxyView
+  }
+  return fail('the routes keep changing — nothing was saved, so try again')
 }
 
 function requireId(raw: unknown, usage: string): string {
@@ -99,7 +111,7 @@ const routeArgs = {
   workspace: { type: 'string', alias: 'w', description: 'with --server: the workspace that owns it' },
   url: { type: 'string', description: 'forward to an address instead, e.g. http://10.0.0.5:8080' },
   panel: { type: 'boolean', description: 'forward to this control panel' },
-  path: { type: 'string', description: 'only this path prefix of the host' },
+  path: { type: 'string', description: 'only this path prefix of the host; / is the whole host' },
   tls: { type: 'string', description: 'auto, off or manual' },
 } as const
 
@@ -113,7 +125,7 @@ function needsValue(name: string, value: string | undefined): void {
 
 /** The route fields these flags change. `current` is the stored route, for `edit`. */
 async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Partial<ProxyRoute>> {
-  for (const name of ['host', 'server', 'workspace', 'url', 'tls'] as const)
+  for (const name of ['host', 'server', 'workspace', 'url', 'path', 'tls'] as const)
     needsValue(name, flags[name])
   const targets = [flags.server === undefined ? '' : '--server', flags.url === undefined ? '' : '--url', flags.panel === true ? '--panel' : ''].filter(Boolean)
   if (targets.length > 1)
@@ -123,7 +135,7 @@ async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Par
     fail(`--tls takes auto, off or manual, not "${tls}"`)
   const change: Partial<ProxyRoute> = {
     ...(flags.host === undefined ? {} : { host: flags.host.trim() }),
-    ...(flags.path === undefined ? {} : { path: flags.path.trim() }),
+    ...(flags.path === undefined ? {} : { path: flags.path.trim() === '/' ? '' : flags.path.trim() }),
     ...(tls === undefined ? {} : { tls }),
   }
   if (flags.url !== undefined)
@@ -225,16 +237,19 @@ const editCommand = defineCommand({
     const id = requireId(args.id, 'edit <id> --host <hostname>')
     if (Object.keys(routeArgs).every(name => args[name as keyof typeof routeArgs] === undefined))
       fail(`nothing to change: pass --host, --server, --url, --panel, --path or --tls — \`${invocation()} proxy edit ${id} --tls off\``)
-    const { routes } = (await readView()).config
-    const current = existing(routes, id)
-    const edited: ProxyRoute = { ...current, ...await routeChange(args, current) }
-    // Skipping the check was a decision about the old target, and no flag here shows or clears it.
-    const checksAgain = current.upstreamSkipVerify === true && target(edited) !== target(current)
-    if (checksAgain)
-      delete edited.upstreamSkipVerify
-    const view = await patchProxy({ routes: routes.map(route => route.id === id ? edited : route) })
-    // The panel's own certificate is never verified.
-    reportRoute('updated', id, view, args.json === true, checksAgain && edited.target !== 'panel'
+    let checksAgain = false
+    const view = await changeRoutes(async (routes) => {
+      const current = existing(routes, id)
+      const edited: ProxyRoute = { ...current, ...await routeChange(args, current) }
+      // Skipping the check was a decision about the old target, and no flag here shows or clears it.
+      const retargeted = current.upstreamSkipVerify === true && target(edited) !== target(current)
+      if (retargeted)
+        delete edited.upstreamSkipVerify
+      // The panel's own certificate is never verified.
+      checksAgain = retargeted && edited.target !== 'panel'
+      return routes.map(route => route.id === id ? edited : route)
+    })
+    reportRoute('updated', id, view, args.json === true, checksAgain
       ? ['  the target changed, so an https certificate is verified again; a self-signed one needs `upstreamSkipVerify`, set in the UI or the API']
       : [])
   },

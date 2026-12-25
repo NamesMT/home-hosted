@@ -180,6 +180,22 @@ describe('cli io — interactive', () => {
     }
   })
 
+  it('refuses a pasted value of several lines instead of keeping the first', async () => {
+    const { promptHidden } = await import('#src/cli/io')
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    vi.spyOn(process, 'exit').mockImplementation(((code: number) => {
+      throw new Error(`exit ${code}`)
+    }) as never)
+    for (const pasted of ['BEGIN KEY\nabc\nEND KEY\n', 'BEGIN KEY\nEND KEY']) {
+      const restoreIn = feed(pasted)
+      await expect(promptHidden('Key: ', 'use --stdin')).rejects.toThrow('exit 1')
+      expect(stderr.mock.calls.join('')).toMatch(/more than one line.*use --stdin/)
+      expect(stderr.mock.calls.join('')).not.toContain('KEY')
+      stderr.mockClear()
+      restoreIn()
+    }
+  })
+
   it('keeps a hidden prompt off stdout, which may be a file, and its answer off the screen', async () => {
     const { promptHidden } = await import('#src/cli/io')
     const restoreIn = feed('s3cret\n')

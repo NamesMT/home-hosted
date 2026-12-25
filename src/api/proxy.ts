@@ -8,6 +8,7 @@ import { applyPatch, PROXY_MERGE_KEYS } from '#src/config/patch'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
+import { routesTag } from '#src/helpers/routes-tag'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit } from '#src/helpers/workspace'
 import { checkProxyExposure } from '#src/services/exposure'
@@ -24,6 +25,7 @@ import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
 import { validateProxyConfig } from '#src/shared/proxy-validate'
 
+const patchQuery = lazy(() => type({ 'ifRoutes?': 'string' }))
 const certificateParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 
 /** The patch, merged into the live config as the store will, so what is validated is what is committed. */
@@ -138,12 +140,16 @@ export function createProxyRoute(deps: AppDeps) {
       describeRoute({
         tags: ['proxy'],
         summary: 'Change the reverse proxy settings or its route table',
-        description: 'A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer\'s `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged.',
+        description: 'A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer\'s `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client\'s, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`).',
         responses: { 200: { description: 'Saved; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 409: ERROR_RESPONSES[409] },
       }),
+      validate('query', patchQuery),
       validate('json', proxyPatchSchema),
       async (c) => {
         const limit = workspaceLimit(c)
+        const { ifRoutes } = c.req.valid('query')
+        if (ifRoutes !== undefined && ifRoutes !== routesTag(narrowProxyFor(proxy().view(), limit).config.routes))
+          throw new DetailedError('the routes changed since they were read — read them again', { statusCode: 409, code: 'ROUTES_CHANGED' })
         // A workspace limit confines the rows of the route table, not the engine's own knobs.
         let patch = c.req.valid('json')
         if (limit !== null && patch.routes !== undefined)

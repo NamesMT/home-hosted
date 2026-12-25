@@ -21,7 +21,20 @@ function maskable(secrets: readonly string[]): string[] {
 }
 
 export function maskSecrets(text: string, secrets: readonly string[]): string {
-  return maskable(secrets).reduce((masked, secret) => masked.replaceAll(secret, '***'), text)
+  const found: Array<[from: number, to: number]> = []
+  for (const secret of maskable(secrets)) {
+    for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1))
+      found.push([at, at + secret.length])
+  }
+  // Two values can overlap, and masking one first would leave the rest of the other.
+  let masked = ''
+  let end = 0
+  for (const [from, to] of found.sort((a, b) => a[0] - b[0])) {
+    if (from >= end)
+      masked += `${text.slice(end, from)}***`
+    end = Math.max(end, to)
+  }
+  return masked + text.slice(end)
 }
 
 /** Drops what a torn end can hold of a secret: that part no longer matches the whole value. */

@@ -172,7 +172,7 @@ async function readValue(id: string, name: string, fromStdin: boolean): Promise<
     }
   }
   else if (process.stdin.isTTY === true) {
-    value = await promptHidden(`${id}/${name}: `)
+    value = await promptHidden(`${id}/${name}: `, 'pipe a value of several lines in with `--stdin`')
   }
   else {
     fail(`no value: pass \`--stdin\` and pipe one line in, or run this at a terminal to be prompted`)
