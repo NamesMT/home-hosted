@@ -6,6 +6,7 @@ import { cpuBand } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
+import { serverKey } from '@shared/server-key'
 import { liveProcessParts, liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
@@ -133,7 +134,8 @@ function cpuColor(): string {
 const probeVerdict = computed(() => probeBand(responseMs.value))
 /** Whether this entry has deploy steps, and how its last deploy went. */
 const deploy = computed(() => props.server.deploy)
-const deployError = ref<string | null>(null)
+/** With the server it is about: this view is reused for the next one chosen, and a deploy outlasts that. */
+const deployError = ref<{ key: string, text: string } | null>(null)
 
 const jobError = ref<string | null>(null)
 
@@ -141,13 +143,14 @@ const jobError = ref<string | null>(null)
 async function runDeploy(): Promise<void> {
   busy.value = true
   deployError.value = null
+  const key = serverKey(props.workspaceId, props.server.id)
   try {
     const { restart } = await control.deploy(props.workspaceId, props.server.id)
     if (restart?.outcome === 'refused')
-      deployError.value = `the steps finished, but the restart was refused: ${restart.error ?? ''}`
+      deployError.value = { key, text: `the steps finished, but the restart was refused: ${restart.error ?? 'unknown'}` }
   }
   catch (caught) {
-    deployError.value = caught instanceof Error ? caught.message : String(caught)
+    deployError.value = { key, text: caught instanceof Error ? caught.message : String(caught) }
   }
   finally {
     busy.value = false
@@ -309,6 +312,9 @@ async function clearBuffer(): Promise<void> {
         </label>
       </div>
 
+      <p v-if="deployError?.key === serverKey(workspaceId, server.id)" class="note note--error">
+        {{ deployError.text }}
+      </p>
       <p v-if="jobError" class="note note--error">
         {{ jobError }}
       </p>

@@ -12,6 +12,7 @@ import { runKeyHandlers } from '../src/composables/useKeymap'
 const failure = { ok: false as const, error: 'the panel refused' }
 const flash = vi.fn()
 const act = vi.fn(async () => ({ ok: true as const, value: { ok: true } }))
+const deploy = vi.fn()
 const busy = ref(false)
 const outcome = ref<{ ok: true, value: unknown } | typeof failure>(failure)
 
@@ -23,6 +24,7 @@ vi.mock('@/composables/useControlPlane', () => ({
     now: computed(() => 1),
     seriesOf: () => ({ cpu: [], rss: [], probe: [] }),
     act: async () => outcome.value,
+    deploy: () => deploy(),
     clearLogs: async () => outcome.value,
     remove: async () => outcome.value,
     setAutostart: async () => outcome.value,
@@ -106,9 +108,9 @@ async function router() {
   return created
 }
 
-async function mountDetail() {
+async function mountDetail(extra: Partial<ServerView> = {}) {
   const ServerDetail = (await import('../src/components/ServerDetail.vue')).default
-  return mount(ServerDetail, { props: { server: entry(), workspaceId: 'default', now: 1 }, global: { plugins: [await router()] } })
+  return mount(ServerDetail, { props: { server: { ...entry(), ...extra }, workspaceId: 'default', now: 1 }, global: { plugins: [await router()] } })
 }
 
 describe('serverDetail reports a refused change', () => {
@@ -147,6 +149,28 @@ describe('serverDetail reports a refused change', () => {
     await wrapper.find('button[title^="clear the in-memory buffer"]').trigger('click')
     await flushPromises()
     expect(flash).toHaveBeenLastCalledWith('worker: buffered logs cleared', 'info')
+    wrapper.unmount()
+  })
+})
+
+describe('serverDetail reports how a deploy ended', () => {
+  it('shows a refused restart and a failed step, and clears it with the next deploy', async () => {
+    const wrapper = await mountDetail({ deploy: { running: false } } as never)
+    const press = async (): Promise<string> => {
+      await wrapper.findAll('button').find(node => node.text() === 'deploy')!.trigger('click')
+      await flushPromises()
+      return wrapper.findAll('.note--error').map(node => node.text()).join()
+    }
+    deploy.mockResolvedValueOnce({ ok: true, restart: { outcome: 'refused', error: 'port 4991 is taken' } })
+    expect(await press()).toBe('the steps finished, but the restart was refused: port 4991 is taken')
+    deploy.mockRejectedValueOnce(new Error('step 1 exited with code 7'))
+    expect(await press()).toBe('step 1 exited with code 7')
+    await wrapper.setProps({ server: { ...entry(), id: 'other' } })
+    expect(wrapper.text(), 'another server is not blamed for it').not.toContain('exited with code 7')
+    await wrapper.setProps({ server: { ...entry(), deploy: { running: false } } as never })
+    expect(wrapper.text()).toContain('exited with code 7')
+    deploy.mockResolvedValueOnce({ ok: true, restart: { outcome: 'started' } })
+    expect(await press()).toBe('')
     wrapper.unmount()
   })
 })
