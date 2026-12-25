@@ -298,7 +298,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
 | 🔀 **Reverse proxy** | One Caddy engine, installed and supervised by the panel, with automatic HTTPS or your own certificates: `git.example.com` → a Gitea entry, `panel.example.com` → the panel ([REVERSE_PROXY.md](./docs/REVERSE_PROXY.md)) |
 | 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. Each can be [copied off the machine](./docs/BACKUPS.md#a-copy-off-the-machine) and checked |
-| 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running** ([SERVERS.md](./docs/SERVERS.md#deploying)) |
+| 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running**; the app's secrets are kept from the steps ([SERVERS.md](./docs/SERVERS.md#deploying)) |
 | 🗓 **Jobs** | Run reusable commands on demand or on a 5-field cron schedule. Get notified when a run fails ([JOBS.md](./docs/JOBS.md)) |
 | 🔐 **Per-server secrets** | Names in the entry, values in the workspace secrets file (0600) — never in the config, and a backup carries them |
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |

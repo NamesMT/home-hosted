@@ -66,6 +66,8 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   /** One deploy step per line: `command arg "an arg with spaces"`. */
   deploySteps: string
   deployRestart: boolean
+  /** Secret **names** the steps may read, one per line. */
+  deploySecretEnv: string
   /** MiB; blank is "no guard". */
   maxRssMb: N
   port: N
@@ -109,6 +111,7 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     secretEnv: (config.secretEnv ?? []).join('\n'),
     deploySteps: deployStepLines(config),
     deployRestart: config.deploy?.restart !== false,
+    deploySecretEnv: (config.deploy?.secretEnv ?? []).join('\n'),
     maxRssMb: config.resources.maxRssBytes > 0 ? Math.round(config.resources.maxRssBytes / 1024 / 1024) : null,
     port: config.port ?? null,
     bind: config.bind,
@@ -181,6 +184,7 @@ function deployPayload(form: ServerEditForm, filled: ServerConfig) {
   const lines = linesToArray(form.deploySteps)
   if (lines.length === 0)
     return null
+  const secretEnv = linesToArray(form.deploySecretEnv)
   return {
     // An untouched box is the stored steps: an argument holding a line break has no one-line form.
     steps: form.deploySteps === deployStepLines(filled)
@@ -197,6 +201,8 @@ function deployPayload(form: ServerEditForm, filled: ServerConfig) {
           }
         }),
     restart: form.deployRestart,
+    // Left out rather than sent empty, so an entry that never had it is unchanged by a save.
+    ...(secretEnv.length === 0 && filled.deploy?.secretEnv === undefined ? {} : { secretEnv }),
   }
 }
 

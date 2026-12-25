@@ -6,6 +6,12 @@ oldest first, above the changelog in the GitHub release body. One bold sentence 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
+## 0.28.0
+
+**If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.**
+Steps no longer get those values, so a private `pnpm install` or a migration fails until you do:
+`home-hosted edit <id> --set 'deploy.secretEnv=["NPM_TOKEN"]'`. The deploy log names what was withheld. `envFile` still reaches the steps.
+
 ## 0.27.0
 
 **In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text.**

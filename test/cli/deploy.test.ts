@@ -48,12 +48,13 @@ describe('deploy offline', () => {
       id: 'app',
       command: process.execPath,
       envFile: '/somewhere/app.env',
-      secretEnv: ['REGISTRY_TOKEN'],
-      deploy: { steps: [{ command: process.execPath, args: ['-e', ''] }], restart: false },
+      secretEnv: ['REGISTRY_TOKEN', 'APP_KEY'],
+      deploy: { steps: [{ command: process.execPath, args: ['-e', 'console.log("key", process.env.APP_KEY)'] }], restart: false, secretEnv: ['REGISTRY_TOKEN'] },
     })
 
-    const run = runCli(['deploy', 'app'], { home })
+    const run = runCli(['deploy', 'app'], { home, env: { APP_KEY: 'from-the-shell' } })
     expect(run.output).toMatch(/without envFile/)
+    expect(run.output, 'a withheld name is not taken from the shell either').toContain('key undefined')
     expect(run.output).toMatch(/secretEnv/)
     expect(run.output, 'and it names the fix').toMatch(/start the panel/)
   })

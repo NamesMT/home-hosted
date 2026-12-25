@@ -143,6 +143,11 @@ describe('the field catalogue', () => {
   })
 
   /** Totality is a compile error; disjointness is not: a field in both maps reads as its definition but never renders. */
+  it('edits the deploy steps and the secrets they may read on the page', () => {
+    const placed = FORM_LAYOUT.page.flatMap(section => section.fields)
+    expect(placed).toEqual(expect.arrayContaining(['deploySteps', 'deploySecretEnv', 'deployRestart']))
+  })
+
   it('splits the catalogue with no field declared in both a variant and the common map', () => {
     const { common, sheet, page } = FIELD_CATALOG_PARTS
     const shared = Object.keys(common)

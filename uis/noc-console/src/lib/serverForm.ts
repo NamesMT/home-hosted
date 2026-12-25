@@ -59,7 +59,7 @@ export type FieldKey
   = | 'id' | 'label' | 'command' | 'args' | 'cwd' | 'port' | 'bind' | 'customBind'
     | 'enabled' | 'autostart' | 'persistent' | 'onPortConflict' | 'logBufferLines'
     | 'liveBind' | 'dependsOn' | 'maxRssMb' | 'envFile' | 'secretEnv'
-    | 'deploySteps' | 'deployRestart'
+    | 'deploySteps' | 'deployRestart' | 'deploySecretEnv'
     | 'env' | 'dataEnvs' | 'backupPaths' | 'backupIgnoreGenerated'
     | 'bootstrapEnabled' | 'bootstrapCommand' | 'bootstrapTimeoutSeconds' | 'bootstrapRunOnce'
     | 'bootstrapArgs' | 'bootstrapEnv'
@@ -98,6 +98,7 @@ export function blankSharedForm(variant: FormVariant, defaults?: ServerDefaults 
     secretEnv: '',
     deploySteps: '',
     deployRestart: true,
+    deploySecretEnv: '',
     maxRssMb: '',
     onPortConflict: defaults?.onPortConflict ?? 'block',
     logBufferLines: sheet ? '' : '500',
@@ -134,6 +135,8 @@ interface ServerFormShape {
   deploySteps: string
   /** Whether a successful deploy restarts the entry. */
   deployRestart: boolean
+  /** Secret names the steps may read, one per line. */
+  deploySecretEnv: string
   maxRssMb: string
   onPortConflict: OnPortConflict
   logBufferLines: string
@@ -222,8 +225,9 @@ const COMMON = {
   loadArgs: { label: 'args — one per line', control: 'textarea', rows: 2, enabledBy: 'loadEnabled', full: true },
   loadEnv: { label: 'env — KEY=value per line', control: 'textarea', rows: 2, enabledBy: 'loadEnabled', full: true },
   secretEnv: { label: 'secret env names', control: 'textarea', rows: 2, placeholder: 'e.g. DATABASE_URL', hint: 'one name per line — set each value in the boxes right below; values live in the workspace secrets file, never in this config', full: true },
-  deploySteps: { label: 'deploy steps', control: 'textarea', rows: 3, placeholder: 'e.g. git pull', hint: 'one step per line: command arg arg. A failed step stops the sequence and leaves the running process alone', full: true },
+  deploySteps: { label: 'deploy steps', control: 'textarea', rows: 3, placeholder: 'e.g. git pull', hint: 'one step per line: command arg "an arg with spaces". A failed step stops the sequence and leaves the running process alone', full: true },
   deployRestart: { label: 'restart after a successful deploy', control: 'check' },
+  deploySecretEnv: { label: 'secrets the steps may read', control: 'textarea', rows: 2, placeholder: 'e.g. REGISTRY_TOKEN', hint: 'one name per line, from secret env names. Steps get no other secret; the deploy log names the ones left out', full: true },
 } satisfies Partial<Record<FieldKey, FieldSpec>>
 /**
  * What the sheet words differently, and the fields only it places. A key here **replaces** its
@@ -369,6 +373,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
       toggle: 'loadEnabled',
       fields: ['loadCommand', 'loadTimeoutSeconds', 'loadArgs', 'loadEnv'],
     },
+    { container: 'pane', title: 'deploy', fields: ['deploySteps', 'deploySecretEnv', 'deployRestart'] },
   ],
 }
 
@@ -460,6 +465,7 @@ export function pageFormFrom(config: ServerConfig): PageForm {
     secretEnv: edit.secretEnv,
     deploySteps: edit.deploySteps,
     deployRestart: edit.deployRestart,
+    deploySecretEnv: edit.deploySecretEnv,
     maxRssMb: text(edit.maxRssMb),
     port: text(edit.port),
     bind: standard ? edit.bind : 'custom',
@@ -517,6 +523,7 @@ export function editFormFromPage(form: PageForm): ServerEditForm {
     secretEnv: form.secretEnv,
     deploySteps: form.deploySteps,
     deployRestart: form.deployRestart,
+    deploySecretEnv: form.deploySecretEnv,
     maxRssMb: form.maxRssMb,
     port: form.port,
     bind: form.bind === 'custom' ? form.customBind : form.bind,

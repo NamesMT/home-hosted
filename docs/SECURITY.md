@@ -253,6 +253,8 @@ secrets file. A config is copied into backups, printed by `home-hosted status`, 
 - The server view reports `secretEnvSet`, the names that have a value; no route returns a value.
 - `home-hosted secret` prints a name and a set marker, never a value.
 - A name the entry does not declare is refused, so a leftover value cannot reach a child.
+- Deploy steps run without these variables unless `deploy.secretEnv` names them. They still run as the
+  panel's user, so this is not a sandbox ([SERVERS.md](./SERVERS.md#secrets-and-deploy-steps)).
 - **Removing an entry or a job deletes the values it owned**, so a re-created id starts with none.
 - The secrets part of a backup carries the file, so a move to a new machine keeps working.
 

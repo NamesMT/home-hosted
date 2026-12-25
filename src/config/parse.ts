@@ -20,7 +20,7 @@ import {
   WORKSPACE_SETTINGS_KEYS,
 } from '#src/config/schema'
 import { appVersion } from '#src/helpers/version'
-import { entryHasJobFields } from '#src/shared/contracts'
+import { deploySecretProblem, entryHasJobFields } from '#src/shared/contracts'
 import { isRecord } from '#src/shared/shape'
 
 export interface ConfigParse<T> {
@@ -290,6 +290,10 @@ function validateCrossField(servers: ServerConfig[]): string[] {
 
     if (health.mode === 'http' && health.http.scheme === 'http' && health.http.allowInvalidCert)
       errors.push(`"${server.id}" sets allowInvalidCert on an http probe, where there is no certificate to check`)
+
+    const secrets = deploySecretProblem(server)
+    if (secrets !== null)
+      errors.push(`"${server.id}": ${secrets}`)
 
     for (const dependency of server.dependsOn) {
       if (dependency === server.id)

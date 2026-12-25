@@ -41,8 +41,8 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       },
     }, {
       log: (stream, text) => ctx.log(entry, stream, text),
-      // The same env its spawn resolves, so a deploy step sees exactly what the service sees.
-      env: () => resolveSpawn(ctx, entry).env,
+      // The env its spawn resolves, minus the secrets no step was given.
+      env: withhold => resolveSpawn(ctx, entry, withhold).env,
     })
 
     entry.deployChild = null

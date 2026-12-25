@@ -33,7 +33,7 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { readStateFile } from '#src/helpers/config-text'
 import { validateDdnsConfig } from '#src/providers/ddns'
 import { targetProblem } from '#src/providers/webhook'
-import { duplicateWebhookIds, entryHasJobFields } from '#src/shared/contracts'
+import { deploySecretProblem, duplicateWebhookIds, entryHasJobFields } from '#src/shared/contracts'
 
 export { ConfigError }
 export type { ResolvedServersFile, ResolvedWorkspaceSettings }
@@ -446,6 +446,9 @@ export class WorkspaceStore {
     const leftover = entryHasJobFields(entry, invocation())
     if (leftover !== null)
       throw new ConfigError(`${label}: ${leftover}`)
+    const secrets = deploySecretProblem(server)
+    if (secrets !== null)
+      throw new ConfigError(`${label}: ${secrets}`)
     return server
   }
 

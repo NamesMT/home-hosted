@@ -14,6 +14,17 @@ export interface SpawnSpec {
   args: string[]
   cwd: string
   env: Record<string, string>
+  /** Variables the child must not have, not even from the panel's own environment. */
+  withhold?: readonly string[]
+}
+
+/** `env` without `names`. Windows reads a variable in any case, so there `Api_Key` is `API_KEY`. */
+export function withoutEnv<T extends string | undefined>(env: Record<string, T>, names: readonly string[]): Record<string, T> {
+  if (names.length === 0)
+    return env
+  const fold = (name: string): string => process.platform === 'win32' ? name.toUpperCase() : name
+  const dropped = new Set(names.map(fold))
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(fold(name))))
 }
 
 /**
@@ -133,7 +144,7 @@ export interface SpawnOptions {
 export function spawnManaged(spec: SpawnSpec, options: SpawnOptions = {}): ChildProcess {
   return spawn(spec.command, spec.args, {
     cwd: spec.cwd,
-    env: { ...process.env, ...spec.env },
+    env: withoutEnv({ ...process.env, ...spec.env }, spec.withhold ?? []),
     detached: options.detached ?? true,
     stdio: options.output === undefined
       ? ['ignore', 'pipe', 'pipe']

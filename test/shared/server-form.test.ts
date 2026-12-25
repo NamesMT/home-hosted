@@ -29,6 +29,8 @@ describe('the shared server edit form', () => {
     form.label = 'Web'
     expect(serverEditPatch(form, filled)).toEqual({ label: 'Web' })
 
+    form.deploySecretEnv = 'TOKEN'
+    expect(serverEditPatch(form, filled).deploy).toEqual({ ...filled.deploy, secretEnv: ['TOKEN'] })
     form.deploySteps = 'sh -c "make all"'
     expect(serverEditPatch(form, filled).deploy).toMatchObject({ steps: [{ command: 'sh', args: ['-c', 'make all'], timeoutMs: 9000 }] })
   })

@@ -6,6 +6,7 @@ import { resolveTemplates } from '#src/helpers/template'
 import { forceKillTree, resolveCommand, resolveCwd, spawnManaged } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
+import { secretsWithheldFromDeploy } from '#src/shared/contracts'
 
 /**
  * Running an entry's `deploy` steps in order, in its own environment. Unlike a best-effort bootstrap,
@@ -25,10 +26,10 @@ export interface DeployContext {
   log: (stream: 'stdout' | 'stderr' | 'system', text: string) => void
   /**
    * The entry's own environment, resolved as its spawn does (`env` < `envFile` < `dataEnvs` <
-   * `secretEnv`). Supplied because only the supervisor holds the secrets store and `envFile` loader;
-   * required so no caller silently falls back to a subset.
+   * `secretEnv`), leaving out what `withhold` names. Supplied because only the supervisor holds the
+   * secrets store and `envFile` loader; required so no caller silently falls back to a subset.
    */
-  env: () => Record<string, string>
+  env: (withhold: readonly string[]) => Record<string, string>
   spawn?: typeof spawnManaged
   now?: () => number
 }
@@ -52,6 +53,9 @@ export async function runDeploy(
   const spawnImpl = context.spawn ?? spawnManaged
   const vars = serverTemplateVars(config)
   const baseCwd = resolveCwd(config.cwd)
+  const withhold = secretsWithheldFromDeploy(config)
+  if (withhold.length > 0)
+    context.log('system', `deploy: the steps run without ${withhold.join(', ')} — if one needs a secret, add its name to deploy.secretEnv`)
 
   for (const [index, step] of deploy.steps.entries()) {
     const position = index + 1
@@ -73,7 +77,7 @@ export async function runDeploy(
 
     let child: ChildProcess
     try {
-      child = spawnImpl({ command, args, cwd, env: context.env() })
+      child = spawnImpl({ command, args, cwd, env: context.env(withhold), withhold })
     }
     catch (error) {
       const message = (error as Error).message

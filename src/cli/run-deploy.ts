@@ -57,14 +57,14 @@ export const deployCommand = defineCommand({
     const { runDeploy } = await import('#src/services/deploy')
     const { resolveRecord } = await import('#src/helpers/template')
     const { serverTemplateVars } = await import('#src/providers/server-vars')
-    // Offline, `envFile` and `secretEnv` values are unreachable; they are reported missing, not silently absent.
+    // Offline, `envFile` and the steps' own secrets are unreachable; they are reported missing, not silently absent.
     const vars = serverTemplateVars(entry)
     const withFile = entry.envFile.trim().length > 0
-    const withSecrets = (entry.secretEnv ?? []).length > 0
+    const withSecrets = (entry.deploy.secretEnv ?? []).length > 0
     // With `--json`, stdout is the one document.
     const out = args.json === true ? process.stderr : process.stdout
     if (withFile || withSecrets) {
-      out.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'declared secretEnv values' : ''} — start the panel and re-run to get them`)}\n`)
+      out.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'the deploy.secretEnv values' : ''} — start the panel and re-run to get them`)}\n`)
     }
     const outcome = await runDeploy(entry, { cancelled: () => false }, {
       log: (stream, text) => out.write(`${dim(`[${stream}]`)} ${text}\n`),

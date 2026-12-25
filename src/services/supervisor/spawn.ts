@@ -7,7 +7,7 @@ import { expandEnvList, expandEnvRecord, loadEnvFile, resolveEnvFilePath } from 
 import { projectDir } from '#src/helpers/paths'
 import { resolveRecord, resolveTemplates } from '#src/helpers/template'
 import { composeTarget } from '#src/providers/docker'
-import { forceKillTree, resolveCommand, resolveCwd, spawnManaged } from '#src/providers/process'
+import { forceKillTree, resolveCommand, resolveCwd, spawnManaged, withoutEnv } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
 
@@ -15,7 +15,7 @@ import { LineSplitter } from '#src/services/log-buffer'
  * Everything `spawn` needs for an entry. The preflight recognizes the entry's own detached successor
  * by this argv too, so spawn and identification must never resolve it with two different rules.
  */
-export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpawn {
+export function resolveSpawn(ctx: SupervisorContext, entry: Entry, withhold: readonly string[] = []): ResolvedSpawn {
   const vars = serverTemplateVars(entry.config)
   const cwd = resolveCwd(entry.config.cwd)
   const command = resolveCommand(entry.config.command, cwd, projectDir)
@@ -32,10 +32,10 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry): ResolvedSpaw
     fileEnv = loaded.env
   }
 
-  const expansionVars: Record<string, string | undefined> = { ...process.env, ...fileEnv }
+  const expansionVars: Record<string, string | undefined> = withoutEnv({ ...process.env, ...fileEnv }, withhold)
   const dataEnvs = resolveRecord(entry.config.dataEnvs, vars)
   // Only declared secret names are passed: `secretEnv` is the consent, so a removed entry's leftovers stay harmless.
-  const declared = new Set(entry.config.secretEnv)
+  const declared = new Set(entry.config.secretEnv.filter(name => !withhold.includes(name)))
   const secretEnv: Record<string, string> = {}
   if (declared.size > 0 && ctx.options.serverEnv !== undefined) {
     const stored = ctx.options.serverEnv(entry.config.id)

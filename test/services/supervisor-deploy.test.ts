@@ -112,38 +112,71 @@ describe('a deploy through the supervisor', () => {
 })
 
 describe('the environment a step runs with', () => {
-  it('carries env, envFile and a declared secret', async () => {
-    const harness = await makeSupervisor([])
-    const out = path.join(harness.dir, 'env.json')
-    harness.secrets.setServerEnv('app', { REGISTRY_TOKEN: 'from-secret' })
-    const envFile = path.join(harness.dir, 'app.env')
-    fs.writeFileSync(envFile, 'FROM_FILE=from-file\n')
+  const NAMES = ['PLAIN', 'FROM_FILE', 'IN_BOTH', 'DB_URL', 'DB_PASSWORD', 'REGISTRY_TOKEN'] as const
 
+  /** What one step saw, its log, and what the restarted server saw. */
+  async function deployed(deploy: Record<string, unknown>, inherited: Record<string, string> = {}) {
+    const harness = await makeSupervisor([])
+    const step = path.join(harness.dir, 'step.json')
+    const server = path.join(harness.dir, 'server.json')
+    const dump = (file: string): string => `require("node:fs").writeFileSync(${JSON.stringify(file)}, JSON.stringify(Object.fromEntries(${JSON.stringify(NAMES)}.map(name => [name, process.env[name]]))))`
+    harness.secrets.setServerEnv('app', { DB_PASSWORD: 'pw-value', REGISTRY_TOKEN: 'token-value' })
+    const envFile = path.join(harness.dir, 'app.env')
+    fs.writeFileSync(envFile, 'FROM_FILE=from-file\nDB_PASSWORD=file-pw\n')
     harness.store.addServer({
       id: 'app',
       command: process.execPath,
-      args: ['-e', 'setInterval(() => {}, 1000)'],
+      args: ['-e', `${dump(server)}; setInterval(() => {}, 1000)`],
       port: null,
       restart: { enabled: false },
       health: { enabled: false },
-      env: { PLAIN: 'from-config' },
+      env: { PLAIN: 'from-config', DB_URL: 'db://$' + '{DB_PASSWORD}' },
       envFile,
-      secretEnv: ['REGISTRY_TOKEN'],
-      deploy: {
-        steps: [{
-          command: process.execPath,
-          args: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ plain: process.env.PLAIN, file: process.env.FROM_FILE, secret: process.env.REGISTRY_TOKEN }))`],
-        }],
-        restart: false,
-      },
+      secretEnv: ['DB_PASSWORD', 'REGISTRY_TOKEN'],
+      deploy: { steps: [{ command: process.execPath, args: ['-e', dump(step)] }], ...deploy },
     } as never)
+    const before = { ...process.env }
+    Object.assign(process.env, inherited)
+    try {
+      await harness.supervisor.start('app')
+      await waitFor(() => fs.existsSync(server))
+      const result = await harness.supervisor.deploy('app')
+      expect(result.ok, result.error).toBe(true)
+    }
+    finally {
+      for (const name of Object.keys(inherited)) {
+        if (before[name] === undefined)
+          delete process.env[name]
+        else
+          process.env[name] = before[name]
+      }
+    }
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Record<typeof NAMES[number], string>>
+    return { step: read(step), server: read(server), log: harness.supervisor.logLines('app').map(line => line.text).join('\n') }
+  }
 
-    const result = await harness.supervisor.deploy('app')
-    expect(result.ok, result.error).toBe(true)
-    const seen = JSON.parse(fs.readFileSync(out, 'utf8')) as Record<string, string | undefined>
-    expect(seen.plain, 'the tracked env').toBe('from-config')
-    expect(seen.file, 'envFile is part of the entry\'s environment').toBe('from-file')
-    expect(seen.secret, 'and so is a declared secret').toBe('from-secret')
+  it('carries env and envFile, withholds every declared secret, and says which by name', async () => {
+    const { step, server, log } = await deployed({ restart: false })
+    expect(step.PLAIN, 'the tracked env').toBe('from-config')
+    expect(step.FROM_FILE, 'envFile, which a build may rely on').toBe('from-file')
+    expect(step).not.toHaveProperty('REGISTRY_TOKEN')
+    expect(server, 'the server itself still has them').toMatchObject({ DB_PASSWORD: 'pw-value', REGISTRY_TOKEN: 'token-value' })
+    expect(log).toMatch(/the steps run without DB_PASSWORD, REGISTRY_TOKEN .*deploy\.secretEnv/)
+    expect(log).not.toMatch(/pw-value|token-value|file-pw/)
+  }, 45_000)
+
+  it('closes the other ways to a withheld name: envFile, an expanded variable and the panel\'s own environment', async () => {
+    const { step } = await deployed({ restart: false }, { REGISTRY_TOKEN: 'inherited-token', DB_PASSWORD: 'inherited-pw' })
+    expect(step).not.toHaveProperty('REGISTRY_TOKEN')
+    expect(step).not.toHaveProperty('DB_PASSWORD')
+    expect(JSON.stringify(step)).not.toMatch(/inherited|file-pw/)
+  }, 45_000)
+
+  it('gives a step only the secrets deploy.secretEnv names', async () => {
+    const { step, log } = await deployed({ restart: false, secretEnv: ['REGISTRY_TOKEN'] })
+    expect(step.REGISTRY_TOKEN).toBe('token-value')
+    expect(step).not.toHaveProperty('DB_PASSWORD')
+    expect(log).toMatch(/the steps run without DB_PASSWORD —/)
   }, 45_000)
 })
 

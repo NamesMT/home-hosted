@@ -422,12 +422,20 @@ async function save(): Promise<void> {
         :description="t('serverDeploy.description')"
         :columns="2"
       >
-        <!-- One step per line, `command arg arg`; it is parsed back into `{ command, args }` on save. -->
+        <!-- One step per line, `command arg "an arg"`; it is parsed back into `{ command, args }` on save. -->
         <TextAreaField
           v-model="form.deploySteps"
           :label="t('serverDeploy.steps')"
           :placeholder="t('serverForm.example', { value: 'make build' })"
           :hint="t('serverDeploy.stepsHint')"
+          class="font-mono text-xs"
+          :rows="3"
+        />
+        <TextAreaField
+          v-model="form.deploySecretEnv"
+          :label="t('serverDeploy.secretEnv')"
+          :placeholder="t('secretEnv.envPlaceholder')"
+          :hint="t('serverDeploy.secretEnvHint')"
           class="font-mono text-xs"
           :rows="3"
         />

@@ -1,5 +1,7 @@
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
+import { CONFIG_SCHEMA } from '#src/config/migrations'
+import { parseServersFile } from '#src/config/parse'
 import { serverPatchSchema, serverSchema } from '#src/shared/contracts'
 
 describe('the deploy schema', () => {
@@ -45,5 +47,18 @@ describe('the deploy schema', () => {
 
   it('is nulled by the patch, like every other group', () => {
     expect(serverPatchSchema({ deploy: null }) instanceof type.errors).toBe(false)
+  })
+
+  it('takes the secrets its steps may read, and stays absent for an entry that names none', () => {
+    const parse = (deploy: Record<string, unknown>) => serverSchema({ id: 'web', command: 'node', secretEnv: ['TOKEN'], deploy: { steps: [{ command: 'make' }], ...deploy } })
+    expect(parse({ secretEnv: ['TOKEN'] })).toMatchObject({ deploy: { secretEnv: ['TOKEN'] } })
+    expect((parse({}) as { deploy: object }).deploy).not.toHaveProperty('secretEnv')
+    expect(parse({ secretEnv: ['not a name'] }) instanceof type.errors).toBe(true)
+  })
+
+  it('warns about an undeclared name in a hand-edited file, which must still load', () => {
+    const parsed = parseServersFile({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, servers: [{ id: 'web', command: 'node', secretEnv: ['TOKEN'], deploy: { steps: [{ command: 'make' }], secretEnv: ['TOKEN', 'TYPO'] } }] }, {})
+    expect(parsed.errors).toEqual([])
+    expect(parsed.warnings).toEqual([expect.stringMatching(/"web".*deploy\.secretEnv names "TYPO"/)])
   })
 })

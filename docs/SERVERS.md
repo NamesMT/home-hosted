@@ -152,7 +152,7 @@ MongoDB, Docker Compose, a chat bot. A preset only **fills the form**. Two thing
 ## Deploying
 
 A `deploy` block is an ordered list of steps, run in the entry's working directory with its
-environment, then a restart:
+environment (but [not its secrets](#secrets-and-deploy-steps)), then a restart:
 
 ```json
 {
@@ -180,9 +180,44 @@ three wait for the outcome.
 - A step's `cwd` resolves against the entry's own. Its `timeoutMs` (default 5 minutes) kills a hung
   step. `restart` defaults to `true`, and starts the server again if it crashed during the deploy. One
   that was stopped or had given up before the deploy stays down.
+- **The restart is separate from the steps.** If it is refused, or the new process crashes, the deploy
+  still counts as done in the history: the steps ran, and the crash gets its own event and notification.
 
-The editor shows one step per line (`command arg arg`) and keeps a step's `cwd` and `timeoutMs` for a
-line you did not change.
+The editor shows one step per line (`command arg "an arg with spaces"`) and keeps each line's `cwd` and
+`timeoutMs` by its position.
+
+### Secrets and deploy steps
+
+**A step does not get the entry's `secretEnv` values**, so an install script cannot read them from its
+environment. When a step needs one, name it in `deploy.secretEnv`:
+
+```json
+{
+  "id": "web",
+  "command": "node",
+  "secretEnv": ["DATABASE_URL", "NPM_TOKEN"],
+  "deploy": { "steps": [{ "command": "pnpm", "args": ["install"] }], "secretEnv": ["NPM_TOKEN"] }
+}
+```
+
+The deploy log names what was withheld, never a value: `the steps run without DATABASE_URL`. A name must
+also be in the entry's own `secretEnv`; anything else is refused on save.
+
+<details>
+<summary>What is withheld, and what is not</summary>
+
+- A withheld **name** is absent from the step, wherever its value would have come from: the secret store,
+  `env`, `envFile`, or the environment the panel was started in. A `${NAME}` in another variable stays as
+  written.
+- **The rest of `envFile` still reaches the steps**, because a build often depends on it. Move a value that
+  only the server needs into `secretEnv`, or list its name there: a listed name is withheld even when
+  `envFile` holds the value.
+- `bootstrap` and backup hooks never got `secretEnv`, and still do not.
+- **This is not a sandbox.** A step runs as the panel's user and can read any file that user can,
+  including `envFile` and the workspace's `.secrets.json`. It keeps secrets out of a build's
+  environment, not away from code written to look for them.
+
+</details>
 
 ## `PATH`, and the program an entry runs
 

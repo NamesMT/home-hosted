@@ -104,6 +104,13 @@ export const stopSchema = lazy(() => type({
 
 export type StopConfig = typeof stopSchema.infer
 
+/** An environment-variable name every shell and OS accepts. */
+export const secretEnvNameSchema = lazy(() => type('/^[A-Za-z_][A-Za-z0-9_]*$/')
+  .describe('an environment-variable name: a letter or underscore, then letters, digits or underscores'))
+
+/** Secret env var names, unique; the values live in the workspace's `.secrets.json`, never in a config. */
+export const secretEnvNamesSchema = lazy(() => type(secretEnvNameSchema.array()))
+
 /** One deploy step. `cwd` resolves against the entry's own working directory; absent means that directory. */
 const deployStepSchema = lazy(() => type({
   'command': 'string >= 1',
@@ -114,8 +121,10 @@ const deployStepSchema = lazy(() => type({
 
 /** Ordered steps, then a restart. A failed step stops the deploy and keeps the old process running. */
 const deploySchema = lazy(() => type({
-  steps: deployStepSchema.array().atLeastLength(1),
-  restart: 'boolean = true',
+  'steps': deployStepSchema.array().atLeastLength(1),
+  'restart': 'boolean = true',
+  /** Names from the entry's `secretEnv` its steps may read; every other declared secret is withheld. */
+  'secretEnv?': secretEnvNamesSchema,
 }).onUndeclaredKey('reject'))
 
 /** Patch form of `deploy`: no defaults, because the group is replaced whole and a default would re-arm an untouched deploy. */
@@ -128,6 +137,7 @@ const deployStepPatchSchema = lazy(() => type({
 const deployPatchSchema = lazy(() => type({
   'steps?': deployStepPatchSchema.array(),
   'restart?': 'boolean',
+  'secretEnv?': secretEnvNamesSchema,
 }).onUndeclaredKey('reject'))
 const deployOrNullSchema = lazy(() => deploySchema.or(type('null')))
 const deployPatchOrNullSchema = lazy(() => deployPatchSchema.or(type('null')))
@@ -191,16 +201,22 @@ const labelOrNullSchema = lazy(() => type('string | null'))
 
 export const logBufferLinesSchema = lazy(() => type('50 <= number.integer <= 100000'))
 
-/** An environment-variable name every shell and OS accepts. */
-export const secretEnvNameSchema = lazy(() => type('/^[A-Za-z_][A-Za-z0-9_]*$/')
-  .describe('an environment-variable name: a letter or underscore, then letters, digits or underscores'))
-
-/** Secret env var names, unique; the values live in the workspace's `.secrets.json`, never in a config. */
-export const secretEnvNamesSchema = lazy(() => type(secretEnvNameSchema.array()))
-
 /** Uniqueness is checked here, not by a schema narrow, so the schema still renders to JSON Schema. */
 export function duplicateSecretEnvNames(names: readonly string[]): string[] {
   return duplicatesIn(names)
+}
+
+/** What a deploy's steps may not read: every declared secret its `deploy.secretEnv` does not name. */
+export function secretsWithheldFromDeploy(config: { secretEnv?: readonly string[], deploy?: { secretEnv?: readonly string[] } | null }): string[] {
+  const allowed = new Set(config.deploy?.secretEnv)
+  return (config.secretEnv ?? []).filter(name => !allowed.has(name))
+}
+
+/** Why `deploy.secretEnv` cannot be saved, or `null`: it may only name what the entry's `secretEnv` declares. */
+export function deploySecretProblem(config: { secretEnv?: readonly string[], deploy?: { secretEnv?: readonly string[] } | null }): string | null {
+  const declared = new Set(config.secretEnv)
+  const unknown = (config.deploy?.secretEnv ?? []).filter(name => !declared.has(name))
+  return unknown.length === 0 ? null : `deploy.secretEnv names ${unknown.map(name => `"${name}"`).join(', ')}, which the server's secretEnv does not declare`
 }
 
 /** Each repeated value once, in order. */
