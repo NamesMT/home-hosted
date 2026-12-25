@@ -142,3 +142,34 @@ describe('account disable-auth and enable-auth', () => {
     expect(settings().control?.auth?.enabled).toBe(true)
   })
 })
+
+describe('account grant', () => {
+  it('adds scopes for a while, lists them, and ends them', () => {
+    const dir = home()
+    expect(runCli(['account', 'create', 'agent', '--scope', 'read'], { home: dir }).status).toBe(0)
+    const granted = runCli(['account', 'grant', 'agent', '--scope', 'admin', '--for', '2h', '--json'], { home: dir })
+    expect(granted.status, granted.stderr).toBe(0)
+    const { account } = JSON.parse(granted.stdout) as { account: { scopes: string[], temporary: { scopes: string[], until: number } } }
+    expect(account).toMatchObject({ scopes: ['read'], temporary: { scopes: ['admin'] } })
+    expect(Math.abs(account.temporary.until - Date.now() - 2 * 60 * 60_000)).toBeLessThan(60_000)
+    expect(runCli(['account', 'ls'], { home: dir }).stdout).toContain('also admin until')
+
+    expect(runCli(['account', 'grant', 'agent', '--end'], { home: dir }).status).toBe(0)
+    expect(list(dir).accounts[0]).not.toHaveProperty('temporary')
+  })
+
+  it.each([
+    [['--scope', 'admin'], '--for needs a length'],
+    [['--scope', 'admin', '--for', '60'], '--for needs a length'],
+    [['--scope', 'admin', '--for', '8d'], '--for needs a length'],
+    [['--for', '1h'], 'which scopes'],
+    [['--scope', 'read', '--for', '1h'], 'already has read'],
+    [['--end', '--for', '1h'], '--end takes neither'],
+  ])('refuses %j', (flags, message) => {
+    const dir = home()
+    runCli(['account', 'create', 'agent', '--scope', 'read'], { home: dir })
+    const refused = runCli(['account', 'grant', 'agent', ...flags], { home: dir })
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain(message)
+  })
+})

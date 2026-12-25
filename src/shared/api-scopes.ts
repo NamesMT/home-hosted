@@ -27,5 +27,26 @@ export function tokenAllows(held: readonly ApiTokenScope[], needed: ApiTokenScop
     || ((needed === 'read' || needed === 'logs') && (held.includes('config') || held.includes('lifecycle')))
 }
 
+/** Scopes an account holds on top of its own until `until` (ms since the epoch). */
+export interface TemporaryScopes {
+  scopes: ApiTokenScope[]
+  until: number
+}
+
+/** The longest a temporary grant may last: past a week it is a permanent one nobody reviews. */
+export const TEMPORARY_ACCESS_MAX_MINUTES = 7 * 24 * 60
+
+/**
+ * The account as it stands now: `scopes` is everything it may do, and `temporary` names only what it
+ * would not hold otherwise. Absent once the grant ended or when it adds nothing.
+ */
+export function withTemporaryScopes<T extends { scopes: ApiTokenScope[], temporary?: TemporaryScopes }>(account: T, now = Date.now()): T {
+  const { temporary, ...own } = account
+  if (temporary === undefined)
+    return account
+  const added = temporary.until <= now ? [] : temporary.scopes.filter(scope => !own.scopes.includes(scope) && !own.scopes.includes('admin'))
+  return (added.length === 0 ? own : { ...own, scopes: [...own.scopes, ...added], temporary: { scopes: added, until: temporary.until } }) as T
+}
+
 /** The header the stdio bridge narrows its scopes with (`home-hosted mcp --scope read`). */
 export const MCP_SCOPE_HEADER = 'x-home-hosted-mcp-scope'

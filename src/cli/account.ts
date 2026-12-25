@@ -2,9 +2,10 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { createSharedCommand } from '#src/cli/account-shared'
 import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
-import { commaList, scopeList } from '#src/cli/values'
+import { commaList, durationMinutes, scopeList } from '#src/cli/values'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
 import { isProgramAccount, SHARED_ACCOUNT_ID } from '#src/config/shared-account'
+import { TEMPORARY_ACCESS_MAX_MINUTES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
@@ -75,6 +76,11 @@ function unknownAccount(id: string): never {
   fail(`no account with the id "${id}" — \`${invocation()} account ls\` lists them`)
 }
 
+/** `admin until 2026-12-26T10:00:00.000Z`, as the API writes a time. */
+function temporaryText(temporary: { scopes: readonly string[], until: number }): string {
+  return `${temporary.scopes.join(',')} until ${new Date(temporary.until).toISOString()}`
+}
+
 /** `HHOSTED_SECRET` when set, held to the same length verdict as `account secret`; else `null`. */
 function secretFromEnvironment(): { secret: string, warning: string | null } | null {
   const secret = process.env.HHOSTED_SECRET
@@ -101,8 +107,9 @@ const accountLsCommand = defineCommand({
       const scope = account.scopes.join(',')
       const limit = account.workspaces === undefined ? 'all workspaces' : account.workspaces.join(',')
       const servers = account.servers === undefined ? '' : ` · servers ${account.servers.length === 0 ? 'none' : account.servers.join(',')}`
+      const temporary = account.temporary === undefined ? '' : ` · also ${temporaryText(account.temporary)}`
       const state = account.enabled ? (account.isDefault ? 'first-run' : 'enabled') : 'disabled'
-      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}${servers}`)}\n`)
+      process.stdout.write(`${account.id.padEnd(16)} ${account.label.padEnd(20)} ${scope.padEnd(24)} ${dim(`${state} · ${limit}${servers}${temporary}`)}\n`)
     }
     process.stdout.write(`${dim('a secret is shown once, at creation or when it is set — only a hash is kept')}\n`)
   },
@@ -277,6 +284,47 @@ const accountEditCommand = defineCommand({
   },
 })
 
+const accountGrantCommand = defineCommand({
+  meta: { name: 'grant' },
+  args: {
+    id: idArg,
+    scope: { type: 'string', description: `the extra scopes, comma-separated, any of ${API_TOKEN_SCOPES.join(', ')}` },
+    for: { type: 'string', description: 'how long: 30m, 1h, 2d (at most 7d)' },
+    end: { type: 'boolean', description: 'end the temporary access now' },
+    json: jsonArg,
+  },
+  async run({ args }) {
+    const id = String(args.id ?? '')
+    if (id.length === 0)
+      fail(`which account? \`${invocation()} account grant agents --scope admin --for 1h\``)
+    const end = args.end === true
+    if (end && (args.scope !== undefined || args.for !== undefined))
+      fail('--end takes neither --scope nor --for')
+    const scopes = parseScopes(args.scope)
+    const minutes = durationMinutes(args.for)
+    if (!end && scopes === null)
+      fail('which scopes? for example `--scope admin`')
+    if (!end && (minutes === null || minutes < 1 || minutes > TEMPORARY_ACCESS_MAX_MINUTES))
+      fail('--for needs a length such as 30m, 1h or 2d, at most 7d')
+    const { store } = await openStore()
+    const current = store.account(id)
+    if (current === null)
+      unknownAccount(id)
+    if (!end && (current.scopes.includes('admin') || scopes!.every(scope => (current.scopes as string[]).includes(scope))))
+      fail(`${id} already has ${current.scopes.includes('admin') ? 'admin, which is everything' : scopes!.join(', ')}`)
+    store.updateAccount(id, { temporary: end ? null : { scopes: scopes as never, minutes: minutes! } })
+    await (await import('#src/cli/audit')).auditCli(`account grant${end ? ' --end' : ''}`, { id })
+    const account = store.listAccounts().find(entry => entry.id === id)
+    if (args.json === true) {
+      printJson({ account })
+      return
+    }
+    process.stdout.write(account?.temporary === undefined
+      ? `${green('ended')} the temporary access of ${id}\n`
+      : `${green('granted')} ${id} ${temporaryText(account.temporary)}\n${dim(`  what it changes meanwhile stays; \`${invocation()} account grant ${id} --end\` ends it early`)}\n`)
+  },
+})
+
 /**
  * The account `reset` acts on with no id: one that can undo whatever locked the person out — an
  * `admin` with no workspace limit first, an enabled one before a disabled one. Never a
@@ -356,7 +404,7 @@ const accountEnableAuthCommand = defineCommand({
   },
 })
 
-export const ACCOUNT_SUBCOMMANDS = ['create', 'ls', 'edit', 'secret', 'revoke', 'reset', 'shared', 'disable-auth', 'enable-auth'] as const
+export const ACCOUNT_SUBCOMMANDS = ['create', 'ls', 'edit', 'grant', 'secret', 'revoke', 'reset', 'shared', 'disable-auth', 'enable-auth'] as const
 
 export const accountCommand = defineCommand({
   meta: { name: 'account' },
@@ -366,6 +414,7 @@ export const accountCommand = defineCommand({
     'create': accountCreateCommand,
     'ls': accountLsCommand,
     'edit': accountEditCommand,
+    'grant': accountGrantCommand,
     'secret': accountSecretCommand,
     'revoke': accountRevokeCommand,
     'reset': accountResetCommand,

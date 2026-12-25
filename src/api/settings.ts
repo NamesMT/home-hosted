@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
-import { requireOwner, requireSession } from '#src/api/session-required'
+import { requireOwner } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { mergeGroup } from '#src/config/patch'
 import { afterResponse } from '#src/helpers/deferred'
@@ -258,7 +258,7 @@ export function createSettingsRoute(deps: AppDeps) {
     }),
     // A UI is script on the panel's own origin, so installing one needs a session, checked before the upload is read.
     async (c, next) => {
-      requireSession(c, deps, 'installing a UI', `${invocation()} ui-switch --file <zip>`)
+      requireOwner(c, deps, 'installing a UI', `${invocation()} ui-switch --file <zip>`)
       await next()
     },
     // Bound the body while it arrives: a chunked upload sends no `Content-Length`.

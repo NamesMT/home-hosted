@@ -1,5 +1,5 @@
 import type { Fixture } from './fixture'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeFixture } from './fixture'
 
 /** Account writes answer the refusal a person can act on, and never lock the panel out. */
@@ -133,5 +133,69 @@ describe('signing in', () => {
     expect(last.status).toBe(429)
     expect(last.headers.get('retry-after')).not.toBeNull()
     expect(await last.json()).toMatchObject({ code: 'LOGIN_THROTTLED', detail: { retryAfterMs: expect.any(Number) } })
+  })
+})
+
+describe('temporary access', () => {
+  const HOUR = 60 * 60_000
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function granted(scopes = ['admin']) {
+    const { created, cookie } = await signedIn()
+    const { secret } = created.globalSecrets.createAccount({ id: 'agent', scopes: ['read'] })
+    const answer = await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { temporary: { scopes, minutes: 60 } })
+    expect(answer.status).toBe(200)
+    const asAgent = (method: string, url: string, body?: unknown) => created.app.request(url, {
+      method,
+      headers: { 'content-type': 'application/json', 'authorization': `Bearer agent:${secret}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    return { created, cookie, secret, asAgent, account: (await answer.json() as { account: { scopes: string[], temporary?: { scopes: string[], until: number } } }).account }
+  }
+
+  it('adds scopes until the time is up, then drops them without anyone acting', async () => {
+    const { created, asAgent, account } = await granted(['config'])
+    expect(account).toMatchObject({ scopes: ['read'], temporary: { scopes: ['config'] } })
+    expect(account.temporary!.until - Date.now()).toBeGreaterThan(HOUR - 10_000)
+    expect((await asAgent('POST', '/api/workspaces', { id: 'extra' })).status).toBe(201)
+
+    vi.useFakeTimers({ toFake: ['Date'], now: account.temporary!.until + 1 })
+    expect((await asAgent('POST', '/api/workspaces', { id: 'later' })).status).toBe(403)
+    expect((await asAgent('GET', '/api/state')).status).toBe(200)
+    expect(created.globalSecrets.listAccounts().find(entry => entry.id === 'agent')).not.toHaveProperty('temporary')
+  })
+
+  it('cannot be used to keep the access: no account, no UI, no switching the guard off', async () => {
+    const { created, secret } = await granted()
+    const cookie = await login(created, 'agent', secret)
+    expect((await send(created, cookie, 'GET', '/api/audit')).status, 'it is an admin meanwhile').toBe(200)
+    const attempts: Array<[string, string, unknown?]> = [
+      ['PATCH', '/api/auth/accounts/agent', { scopes: ['admin'] }],
+      ['POST', '/api/auth/accounts', { id: 'mine', scopes: ['admin'] }],
+      ['DELETE', '/api/auth/password'],
+      ['PATCH', '/api/settings', { control: { auth: { enabled: false } } }],
+      ['POST', '/api/settings/ui'],
+    ]
+    for (const [method, url, body] of attempts) {
+      const response = await send(created, cookie, method, url, body)
+      expect(response.status, `${method} ${url}`).toBe(403)
+      expect(await response.json()).toMatchObject({ code: 'TOKEN_SCOPE' })
+    }
+  })
+
+  it('does not count as an admin the panel can fall back on', async () => {
+    const { created, cookie } = await granted()
+    const response = await send(created, cookie, 'PATCH', '/api/auth/accounts/default', { scopes: ['read'] })
+    expect(await response.json()).toMatchObject({ code: 'LAST_ADMIN' })
+  })
+
+  it('ends at once on request, and refuses a length out of range', async () => {
+    const { created, cookie, asAgent } = await granted()
+    expect((await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { temporary: null })).status).toBe(200)
+    expect((await asAgent('GET', '/api/audit')).status).toBe(403)
+    for (const minutes of [0, 1.5, 7 * 24 * 60 + 1])
+      expect((await send(created, cookie, 'PATCH', '/api/auth/accounts/agent', { temporary: { scopes: ['admin'], minutes } })).status).toBe(400)
   })
 })

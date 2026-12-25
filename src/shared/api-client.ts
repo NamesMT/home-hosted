@@ -187,6 +187,8 @@ export interface AccountRow {
   workspaces?: string[]
   /** Absent: every server. Present: the only ids a start, stop or restart may name. */
   servers?: string[]
+  /** Extra scopes held until `until` (ms). */
+  temporary?: { scopes: string[], until: number }
   enabled: boolean
   isDefault: boolean
   short: boolean
@@ -215,7 +217,7 @@ export function createAccount(body: { id: string, label?: string, scopes: string
   return request('/api/auth/accounts', { method: 'POST', body: JSON.stringify(parsed) })
 }
 
-export function updateAccount(id: string, body: { label?: string, scopes?: string[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }): Promise<{ account: AccountRow }> {
+export function updateAccount(id: string, body: { label?: string, scopes?: string[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean, temporary?: { scopes: string[], minutes: number } | null }): Promise<{ account: AccountRow }> {
   const parsed = outgoing(accountPatchSchema, body)
   return request(`/api/auth/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(parsed) })
 }

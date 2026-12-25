@@ -1,4 +1,4 @@
-import type { ApiTokenScope } from '#src/shared/api-scopes'
+import type { ApiTokenScope, TemporaryScopes } from '#src/shared/api-scopes'
 import type { AccountView } from '#src/shared/contracts'
 import { Buffer } from 'node:buffer'
 import crypto from 'node:crypto'
@@ -90,6 +90,8 @@ export interface AccountRecord {
   scopes: ApiTokenScope[]
   /** Absent means every workspace. */
   workspaces?: string[]
+  /** Kept apart from `scopes`, so an older release that does not know it grants less, never more. */
+  temporary?: TemporaryScopes
   /** Absent means every server; present, the only ids a start, stop or restart may name. */
   servers?: string[]
   /** A disabled account cannot sign in and its bearer credential is refused, but it is not deleted. */
@@ -102,6 +104,12 @@ export interface AccountRecord {
   createdAt: number
   updatedAt: number
   lastUsedAt?: number
+}
+
+/** A grant as it is asked for: a length, so the panel's clock alone decides when it ends. */
+export interface TemporaryAccess {
+  scopes: ApiTokenScope[]
+  minutes: number
 }
 
 export interface DdnsCredentialRecord {
@@ -511,8 +519,10 @@ export class SecretsStore {
   }
 
   listAccounts(): AccountView[] {
-    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, ...rest }) => ({
+    const now = Date.now()
+    return this.accounts.map(({ hash: _hash, algo: _algo, salt: _salt, keylen: _keylen, cost: _cost, initial: _initial, temporary, ...rest }) => ({
       ...rest,
+      ...(temporary === undefined || temporary.until <= now ? {} : { temporary }),
       isDefault: rest.isDefault === true,
       short: rest.short === true,
     }))
@@ -625,7 +635,7 @@ export class SecretsStore {
   }
 
   /** Returns `null` for an unknown id. */
-  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }, now = Date.now()): AccountRecord | null {
+  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean, temporary?: TemporaryAccess | null }, now = Date.now()): AccountRecord | null {
     return this.exclusive(() => {
       const existing = this.accounts
       const index = existing.findIndex(entry => entry.id === id)
@@ -648,6 +658,10 @@ export class SecretsStore {
       }
       if (patch.enabled !== undefined)
         next.enabled = patch.enabled
+      if (patch.temporary === null)
+        delete next.temporary
+      else if (patch.temporary !== undefined)
+        next.temporary = { scopes: [...new Set(patch.temporary.scopes)], until: now + patch.temporary.minutes * 60_000 }
       // `null` deletes the key (every server again); `[]` is kept and means none. Unlike `workspaces`,
       // the two must not collapse into each other.
       if (patch.servers !== undefined) {

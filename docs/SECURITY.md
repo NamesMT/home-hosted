@@ -88,6 +88,12 @@ Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowin
 Scopes apply to both sessions and bearer credentials. The local CLI uses its own channel, not an
 account. A route with no declared requirement is refused.
 
+**Access that ends by itself.** `home-hosted account grant agents --scope admin --for 1h` (or **Accounts →
+Edit → Temporary access**) adds scopes for up to 7 days. The account then falls back to its own scopes,
+and `--end` drops them early. An account that has `admin` only this way cannot manage accounts, switch
+authentication off, install a UI or restore the panel's credentials. What it changed meanwhile stays: a
+job or entry it added keeps running.
+
 **What an agent should be given.** Start with `read` for diagnosis, or `logs` if it needs only output.
 Both can expose sensitive information that applications print. `config` and `lifecycle` imply `read`.
 

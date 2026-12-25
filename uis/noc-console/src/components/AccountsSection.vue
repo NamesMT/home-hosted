@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ServerMode } from '@shared/account-form'
 import type { AccountRow } from '@shared/api-client'
-import { sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf } from '@shared/account-form'
+import { grantableScopes, sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf, TEMPORARY_LENGTHS, temporaryPatch } from '@shared/account-form'
 import { computed, onMounted, ref } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -37,6 +37,9 @@ const picked = ref<string[]>([])
 /** absent is every server, `[]` is none, a list is those ids. */
 const serverMode = ref<ServerMode>('every')
 const serverPicked = ref<string[]>([])
+/** Extra scopes for a while, on an existing account. */
+const temporaryLength = ref<string>('0')
+const temporaryScopes = ref<string[]>([])
 /** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
 const formError = ref<string | null>(null)
 const minted = ref<{ id: string, secret: string } | null>(null)
@@ -84,6 +87,12 @@ function toggleScope(value: string): void {
     : [...scopes.value, value]
 }
 
+function toggleTemporary(value: string): void {
+  temporaryScopes.value = temporaryScopes.value.includes(value)
+    ? temporaryScopes.value.filter(scope => scope !== value)
+    : [...temporaryScopes.value, value]
+}
+
 function togglePicked(value: string): void {
   picked.value = picked.value.includes(value) ? picked.value.filter(entry => entry !== value) : [...picked.value, value]
 }
@@ -103,6 +112,8 @@ function resetForm(): void {
   picked.value = []
   serverMode.value = 'every'
   serverPicked.value = []
+  temporaryLength.value = '0'
+  temporaryScopes.value = []
   formError.value = null
 }
 
@@ -135,7 +146,9 @@ const limitValid = computed(() => workspaceMode.value === 'every' || picked.valu
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
 /** The ids a grant may cover, one per id with all its workspaces. */
 const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
-const canSave = computed(() => scopes.value.length > 0 && limitValid.value && serverValid.value)
+const temporaryOptions = computed(() => grantableScopes(Object.keys(SCOPE_HINTS), scopes.value))
+const temporaryValid = computed(() => temporaryLength.value === '0' || temporaryOptions.value.some(scope => temporaryScopes.value.includes(scope)) || temporaryOptions.value.length === 0)
+const canSave = computed(() => scopes.value.length > 0 && limitValid.value && serverValid.value && temporaryValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
 
 function toggleServer(id: string): void {
@@ -156,6 +169,7 @@ async function saveEdit(): Promise<void> {
       scopes: scopes.value,
       workspaces: workspaceLimit.value,
       ...(sameGrant(target.servers, grant) ? {} : { servers: grant }),
+      ...temporaryPatch(temporaryLength.value, temporaryScopes.value, scopes.value),
     })
     closeForm()
     await refresh()
@@ -190,6 +204,21 @@ async function create(): Promise<void> {
   }
   catch (caught) {
     formError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function endTemporary(account: AccountRow): Promise<void> {
+  busy.value = true
+  error.value = null
+  try {
+    await api.updateAccount(account.id, { temporary: null })
+    await refresh()
+  }
+  catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
   }
   finally {
     busy.value = false
@@ -294,6 +323,12 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
             </td>
             <td class="mono">
               {{ account.scopes.map(scopeMark).join(', ') }}
+              <span v-if="account.temporary !== undefined" class="warn">
+                + {{ account.temporary.scopes.map(scopeMark).join(', ') }} until {{ formatDateTime(account.temporary.until) }}
+                <button type="button" class="btn btn--sm btn--ghost" :disabled="busy" @click="endTemporary(account)">
+                  end now
+                </button>
+              </span>
             </td>
             <td>{{ account.workspaces === undefined ? 'every workspace' : account.workspaces.join(', ') }}</td>
             <td>{{ serverGrantLabel(account.servers, { every: 'every server', none: 'no server' }) }}</td>
@@ -394,6 +429,22 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
         </template>
         <span v-if="serverMode === 'selected' && !serverValid" class="field__hint warn">pick at least one server, or choose every server</span>
         <span class="field__hint">limits start, stop and restart only — reads stay open on every server, and an id applies in every workspace this account may use</span>
+      </div>
+      <div v-if="editing !== null && temporaryOptions.length > 0" class="field">
+        <span class="field__label">temporary access</span>
+        <SegmentedControl
+          v-model="temporaryLength"
+          label="temporary access"
+          :options="TEMPORARY_LENGTHS.map(length => ({ value: length, label: length === '0' ? 'no change' : `${Number(length) / 60} h` }))"
+        />
+        <template v-if="temporaryLength !== '0'">
+          <label v-for="scope in temporaryOptions" :key="scope" class="field field--check">
+            <input type="checkbox" :checked="temporaryScopes.includes(scope)" @change="toggleTemporary(scope)">
+            <span class="field__label mono">{{ scopeMark(scope) }}</span>
+          </label>
+        </template>
+        <span v-if="!temporaryValid" class="field__hint warn">pick at least one scope</span>
+        <span class="field__hint">adds these scopes, then drops them by itself. What the account changes meanwhile stays.</span>
       </div>
       <p v-if="formError" class="note note--error" role="alert">
         {{ formError }}

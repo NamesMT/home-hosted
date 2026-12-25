@@ -11,6 +11,20 @@
  * it, because an id is unique only inside one.
  */
 
+/** How long a person may give extra scopes for, in minutes; `'0'` is not at all. */
+export const TEMPORARY_LENGTHS = ['0', '60', '480', '1440'] as const
+
+/** The scopes worth giving for a while: those the account does not have. `admin` already is all of them. */
+export function grantableScopes(all: readonly string[], held: readonly string[]): string[] {
+  return held.includes('admin') ? [] : all.filter(scope => !held.includes(scope))
+}
+
+/** The `temporary` part of a save; nothing when no length or no scope the account lacks is chosen. */
+export function temporaryPatch(length: string, picked: readonly string[], held: readonly string[]): { temporary?: { scopes: string[], minutes: number } } {
+  const scopes = grantableScopes(picked, held)
+  return length === '0' || scopes.length === 0 ? {} : { temporary: { scopes, minutes: Number(length) } }
+}
+
 export interface ServerChoice {
   id: string
   /** The workspaces that declare this id, which a grant covers at once. */

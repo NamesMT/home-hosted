@@ -31,11 +31,16 @@ export function requireSession(c: Context, deps: Pick<AppDeps, 'auth'>, what: st
 }
 
 /**
- * `requireSession`, and an account that signed in must hold `admin`: for what would hand over the panel on a
+ * `requireSession`, and an account that signed in must hold `admin` for good: for what would hand over the panel on a
  * `config` route. No account means `requireSession` let this machine in, which is as trusted as the CLI.
  */
-export function requireOwner(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint?: string): void {
-  const { account } = requireSession(c, deps, what, hint)
+export function requireOwner(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint?: string): AuthIdentity {
+  const identity = requireSession(c, deps, what, hint)
+  const { account } = identity
   if (account !== undefined && !tokenAllows(account.scopes, 'admin'))
     throw new DetailedError(`${what} needs an account with the \`admin\` scope`, { statusCode: 403, code: 'TOKEN_SCOPE', detail: { needed: 'admin', held: account.scopes } })
+  // Each of these outlives the grant: an account made now, or script on the panel's own origin.
+  if (account?.temporary?.scopes.includes('admin'))
+    throw new DetailedError(`${what} needs an account that always has \`admin\` — this one has it only until ${new Date(account.temporary.until).toISOString()}`, { statusCode: 403, code: 'TOKEN_SCOPE', detail: { needed: 'admin', temporaryUntil: account.temporary.until } })
+  return identity
 }

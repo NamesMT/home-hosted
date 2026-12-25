@@ -5,7 +5,7 @@ import type { LoginRequest } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
-import { requireSession } from '#src/api/session-required'
+import { requireOwner, requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { AccountError, scopeCatalogue } from '#src/config/secrets'
 import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
@@ -169,8 +169,8 @@ export function createAuthRoute(deps: AppDeps) {
       '/auth/accounts/:id',
       describeRoute({
         tags: ['auth'],
-        summary: 'Change an account\'s label, scopes, workspace limit or enabled flag (session required)',
-        description: 'Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`).',
+        summary: 'Change an account\'s label, scopes, limits, enabled flag or temporary access (session required)',
+        description: '`temporary` adds scopes for up to 7 days: `{ scopes, minutes }`. It replaces a grant still running, and `null` ends it. An account that holds `admin` only this way cannot manage accounts, switch authentication off or install a UI. Refused when it would lock the panel: disabling the account that is asking (`CANNOT_REVOKE_SELF`) or the last one that can sign in (`LAST_ACCOUNT`), or leaving no enabled account with `admin` (`LAST_ADMIN`).',
         responses: { 200: { description: 'Updated', content: jsonBody(accountIdBodySchema) }, 400: ERROR_RESPONSES[400], 401: ERROR_RESPONSES[401], 403: { description: 'Needs a session and the `admin` scope' }, 404: ERROR_RESPONSES[404] },
       }),
       validate('param', accountIdParam),
@@ -257,7 +257,7 @@ export function createAuthRoute(deps: AppDeps) {
       }),
       (c) => {
         // A token that could switch auth off and set a new secret would bypass the `currentSecret` requirement.
-        requireSession(c, deps, 'turning authentication off', `${invocation()} account disable-auth`)
+        requireOwner(c, deps, 'turning authentication off', `${invocation()} account disable-auth`)
 
         const exposure = checkExposure(deps.panel.settings.control, false)
         if (exposure.exposed) {
@@ -282,8 +282,8 @@ export function createAuthRoute(deps: AppDeps) {
 
 /** A session whose account holds `admin`. Creating an account is a privilege escalation otherwise. */
 function requireAdminSession(c: Context, deps: AppDeps, what: string): AuthIdentity {
-  const identity = requireSession(c, deps, what)
-  if (identity.account === undefined || !tokenAllows(identity.account.scopes, 'admin'))
+  const identity = requireOwner(c, deps, what)
+  if (identity.account === undefined)
     throw new DetailedError(`${what} needs an account with the \`admin\` scope`, { statusCode: 403, code: 'TOKEN_SCOPE' })
   return identity
 }

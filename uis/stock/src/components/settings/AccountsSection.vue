@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ServerMode } from '@shared/account-form'
 import type { AccountRow } from '@shared/api-client'
-import { sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf } from '@shared/account-form'
+import { grantableScopes, sameGrant, serverChoices, serverGrant, serverGrantLabel, serverGrantValid, serverModeOf, TEMPORARY_LENGTHS, temporaryPatch } from '@shared/account-form'
 import { computed, onMounted, ref } from 'vue'
 import ConfirmButton from '@/components/settings/ConfirmButton.vue'
 import Notice from '@/components/settings/Notice.vue'
@@ -44,6 +44,9 @@ const picked = ref<string[]>([])
 /** The server grant, three ways and not two: absent is every server, `[]` is none, a list is those ids. */
 const serverMode = ref<ServerMode>('every')
 const serverPicked = ref<string[]>([])
+/** Extra scopes for a while, on an existing account. */
+const temporaryLength = ref<string>('0')
+const temporaryScopes = ref<string[]>([])
 /** The API's refusal for the open form (last account, own scopes, …), shown beside it. */
 const formError = ref<string | null>(null)
 /** The minted secret, held only while the dialog is open. */
@@ -93,6 +96,12 @@ function toggleScope(value: string): void {
     : [...scopes.value, value]
 }
 
+function toggleTemporary(value: string): void {
+  temporaryScopes.value = temporaryScopes.value.includes(value)
+    ? temporaryScopes.value.filter(scope => scope !== value)
+    : [...temporaryScopes.value, value]
+}
+
 function togglePicked(value: string): void {
   picked.value = picked.value.includes(value) ? picked.value.filter(entry => entry !== value) : [...picked.value, value]
 }
@@ -118,6 +127,8 @@ function resetForm(): void {
   picked.value = []
   serverMode.value = 'every'
   serverPicked.value = []
+  temporaryLength.value = '0'
+  temporaryScopes.value = []
   formError.value = null
 }
 
@@ -151,7 +162,9 @@ const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
 const serverLimit = computed<string[] | null>(() => serverGrant(serverMode.value, serverPicked.value))
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
-const canSave = computed(() => scopes.value.length > 0 && limitValid.value)
+const temporaryOptions = computed(() => grantableScopes(SCOPE_OPTIONS.map(option => option.value), scopes.value))
+const temporaryValid = computed(() => temporaryLength.value === '0' || temporaryOptions.value.some(scope => temporaryScopes.value.includes(scope)) || temporaryOptions.value.length === 0)
+const canSave = computed(() => scopes.value.length > 0 && limitValid.value && temporaryValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value && serverValid.value)
 
 async function saveEdit(): Promise<void> {
@@ -169,6 +182,7 @@ async function saveEdit(): Promise<void> {
       scopes: scopes.value,
       workspaces: workspaceLimit.value,
       ...(sameGrant(target.servers, servers) ? {} : { servers }),
+      ...temporaryPatch(temporaryLength.value, temporaryScopes.value, scopes.value),
     })
     closeForm()
     await refresh()
@@ -213,6 +227,21 @@ async function create(): Promise<void> {
 /** The grant as one cell: every server, none, or the names it may act on. */
 function serverCell(account: AccountRow): string {
   return serverGrantLabel(account.servers, { every: t('settings.accounts.serverEvery'), none: t('settings.accounts.serverNone') })
+}
+
+async function endTemporary(account: AccountRow): Promise<void> {
+  busy.value = true
+  error.value = null
+  try {
+    await api.updateAccount(account.id, { temporary: null })
+    await refresh()
+  }
+  catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function revoke(account: AccountRow): Promise<void> {
@@ -321,6 +350,12 @@ function when(ms: number | undefined): string {
               </td>
               <td class="py-1.5 pr-2 font-mono text-2xs">
                 {{ account.scopes.map(scopeMark).join(', ') }}
+                <span v-if="account.temporary !== undefined" class="mt-0.5 flex items-center gap-1.5 font-sans text-warn">
+                  {{ t('settings.accounts.temporaryUntil', { scopes: account.temporary.scopes.map(scopeMark).join(', '), time: formatDateTime(account.temporary.until) }) }}
+                  <AppButton size="xs" variant="ghost" :disabled="busy" @click="endTemporary(account)">
+                    {{ t('settings.accounts.temporaryEnd') }}
+                  </AppButton>
+                </span>
               </td>
               <td class="py-1.5 pr-2 text-2xs">
                 {{ account.workspaces === undefined ? t('settings.accounts.allWorkspaces') : account.workspaces.join(', ') }}
@@ -456,6 +491,29 @@ function when(ms: number | undefined): string {
           </p>
           <p class="text-2xs leading-4 text-faint">
             {{ t('settings.accounts.serverHint') }}
+          </p>
+        </div>
+        <div v-if="editing !== null && temporaryOptions.length > 0" class="flex flex-col gap-1.5">
+          <p class="text-2xs font-medium text-muted">
+            {{ t('settings.accounts.temporary') }}
+          </p>
+          <SegmentedControl
+            v-model="temporaryLength"
+            class="self-start"
+            :label="t('settings.accounts.temporary')"
+            :options="TEMPORARY_LENGTHS.map(length => ({ value: length, label: length === '0' ? t('settings.accounts.temporaryNone') : t('settings.accounts.temporaryHours', { hours: Number(length) / 60 }) }))"
+          />
+          <div v-if="temporaryLength !== '0'" class="flex flex-wrap gap-x-3 gap-y-1">
+            <label v-for="scope in temporaryOptions" :key="scope" class="flex cursor-pointer items-center gap-1.5 text-2xs">
+              <input type="checkbox" :checked="temporaryScopes.includes(scope)" @change="toggleTemporary(scope)">
+              <span class="font-mono text-ink">{{ scopeMark(scope) }}</span>
+            </label>
+          </div>
+          <p v-if="!temporaryValid" class="text-2xs text-warn">
+            {{ t('settings.accounts.temporaryPickOne') }}
+          </p>
+          <p class="text-2xs leading-4 text-faint">
+            {{ t('settings.accounts.temporaryHint') }}
           </p>
         </div>
         <p v-if="formError" class="text-2xs text-danger" role="alert">

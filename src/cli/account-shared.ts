@@ -125,7 +125,7 @@ export function createSharedCommand(parse: {
           file: shared.file,
           ...(account === null
             ? {}
-            : { scopes: account.scopes, ...(account.workspaces === undefined ? {} : { workspaces: account.workspaces }), ...(account.servers === undefined ? {} : { servers: account.servers }) }),
+            : { scopes: account.scopes, ...(account.workspaces === undefined ? {} : { workspaces: account.workspaces }), ...(account.servers === undefined ? {} : { servers: account.servers }), ...(account.temporary === undefined ? {} : { temporary: account.temporary }) }),
           ...(url === null ? {} : { url }),
         })
         return
@@ -135,7 +135,7 @@ export function createSharedCommand(parse: {
         return
       }
       const verb = create && changed ? 'created' : changed ? 'rotated' : 'ready'
-      process.stdout.write(`${green(verb)} ${SHARED_ACCOUNT_ID} with ${account.scopes.join(', ')}\n`)
+      process.stdout.write(`${green(verb)} ${SHARED_ACCOUNT_ID} with ${account.scopes.join(', ')}${account.temporary === undefined ? '' : `, and ${account.temporary.scopes.join(', ')} until ${new Date(account.temporary.until).toISOString()}`}\n`)
       process.stdout.write(`${dim(`  kept in ${shared.file}, readable only by you`)}\n`)
       process.stdout.write(`${dim(`  ${url === null ? 'the panel is not answering' : `${invocation()} account shared --header ${url} | curl -q --noproxy '*' -sS -H @- ${url}/api/state`}`)}\n`)
       process.stdout.write(`${dim(`  \`${invocation()} account revoke ${SHARED_ACCOUNT_ID}\` ends it for every agent`)}\n`)

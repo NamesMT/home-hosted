@@ -43,4 +43,30 @@ describe('the accounts section', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  it('gives extra scopes for a while, and ends them', async () => {
+    const sent: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH')
+        sent.push(JSON.parse(String(init.body)))
+      const account = { id: 'agents', label: 'agents', scopes: ['read'], temporary: { scopes: ['proxy'], until: 1_800_000_000_000 }, enabled: true, isDefault: false, short: false, createdAt: 1, updatedAt: 1 }
+      return new Response(JSON.stringify(init?.method === 'PATCH' ? { account } : { accounts: [account] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    const wrapper = mount(AccountsSection)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const button = (label: string) => wrapper.findAll('button').find(node => node.text() === label)!
+    expect(wrapper.text()).toContain('+ proxy until')
+    await button('end now').trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    await button('edit').trigger('click')
+    await button('1 h').trigger('click')
+    expect(button('save account').attributes('disabled'), 'a length alone gives nothing').toBeDefined()
+    await wrapper.findAll('label').find(node => node.text() === 'admin')!.get('input').trigger('change')
+    await button('save account').trigger('click')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(sent).toEqual([{ temporary: null }, { scopes: ['read'], workspaces: null, temporary: { scopes: ['admin'], minutes: 60 } }])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 })

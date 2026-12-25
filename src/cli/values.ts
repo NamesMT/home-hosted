@@ -13,6 +13,12 @@ export function decimalPort(raw: string): number | null {
   return port >= 1 && port <= 65_535 ? port : null
 }
 
+/** `30m`, `1h` or `7d` as minutes, or `null`: a bare number does not say what it counts. */
+export function durationMinutes(raw: unknown): number | null {
+  const match = typeof raw === 'string' ? /^(\d+)([mhd])$/.exec(raw.trim()) : null
+  return match === null ? null : Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2] as 'm' | 'h' | 'd']
+}
+
 /** `--scope` as a list without repeats, or why it is refused. An empty one never means "every scope". */
 export function scopeList(raw: unknown): string[] | { error: string } {
   const scopes = [...new Set(typeof raw === 'string' ? commaList(raw) : [])]

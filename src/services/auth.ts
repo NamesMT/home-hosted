@@ -1,9 +1,10 @@
-import type { AccountRecord, ApiTokenScope, SecretsStore } from '#src/config/secrets'
+import type { AccountRecord, ApiTokenScope, SecretsStore, TemporaryAccess } from '#src/config/secrets'
 import type { AccountView, AuthConfig, SessionView } from '#src/shared/contracts'
 import crypto from 'node:crypto'
 import { invocation } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES } from '#src/config/secrets'
 import { parseCookies } from '#src/helpers/cookies'
+import { withTemporaryScopes } from '#src/shared/api-scopes'
 
 export const SESSION_COOKIE = 'hh_session'
 
@@ -62,7 +63,7 @@ export interface AuthIdentity {
   session: SessionRecord | null
   /**
    * The account that answered, whichever credential carried it — resolved once here so the scope
-   * middleware, `requestActor` and `GET /api/meta` cannot disagree.
+   * middleware, `requestActor` and `GET /api/meta` cannot disagree. Its `scopes` include a temporary grant.
    */
   account?: AccountRecord
 }
@@ -154,7 +155,7 @@ export class AuthService {
       // A session whose account was removed or disabled authenticates as anonymous.
       const owner = this.secrets.account(session.accountId)
       if (owner !== null && owner.enabled)
-        return { authenticated: true, method: 'cookie', session, account: owner }
+        return { authenticated: true, method: 'cookie', session, account: withTemporaryScopes(owner) }
       this.sessions.delete(session.token)
       return ANONYMOUS
     }
@@ -167,7 +168,7 @@ export class AuthService {
       catch {
         // A read-only secrets file (a mounted config, a full disk) is not a reason to refuse.
       }
-      return { authenticated: true, method: 'token', session: null, account }
+      return { authenticated: true, method: 'token', session: null, account: withTemporaryScopes(account) }
     }
     return ANONYMOUS
   }
@@ -301,7 +302,7 @@ export class AuthService {
     return this.secrets.listAccounts()
   }
 
-  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean }): AccountView | null {
+  updateAccount(id: string, patch: { label?: string, scopes?: ApiTokenScope[], workspaces?: string[] | null, servers?: string[] | null, enabled?: boolean, temporary?: TemporaryAccess | null }): AccountView | null {
     const updated = this.secrets.updateAccount(id, patch)
     if (updated === null)
       return null

@@ -45,6 +45,7 @@ home-hosted account create monitor --scope read   # a monitor that cannot start 
 home-hosted account ls                            # ids, labels, scopes — never a secret
 home-hosted account edit monitor --disable        # refuse it without deleting it (--enable undoes it)
 home-hosted account edit agent --servers gateway  # limit direct starts, stops, restarts and deploys
+home-hosted account grant agents --scope admin --for 1h  # extra scopes that end by themselves (--end: now)
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
 home-hosted account revoke monitor                # immediately; its sessions end too
 home-hosted account reset admin                   # the recovery path when you are locked out

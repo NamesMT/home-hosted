@@ -1,5 +1,6 @@
 /** Accounts: one credential that signs in to the panel and authenticates the API. */
 import { type } from 'arktype'
+import { TEMPORARY_ACCESS_MAX_MINUTES } from '#src/shared/api-scopes'
 import { lazy } from '#src/shared/lazy'
 
 /** Must match `API_TOKEN_SCOPES` (`#src/config/secrets`), which the guard reads; `test/shared/contracts.test.ts` pins the two. */
@@ -32,6 +33,8 @@ export const accountViewSchema = lazy(() => type({
    * Absent means every server; present and empty means none — a credential that may only diagnose.
    */
   'servers?': 'string[]',
+  /** Extra scopes held until `until` (ms); absent when there are none, and once they ended. */
+  'temporary?': { scopes: apiTokenScopeSchema.array(), until: 'number' },
   'enabled': 'boolean',
   'isDefault': 'boolean',
   /** Advisory length flag recorded at hashing time. */
@@ -75,6 +78,11 @@ export const accountPatchSchema = lazy(() => type({
   /** `null` clears the narrowing (every server is allowed again); `[]` allows none. */
   'servers?': type('string[]').or(type('null')),
   'enabled?': 'boolean',
+  /** Extra scopes for a while, replacing any still running; `null` ends them now. */
+  'temporary?': type({
+    scopes: apiTokenScopeSchema.array().atLeastLength(1),
+    minutes: type('number.integer').atLeast(1).atMost(TEMPORARY_ACCESS_MAX_MINUTES),
+  }).onUndeclaredKey('reject').or(type('null')),
 }).onUndeclaredKey('reject'))
 export type AccountPatchRequest = typeof accountPatchSchema.infer
 

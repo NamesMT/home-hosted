@@ -1,4 +1,4 @@
-import type { ApiTokenScope } from '#src/shared/api-scopes'
+import type { ApiTokenScope, TemporaryScopes } from '#src/shared/api-scopes'
 import type { AccountRecord, SecretsFile } from './secrets'
 import crypto from 'node:crypto'
 import { API_TOKEN_SCOPES } from '#src/shared/api-scopes'
@@ -62,10 +62,22 @@ export function credentialFields(secret: string, generated: boolean): Pick<Accou
   }
 }
 
+function knownScopes(value: unknown): ApiTokenScope[] {
+  return (readIds(value) ?? []).filter((scope): scope is ApiTokenScope => (API_TOKEN_SCOPES as readonly string[]).includes(scope))
+}
+
 /** The known scopes in a stored list. With none, a credential would authenticate for nothing, so it reads as `read`. */
 export function readScopes(value: unknown): ApiTokenScope[] {
-  const scopes = (readIds(value) ?? []).filter((scope): scope is ApiTokenScope => (API_TOKEN_SCOPES as readonly string[]).includes(scope))
+  const scopes = knownScopes(value)
   return scopes.length === 0 ? ['read'] : scopes
+}
+
+/** A stored temporary grant that still runs; one that ended, or that cannot be read, is no grant. */
+function readTemporary(value: unknown, now = Date.now()): TemporaryScopes | undefined {
+  if (!isRecord(value) || typeof value.until !== 'number' || value.until <= now)
+    return undefined
+  const scopes = knownScopes(value.scopes)
+  return scopes.length === 0 ? undefined : { scopes, until: value.until }
 }
 
 /** The non-empty strings in a stored id list; `undefined` when there is no list. */
@@ -91,6 +103,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
     const workspaces = readIds(entry.workspaces)
     // Kept even when empty: `[]` is "no server", which a start or restart must refuse.
     const servers = readIds(entry.servers)
+    const temporary = readTemporary(entry.temporary)
     const algo = entry.algo === 'scrypt' ? 'scrypt' : 'sha256'
     const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : (typeof entry.updatedAt === 'number' ? entry.updatedAt : 0)
     accounts.push({
@@ -105,6 +118,7 @@ export function readAccounts(value: unknown): AccountRecord[] {
       enabled: entry.enabled !== false,
       ...(workspaces === undefined || workspaces.length === 0 ? {} : { workspaces }),
       ...(servers === undefined ? {} : { servers }),
+      ...(temporary === undefined ? {} : { temporary }),
       ...(entry.isDefault === true ? { isDefault: true } : {}),
       ...(typeof entry.initial === 'string' ? { initial: entry.initial } : {}),
       ...(entry.short === true ? { short: true } : {}),
