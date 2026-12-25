@@ -1,4 +1,6 @@
 import type { ServerStatus } from '#src/shared/contracts'
+import fs from 'node:fs'
+import path from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { makeFixture, makeView } from '../api/fixture'
 import { cliPanelFixture } from '../support/cli-panel-fixture'
@@ -6,6 +8,7 @@ import { runCliAsync } from '../support/run-cli'
 import { serveApp } from '../support/serve-app'
 
 const { home, runCli, routes, servers, writeRuntime } = await cliPanelFixture()
+const runFile = path.join(home, '.hh', 'run.json')
 
 it('names the workspace on every request: without one, a panel uses its first', async () => {
   const { url, asked } = await routes({
@@ -64,4 +67,24 @@ it('names the restart a running server needs, and says nothing for a stopped one
   await panelWith('stopped', undefined, ['KEY'])
   const quiet = await set('--json')
   expect(JSON.parse(quiet.stdout)).toEqual({ server: 'app', workspace: 'default', name: 'KEY', stored: true })
+})
+
+it('asks again which panel runs once it has the value, and whether the name is still declared', async () => {
+  const later = await panelWith('running', undefined, ['KEY'])
+  const laterRecord = fs.readFileSync(runFile)
+  // The panel it met first is replaced while it waits for the value.
+  const first = await panelWith('stopped', () => void fs.writeFileSync(runFile, laterRecord), ['KEY'])
+  const done = await set()
+  expect(done.status, done.stderr).toBe(0)
+  expect(done.stdout).toContain('restart app')
+  expect(later.secrets.serverEnv('app')).toEqual({ KEY: 'the-value' })
+  expect(first.secrets.serverEnv('app')).toEqual({})
+
+  const without = await panelWith('stopped')
+  const withoutRecord = fs.readFileSync(runFile)
+  await panelWith('stopped', () => void fs.writeFileSync(runFile, withoutRecord), ['KEY'])
+  const refused = await set()
+  expect(refused.status).toBe(1)
+  expect(refused.stderr).toContain('--declare')
+  expect(without.store.getServer('app')!.secretEnv).toEqual([])
 })

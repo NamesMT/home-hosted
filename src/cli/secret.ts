@@ -244,10 +244,13 @@ export const secretCommand = defineCommand({
     if (args.declare === true && command !== 'set')
       fail(`--declare only goes with \`secret set\`: \`secret ${command}\` declares no name`)
 
-    const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
-    const recorded = readRuntime()
-    const runtime = recorded !== null && await runtimeIsAlive(recorded) ? recorded : null
-    const context = await readContext(command, id, workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime)
+    const look = async () => {
+      const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
+      const recorded = readRuntime()
+      const runtime = recorded !== null && await runtimeIsAlive(recorded) ? recorded : null
+      return { runtime, context: await readContext(command, id, workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime) }
+    }
+    let { runtime, context } = await look()
 
     if (command === 'ls') {
       const where = `?workspace=${encodeURIComponent(context.workspace)}`
@@ -276,23 +279,29 @@ export const secretCommand = defineCommand({
 
     if (name.length === 0)
       fail(`which variable? \`${invocation()} secret ${command} ${id} NAME\``)
-    // Refuse an undeclared name before asking for a value.
-    const undeclared = !context.secretEnv.includes(name)
-    if (undeclared && !/^[A-Z_]\w*$/i.test(name))
-      fail(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
-    if (undeclared && args.declare !== true) {
+    /** Whether the name still has to be declared; refuses it without `--declare`. */
+    const mustDeclare = (): boolean => {
+      if (context.secretEnv.includes(name))
+        return false
+      if (!/^[A-Z_]\w*$/i.test(name))
+        fail(`"${name}" is not an environment-variable name: a letter or underscore, then letters, digits or underscores`)
+      if (args.declare === true)
+        return true
       const hint = command === 'set' ? ` — if the name is right, \`${invocation()} secret set ${id} ${name} --declare${args.stdin === true ? ' --stdin' : ''}${workspaceFlag(workspace)}\` declares it and stores the value` : ''
       fail(`"${name}" is not declared in ${id}'s secretEnv (declared: ${context.secretEnv.length === 0 ? 'none' : context.secretEnv.join(', ')})${hint}`)
     }
+    // Before asking for a value.
+    let undeclared = mustDeclare()
 
     if (command === 'set') {
-      const value = await readValue(id, name, args.stdin === true)
-      // Read again: the list may have changed while the prompt was open.
-      const fresh = undeclared ? await readContext(command, id, context.workspace, runtime !== null, runtime as import('#src/helpers/daemon').Runtime) : context
-      if (fresh.secretEnv.includes(name))
-        await apply(id, fresh.workspace, fresh.domain, { set: { [name]: value } }, runtime)
+      const value = await readValue(id, name, args.stdin === true);
+      // Again: a panel may have started or stopped, and the list changed, while the prompt was open.
+      ({ runtime, context } = await look())
+      undeclared = mustDeclare()
+      if (undeclared)
+        await declareAndStore(id, name, value, context, runtime)
       else
-        await declareAndStore(id, name, value, fresh, runtime)
+        await apply(id, context.workspace, context.domain, { set: { [name]: value } }, runtime)
     }
     else {
       await apply(id, context.workspace, context.domain, { unset: [name] }, runtime)
