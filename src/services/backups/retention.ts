@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { logger } from '#src/helpers/logger'
 import { ensureStateDir } from '#src/helpers/paths'
-import { isProcessAlive } from '#src/providers/port'
+import { processLiveness } from '#src/providers/port'
 import { isAutomatic, isManual, SUFFIX } from '#src/services/backups/archives'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -62,7 +62,10 @@ function removeTree(root: string): void {
   try {
     fs.rmSync(root, { recursive: true, force: true })
   }
-  catch {
+  catch (error) {
+    // Through a link, the modes of something else would change.
+    if (!fs.lstatSync(root).isDirectory())
+      throw error
     const unlock = (dir: string): void => {
       fs.chmodSync(dir, 0o700)
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -75,13 +78,13 @@ function removeTree(root: string): void {
   }
 }
 
-/** The pid in a staging tree's name, which tells dead debris from a live capture, or null — a name with no pid is never guessed at. */
-function stagingOwner(name: string): number | null {
-  const match = /^\.[a-z]+-(\d+)-\d+$/.exec(name)
+/** The pid in a staging tree's name and when it was made, which tell dead debris from a live capture, or null — a name with no pid is never guessed at. */
+function stagingOwner(name: string): { pid: number, madeAt: number } | null {
+  const match = /^\.[a-z]+-(\d+)-(\d+)$/.exec(name)
   if (match === null)
     return null
   const pid = Number.parseInt(match[1]!, 10)
-  return Number.isInteger(pid) && pid > 0 ? pid : null
+  return Number.isInteger(pid) && pid > 0 ? { pid, madeAt: Number(match[2]!.slice(0, 13)) } : null
 }
 
 /**
@@ -129,7 +132,7 @@ function sweepPartials(dir: string, now = Date.now()): void {
  * Reclaims staging trees (capture, restore or test) a killed run left behind, where no `catch` ran. The
  * owner's pid decides, never an age: another live run's tree is a capture in progress.
  */
-export function sweepStaging(dir: string): void {
+export async function sweepStaging(dir: string): Promise<void> {
   let names: string[]
   try {
     names = fs.readdirSync(dir)
@@ -140,10 +143,14 @@ export function sweepStaging(dir: string): void {
 
   for (const name of names) {
     const owner = stagingOwner(name)
-    if (owner === null || owner === process.pid || isProcessAlive(owner))
+    const tree = path.join(dir, name)
+    if (owner === null || live.has(tree))
+      continue
+    // Our own pid on a tree that is not ours: an earlier process had it, as in a container.
+    if (owner.pid !== process.pid && ['live', 'unknown'].includes(await processLiveness(owner.pid, owner.madeAt)))
       continue
     try {
-      removeTree(path.join(dir, name))
+      removeTree(tree)
     }
     catch {
       // A tree this process may not remove is the next run's attempt, not a backup failure.

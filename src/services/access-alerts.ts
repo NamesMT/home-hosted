@@ -40,7 +40,7 @@ interface AccessRecord {
   snapshotAt: number
   /** The networks each account has been used from. */
   networks: Record<string, string[]>
-  /** New networks nobody has been told yet, and when the next message about the account may go. */
+  /** New networks nobody has been told yet (the first two and the last), and when the next message about the account may go. */
   arrivals: Record<string, { ips: string[], count: number, notBefore: number, pause: number }>
   /** Lines nobody has been told yet: the first ones, and how many more there were. */
   pending: string[]
@@ -72,6 +72,10 @@ function fields(value: object): Record<string, string> {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, text(entry)]))
 }
 
+function fingerprint(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex').slice(0, 16)
+}
+
 function snapshotOf({ accounts, control, proxy }: WatchedAccess): Snapshot {
   const snapshot: Snapshot = {
     'panel sign-in': fields(control.auth),
@@ -85,9 +89,9 @@ function snapshotOf({ accounts, control, proxy }: WatchedAccess): Snapshot {
       workspaces: account.workspaces === undefined ? 'all' : text(account.workspaces),
       servers: account.servers === undefined ? 'all' : text(account.servers),
       temporary: account.temporary === undefined ? 'none' : `${account.temporary.scopes.join(', ')} until ${new Date(account.temporary.until).toISOString()}`,
-      twoStep: account.twoStep === undefined ? 'off' : 'on',
-      // Only tells one secret from the next.
-      secret: crypto.createHash('sha256').update(account.hash).digest('hex').slice(0, 16),
+      // These two only tell one value from the next.
+      twoStep: account.twoStep === undefined ? 'off' : fingerprint(account.twoStep.secret),
+      secret: fingerprint(account.hash),
     }
   }
   for (const { id, upstreamSkipVerify, ...route } of proxy.routes)
@@ -114,6 +118,8 @@ function changed(name: string, before: Record<string, string>, after: Record<str
       continue
     if (field === 'secret')
       parts.push('has a new secret')
+    else if (field === 'twoStep')
+      parts.push(value === 'off' ? 'no longer needs a code to sign in' : old === 'off' ? 'now needs a code to sign in' : 'has a new authenticator app')
     else if (field !== 'temporary')
       parts.push(`${field}: ${old} → ${value}`)
     else if (value !== 'none')
@@ -161,6 +167,8 @@ export class AccessAlerts {
   /** When the oldest of them came. */
   private waitingSince: number | null = null
   private sending = false
+  /** How many of the kept lines are being sent, and so are about to make room. */
+  private inFlight = 0
   private attempts = 0
   private retryAt = 0
 
@@ -177,7 +185,7 @@ export class AccessAlerts {
       return
     this.record.networks[accountId] = [...known, network].slice(-NETWORKS_MAX)
     const arrival = Object.hasOwn(this.record.arrivals, accountId) ? this.record.arrivals[accountId]! : { ips: [], count: 0, notBefore: 0, pause: 0 }
-    this.record.arrivals[accountId] = { ...arrival, ips: [...arrival.ips, ip!].slice(0, 3), count: arrival.count + 1 }
+    this.record.arrivals[accountId] = { ...arrival, ips: [...arrival.ips.slice(0, 2), ip!], count: arrival.count + 1 }
     this.settling = true
     this.save()
   }
@@ -202,7 +210,7 @@ export class AccessAlerts {
       logger.warn(`the access check failed: ${errorMessage(error)}`)
     }
     const arrived = Object.keys(this.record.arrivals).filter(id => this.record.arrivals[id]!.count > 0 && now >= this.record.arrivals[id]!.notBefore)
-    if (this.record.pending.length + arrived.length === 0)
+    if (this.record.pending.length + this.record.dropped + arrived.length === 0)
       return
     this.waitingSince ??= now
     if (now >= this.retryAt && ((settled && !this.settling) || now - this.waitingSince >= JOIN_MS))
@@ -240,7 +248,7 @@ export class AccessAlerts {
 
   private add(lines: string[]): void {
     const all = [...this.record.pending, ...lines]
-    this.record.pending = all.slice(0, PENDING_MAX)
+    this.record.pending = all.slice(0, this.inFlight + PENDING_MAX)
     this.record.dropped += all.length - this.record.pending.length
     this.settling = true
     this.attempts = 0
@@ -258,10 +266,13 @@ export class AccessAlerts {
   private async send(now: number, arrived: string[]): Promise<void> {
     const { pending, dropped, pendingSince } = this.record
     const told = new Map(arrived.map(id => [id, this.record.arrivals[id]!]))
-    const lines = [...pending, ...[...told].map(([id, { ips, count }]) =>
-      `account "${id}" was used from ${count === 1 ? `${ips[0]}, a network it was not used from before` : `${count} networks it was not used from before, among them ${ips.join(', ')}`}`)]
+    const networks = [...told].map(([id, { ips, count }]) =>
+      `account "${id}" was used from ${count === 1 ? `${ips[0]}, a network it was not used from before` : `${count} networks it was not used from before, among them ${ips.join(', ')}`}`)
+    // Neither kind may push the other out of the part that is shown.
+    const lines = [...networks.slice(0, 3), ...pending, ...networks.slice(3)]
     const more = lines.length + dropped - LISTED
     this.sending = true
+    this.inFlight = pending.length
     let outcome: AnnounceOutcome = 'failed'
     try {
       outcome = await this.options.announce({
@@ -281,6 +292,7 @@ export class AccessAlerts {
     }
     finally {
       this.sending = false
+      this.inFlight = 0
     }
     if (outcome === 'failed') {
       this.attempts += 1

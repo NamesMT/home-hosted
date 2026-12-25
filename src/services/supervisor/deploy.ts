@@ -31,6 +31,7 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
   entry.deployChild = null
   // Whether it was meant to be up: a build can crash the old process, and the new version must still start.
   const wasUp = ['running', 'starting', 'backoff'].includes(entry.status)
+  const oldRun = entry.startedAt
   // A stop cancels the sequence; the old process ending on its own does not, nor a restart by the panel.
   const stops = entry.stopCount
   const cancelled = (): boolean => ctx.isDisposed() || entry.stopCount !== stops
@@ -100,14 +101,14 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
     ctx.publishServer(entry)
     const outcome = await steps(entry.config, 'deploy', known)
 
-    /** Runs the `undo` steps, then restarts what they brought back unless a process still runs or `again` is off. Answers how it went, for the message. */
+    /** Runs the `undo` steps, then restarts what they brought back unless the old process still runs or `again` is off. Answers how it went, for the message. */
     const goBack = async (again: boolean, replaced: boolean): Promise<{ text: string, failure?: DeployFailure }> => {
       ctx.log(entry, 'system', `undo: ${undo.length} step${undo.length === 1 ? '' : 's'}`)
       // The entry's config of now, so what is withheld and where it runs follow an edit made meanwhile.
       const undone = await steps({ ...entry.config, deploy: { ...deploy, steps: undo } }, 'undo', known)
       if (!undone.ok)
         return { text: cancelled() ? 'the undo was stopped' : `the undo failed too: ${undone.error ?? 'unknown'}`, ...(undone.failure === undefined ? {} : { failure: undone.failure }) }
-      if (!again || (!replaced && ['running', 'starting'].includes(entry.status)))
+      if (!again || (!replaced && ['running', 'starting'].includes(entry.status) && entry.startedAt === oldRun))
         return { text: 'the undo steps ran' }
       const restarted = await restart()
       const problem = 'error' in restarted ? `the restart was refused: ${restarted.error}` : await watch(restarted.startedAt)

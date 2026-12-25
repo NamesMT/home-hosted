@@ -85,10 +85,6 @@ export function readIds(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.length > 0) : undefined
 }
 
-/**
- * The accounts, read tolerantly. A record with no scopes means `read`, an absent `enabled` means
- * enabled (a pre-0.15 account could not be disabled), and a duplicate id keeps the first.
- */
 /** What cannot be read still counts as switched on, with nothing that opens it: damage must not drop the second step. */
 function readTwoStep(value: unknown): TwoStepRecord {
   const record = isRecord(value) ? value : {}
@@ -98,6 +94,10 @@ function readTwoStep(value: unknown): TwoStepRecord {
   }
 }
 
+/**
+ * The accounts, read tolerantly. A record with no scopes means `read`, an absent `enabled` means
+ * enabled (a pre-0.15 account could not be disabled), and a duplicate id keeps the first.
+ */
 export function readAccounts(value: unknown): AccountRecord[] {
   if (!Array.isArray(value))
     return []

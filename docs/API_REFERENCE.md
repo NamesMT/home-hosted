@@ -219,6 +219,7 @@ The panel certificate.
 | `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
 | `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
 | `SECOND_STEP_REQUIRED` | 401 | the id and secret were right, and this account also needs a code: sign in again with `code` |
+| `PROGRAM_ACCOUNT` | 409 | the shared account for agents cannot have two-step sign-in: its secret has to work alone |
 | `TWO_STEP_ON` | 409 | two-step sign-in is on for this account already |
 | `SECOND_STEP_WRONG` | 401 | the code is wrong, was used before or has expired |
 | `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`) — this used to be `LOGIN_FAILED` with a 429 |

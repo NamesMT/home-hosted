@@ -77,7 +77,9 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   - Lost both? `home-hosted account edit <id> --no-two-step` on the machine switches it off, and so does
     `account reset`. Like every CLI command it needs the machine's user, not a panel sign-in.
   - The app's key is stored readable in `.hh/.control-secrets.json` (mode 0600), as checking a code needs it,
-    and is in every backup that includes the panel's secrets.
+    and is in every backup that includes the panel's secrets. Restoring one brings its two-step state back:
+    off if it was off then, and used recovery codes work again.
+  - The shared `agents` account cannot have it.
 - **Upgrading removes no access.** An older release's password and API tokens become accounts on
   first read: the password becomes `default` with every scope, and each token an account with its own id
   and scopes (the single pre-0.14 token is `default` too, with every scope). A token whose id is taken

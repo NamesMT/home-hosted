@@ -144,6 +144,20 @@ describe('a trial restore', () => {
     }
   })
 
+  it('sweeps what an earlier process with our pid left, and follows no link while doing so', async () => {
+    const fixture = makeHome()
+    const archive = await take(fixture)
+    const left = path.join(path.dirname(archive), `.staging-${process.pid}-${Date.now() - 60_000}0`)
+    fs.mkdirSync(left)
+    const running = path.join(path.dirname(archive), `.staging-${process.ppid}-${Date.now()}0`)
+    fs.mkdirSync(running)
+    if (process.platform !== 'win32')
+      fs.symlinkSync(fixture.data, path.join(path.dirname(archive), `.staging-${process.pid}-${Date.now()}9`))
+    await fixture.open().test(archive)
+    expect(fs.readdirSync(path.dirname(archive)).filter(name => name.startsWith('.staging'))).toEqual([path.basename(running)])
+    expect(fs.existsSync(path.join(fixture.data, 'rows.txt'))).toBe(true)
+  })
+
   it.runIf(process.platform !== 'win32')('leaves nothing unpacked when it is interrupted, and lets nobody else read it meanwhile', async () => {
     const fixture = makeHome()
     for (let index = 0; index < 60; index++) fs.writeFileSync(path.join(fixture.data, `blob-${index}`), randomBytes(1024 * 1024))

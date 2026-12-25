@@ -130,7 +130,7 @@ export async function testArchive(archivePath: string, password: string | null, 
     const left = root === null ? null : await removeStaging(root)
     if (left !== null)
       report.notes.push(left)
-    sweepStaging(live.place.directory)
+    await sweepStaging(live.place.directory)
   }
 }
 

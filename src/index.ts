@@ -424,7 +424,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   // Warmed so the first state frame shows which backups are password-protected.
   await backups.warm()
   // What a killed run unpacked, which nothing else removes until the next backup.
-  sweepStaging(backups.directory)
+  await sweepStaging(backups.directory)
   // Reattach to an engine that outlived the panel, or start the one this config asks for.
   await proxy.initialize()
 

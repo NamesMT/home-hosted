@@ -39,10 +39,15 @@ export function createSession(client: SessionClient) {
       // Asking for the code is the next step, not a failure.
       if (refusal !== 'SECOND_STEP_REQUIRED')
         error.value = errorMessage(caught)
-      if (refusal !== 'LOGIN_THROTTLED')
-        needsCode.value = refusal === 'SECOND_STEP_REQUIRED' || refusal === 'SECOND_STEP_WRONG'
+      if (refusal === 'SECOND_STEP_REQUIRED')
+        needsCode.value = true
       return false
     }
+  }
+
+  /** Another account may not want one. */
+  function forgetCode(): void {
+    needsCode.value = false
   }
 
   async function logout(): Promise<void> {
@@ -88,6 +93,7 @@ export function createSession(client: SessionClient) {
     needsCode: readonly(needsCode),
     refresh,
     login,
+    forgetCode,
     logout,
     requireLogin,
     /** Replaces **this** account's secret, proving the current one. */

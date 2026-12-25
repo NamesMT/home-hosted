@@ -8,6 +8,7 @@ import { describeRoute } from 'hono-openapi'
 import { requireOwner, requireSession } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { AccountError, scopeCatalogue } from '#src/config/secrets'
+import { isProgramAccount } from '#src/config/shared-account'
 import { secureCookieFor, serializeCookie } from '#src/helpers/cookies'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
@@ -69,15 +70,8 @@ export function createAuthRoute(deps: AppDeps) {
         const body: LoginRequest = c.req.valid('json')
         const outcome = deps.auth.login(body.id, body.secret, requestIp(c), body.code)
 
-        if (!outcome.ok) {
-          if (outcome.retryAfterMs !== undefined)
-            c.header('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)))
-          throw new DetailedError(outcome.error, {
-            statusCode: outcome.status,
-            code: outcome.code,
-            ...(outcome.retryAfterMs === undefined ? {} : { detail: { retryAfterMs: outcome.retryAfterMs } }),
-          })
-        }
+        if (!outcome.ok)
+          throw refusedSignIn(c, outcome)
 
         c.header('Set-Cookie', serializeCookie(SESSION_COOKIE, outcome.token, {
           maxAgeMs: outcome.maxAgeMs,
@@ -250,13 +244,15 @@ export function createAuthRoute(deps: AppDeps) {
         tags: ['auth'],
         summary: 'Start two-step sign-in for the signed-in account (signed-in session required)',
         description: 'Answers a new secret for an authenticator app. Nothing is on until `…/two-step/confirm` gets a code made with it, within 10 minutes.',
-        responses: { 200: { description: 'For the app: as text, and as the `otpauth:` address a QR code holds', content: jsonBody(twoStepSetupSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' }, 409: { description: 'It is on already (`TWO_STEP_ON`)' } },
+        responses: { 200: { description: 'For the app: as text, and as the `otpauth:` address a QR code holds', content: jsonBody(twoStepSetupSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' }, 409: { description: 'It is on already (`TWO_STEP_ON`), or programs use this account (`PROGRAM_ACCOUNT`)' } },
       }),
       validate('json', twoStepStartSchema),
       (c) => {
         const { accountId } = requireSelf(c, deps, 'two-step sign-in', c.req.valid('json').currentSecret)
         if (deps.secrets.account(accountId)?.twoStep !== undefined)
           throw new DetailedError('two-step sign-in is on already — switch it off first to move it to another app', { statusCode: 409, code: 'TWO_STEP_ON' })
+        if (isProgramAccount(accountId))
+          throw new DetailedError(`programs use "${accountId}", and none could sign in afterwards`, { statusCode: 409, code: 'PROGRAM_ACCOUNT' })
         const secret = deps.auth.startTwoStep(accountId)
         return c.json({ secret, uri: totpUri(secret, accountId, deps.panel.settings.control.label) })
       },
@@ -294,7 +290,7 @@ export function createAuthRoute(deps: AppDeps) {
         const { accountId, token } = requireSelf(c, deps, 'two-step sign-in', currentSecret)
         const refused = deps.auth.endTwoStep(accountId, code, token)
         if (refused !== null)
-          throw new DetailedError(refused.error, { statusCode: refused.status, code: refused.code })
+          throw refusedSignIn(c, refused)
         return c.json({ ok: true })
       },
     )
@@ -330,6 +326,12 @@ export function createAuthRoute(deps: AppDeps) {
         return c.json({ ok: true })
       },
     )
+}
+
+function refusedSignIn(c: Context, { status, code, error, retryAfterMs }: { status: 401 | 409 | 429, code: string, error: string, retryAfterMs?: number }): DetailedError {
+  if (retryAfterMs !== undefined)
+    c.header('Retry-After', String(Math.ceil(retryAfterMs / 1000)))
+  return new DetailedError(error, { statusCode: status, code, ...(retryAfterMs === undefined ? {} : { detail: { retryAfterMs } }) })
 }
 
 /** The signed-in account, changing itself; with `currentSecret` it proves it is still its owner at the keyboard. */

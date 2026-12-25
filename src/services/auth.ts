@@ -108,9 +108,9 @@ export class AuthService {
   onUsed: ((accountId: string, ip: string | null) => void) | null = null
   /** One line about an account that its owner should hear of. */
   onNotice: ((line: string) => void) | null = null
-  /** Wrong codes in a row, the pause they caused, and the last code accepted, per account. */
-  private readonly codes = new Map<string, { failures: number, blocks: number, blockedUntil: number, lastStep: number }>()
-  private readonly setups = new Map<string, { secret: string, until: number }>()
+  /** Wrong codes in a row with one secret (`hash`), the pause they caused, and the last code accepted, per account. */
+  private readonly codes = new Map<string, { hash: string, failures: number, blocks: number, blockedUntil: number, lastStep: number }>()
+  private readonly setups = new Map<string, { secret: string, until: number, failures: number }>()
   private globalFailures = { count: 0, windowStart: 0 }
 
   constructor(
@@ -208,10 +208,6 @@ export class AuthService {
     if (accountIdProblem(id) !== null)
       return null
 
-    // One secret in a header cannot be two steps. Not counted as a guess: a forgotten script must not lock its address out.
-    if (this.secrets.account(id)?.twoStep !== undefined)
-      return null
-
     // Locked out: refuse without hashing — the hashing is the cost being protected.
     const key = ip ?? 'unknown'
     const now = Date.now()
@@ -224,10 +220,14 @@ export class AuthService {
       return null
     }
 
+    // One secret in a header cannot be two steps. Not counted as a guess: a forgotten script must not lock its address out.
+    const account = this.secrets.account(id)
+    if (account?.twoStep !== undefined)
+      return null
+
     if (ip !== null && attempt !== undefined)
       this.attempts.delete(key)
 
-    const account = this.secrets.account(id)
     return account !== null && account.enabled ? account : null
   }
 
@@ -393,8 +393,11 @@ export class AuthService {
         return { ok: false, status: 401, code: 'SECOND_STEP_REQUIRED', error: 'this account also needs the code from its authenticator app' }
       const refused = this.checkCode(account, code, now)
       if (refused !== null) {
-        this.globalFailures.count += 1
-        this.recordFailure(key, attempt)
+        // A refusal by the pause says nothing about the code.
+        if (refused.status === 401) {
+          this.globalFailures.count += 1
+          this.recordFailure(key, attempt)
+        }
         return { ok: false, ...refused }
       }
     }
@@ -441,7 +444,10 @@ export class AuthService {
 
   /** `null` when the code is right. A code works once, and wrong ones pause the account's second step, longer each time. */
   private checkCode(account: AccountRecord, code: string, now = Date.now()): { status: 401 | 429, code: 'SECOND_STEP_WRONG' | 'LOGIN_THROTTLED', error: string, retryAfterMs?: number } | null {
-    const state = this.codes.get(account.id) ?? { failures: 0, blocks: 0, blockedUntil: 0, lastStep: -1 }
+    const known = this.codes.get(account.id)
+    const fresh = { hash: account.hash, failures: 0, blocks: 0, blockedUntil: 0, lastStep: known?.lastStep ?? -1 }
+    // Whoever guessed codes knew the old secret; a new one starts over.
+    const state = known?.hash === account.hash ? known : fresh
     if (state.blockedUntil > now) {
       const retryAfterMs = state.blockedUntil - now
       return { status: 429, code: 'LOGIN_THROTTLED', error: `too many wrong codes, retry in ${Math.ceil(retryAfterMs / 1000)}s`, retryAfterMs }
@@ -449,12 +455,12 @@ export class AuthService {
 
     const step = totpStep(account.twoStep?.secret ?? '', code.replace(/\s/g, ''), now)
     if (step !== null && step > state.lastStep) {
-      this.codes.set(account.id, { failures: 0, blocks: 0, blockedUntil: 0, lastStep: step })
+      this.codes.set(account.id, { ...fresh, lastStep: step })
       return null
     }
     const hash = recoveryHash(code)
     if (hash !== null && this.secrets.spendRecoveryCode(account.id, hash)) {
-      this.codes.set(account.id, { failures: 0, blocks: 0, blockedUntil: 0, lastStep: state.lastStep })
+      this.codes.set(account.id, fresh)
       const left = this.secrets.account(account.id)?.twoStep?.recovery.length ?? 0
       this.onNotice?.(`account "${account.id}" used a recovery code; ${left} left`)
       return null
@@ -474,7 +480,7 @@ export class AuthService {
   /** A new secret for the account's app. Nothing changes until `confirmTwoStep` gets a code made with it. */
   startTwoStep(id: string): string {
     const secret = newTotpSecret()
-    this.setups.set(id, { secret, until: Date.now() + SETUP_TTL_MS })
+    this.setups.set(id, { secret, until: Date.now() + SETUP_TTL_MS, failures: 0 })
     return secret
   }
 
@@ -482,12 +488,15 @@ export class AuthService {
   confirmTwoStep(id: string, code: string, keepToken: string | null, now = Date.now()): string[] | null {
     const setup = this.setups.get(id)
     const step = setup === undefined || setup.until <= now ? null : totpStep(setup.secret, code.replace(/\s/g, ''), now)
-    if (setup === undefined || step === null)
+    if (setup === undefined || step === null) {
+      if (setup !== undefined && ++setup.failures >= MAX_CODE_FAILURES)
+        this.setups.delete(id)
       return null
+    }
     const recoveryCodes = newRecoveryCodes()
     this.secrets.setTwoStep(id, { secret: setup.secret, recovery: recoveryCodes.map(entry => recoveryHash(entry)!) })
     this.setups.delete(id)
-    this.codes.set(id, { failures: 0, blocks: 0, blockedUntil: 0, lastStep: step })
+    this.codes.set(id, { hash: this.secrets.account(id)?.hash ?? '', failures: 0, blocks: 0, blockedUntil: 0, lastStep: step })
     this.keepOnly(id, keepToken)
     return recoveryCodes
   }

@@ -7,7 +7,7 @@ import { useSession } from '@/composables/useSession'
 const { session, refresh } = useSession()
 const { secret, code, setup, qr, recoveryCodes, busy, error, start, confirm, end, forget } = useTwoStep(refresh)
 
-const on = computed(() => session.value?.twoStep === true)
+const on = computed(() => session.value?.twoStep === true || recoveryCodes.value.length > 0)
 
 function submit(): void {
   if (setup.value !== null)
@@ -19,9 +19,9 @@ function submit(): void {
 </script>
 
 <template>
-  <form v-if="session?.accountId !== undefined" class="group" @submit.prevent="submit">
+  <form v-if="session?.accountId !== undefined || recoveryCodes.length > 0" class="group" @submit.prevent="submit">
     <h4 class="group__title">
-      two-step sign-in of {{ session.accountId }}: {{ on ? 'on' : 'off' }}
+      two-step sign-in of {{ session?.accountId }}: {{ on ? 'on' : 'off' }}
     </h4>
     <p class="faint" style="font-size: 11px">
       {{ on

@@ -166,7 +166,7 @@ export class BackupService {
 
       this.prune()
       // A successful run is the one moment this service knows a dead run's tree is not in use.
-      sweepStaging(this.archives.directory)
+      await sweepStaging(this.archives.directory)
 
       const file: BackupFile = { name, sizeBytes: fs.statSync(destination).size, createdAt, encrypted: password !== null }
       this.archives.added(file, dir, automatic)

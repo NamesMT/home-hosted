@@ -170,6 +170,29 @@ describe('access alerts', () => {
     expect(events.length).toBeLessThan(12)
   })
 
+  it('tells of another authenticator app, without storing its key', async () => {
+    accounts = [account('owner', { twoStep: { secret: 'FIRSTKEY', recovery: ['a'] } })]
+    const alerts = start()
+    await pass(alerts)
+    accounts = [account('owner', { twoStep: { secret: 'FIRSTKEY', recovery: [] } })]
+    await pass(alerts)
+    expect(events).toEqual([])
+    accounts = [account('owner', { twoStep: { secret: 'SECONDKEY', recovery: ['b'] } })]
+    await pass(alerts)
+    expect(events[0]!.detail).toContain('account "owner" has a new authenticator app')
+    expect(fs.readFileSync(path.join(dir, 'access.json'), 'utf8')).not.toMatch(/FIRSTKEY|SECONDKEY/)
+  })
+
+  it('names the newest network, and shows it among many changes', async () => {
+    const alerts = start()
+    await pass(alerts)
+    for (let step = 1; step <= 4; step++) alerts.used('owner', `203.0.${step}.7`)
+    accounts = [...accounts, ...Array.from({ length: 12 }, (_, index) => account(`extra-${index}`))]
+    await pass(alerts)
+    expect(events[0]!.detail).toMatch(/^account "owner" was used from 4 networks .* among them 203\.0\.1\.7, 203\.0\.2\.7, 203\.0\.4\.7$/m)
+    expect(events[0]!.detail).toContain('and 3 more')
+  })
+
   it('says how many lines it could not keep', async () => {
     const alerts = start()
     await pass(alerts)

@@ -13,7 +13,7 @@ import { t } from '@/i18n'
 const { session, refresh } = useSession()
 const { secret, code, setup, qr, recoveryCodes, busy, error, start, confirm, end, forget } = useTwoStep(refresh)
 
-const on = computed(() => session.value?.twoStep === true)
+const on = computed(() => session.value?.twoStep === true || recoveryCodes.value.length > 0)
 
 function submit(): void {
   if (setup.value !== null)
@@ -25,8 +25,8 @@ function submit(): void {
 </script>
 
 <template>
-  <form v-if="session?.accountId !== undefined" class="mt-3" @submit.prevent="submit">
-    <FieldGroup :title="t('settings.twoStep.title', { account: session.accountId })" :description="t(on ? 'settings.twoStep.onDescription' : 'settings.twoStep.offDescription')">
+  <form v-if="session?.accountId !== undefined || recoveryCodes.length > 0" class="mt-3" @submit.prevent="submit">
+    <FieldGroup :title="t('settings.twoStep.title', { account: session?.accountId ?? '' })" :description="t(on ? 'settings.twoStep.onDescription' : 'settings.twoStep.offDescription')">
       <div v-if="recoveryCodes.length > 0" class="space-y-2 sm:col-span-2">
         <Notice tone="warn" :title="t('settings.twoStep.recoveryTitle')">
           {{ t('settings.twoStep.recoveryText') }}

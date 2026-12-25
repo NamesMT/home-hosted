@@ -35,12 +35,19 @@ export function useTwoStep(refreshSession: () => Promise<void>) {
     }
   }
 
-  function forget(): void {
+  function clear(): void {
     secret.value = ''
     code.value = ''
     setup.value = null
     recoveryCodes.value = []
     error.value = null
+  }
+  /** The session is read again only once the codes are put away: a failed read must not hide what is shown once. */
+  function forget(): void {
+    const shown = recoveryCodes.value.length > 0
+    clear()
+    if (shown)
+      void refreshSession()
   }
   onScopeDispose(forget)
 
@@ -60,13 +67,12 @@ export function useTwoStep(refreshSession: () => Promise<void>) {
     }),
     confirm: () => run(async () => {
       const answer = await confirmTwoStep(code.value)
-      forget()
+      clear()
       recoveryCodes.value = answer.recoveryCodes
-      await refreshSession()
     }),
     end: () => run(async () => {
       await endTwoStep(secret.value, code.value)
-      forget()
+      clear()
       await refreshSession()
     }),
   }

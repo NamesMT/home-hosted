@@ -63,7 +63,7 @@ interface Fixture {
 }
 
 /** A fixed stamp cannot collide with a create() in the same test; the pid is what makes a leftover sweepable. */
-function stagingName(pid: number, stamp = 1): string {
+function stagingName(pid: number, stamp = Date.now()): string {
   return `.staging-${pid}-${stamp}`
 }
 
@@ -1435,7 +1435,7 @@ describe('excluding a selection', () => {
     const backupsDir = path.join(fixture.dataRoot, '.backups')
     fs.mkdirSync(backupsDir, { recursive: true })
 
-    const live = path.join(backupsDir, stagingName(process.pid))
+    const live = path.join(backupsDir, stagingName(process.ppid))
     fs.mkdirSync(live, { recursive: true })
 
     const created = await fixture.service.create({})

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Eye, EyeOff, LogIn, ShieldAlert, ShieldCheck, ShieldOff } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import LanguageSelect from '@/components/ui/LanguageSelect.vue'
@@ -16,7 +16,7 @@ import { hintClass, inputClass, labelClass } from '@/lib/ui'
 const route = useRoute()
 const router = useRouter()
 const control = useControlPlane()
-const { session, error, needsCode, login, refresh } = useSession()
+const { session, error, needsCode, forgetCode, login, refresh } = useSession()
 
 const accountId = ref('')
 const password = ref('')
@@ -49,6 +49,8 @@ const subtitle = computed(() => {
     return t('login.authOffSubtitle')
   return t('login.subtitle')
 })
+
+watch(accountId, forgetCode)
 
 function focusCode(node: { el: unknown }): void {
   (node.el as HTMLInputElement).focus()

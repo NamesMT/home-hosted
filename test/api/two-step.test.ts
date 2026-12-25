@@ -21,7 +21,7 @@ const later = (ms: number): void => void vi.setSystemTime(Date.now() + ms)
 
 async function send(method: string, url: string, body: unknown, headers: Record<string, string> = {}) {
   const response = await panel.app.request(url, { method, headers: { 'content-type': 'application/json', ...headers }, ...(method === 'GET' ? {} : { body: JSON.stringify(body) }) })
-  return { status: response.status, body: await response.json() as Record<string, any>, cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
+  return { status: response.status, body: await response.json() as Record<string, any>, retryAfter: response.headers.get('retry-after'), cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
 }
 
 const signIn = async (code?: string, secret = SECRET) => await send('POST', '/api/auth/login', { id: 'default', secret, ...(code === undefined ? {} : { code }) })
@@ -44,6 +44,10 @@ describe('two-step sign-in', () => {
     const setup = await send('POST', '/api/auth/accounts/me/two-step', { currentSecret: SECRET }, { cookie })
     expect(setup.body.uri).toContain(`secret=${setup.body.secret}`)
     expect(await send('POST', '/api/auth/accounts/me/two-step/confirm', { code: '000000' }, { cookie })).toMatchObject({ status: 401, body: { code: 'SECOND_STEP_WRONG' } })
+    for (let index = 0; index < 4; index++) await send('POST', '/api/auth/accounts/me/two-step/confirm', { code: '000000' }, { cookie })
+    expect((await send('POST', '/api/auth/accounts/me/two-step/confirm', { code: totpCode(setup.body.secret) }, { cookie })).status, 'dropped after five wrong codes').toBe(401)
+    const again = await send('POST', '/api/auth/accounts/me/two-step', { currentSecret: SECRET }, { cookie })
+    setup.body = again.body
     later(11 * 60_000)
     expect((await send('POST', '/api/auth/accounts/me/two-step/confirm', { code: totpCode(setup.body.secret) }, { cookie })).status, 'too old').toBe(401)
     expect((await signIn()).status).toBe(200)
@@ -88,7 +92,7 @@ describe('two-step sign-in', () => {
   it('pauses the second step after five wrong codes, whatever the address, and longer each time', async () => {
     const notices: string[] = []
     panel.auth.onNotice = line => void notices.push(line)
-    const { key } = await switchOn()
+    const { cookie, key } = await switchOn()
     let address = 0
     const guess = (code: string) => panel.auth.login('default', SECRET, `203.0.113.${address++}`, code)
     for (let index = 0; index < 5; index++) expect(guess('000000')).toMatchObject({ code: 'SECOND_STEP_WRONG' })
@@ -99,8 +103,15 @@ describe('two-step sign-in', () => {
     for (let index = 0; index < 5; index++) guess('000000')
     later(61_000)
     expect(guess(totpCode(key))).toMatchObject({ status: 429 })
+    expect(await send('DELETE', '/api/auth/accounts/me/two-step', { currentSecret: SECRET, code: totpCode(key) }, { cookie })).toMatchObject({ status: 429, retryAfter: '59' })
     later(60_000)
     expect(guess(totpCode(key))).toMatchObject({ ok: true })
+
+    for (let index = 0; index < 5; index++) guess('000000')
+    later(30_000)
+    for (let index = 0; index < 30; index++) expect(panel.auth.login('default', SECRET, '198.51.100.1', totpCode(key))).toMatchObject({ status: 429 })
+    panel.auth.setAccountSecret('default', 'another-one')
+    expect(panel.auth.login('default', 'another-one', '198.51.100.1', totpCode(key)), 'a new secret starts over, and the pause locked no address out').toMatchObject({ ok: true })
   })
 
   it('needs the secret and a code to go off, and never answers its own secret again', async () => {
@@ -132,6 +143,12 @@ describe('two-step sign-in', () => {
       expect((await signIn(undefined, 'battery staple')).body.code).toBe('SECOND_STEP_REQUIRED')
       expect((await signIn(totpCode('AAAAAAAA'), 'battery staple')).status).not.toBe(200)
     }
+  })
+
+  it('is refused for the account programs share', async () => {
+    panel.globalSecrets.createAccount({ id: 'agents', scopes: ['read'], secret: SECRET })
+    const { cookie } = await send('POST', '/api/auth/login', { id: 'agents', secret: SECRET })
+    expect(await send('POST', '/api/auth/accounts/me/two-step', { currentSecret: SECRET }, { cookie })).toMatchObject({ status: 409, body: { code: 'PROGRAM_ACCOUNT' } })
   })
 
   it('is for a signed-in session, not for a bearer credential', async () => {

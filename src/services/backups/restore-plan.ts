@@ -1,5 +1,6 @@
 import type { ResolvedGlobalConfig } from '#src/config/schema'
 import type { SecretScope } from '#src/config/secret-parts'
+import type { AccountRecord } from '#src/config/secrets'
 import type { copyTree } from '#src/helpers/copy-tree'
 import type { BackupManifest } from '#src/services/backups/archive-safety'
 import type { ArchivedWorkspace } from '#src/services/backups/archived-config'
@@ -10,6 +11,7 @@ import type { RestoreItem, RestorePlan, RestoreSkip, ServerConfig } from '#src/s
 import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
+import { readAccounts } from '#src/config/accounts'
 import { parseGlobalSettings } from '#src/config/parse'
 import { mergeSecrets, parseSecrets, presentSecretKeys, secretParts } from '#src/config/secret-parts'
 import { writeFileAtomic } from '#src/helpers/atomic'
@@ -124,6 +126,14 @@ export function itemWriters(ctx: RestoreContext): {
   return { secretsApply, addItem }
 }
 
+/** Says which accounts of now would sign in without their second step after the restore. */
+function twoStepEnded(now: string | null, archived: string): Pick<RestoreItem, 'note' | 'noteKey' | 'noteParams'> {
+  const accounts = (text: string): AccountRecord[] => readAccounts(parseSecrets(text).accounts)
+  const after = accounts(archived)
+  const ended = accounts(now ?? '').filter(({ id, twoStep }) => twoStep !== undefined && after.some(account => account.id === id && account.twoStep === undefined)).map(account => account.id).join(', ')
+  return ended === '' ? { note: null } : { note: `turns two-step sign-in off for ${ended}`, noteKey: 'settings.backup.noteTwoStepOff', noteParams: { accounts: ended } }
+}
+
 /**
  * The global slices: settings, secrets (plus one leaf per secret), and the TLS pair. Returns the
  * archive's own settings for the later phases.
@@ -156,8 +166,9 @@ export function planGlobalItems(ctx: RestoreContext, encryptsSchedule: boolean):
 
   const globalSecrets = readText(path.join(staging, 'global', 'secrets.json'))
   if (globalSecrets !== null) {
+    const twoStepNote = twoStepEnded(readText(sources.globalSecretsPath), globalSecrets)
     addItem(
-      { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (accounts)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, note: null },
+      { id: GLOBAL_RESTORE_ITEMS.credentials.id, label: 'Global secrets (accounts)', labelKey: 'settings.backup.entryGlobalSecrets', kind: 'secrets', restorable: true, ...twoStepNote },
       secretsApply('global', GLOBAL_RESTORE_ITEMS.credentials.id, sources.globalSecretsPath, globalSecrets),
       [...GLOBAL_RESTORE_ITEMS.credentials.aliases],
     )
@@ -171,7 +182,7 @@ export function planGlobalItems(ctx: RestoreContext, encryptsSchedule: boolean):
         labelParams: { workspace: 'global', item: part.key },
         kind: 'secrets',
         restorable: true,
-        note: null,
+        ...(part.fields.includes('accounts') ? twoStepNote : { note: null }),
       }, () => {
         // The whole entry, when it is applied, already merges every field this one carries.
         if (actions.has(GLOBAL_RESTORE_ITEMS.credentials.id))

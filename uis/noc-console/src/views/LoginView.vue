@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useSession } from '@/composables/useSession'
@@ -7,7 +7,7 @@ import { useSession } from '@/composables/useSession'
 const route = useRoute()
 const router = useRouter()
 const control = useControlPlane()
-const { session, error, needsCode, login } = useSession()
+const { session, error, needsCode, forgetCode, login } = useSession()
 
 const accountId = ref('')
 const password = ref('')
@@ -20,6 +20,8 @@ const noAuth = computed(() => session.value !== null && !session.value.authRequi
 const exposed = computed(() => control.control.value?.auth.exposed === true)
 const blockedReason = computed(() => control.control.value?.auth.blockedReason ?? null)
 const controlUrl = computed(() => control.control.value?.url ?? '')
+
+watch(accountId, forgetCode)
 
 function focusCode(node: { el: unknown }): void {
   (node.el as HTMLInputElement).focus()

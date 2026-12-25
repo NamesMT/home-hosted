@@ -135,7 +135,7 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
     if (staging !== null)
       await removeStaging(staging)
     // A killed restore leaves an unpacked tree; now the directory is known not to be in use.
-    sweepStaging(host.place.directory)
+    await sweepStaging(host.place.directory)
   }
 }
 

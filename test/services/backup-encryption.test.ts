@@ -81,6 +81,17 @@ describe('an encrypted schedule', () => {
     expect(plan.items.find(item => item.labelKey === 'settings.backup.entryGlobalSettings')).toMatchObject({ noteKey: 'settings.backup.noteEncryptionOff' })
   })
 
+  it('is joined in that plan by two-step sign-in, for the accounts that would lose it', async () => {
+    const { secrets, service } = setup()
+    for (const id of ['before', 'after']) secrets.createAccount({ id, scopes: ['admin'] })
+    secrets.setTwoStep('before', { secret: 'KEY', recovery: [] })
+    const made = await service.create()
+    const note = async () => (await service.restore(service.resolve(made.file!.name)!, { confirm: false })).items.filter(item => item.noteKey === 'settings.backup.noteTwoStepOff').map(item => item.noteParams)
+    expect(await note()).toEqual([])
+    secrets.setTwoStep('after', { secret: 'KEY', recovery: [] })
+    expect(await note()).toEqual([{ accounts: 'after' }, { accounts: 'after' }])
+  })
+
   it('leaves a schedule that never asked for it plain', async () => {
     const { secrets, service } = setup({ intervalMs: 60_000 })
     secrets.setBackupPassword(PASSWORD)

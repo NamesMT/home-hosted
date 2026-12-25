@@ -123,11 +123,12 @@ describe('a deploy through the supervisor', () => {
       const write = (text: string) => js(text.startsWith('exit') ? 'process.exit(4)' : `require("node:fs").writeFileSync(${JSON.stringify(version)}, ${JSON.stringify(text)})`)
       harness.store.addServer({
         ...deployable(harness.dir, []),
-        ...js(`if (require("node:fs").readFileSync(${JSON.stringify(version)}, "utf8") !== "good") process.exit(3); setInterval(() => {}, 1000)`),
+        ...js(`if (require("node:fs").readFileSync(${JSON.stringify(version)}, "utf8") !== "good") process.exit(3); require("node:fs").writeFileSync(${JSON.stringify(`${version}.read`)}, ""); setInterval(() => {}, 1000)`),
         deploy: { steps: steps.map(write), undo: undo.map(write) },
       } as never)
       await harness.supervisor.start('app')
       await waitForStatus(harness.supervisor, 'app', 'running')
+      await waitFor(() => fs.existsSync(`${version}.read`))
       const notified = vi.spyOn(harness.notifications, 'notify')
       return { harness, version, notified, before: view(harness.supervisor, 'app').pid }
     }
@@ -166,6 +167,18 @@ describe('a deploy through the supervisor', () => {
       harness.store.updateServer('app', { deploy: { steps: [{ command: process.execPath, args: ['-e', down] }] } } as never)
       expect((await harness.supervisor.deploy('app')).error).toBe('step 1 exited with code 4; the undo steps ran, and the server is up again')
       expect(view(harness.supervisor, 'app').status).toBe('running')
+    }, 45_000)
+
+    it('replaces a process the panel restarted from the bad version before the undo', async () => {
+      const { harness, version, before } = await versioned(['bad'], ['good'])
+      const down = `require("node:fs").writeFileSync(${JSON.stringify(version)}, "bad"); process.kill(${before}, "SIGKILL"); setTimeout(() => process.exit(4), 2500)`
+      harness.store.updateServer('app', {
+        args: ['-e', `require("node:fs").appendFileSync(${JSON.stringify(`${version}.runs`)}, require("node:fs").readFileSync(${JSON.stringify(version)}, "utf8") + " "); setInterval(() => {}, 1000)`],
+        restart: { enabled: true, baseDelayMs: 100 },
+        deploy: { steps: [{ command: process.execPath, args: ['-e', down] }] },
+      } as never)
+      expect((await harness.supervisor.deploy('app')).error).toContain('the server is up again')
+      expect(fs.readFileSync(`${version}.runs`, 'utf8')).toBe('bad good ')
     }, 45_000)
 
     it('stops at an undo step that fails, and tries nothing more', async () => {
