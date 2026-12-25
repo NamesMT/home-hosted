@@ -10,8 +10,9 @@ import { unknownServerError } from '#src/helpers/action-result'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
-import { logHistoryViewSchema, logPageQuerySchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
+import { limitAllows, requireWorkspace, workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { searchLogs } from '#src/services/log-search'
+import { logHistoryViewSchema, logPageQuerySchema, logSearchQuerySchema, logSearchViewSchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 
 /** The tail window's top, and the default. The floor lives in `logPageQuerySchema`. */
@@ -136,6 +137,35 @@ export function createLogsRoute(deps: AppDeps) {
             ...runtime.logFiles.info(server.id),
           })),
         })
+      },
+    )
+
+    .get(
+      '/log-search',
+      describeRoute({
+        tags: ['logs'],
+        summary: 'Search every server\'s and job\'s log at once',
+        description: `The newest matching lines, oldest first, each with its workspace, kind and id. Without \`workspace\`, every workspace the caller may read. \`search\` ignores case; \`limit\` is 1 to 1000 (100). It reads the last ${MAX_TAIL} lines of each log.`,
+        responses: { 200: { description: 'The matches', content: jsonBody(logSearchViewSchema) }, 403: { description: 'A workspace the account may not use (`TOKEN_SCOPE`)' }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', logSearchQuerySchema),
+      async (c) => {
+        const { search, stream, since, limit = 100, workspace } = c.req.valid('query')
+        const allowed = workspaceLimit(c)
+        // The scope guard leaves this narrowing to the route. An empty `?workspace=` names none.
+        if (workspace && !limitAllows(allowed, workspace))
+          throw new DetailedError(`this account is limited to ${allowed!.join(', ')} — it cannot act on "${workspace}"`, { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: allowed } })
+        const runtimes = workspace ? [requireWorkspace(id => deps.panel.requireWorkspace(id), workspace)] : deps.panel.workspaces()
+        const searched = runtimes.filter(runtime => limitAllows(allowed, runtime.id))
+        const sources = searched.flatMap(runtime => [
+          ...runtime.store.servers.map(({ id }) => ({ workspaceId: runtime.id, kind: 'server' as const, id, read: (lines: number) => runtime.logFiles.readTail(id, lines) })),
+          ...runtime.jobs.list().map(({ id }) => ({ workspaceId: runtime.id, kind: 'job' as const, id, read: (lines: number) => runtime.jobs.readLog(id, lines) })),
+        ])
+        const filter = { ...(search === undefined ? {} : { search: search.trim().toLowerCase() }), ...(stream === undefined ? {} : { stream }), ...(since === undefined ? {} : { since }) }
+        for (const runtime of searched)
+          runtime.logFiles.flush()
+        const found = await searchLogs(sources, filter, { limit, depth: MAX_TAIL })
+        return c.json({ ...found, notKept: searched.filter(runtime => !runtime.logFiles.config.persist).map(runtime => runtime.id) })
       },
     )
 

@@ -64,6 +64,32 @@ export const logPageQuerySchema = lazy(() => type({
   'before?': logCursorParam,
 }))
 
+/** `GET /api/log-search`'s query: every server's and job's log, in one workspace or in all of them. */
+export const logSearchQuerySchema = lazy(() => type({
+  'search?': 'string >= 1',
+  'stream?': '"stdout" | "stderr" | "system"',
+  /** Lines from this moment on, epoch ms. */
+  'since?': integerParam(0, 9_999_999_999_999),
+  'limit?': integerParam(1, 1000),
+  'workspace?': 'string',
+}).onUndeclaredKey('reject'))
+
+const logMatchSchema = lazy(() => type({
+  workspaceId: 'string',
+  kind: '"server" | "job"',
+  id: 'string',
+}).merge(logLineSchema))
+export type LogMatch = typeof logMatchSchema.infer
+
+export const logSearchViewSchema = lazy(() => type({
+  /** How many lines matched; `lines` holds the newest of them, oldest first. */
+  matched: 'number',
+  lines: logMatchSchema.array(),
+  /** Workspaces that keep no server logs (`logs.persist` is off), so theirs were not searched. */
+  notKept: 'string[]',
+}))
+export type LogSearchView = typeof logSearchViewSchema.infer
+
 const logFileInfoSchema = lazy(() => type({
   name: 'string',
   sizeBytes: 'number',

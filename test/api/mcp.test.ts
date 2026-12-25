@@ -50,17 +50,35 @@ describe('the remote endpoint, POST /api/mcp', () => {
     expect(listed.body.result.structuredContent.workspaces.map((workspace: { id: string }) => workspace.id).sort()).toEqual(['default', 'staging'])
   })
 
-  it('gives a logs-only credential just the two log tools', async () => {
+  it('gives a logs-only credential just the log tools', async () => {
     const created = await fixture()
     const headers = bearer(created, ['logs'])
     const handshake = (await rpc(created, headers, 'initialize', {})).body.result
     expect(handshake.instructions).not.toContain('list_servers')
-    expect(handshake.instructions).toContain('server_logs')
+    expect(handshake.instructions).toContain('search_logs')
     const listed = await rpc(created, headers, 'tools/list')
     expect(listed.status).toBe(200)
-    expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['server_logs', 'job_log'])
+    expect(listed.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['server_logs', 'search_logs', 'job_log'])
     const result = await rpc(created, headers, 'tools/call', { name: 'server_logs', arguments: { id: 'web' } })
     expect(result.body.result.isError).toBe(false)
+  })
+
+  it('searches every log the account may read, and no other', async () => {
+    const created = await fixture()
+    const staging = created.workspaces.get('staging')!
+    created.logFiles.append('web', { ts: 1000, stream: 'stderr', text: 'boom in default' })
+    staging.logFiles.append('stg', { ts: 2000, stream: 'stdout', text: 'Boom in staging' })
+    const search = async (headers: Record<string, string>, args: Record<string, unknown> = {}): Promise<string> =>
+      (await rpc(created, headers, 'tools/call', { name: 'search_logs', arguments: { search: 'boom', ...args } })).body.result.content[0].text
+    const everywhere = bearer(created, ['logs'])
+    expect(await search(everywhere)).toMatch(/BEGIN UNTRUSTED[^\n]*\n\S+ server default\/web \[stderr\] boom in default\n\S+ server staging\/stg Boom in staging\n/)
+    expect(await search(everywhere, { lines: 1 })).toContain('the newest 1 of 2 matches')
+    expect(await search(everywhere, { sinceMinutes: 5 })).toBe('(no matching lines)')
+
+    const limited = bearer(created, ['logs'], ['staging'])
+    expect(await search(limited)).not.toContain('default')
+    expect(await search(limited, { workspace: 'default' })).toContain('TOKEN_SCOPE')
+    expect(await search(limited, { workspace: 'nope' })).toContain('TOKEN_SCOPE')
   })
 
   it('searches the log files with a logs-only credential, and continues from the cursor it returned', async () => {

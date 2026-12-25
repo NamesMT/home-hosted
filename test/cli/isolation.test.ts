@@ -37,7 +37,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'usage': new Set(['usageLines']),
   'server-ref': new Set(['readRef', 'plainId']),
   'entry-ref': new Set(['parseEntryRef', 'workspaceFlag', 'EntryRef']),
-  'log-filter': new Set(['matchesLog', 'parseLogFilter', 'parseSearch', 'parseSince', 'LogFilter', 'LogRow']),
+  'log-filter': new Set(['parseLogFilter', 'parseSearch', 'parseSince']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'serviceEntry', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),
 }
 

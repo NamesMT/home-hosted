@@ -111,6 +111,7 @@ Start at the top and stop when you know the cause.
 | one server's declaration and live state | \`{{hh}} show <id> --workspace <workspace>\` |
 | what happened to it: crashes, restarts | \`{{hh}} show <id> --events 20 --workspace <workspace>\` |
 | why it failed, in its own words | \`{{hh}} logs <id> --search error --since 2h\` (\`--stream stderr\`, \`--timestamps\`) |
+| an error anywhere, in any server or job | \`{{hh}} logs --all --search <text> --since 1h\` |
 | what the panel noted: exits, retries | \`{{hh}} logs <id> --stream system --timestamps\` |
 | live CPU and memory | \`{{hh}} usage\` |
 

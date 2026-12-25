@@ -380,7 +380,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; list, run or read scheduled jobs |
 | `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |
 | `home-hosted history ls\|undo` | what changed in the config and by whom; take one change back ([more](./docs/CLI.md#undoing-a-config-change)) |
-| `home-hosted logs [<id>]` / `usage` | the panel's console or one server's log (`--search`, `--stream`, `--since`); CPU and memory per server |
+| `home-hosted logs [<id>]` / `usage` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server |
 | `home-hosted backup` | `list`, `create`, `restore` — works with the panel stopped |
 | `home-hosted account` | accounts for people and scripts, without a browser |
 | `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |

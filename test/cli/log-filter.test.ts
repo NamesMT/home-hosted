@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { matchesLog, parseLogFilter, parseSince } from '#src/cli/log-filter'
+import { parseLogFilter, parseSince } from '#src/cli/log-filter'
+import { matchesLog } from '#src/services/log-search'
 
 const NOW = Date.UTC(2026, 5, 15, 12)
 

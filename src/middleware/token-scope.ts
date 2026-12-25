@@ -27,6 +27,8 @@ const RULES: Record<string, TokenScopeRule> = {
   'GET /api/meta': { scope: 'read', workspaceScoped: false },
   'GET /api/events': { scope: 'read', workspaceScoped: false },
   'GET /api/metrics': { scope: 'read', workspaceScoped: false },
+  // The route narrows to the account's workspaces itself.
+  'GET /api/log-search': { scope: 'logs', workspaceScoped: false },
   'GET /api/logs': { scope: 'logs', workspaceScoped: true },
   'GET /api/logs/:id': { scope: 'logs', workspaceScoped: true },
   'GET /api/logs/:id/download': { scope: 'logs', workspaceScoped: true },

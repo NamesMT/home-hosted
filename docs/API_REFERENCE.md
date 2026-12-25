@@ -84,6 +84,7 @@ Live and persisted logs.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/logs` | Every server in one workspace with its on-disk log files. | `logs` | ✅ |
+| `GET /api/log-search` | Search every server's and job's log at once. The newest matching lines, oldest first, each with its workspace, kind and id. Without `workspace`, every workspace the caller may read. `search` ignores case; `limit` is 1 to 1000 (100). It reads the last 5000 lines of each log. Query: `limit`, `search`, `since`, `stream`. | `logs` | ✅ |
 | `GET /api/logs/:id` | Persisted log lines, with search, a stream filter and cursors. `tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line: both are exclusive, a cursor is `<ts>:<n>` (the `n`th line of millisecond `ts`), and a bare `<ts>` stands for that whole millisecond. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`. Query: `after`, `before`, `search`, `since`, `stream`, `tail`. | `logs` | ✅ |
 | `DELETE /api/logs/:id` | Delete the persisted logs of one server. | `lifecycle` | ✅ |
 | `GET /api/logs/:id/download` | Download one rotated log file. `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). Query: `file`. | `logs` | ✅ |

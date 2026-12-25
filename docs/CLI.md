@@ -466,6 +466,7 @@ home-hosted logs web --lines all # one server's whole log (default: the last 50 
 home-hosted logs staging/api     # a server in another workspace (or: logs api -w staging)
 home-hosted logs web --search "connection refused" --since 2h   # why it failed, lately
 home-hosted logs web --stream stderr --timestamps               # when each error was written
+home-hosted logs --all --search error --since 1h                # every server and job at once
 home-hosted usage                # CPU and memory per server, loudest first
 ```
 
@@ -480,6 +481,9 @@ declare is refused with a suggestion, and an empty or malformed one is refused o
   `lines` stays the stored rows.
 - `--timestamps` puts the date and time before each line. `--follow` applies `--search` and `--stream`
   and refuses `--since`.
+- **`--all`** reads every server's and job's log, in every workspace or the one `-w` names, and prints the
+  newest lines in the order they were written, each with its time and `<workspace>/<id>`. It reads the last
+  100,000 lines of each log and takes every filter, but not `--follow`.
 - The panel's console is plain text: it takes `--search` and refuses the other filters.
 
 In `usage`, a stopped server shows a dash, never `0`, and `STARTS` counts start events over the
@@ -562,7 +566,7 @@ expect.
 - **Discovery** recommends tools in the current scope. Start with `list_workspaces` and pass the
   chosen workspace explicitly. Call `list_servers` once per workspace; rows include the resolved
   `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
-- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
+- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`, `search_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`,
   `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `config_history`, `undo_config_change`, `list_jobs`, `add_job`,
   `update_job`, `remove_job`, `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and

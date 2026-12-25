@@ -1,11 +1,12 @@
-import type { LogFilter, LogRow } from '#src/cli/log-filter'
+import type { LogFilter, LogRow, LogSource } from '#src/services/log-search'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { parseEntryRef } from '#src/cli/entry-ref'
 import { bold, dim, fail, printJson, refusal } from '#src/cli/io'
-import { matchesLog, parseLogFilter } from '#src/cli/log-filter'
+import { parseLogFilter } from '#src/cli/log-filter'
+import { matchesLog, searchLogs } from '#src/services/log-search'
 import { errorMessage } from '#src/shared/error-message'
 import { formatDateTimeIso } from '#src/shared/ui-format'
 
@@ -13,6 +14,7 @@ import { formatDateTimeIso } from '#src/shared/ui-format'
 
 export const logsArgs = {
   id: { type: 'positional', required: false, description: 'show one server\'s own log (<id> or <workspace>/<id>) instead of the panel console' },
+  all: { type: 'boolean', description: 'every server\'s and job\'s log at once, in every workspace (or the one --workspace names)' },
   lines: { type: 'string', description: 'how many lines to show: a count of at least 1 (default 50), or `all`' },
   search: { type: 'string', description: 'only lines containing this text, upper or lower case' },
   stream: { type: 'string', description: 'only one stream: stdout, stderr or system' },
@@ -139,6 +141,7 @@ async function workspacesDeclaring(serverId: string): Promise<string[]> {
 
 export interface LogsInput {
   id?: string
+  all?: boolean
   lines?: string
   search?: string
   stream?: string
@@ -163,6 +166,57 @@ function readFilter(input: LogsInput, isServerLog: boolean): LogFilter | { error
   return parseLogFilter(input)
 }
 
+/** Lines read of each log for `--all`: far more than the panel's search, yet never a gigabyte at once. */
+const ALL_DEPTH = 100_000
+
+/** The logs a workspace has on disk, a removed entry's included. */
+async function logsOnDisk(workspaceId: string): Promise<LogSource[]> {
+  const { workspaceJobsLogsDir, workspaceLogsDir } = await import('#src/helpers/paths')
+  const { LogFiles } = await import('#src/services/log-files')
+  return ([['server', workspaceLogsDir(workspaceId)], ['job', workspaceJobsLogsDir(workspaceId)]] as const).flatMap(([kind, dir]) => {
+    // Every rotation on disk is read, whatever the panel would keep now.
+    const files = new LogFiles(dir, () => ({ persist: true, maxBytes: Number.MAX_SAFE_INTEGER, keep: Number.MAX_SAFE_INTEGER }))
+    const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.endsWith('.log')).sort() : []
+    return names.map((name): LogSource => {
+      const id = name.slice(0, -'.log'.length)
+      return { workspaceId, kind, id, read: count => files.readTail(id, count) }
+    })
+  })
+}
+
+/** `logs --all`: the newest matching lines of every log, in the order they were written. Answers the refusal, if any. */
+async function runAllLogs(input: LogsInput, lines: number): Promise<string | null> {
+  if (input.id !== undefined)
+    return '--all reads every log, so it takes no id'
+  if (input.follow === true)
+    return '--follow watches one log, so it goes with an id and not with --all'
+  const filter = parseLogFilter(input)
+  if ('error' in filter)
+    return filter.error
+  const { workspacesPath } = await import('#src/helpers/paths')
+  const { readWorkspaceIds } = await import('#src/config/workspace-ids')
+  const known = readWorkspaceIds(workspacesPath) ?? ['default']
+  const asked = input.workspace?.trim()
+  if (asked && !known.includes(asked))
+    return `unknown workspace "${asked}" (known: ${known.join(', ')})`
+
+  const sources = (await Promise.all((asked ? [asked] : known).map(logsOnDisk))).flat()
+  const found = await searchLogs(sources, filter, { limit: lines === 0 ? Number.MAX_SAFE_INTEGER : lines, depth: ALL_DEPTH })
+  if (input.json === true) {
+    printJson(found)
+    return null
+  }
+  if (found.lines.length === 0) {
+    process.stdout.write(`${dim(sources.length === 0 ? 'no logs yet' : `no line matches in ${sources.length} logs`)}\n`)
+    return null
+  }
+  if (found.matched > found.lines.length)
+    process.stdout.write(`${dim(`the last ${found.lines.length} of ${found.matched} lines`)}\n`)
+  for (const { workspaceId, kind, id, ts, stream, text } of found.lines)
+    process.stdout.write(`${dim(formatDateTimeIso(ts))} ${bold(`${workspaceId}/${id}`)}${dim(`${kind === 'job' ? ' (job)' : ''}${stream === 'stdout' ? '' : ` [${stream}]`}`)} ${text}\n`)
+  return null
+}
+
 export async function runLogs(input: LogsInput): Promise<void> {
   const { followLog, logLines, readLog } = await import('#src/helpers/daemon-log')
   const refuse = (message: string): void => {
@@ -173,6 +227,10 @@ export async function runLogs(input: LogsInput): Promise<void> {
   if ('error' in count)
     return refuse(count.error)
   const lines = count.lines
+  if (input.all === true) {
+    const problem = await runAllLogs(input, lines)
+    return problem === null ? undefined : refuse(problem)
+  }
   const target = await resolveTarget({ id: input.id, workspace: input.workspace })
   if ('error' in target)
     return refuse(target.error)
@@ -292,7 +350,7 @@ export const logsCommand = defineCommand({
   args: logsArgs,
   async run({ args }) {
     try {
-      await runLogs({ id: args.id, lines: args.lines, search: args.search, stream: args.stream, since: args.since, timestamps: args.timestamps, follow: args.follow, json: args.json, workspace: args.workspace })
+      await runLogs({ id: args.id, all: args.all, lines: args.lines, search: args.search, stream: args.stream, since: args.since, timestamps: args.timestamps, follow: args.follow, json: args.json, workspace: args.workspace })
     }
     catch (error) {
       fail(errorMessage(error))

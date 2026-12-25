@@ -92,9 +92,11 @@ export {
   logHistoryQuerySchema,
   logHistoryViewSchema,
   logPageQuerySchema,
+  logSearchQuerySchema,
+  logSearchViewSchema,
   logServersViewSchema,
 } from './contracts/logs'
-export type { JobLogView, LogCursor, LogHistoryView, LogServerView } from './contracts/logs'
+export type { JobLogView, LogCursor, LogHistoryView, LogMatch, LogSearchView, LogServerView } from './contracts/logs'
 
 export {
   proxyCertificateSchema,

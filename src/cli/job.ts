@@ -4,10 +4,11 @@ import { defineCommand } from 'citty'
 import { parseEntryRef, workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { jobAddCommand, jobEditCommand, jobRmCommand } from '#src/cli/job-config'
-import { matchesLog, parseSearch } from '#src/cli/log-filter'
+import { parseSearch } from '#src/cli/log-filter'
 import { parseLines } from '#src/cli/logs'
 import { liveControl } from '#src/cli/panel-api'
 import { plainId, readRef, unknownRefusal } from '#src/cli/server-ref'
+import { matchesLog } from '#src/services/log-search'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**

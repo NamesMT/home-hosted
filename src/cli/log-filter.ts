@@ -1,24 +1,9 @@
-/** Which lines `logs` and `job log` print: the flags, checked, and the test each line has to pass. */
+import type { LogFilter } from '#src/services/log-search'
 
-import { stripVTControlCharacters } from 'node:util'
+/** Which lines `logs` and `job log` print: the flags, checked. `matchesLog` is the test each line has to pass. */
 
 const STREAMS = ['stdout', 'stderr', 'system']
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const
-
-export interface LogFilter {
-  /** Lower case. */
-  search?: string
-  stream?: string
-  /** Epoch milliseconds, inclusive. */
-  since?: number
-}
-
-/** One stored line; a panel console line, or a row that does not parse, is only its text. */
-export interface LogRow {
-  text: string
-  stream?: string
-  ts?: number
-}
 
 export function parseSearch(raw: string | undefined): { search?: string } | { error: string } {
   if (raw === undefined)
@@ -65,11 +50,4 @@ export function parseLogFilter(input: { search?: string, stream?: string, since?
     filter.since = since.since
   }
   return filter
-}
-
-/** A row with no stream or time cannot be placed by one, so such a filter leaves it out. */
-export function matchesLog(row: LogRow, filter: LogFilter): boolean {
-  return (filter.stream === undefined || row.stream === filter.stream)
-    && (filter.since === undefined || (row.ts !== undefined && row.ts >= filter.since))
-    && (filter.search === undefined || stripVTControlCharacters(row.text).toLowerCase().includes(filter.search))
 }

@@ -79,7 +79,7 @@ Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowin
 | scope | what it allows |
 | --- | --- |
 | `read` | state, configuration, logs, metrics and live feeds; not account administration or archive downloads |
-| `logs` | server and job output, including the MCP tools `server_logs` and `job_log`, without general `read` access |
+| `logs` | server and job output, including the MCP tools `server_logs`, `search_logs` and `job_log`, without general `read` access |
 | `lifecycle` | `read` plus start, stop, restart, deploy, free a port, clear logs and run or stop jobs |
 | `config` | server, job, workspace and settings writes, and backups (only without a workspace limit). **This is command execution:** it writes what an entry or job runs, and the panel runs it |
 | `proxy` | the reverse proxy: the engine, its routes and its certificates |
