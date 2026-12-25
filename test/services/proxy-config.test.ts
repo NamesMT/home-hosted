@@ -442,6 +442,23 @@ describe('renderCaddyConfig', () => {
     ])
   })
 
+  it('lets the engine install its root in the trust store only while a local-only name is served', () => {
+    const pkiFor = (...routes: Array<[host: string, tls: 'auto' | 'manual' | 'off']>): unknown => (render({
+      config: config({ email: 'me@example.com' }),
+      admin: unixAdmin,
+      engineDir: '/state/engine',
+      manual: [],
+      acme: { email: 'me@example.com', staging: false, subjects: routes.filter(([host]) => host === 'git.example.com').map(([host]) => host) },
+      routes: routes.map(([host, tls]) => ({ host, path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls })),
+    }).apps as any).pki
+    const never = { certificate_authorities: { local: { install_trust: false } } }
+
+    expect(pkiFor(['git.example.com', 'auto'])).toEqual(never)
+    expect(pkiFor(['nas.lan', 'manual'], ['plain.lan', 'off']), 'an uploaded pair and plain HTTP need no root').toEqual(never)
+    expect(pkiFor(['git.example.com', 'auto'], ['nas.lan', 'auto']), 'Caddy installs by default').toBeUndefined()
+    expect(pkiFor(['plain.lan', 'off']), 'naming the app would create a CA nothing uses').toBeUndefined()
+  })
+
   it('keeps a local name out of the ACME policy beside a public one', () => {
     const rendered = render({
       config: config({ email: 'me@example.com' }),

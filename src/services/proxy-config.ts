@@ -306,12 +306,19 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   if (policies.length > 0)
     tlsApp.automation = { policies }
 
+  // The internal issuer loads Caddy's `pki` app, which adds its root to this machine's trust store unless
+  // told not to. Only a local-only name is worth that; the fallback certificates are untrusted either way.
+  const pki = managed.length > 0 && localNames.length === 0
+    ? { pki: { certificate_authorities: { local: { install_trust: false } } } }
+    : {}
+
   return {
     admin: adminBlock(admin),
     storage: { module: 'file_system', root: `${engineDir}/data` },
     logging: { logs: { default: { level: 'INFO' } } },
     apps: {
       ...(Object.keys(tlsApp).length === 0 ? {} : { tls: tlsApp }),
+      ...pki,
       http: {
         http_port: config.httpPort,
         https_port: config.httpsPort,

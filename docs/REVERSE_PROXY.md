@@ -123,12 +123,33 @@ reason) · *local* (the engine CA) · *uploaded*. A certificate that nears its e
 
 ### The engine's root certificate
 
-For its own CA the engine — not the panel — adds a root to this machine's **trust store**
-(`/etc/ssl/certs` on Linux, the login keychain on macOS, `certutil` on Windows); that is why a browser
-here trusts a `.lan` name. On Linux the first start needs `sudo` once, and the engine logs
-`installing root certificate (you might be prompted for password)`. It is one root per engine data
-directory, so **a second home-hosted home on one machine installs a second one**, and deleting a
-home's `.hh` does not remove it.
+A route with `tls: "auto"` on a **local-only name** (`gitea.lan`, an IP) is signed by the engine's own
+CA. For a browser on this machine to trust it, the engine — not the panel — adds that CA's root to the
+**trust store**: the system's (`/etc/ssl/certs` on Linux, the login keychain on macOS, `certutil` on
+Windows), and Firefox's and Java's where it finds them. **Without such a route nothing is added**: the
+certificate shown for an unknown or not-yet-issued name stays untrusted, on this machine too.
+
+<details>
+<summary>When it is installed, and how to remove it</summary>
+
+- The root is installed when the first local-only route is applied, with no engine restart. On Linux that
+  needs `sudo`: the engine logs `installing root certificate (you might be prompted for password)`, and
+  if it cannot, it logs the failure and serves the route with a certificate this machine does not trust.
+- It is one root per engine data directory, so **a second home-hosted home on one machine installs a
+  second one**.
+- **It is never removed for you**, not when the last local-only route goes and not when you delete the
+  home's `.hh`. Releases before 0.28 installed it for any HTTPS route, so it may be there without a
+  local-only name. To remove it, before deleting `.hh`:
+
+  ```bash
+  cd "${HHOSTED_HOME:-$HOME/.home-hosted}/.hh/.proxy"
+  ./bin/hh-caddy untrust --cert engine/data/pki/authorities/local/root.crt
+  ```
+
+  It asks for your password where the system store needs it. While a local-only route is served, the
+  engine adds the root again at its next start or configuration change.
+
+</details>
 
 ## Uploaded certificates
 
