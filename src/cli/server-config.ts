@@ -30,12 +30,18 @@ export const patchArgs = {
   patch: { type: 'string', description: 'a JSON file of fields to change, or - for stdin' },
 } as const
 
-/** `--set`/`--unset`/`--patch` from raw argv: citty keeps only the last of a repeated flag. */
+/** Servers only: a job has no deploy. */
+export const deployStepArg = {
+  'deploy-step': { type: 'string', description: 'one deploy step as a command line, e.g. "pnpm install"; repeat it in order for the whole list' },
+} as const
+
+/** `--set`/`--unset`/`--patch`, and a server's `--deploy-step`, from raw argv: citty keeps only the last of a repeated flag. */
 export function patchFlagsFrom(rawArgs: readonly string[], patch: unknown): PatchFlags {
   return {
     set: repeatedFlag(rawArgs, 'set'),
     unset: repeatedFlag(rawArgs, 'unset'),
     ...(typeof patch === 'string' && patch.length > 0 ? { patch } : {}),
+    deploySteps: repeatedFlag(rawArgs, 'deploy-step'),
   }
 }
 
@@ -236,7 +242,7 @@ async function afterEdit(id: string, workspace: string | undefined, flag: string
 
 export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean }): Promise<void> {
   if (!hasPatchFlags(flags))
-    fail(`nothing to change: pass --set key=value, --unset key or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
+    fail(`nothing to change: pass --set key=value, --unset key, --deploy-step or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
   const current = await currentEntry(id, 'edit', options.workspace)
   const { SERVER_MERGE_KEYS } = await import('#src/config/patch')
   const built = buildPatch(flags, { current, mergeKeys: SERVER_MERGE_KEYS })
@@ -325,7 +331,7 @@ export const showCommand = defineCommand({
 
 export const editCommand = defineCommand({
   meta: { name: 'edit' },
-  args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
+  args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, ...deployStepArg, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
   run: async ({ args, rawArgs }) => {
     await runEdit(plainId(requireId(args.id, 'edit <id> --set key=value'), 'edit', ' --set key=value'), patchFlagsFrom(rawArgs, args.patch), {
       workspace: args.workspace?.trim(),

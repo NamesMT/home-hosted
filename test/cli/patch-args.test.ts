@@ -7,6 +7,8 @@ import { serverPatchSchema } from '#src/shared/contracts'
 describe('repeatedFlag', () => {
   it('collects every occurrence in either spelling, and stops at `--`', () => {
     expect(repeatedFlag(['web', '--set', 'a=1', '--set=b=2', '--', '--set', 'c=3'], 'set')).toEqual(['a=1', 'b=2'])
+    expect(repeatedFlag(['web', '--set'], 'set'), 'a missing value is refused later, not skipped').toEqual([''])
+    expect(repeatedFlag(['web', '--set', '--', 'node'], 'set')).toEqual([''])
   })
 })
 
@@ -50,6 +52,27 @@ describe('buildPatch', () => {
     expect(build([], ['env'])).toMatchObject({ patch: { env: {} } })
     expect(build([], ['args'])).toMatchObject({ patch: { args: [] } })
     expect(build([], ['health'])).toMatchObject({ error: expect.stringContaining('one by one') })
+  })
+
+  const steps = (deploySteps: string[], set: string[] = [], patch?: string, deploy?: unknown) =>
+    buildPatch({ set, unset: [], deploySteps, ...(patch === undefined ? {} : { patch }) }, { current: { ...current, ...(deploy === undefined ? {} : { deploy }) }, mergeKeys: SERVER_MERGE_KEYS, read: () => patch! })
+
+  it('takes one command line per --deploy-step, in order, beside the other deploy fields', () => {
+    expect(steps(['git pull', 'sh -c "pnpm i && pnpm build"'], ['deploy.restart=false'])).toMatchObject({ patch: { deploy: { steps: [
+      { command: 'git', args: ['pull'] },
+      { command: 'sh', args: ['-c', 'pnpm i && pnpm build'] },
+    ], restart: false } } })
+    // The list is replaced, and the rest of a stored deploy stays.
+    expect(steps(['make'], [], undefined, { steps: [{ command: 'old' }], restart: false, secretEnv: ['A'] })).toMatchObject({ patch: { deploy: { steps: [{ command: 'make', args: [] }], restart: false, secretEnv: ['A'] } } })
+    expect(steps(['make'], [], '{"deploy":{"secretEnv":["A"]}}')).toMatchObject({ patch: { deploy: { steps: [{ command: 'make' }], secretEnv: ['A'] } } })
+  })
+
+  it('refuses a --deploy-step no shell would run as typed, and steps given twice', () => {
+    for (const [line, reason] of [['', 'needs a command'], ['sh -c "x', 'never closed'], ['pnpm i && pnpm build', '"&&" would be an argument'], ['make > out.log', '">"'], ['NODE_ENV=production make', 'not a variable']] as const)
+      expect(steps([line]), line).toMatchObject({ error: expect.stringContaining(reason) })
+    expect(steps(['make'], ['deploy={"steps":[]}'])).toMatchObject({ error: expect.stringContaining('not both') })
+    expect(steps(['make'], ['deploy.steps=[]'])).toMatchObject({ error: expect.stringContaining('not both') })
+    expect(steps(['make'], [], '{"deploy":{"steps":[]}}')).toMatchObject({ error: expect.stringContaining('not both') })
   })
 
   it('never writes through an object\'s machinery', () => {

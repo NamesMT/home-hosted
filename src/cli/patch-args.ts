@@ -9,6 +9,7 @@
 import type { type } from 'arktype'
 import fs from 'node:fs'
 import { errorMessage } from '#src/shared/error-message'
+import { splitStepLine } from '#src/shared/step-line'
 
 export interface PatchFlags {
   /** Every `--set` value, in order. */
@@ -17,6 +18,8 @@ export interface PatchFlags {
   unset: string[]
   /** `--patch`: a JSON file, or `-` for stdin. */
   patch?: string
+  /** Every `--deploy-step`: one command line per step, together the whole `deploy.steps`. */
+  deploySteps?: string[]
 }
 
 /** The value of each occurrence of a repeatable flag (`--set a=1 --set=b=2`), from raw argv words. */
@@ -27,9 +30,9 @@ export function repeatedFlag(words: readonly string[], name: string): string[] {
     if (word === '--')
       break
     if (word === `--${name}`) {
+      // A flag that ends the line is an empty value, which its reader refuses, not one to skip silently.
       const value = words[index + 1]
-      if (value !== undefined)
-        values.push(value)
+      values.push(value === undefined || value === '--' ? '' : value)
       index += 1
     }
     else if (word.startsWith(`--${name}=`)) {
@@ -83,6 +86,26 @@ function setPath(target: Record<string, unknown>, key: string, value: unknown): 
   return null
 }
 
+/** What only a shell acts on. A step has none, so passing one on would hand it over as a plain argument. */
+const SHELL_WORD = /^(?:&&?|\|\|?|;|\d*[<>].*|&>.*)$|;$/
+
+/** One `--deploy-step` as a step, or why it cannot be one. */
+export function parseDeployStep(line: string): { command: string, args: string[] } | { error: string } {
+  const problem = (why: string): { error: string } => ({ error: `--deploy-step ${JSON.stringify(line)}: ${why}` })
+  const words = splitStepLine(line)
+  if (!Array.isArray(words))
+    return problem(words.error)
+  const [command, ...args] = words
+  if (command === undefined || command.text.trim().length === 0)
+    return problem('it needs a command, e.g. --deploy-step "pnpm build"')
+  const operator = words.find(word => !word.quoted && SHELL_WORD.test(word.text))
+  if (operator !== undefined)
+    return problem(`no shell runs a step, so "${operator.text}" would be an argument — give each command its own --deploy-step, or quote it`)
+  if (!command.quoted && /^[A-Z_]\w*=/i.test(command.text))
+    return problem(`no shell runs a step, so "${command.text}" is not a variable — set it in the server's env`)
+  return { command: command.text, args: args.map(word => word.text) }
+}
+
 export interface BuiltPatch {
   patch: Record<string, unknown>
   /** Keys set from a JSON-looking value, and the text it was typed as. */
@@ -130,6 +153,21 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
     if (reserved !== undefined)
       return { error: `--patch ${flags.patch}: "${reserved}" is not a field` }
     patch = { ...patch, ...(parsed as Record<string, unknown>) }
+  }
+  if (flags.deploySteps !== undefined && flags.deploySteps.length > 0) {
+    // Before `--set`, so `deploy.restart` and `deploy.secretEnv` still combine with it.
+    const given = patch.deploy as { steps?: unknown } | null | undefined
+    const keys = [...flags.set.map(entry => entry.split('=')[0]!), ...flags.unset]
+    if ((given !== undefined && given?.steps !== undefined) || keys.some(key => /^deploy(?:\.steps(?:\..*)?)?$/.test(key)))
+      return { error: '--deploy-step is the whole list of steps — give them there or in --set/--patch, not both' }
+    const steps = []
+    for (const line of flags.deploySteps) {
+      const step = parseDeployStep(line)
+      if ('error' in step)
+        return step
+      steps.push(step)
+    }
+    patch.deploy = { ...structuredClone((given ?? options.current?.deploy ?? {}) as object), steps }
   }
   /** Seed a replaced-whole field from its current value before writing inside it. */
   const seed = (key: string): string | null => {
@@ -224,7 +262,7 @@ export async function validatePatch<T>(schema: (value: unknown) => T | type.erro
 
 /** Whether any of these flags was given: a command that takes them refuses to do nothing. */
 export function hasPatchFlags(flags: PatchFlags): boolean {
-  return flags.set.length > 0 || flags.unset.length > 0 || flags.patch !== undefined
+  return flags.set.length > 0 || flags.unset.length > 0 || flags.patch !== undefined || (flags.deploySteps?.length ?? 0) > 0
 }
 
 /**

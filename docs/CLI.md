@@ -124,6 +124,7 @@ home-hosted ls --port 4000                                   # who declares the 
 home-hosted show web                                         # the whole declaration, and its live state
 home-hosted show web --events 20                             # what happened to it, newest last
 home-hosted edit web --set port=4001 --set env.LOG=debug     # any field; one key of env, the rest kept
+home-hosted edit web --deploy-step 'git pull' --deploy-step 'pnpm install' --deploy-step 'pnpm build'
 home-hosted edit web --unset env.LOG --set health.http.path=/healthz
 home-hosted edit web --patch changes.json                    # or --patch - for stdin; --dry-run to check
 home-hosted rm web                                           # stops it, then removes it (asks; --yes)
@@ -168,6 +169,12 @@ the same schema as `PATCH /api/servers/:id`:
   (`args`, `dependsOn`) is set whole: `--set 'args=["server.js"]'`. `--unset env` or `--unset args`
   empties it.
 - `--patch` takes a JSON object of fields, the same body the API takes.
+- `--deploy-step` (also on `add`) takes one [deploy](#deploying) step as a command line. Repeat it in
+  order: together they are the whole list, replacing the old one with its `cwd`s and timeouts, while
+  `deploy.restart` and `deploy.secretEnv` stay. Quotes group words and nothing is expanded, because no
+  shell runs a step: `&&`, `>` or `X=1 cmd` is refused. When you need a shell, ask for one:
+  `--deploy-step "sh -c 'a && b'"`. It combines with `--set deploy.restart=false`, but not with a second
+  list of steps in `--set` or `--patch`.
 - `add` takes `--set` and `--patch` too, over its own flags. The id cannot change.
 
 A running process keeps its old settings until `restart`; `edit` says whether this change needs one.

@@ -170,8 +170,12 @@ environment (but [not its secrets](#secrets-and-deploy-steps)), then a restart:
 }
 ```
 
-Run it with `home-hosted deploy <id>`, **Deploy** on the card, or `POST /api/servers/:id/deploy`; all
-three wait for the outcome.
+Declare the steps from a shell with `home-hosted add` or `edit` and one
+[`--deploy-step`](./CLI.md#declaring-servers) per step.
+
+Run it with `home-hosted deploy <id>`, **Deploy** on the card, or `POST /api/servers/:id/deploy`. All
+three wait for the steps and for the restart to begin. Only the command goes on to wait until the server
+is [healthy](./CLI.md#deploying).
 
 - **A failed step stops the sequence** and **leaves the running process alone** — the card says it is
   still the previous version, and the failure is recorded and notified like a crash.

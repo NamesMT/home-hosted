@@ -37,6 +37,22 @@ describe.concurrent('server declarations from the CLI, panel down', () => {
     expect((await runCli(['show', 'web'])).stderr).toContain('unknown server "web"')
   })
 
+  it('declares deploy steps on add and replaces them on edit, and refuses a deploy secret the entry does not declare', async ({ runCli }) => {
+    const deploy = async () => JSON.parse((await runCli(['show', 'web', '--json'])).stdout).server.config.deploy
+    const added = await runCli(['add', 'web', '--secret-env', 'NPM_TOKEN', '--deploy-step', 'git pull', '--deploy-step=pnpm install', '--set', 'deploy.secretEnv=["NPM_TOKEN"]', '--', 'node', 'server.js'])
+    expect(added.status, added.output).toBe(0)
+    expect(await deploy()).toMatchObject({ steps: [{ command: 'git', args: ['pull'] }, { command: 'pnpm', args: ['install'] }], restart: true, secretEnv: ['NPM_TOKEN'] })
+
+    const edited = await runCli(['edit', 'web', '--deploy-step', 'make'])
+    expect(edited.status, edited.output).toBe(0)
+    expect(await deploy()).toMatchObject({ steps: [{ command: 'make', args: [] }], secretEnv: ['NPM_TOKEN'] })
+
+    const refused = await runCli(['edit', 'web', '--set', 'deploy.secretEnv=["OTHER"]'])
+    expect(refused).toMatchObject({ status: 1, stdout: '' })
+    expect(refused.stderr).toContain('deploy.secretEnv names "OTHER"')
+    expect((await runCli(['edit', 'web', '--deploy-step'])).status).toBe(1)
+  })
+
   it('warns about a secret in plain env without printing it, and prints commands that move it', async ({ runCli }) => {
     const added = await runCli(['add', 'bot', '--secret-env', 'OTHER', '--set', 'env.BOT_TOKEN=hunter2', '--', 'node', 'bot.js'])
     expect(added.status, added.output).toBe(0)

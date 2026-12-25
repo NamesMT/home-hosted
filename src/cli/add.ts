@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { defineCommand, parseArgs } from 'citty'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
-import { envSecretNote, patchArgs, patchFlagsFrom } from '#src/cli/server-config'
+import { deployStepArg, envSecretNote, patchArgs, patchFlagsFrom } from '#src/cli/server-config'
 import { plainId } from '#src/cli/server-ref'
 import { commaList, decimalPort } from '#src/cli/values'
 import { errorMessage } from '#src/shared/error-message'
@@ -22,6 +22,7 @@ export const addArgs = {
   autostart: { type: 'boolean', description: 'start it whenever the panel starts' },
   secretEnv: { type: 'string', description: 'declare a secret environment variable (repeatable, or comma-separated)' },
   ...patchArgs,
+  ...deployStepArg,
 } as const
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
@@ -36,7 +37,7 @@ export interface AddInput {
   /** Every `--secret-env` value, each possibly a comma list. */
   secretEnv?: string[]
   command: string[]
-  /** `--set`/`--unset`/`--patch`: any other field, applied over the flags above. */
+  /** `--set`/`--unset`/`--patch`/`--deploy-step`: any other field, applied over the flags above. */
   fields?: import('#src/cli/patch-args').PatchFlags
 }
 
