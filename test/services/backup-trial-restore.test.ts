@@ -164,7 +164,7 @@ describe('a trial restore', () => {
     const archive = await take(fixture)
     const dir = path.dirname(archive)
     const unpacked = () => fs.readdirSync(dir).filter(name => /^\.(?:test|staging)-/.test(name))
-    for (const command of [['test', path.basename(archive)], ['create', '--confirm']]) {
+    for (const command of [['test', path.basename(archive)], ['create', '--all', '--confirm']]) {
       const [executable, ...argv] = cliArgv(['backup', ...command], fixture.home)
       const child = spawn(executable, argv, { stdio: 'ignore' })
       const ended = once(child, 'exit')
