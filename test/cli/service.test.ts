@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { detectContainer, isServiceOurs, launchdPlist, managerCommands, renderService, runService, scheduledTaskXml, serviceDir, serviceEntry, servicePath, serviceUser, startupCmd, startupCommandLine, systemdUnit, windowsArg } from '#src/cli/service'
 import { runCli } from '../support/run-cli'
 
@@ -231,6 +231,36 @@ describe('installing', () => {
     expect(printed).toBe(launchdPlist(spec))
     expect(calls).toEqual([])
     expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  it('refuses to install beside a running panel, which the service could only fail against', async () => {
+    const dir = scratch()
+    const { run, calls } = recorder()
+    const { clearRuntime, writeRuntime } = await import('#src/helpers/daemon')
+    const { dataRoot, daemonLogPath } = await import('#src/helpers/paths')
+    const runtime = { version: '0.0.0', pid: process.pid, url: 'http://127.0.0.1:1', probeUrl: 'http://127.0.0.1:1', protocol: 'http' as const, port: 1, bindHost: '127.0.0.1', startedAt: Date.now(), projectDir: dir, dataRoot, configPath: '', logFile: daemonLogPath, token: 'x' }
+    fs.mkdirSync(path.join(dataRoot, '.hh'), { recursive: true })
+    writeRuntime(runtime)
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('refused')
+    })
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const install = (scope: 'user' | 'startup', platform: 'linux' | 'win32') =>
+      runService({ action: 'install', scope, print: false, platform, container: null, targetDir: dir, run, spec: { ...spec, scope }, out: () => {} }, 'unused')
+    try {
+      await expect(install('user', 'linux')).rejects.toThrow('refused')
+      expect(String(stderr.mock.calls[0]![0])).toMatch(/already running .* down` first/)
+      expect(fs.readdirSync(dir)).toEqual([])
+      expect(calls).toEqual([])
+      // Nothing starts until the next logon, so there is nothing to collide with.
+      await install('startup', 'win32')
+      expect(fs.readdirSync(dir)).toEqual(['home-hosted.cmd'])
+    }
+    finally {
+      exit.mockRestore()
+      stderr.mockRestore()
+      clearRuntime(runtime)
+    }
   })
 
   it('names the manager commands for removal and status', () => {

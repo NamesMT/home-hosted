@@ -603,6 +603,14 @@ export async function runService(options: ServiceOptions, entry: string): Promis
   // Refused over an existing one: it may have been edited, and re-registering is an unasked restart.
   if (fs.existsSync(file))
     fail(`already installed at ${file} — \`${invocation()} service uninstall${options.scope === 'system' ? ' --system' : ''}\` first, or edit it there`)
+  // The manager would start a second panel, which exits 1 at once and is retried for as long as this one runs.
+  // `--startup` starts nothing now, and at logon its `up` finds a running panel and leaves it.
+  if (options.scope !== 'startup') {
+    const { readRuntime, runtimeIsAlive } = await import('#src/helpers/daemon')
+    const running = readRuntime()
+    if (running !== null && await runtimeIsAlive(running))
+      fail(`the panel is already running (pid ${running.pid}) and a service cannot take it over — \`${invocation()} down\` first, then install again: the service starts it`)
+  }
   try {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(file, rendered.bytes, { mode: 0o644 })

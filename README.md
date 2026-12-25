@@ -154,7 +154,8 @@ hh service status               # installed? running?
 hh service uninstall
 ```
 
-The unit runs `up --foreground` and restarts the panel only after a failure; persistent entries keep
+If the panel is already running, `hh down` first: `install` does not take it over. The unit runs
+`up --foreground` and restarts the panel only after a failure; persistent entries keep
 running when it stops. On Linux, a user service waits for a login after a reboot unless you run
 `loginctl enable-linger`. Windows without an administrator, `--print`, containers:
 [CLI.md](./docs/CLI.md#starting-at-boot).

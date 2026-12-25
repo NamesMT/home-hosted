@@ -607,6 +607,10 @@ If an older service points into a versioned `.pnpm` directory, run `service unin
   the wait.
 - **On Windows, registering any scheduled task needs an administrator.** Without one, use `--startup`:
   it starts at logon and has **no restart policy**.
+- **It does not take over a panel you started with `up`.** `install` is refused while this home's panel
+  runs: run `down`, then `service install`, which starts it again under the service. `down` stops your
+  servers, and the new panel starts the ones marked `autostart`; persistent ones keep running.
+  `--startup` starts nothing until the next logon, so it installs beside a running panel.
 - An install over an existing unit is refused. `status` and `uninstall` act only on a file this
   command wrote; anything else is reported and left alone.
 - **Inside a container, `install` refuses** — a boot entry there is never seen by the host. Use the
