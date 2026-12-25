@@ -39,12 +39,18 @@ export function writeServerSecrets(runtime: WorkspaceRuntime, id: string, body: 
 
 /**
  * A deploy as the API answers it. A failed step is an error whose code a script branches on; a refused
- * restart is not, because the steps did run: `restart` carries it.
+ * restart is not, because the steps did run: `restart` carries it. A step's output can hold what a log holds, so
+ * only a caller that `readsLogs` of this server gets it.
  */
-export async function deployAndWait(runtime: WorkspaceRuntime, id: string, origin: ActionOrigin): Promise<DeployResponse> {
+export async function deployAndWait(runtime: WorkspaceRuntime, id: string, origin: ActionOrigin, readsLogs: boolean): Promise<DeployResponse> {
   const result = await runtime.supervisor.deploy(id, origin)
   if (result.ok)
     return { ok: true, ...(result.restart === undefined ? {} : { restart: result.restart }) }
   const status = result.code === 'UNKNOWN_SERVER' ? 404 : result.code === 'NO_DEPLOY' ? 400 : 409
-  throw new DetailedError(result.error ?? 'the deploy failed', { statusCode: status, code: result.code ?? 'DEPLOY_FAILED' })
+  const { output, ...step } = result.failure ?? {}
+  throw new DetailedError(result.error ?? 'the deploy failed', {
+    statusCode: status,
+    code: result.code ?? 'DEPLOY_FAILED',
+    ...(result.failure === undefined ? {} : { detail: { ...step, ...(readsLogs ? { output } : { outputHidden: true }) } }),
+  })
 }

@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -106,6 +107,61 @@ describe('running a deploy', () => {
     expect(outcome.ok).toBe(false)
     expect(outcome.error).toContain('stopped')
     expect(fs.existsSync(out)).toBe(false)
+  })
+
+  describe('the failed step\'s last lines', () => {
+    const js = (code: string, more: Record<string, unknown> = {}) => ({ command: process.execPath, args: ['-e', code], ...more })
+
+    async function failing(steps: Array<ReturnType<typeof js>>, secretEnv: string[] = [], context: Record<string, unknown> = {}) {
+      const { config } = configWith(await scratch(), steps)
+      const outcome = await runDeploy({ ...config as object, secretEnv, deploy: { ...(config as { deploy: object }).deploy, secretEnv } } as never, { cancelled: () => false }, { log: () => {}, env: () => ({}), ...context })
+      expect(outcome.ok).toBe(false)
+      return outcome.failure!
+    }
+
+    it('are its own, not an earlier step\'s, bounded, and include an unfinished last line', async () => {
+      const failure = await failing([
+        js('console.log("from step one")'),
+        js('for (let i = 0; i < 100; i++) console.log("line " + i); process.stderr.write("the reason"); process.exitCode = 3'),
+      ])
+      expect(failure).toMatchObject({ step: 2, steps: 2, exitCode: 3 })
+      expect(failure.command).toContain(process.execPath)
+      expect(failure.output).toHaveLength(15)
+      expect(failure.output).toContain('line 99')
+      expect(failure.output).toContain('the reason')
+      expect(failure.output!.join()).not.toContain('step one')
+
+      const wide = await failing([js('for (let i = 0; i < 20; i++) console.log("\\u{1F600}".repeat(5000)); process.exitCode = 1')])
+      expect(Buffer.byteLength(wide.output!.join('\n'))).toBeLessThanOrEqual(4096)
+      expect(wide.output!.length).toBeGreaterThan(0)
+      expect(Math.max(...wide.output!.map(line => line.length))).toBeLessThanOrEqual(401)
+    })
+
+    it('come with a timeout too, even when a process the step left behind holds its output open', async () => {
+      const failure = await failing([js('console.log("still waiting"); setInterval(() => {}, 1000)', { timeoutMs: 1500 })])
+      expect(failure).toMatchObject({ step: 1, timedOut: true, output: ['still waiting'] })
+      expect(failure).not.toHaveProperty('exitCode')
+
+      const started = Date.now()
+      const held = await failing([js('require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: "inherit" }).unref(); console.log("left one"); process.exit(1)')])
+      expect(held.output).toEqual(['left one'])
+      expect(Date.now() - started).toBeLessThan(5000)
+    }, 20_000)
+
+    it('carry no terminal control sequence, and what a redrawn line ended as', async () => {
+      const failure = await failing([js('console.log("\\x1b]0;title\\x07\\x1b[2J\\x1b[31mred\\x1b[0m"); console.log("10%\\r90%\\r"); process.exitCode = 1')])
+      expect(failure.output).toEqual(['red', '90%'])
+    })
+
+    it('mask the secrets the step got and the ones it did not, before a long line is cut', async () => {
+      const failure = await failing(
+        [{ ...js(''), args: ['-e', 'console.log("x".repeat(395) + process.env.NPM_TOKEN); console.log(process.env.API_KEY + " stored-secret key-line-one key-line-two " + process.env.MODE); process.exitCode = 1', 'stored-secret'] }],
+        ['NPM_TOKEN'],
+        { env: () => ({ NPM_TOKEN: 'granted-value', API_KEY: 'plain-env-key', MODE: 'production' }), secrets: () => ['stored-secret', 'key-line-one\nkey-line-two'] },
+      )
+      expect(failure.output).toEqual([`${'x'.repeat(395)}***`, '*** *** *** *** production'])
+      expect(failure.command).not.toContain('stored-secret')
+    })
   })
 
   it('refuses an entry with no steps', async () => {

@@ -94,7 +94,7 @@ function selfApi(self: AppSelf, c: Context, identity: AuthIdentity, origin: Acti
           ? error.detail.map(issue => (issue as { message?: unknown }).message).filter((text): text is string => typeof text === 'string').slice(0, 5)
           : []
         const message = error.message ?? `HTTP ${response.status}`
-        throw new McpApiError(issues.length === 0 ? message : `${message}: ${issues.join('; ')}`, response.status, error.code)
+        throw new McpApiError(issues.length === 0 ? message : `${message}: ${issues.join('; ')}`, response.status, error.code, error.detail)
       }
       return body
     },

@@ -231,11 +231,14 @@ home-hosted deploy web --json       # { server, ok, deployed, restart, status?, 
 - **The steps and the server are separate results.** When the server does not come up, the message says
   that the steps succeeded, and with `--json` `deployed` is `true` while `ok` is `false`. A failed step
   prints no document, only the reason on stderr.
+- **A failed step prints why:** its number, its command, its exit code or timeout, and
+  [its last lines](./SERVERS.md#when-a-step-fails), each after a `|`. A panel older than the CLI sends only
+  the number and the exit code; `logs <id>` has the rest.
 - A server that was stopped, or has `deploy.restart` off, is not restarted, so there is nothing to wait
   for and the command exits 0. A panel older than the CLI does not report its restart: the command says
   so instead of waiting.
 
-With the panel down it runs the same steps (`--json` is then `{ server, ok, failedStep?, error?, durationMs }`), records the deploy in the
+With the panel down it runs the same steps (`--json` is then `{ server, ok, failedStep?, error?, failure?, durationMs }`, with `failure` as in [API.md](./API.md#a-failed-deploy-step)), records the deploy in the
 [audit log](SECURITY.md#who-changed-what) and says nothing was restarted. A workspace that is no longer
 declared is refused, even with its files still on disk.
 
@@ -551,8 +554,8 @@ expect.
   returned `runId` to `last.runId` in `list_jobs` before reporting `last.outcome`.
 - **Verify the listener before using `free_port` or `freePort`.** Either can kill an unrelated
   process or stop a Docker container. A later startup failure does not undo the release.
-- **Output is marked as untrusted.** What a server or job printed (`server_logs`, `job_log`, and the crash
-  stderr in `get_server` and a failed wait) comes between a `BEGIN` and an `END UNTRUSTED OUTPUT` line that
+- **Output is marked as untrusted.** What a server or job printed (`server_logs`, `job_log`, a failed step's last
+  lines in `deploy_server`, and the crash stderr in `get_server` and a failed wait) comes between a `BEGIN` and an `END UNTRUSTED OUTPUT` line that
   name its source and share a random marker, new in every answer, so a log line cannot end the block.
   Terminal control sequences are removed. In structured content, `lastStderr` stays a list of strings and
   the two lines are its first and last items.

@@ -192,6 +192,30 @@ is [healthy](./CLI.md#deploying).
 The editor shows one step per line (`command arg "an arg with spaces"`) and keeps each line's `cwd` and
 `timeoutMs` by its position.
 
+### When a step fails
+
+Whoever ran the deploy sees the step's number, its command, how it ended and **its own last lines**: at
+most 15, each cut at 400 characters, 4 KiB in all. The whole output is in the server's log.
+
+<details>
+<summary>Who gets the lines, and what is masked</summary>
+
+- Only the answer to that one deploy carries them: in the CLI, on the card, from the API and from the MCP
+  tool. They are never in a notification, the history, the live state, the metrics or the audit log. With
+  `?wait=false` nobody gets them.
+- They need the right to read this server's logs. An account without it gets the step and its command,
+  and is told that the output was left out. Today every scope that can deploy also includes `logs`.
+- Terminal control sequences are removed, and of a line redrawn with `\r` (a progress bar) only the last
+  state is kept.
+- These values appear as `***`: the server's stored secrets, whether or not the step got them, and any
+  variable of the step whose name looks like a secret (`*_TOKEN`, `*_PASSWORD`, …) or is in `secretEnv`.
+- **The mask is a safety net, not a guarantee.** It finds only the exact value. It misses one that is
+  encoded, escaped, or split over lines, one shorter than 6 characters, and any secret the panel does not
+  know, such as one a step reads from a file or a variable with an ordinary name. **The server's log is
+  not masked.**
+
+</details>
+
 ### Secrets and deploy steps
 
 **A step does not get the entry's `secretEnv` values**, so an install script cannot read them from its

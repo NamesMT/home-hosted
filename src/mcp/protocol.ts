@@ -238,7 +238,7 @@ async function callTool(params: Record<string, unknown>, context: McpContext): P
   catch (error) {
     if (error instanceof McpApiError) {
       record({ outcome: 'refused', code: error.code, ...target })
-      return toolError(`${error.message}${error.code === undefined ? '' : ` (${error.code})`}`)
+      return toolError(`${error.message}${error.code === undefined ? '' : ` (${error.code})`}${error.after === undefined ? '' : `\n${error.after}`}`)
     }
     record({ outcome: 'refused', ...target })
     throw error

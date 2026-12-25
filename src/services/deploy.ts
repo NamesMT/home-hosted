@@ -1,12 +1,17 @@
 import type { ChildProcess } from 'node:child_process'
-import type { ServerConfig } from '#src/shared/contracts'
+import type { DeployFailure, ServerConfig } from '#src/shared/contracts'
 import path from 'node:path'
 import { projectDir } from '#src/helpers/paths'
 import { resolveTemplates } from '#src/helpers/template'
 import { forceKillTree, resolveCommand, resolveCwd, spawnManaged } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
+import { safeLine, StepOutput } from '#src/services/step-output'
 import { secretsWithheldFromDeploy } from '#src/shared/contracts'
+import { secretLookingEnv } from '#src/shared/env-secrets'
+
+/** How long a failed step's pipes may take to deliver the rest: a process it left behind can hold them open. */
+const DRAIN_MS = 500
 
 /**
  * Running an entry's `deploy` steps in order, in its own environment. Unlike a best-effort bootstrap,
@@ -18,6 +23,11 @@ export interface DeployOutcome {
   /** Which step failed, 1-based, and its message — absent on success. */
   failedStep?: number
   error?: string
+  /**
+   * The step that failed, with its last lines; absent when the deploy was stopped. The lines are for the
+   * caller alone, if it may read this server's logs: never for a notification, the history or a frame.
+   */
+  failure?: DeployFailure
   durationMs: number
 }
 
@@ -32,6 +42,8 @@ export interface DeployContext {
   env: (withhold: readonly string[]) => Record<string, string>
   /** The entry's config now: `env` reads the live one, so a secret declared mid-deploy is withheld too. */
   current?: () => ServerConfig
+  /** More values to mask in a failed step's last lines; the step's own secrets are masked anyway. */
+  secrets?: () => readonly string[]
   spawn?: typeof spawnManaged
   now?: () => number
 }
@@ -47,7 +59,7 @@ export async function runDeploy(
 ): Promise<DeployOutcome> {
   const now = context.now ?? Date.now
   const started = now()
-  const failed = (failedStep: number, error: string): DeployOutcome => ({ ok: false, failedStep, error, durationMs: now() - started })
+  const failed = (failedStep: number, error: string, failure?: DeployFailure): DeployOutcome => ({ ok: false, failedStep, error, ...(failure === undefined ? {} : { failure }), durationMs: now() - started })
   const deploy = config.deploy
   if (deploy === undefined || deploy === null || deploy.steps.length === 0)
     return { ok: false, error: 'this entry has no deploy steps', durationMs: 0 }
@@ -78,29 +90,56 @@ export async function runDeploy(
     const command = resolveCommand(step.command, cwd, projectDir)
     context.log('system', `deploy ${position}/${deploy.steps.length}: ${step.command} ${args.join(' ')}`.trim())
 
+    let env: Record<string, string> = {}
+    const printed = new StepOutput()
+    const failure = (how: Pick<DeployFailure, 'exitCode' | 'timedOut'> = {}): DeployFailure => {
+      const named = [...secretLookingEnv(env), ...config.secretEnv ?? []].map(name => env[name] ?? '')
+      const secrets = [...named, ...context.secrets?.() ?? []]
+      const line = [step.command, ...args].join(' ').replace(/\s+/g, ' ')
+      return { step: position, steps: deploy.steps.length, command: safeLine(line, secrets), ...how, output: printed.tail(secrets) }
+    }
+
     const emit: DeployContext['log'] = (stream, text) => {
-      if (text.trim().length > 0)
-        context.log(stream, `[deploy] ${text}`)
+      if (text.trim().length === 0)
+        return
+      printed.push(text)
+      context.log(stream, `[deploy] ${text}`)
     }
     const stdout = new LineSplitter(emit)
     const stderr = new LineSplitter(emit)
 
     let child: ChildProcess
     try {
-      child = spawnImpl({ command, args, cwd, env: context.env(withhold), withhold })
+      env = context.env(withhold)
+      child = spawnImpl({ command, args, cwd, env, withhold })
     }
     catch (error) {
       const message = (error as Error).message
       context.log('system', `deploy step ${position} could not start: ${message}`)
-      return failed(position, message)
+      return failed(position, message, failure())
     }
     cancel.onChild?.(child)
     child.stdout?.on('data', chunk => stdout.push('stdout', chunk))
     child.stderr?.on('data', chunk => stderr.push('stderr', chunk))
-    child.once('close', () => {
+    const flush = (): void => {
       stdout.flush('stdout')
       stderr.flush('stderr')
+    }
+    const closed = new Promise<void>((resolve) => {
+      child.once('close', () => {
+        flush()
+        resolve()
+      })
     })
+    /** `exit` can come before the last output; an unfinished last line counts too. */
+    const drain = async (): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([closed, new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, DRAIN_MS)
+      })])
+      clearTimeout(timer)
+      flush()
+    }
 
     let timedOut = false
     let exitCode: number | null = null
@@ -145,18 +184,20 @@ export async function runDeploy(
       return failed(position, 'the deploy was stopped')
     }
     if (timedOut) {
+      await drain()
       const message = `step ${position} timed out after ${step.timeoutMs}ms`
       context.log('system', `deploy failed: ${message}`)
-      return failed(position, message)
+      return failed(position, message, failure({ timedOut: true }))
     }
     if (spawnError !== null && exitCode === null) {
       context.log('system', `deploy step ${position} did not run: ${spawnError}`)
-      return failed(position, spawnError)
+      return failed(position, spawnError, failure())
     }
     if (exitCode !== 0) {
+      await drain()
       const message = `step ${position} exited with code ${exitCode}`
       context.log('system', `deploy failed: ${message}`)
-      return failed(position, message)
+      return failed(position, message, failure(exitCode === null ? {} : { exitCode }))
     }
     context.log('system', `deploy step ${position}/${deploy.steps.length} finished`)
   }

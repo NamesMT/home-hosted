@@ -1,5 +1,5 @@
 import type { Entry, StartResult, SupervisorContext } from '#src/services/supervisor/entry'
-import type { ActionOrigin, DeployResponse } from '#src/shared/contracts'
+import type { ActionOrigin, DeployFailure, DeployResponse } from '#src/shared/contracts'
 import { originOf, statusOf } from '#src/services/supervisor/entry'
 import { resolveSpawn } from '#src/services/supervisor/spawn'
 
@@ -8,8 +8,8 @@ export interface DeployContext extends SupervisorContext {
   restart: (id: string, origin: ActionOrigin) => Promise<StartResult>
 }
 
-/** `ok` is the steps' outcome alone; `restart` says what became of the restart after them. */
-export interface DeployResult { ok: boolean, restart?: DeployResponse['restart'], error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }
+/** `ok` is the steps' outcome alone; `restart` says what became of the restart after them; `failure` is for the caller alone. */
+export interface DeployResult { ok: boolean, failure?: DeployFailure, restart?: DeployResponse['restart'], error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }
 
 /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */
 export async function deployEntry(ctx: DeployContext, entry: Entry, options: Partial<ActionOrigin>): Promise<DeployResult> {
@@ -45,6 +45,8 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       // The env its spawn resolves, minus the secrets no step was given.
       env: withhold => resolveSpawn(ctx, entry, withhold).env,
       current: () => entry.config,
+      // All of them: a step without a secret can still print one it read from a file.
+      secrets: () => Object.values(ctx.options.serverEnv?.(id) ?? {}),
     })
 
     entry.deployChild = null
@@ -71,7 +73,7 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       ctx.notify(entry, 'deploy', entry.deployLastError ?? 'the deploy failed')
       ctx.log(entry, 'system', statusOf(entry) === 'running' ? 'deploy failed — the old process is still running' : 'deploy failed')
       ctx.publishServer(entry)
-      return { ok: false, error: entry.deployLastError ?? 'the deploy failed' }
+      return { ok: false, error: entry.deployLastError ?? 'the deploy failed', ...(outcome.failure === undefined ? {} : { failure: outcome.failure }) }
     }
 
     ctx.log(entry, 'system', 'deploy finished')

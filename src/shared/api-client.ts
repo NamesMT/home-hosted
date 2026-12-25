@@ -33,6 +33,15 @@ export interface RestoreOptions {
   exclude?: string[]
 }
 
+/** Any other refusal: its `message` is the panel's own sentence, its `detail` the structure behind it. */
+export class RequestError extends Error {
+  override name = 'RequestError'
+
+  constructor(message: string, readonly detail: unknown) {
+    super(message)
+  }
+}
+
 /** One JSON request, with the panel's error envelope turned into an `Error`. */
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -48,7 +57,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw new AuthRequiredError()
     if (response.status === 401 && isRecord(payload) && typeof payload.code === 'string' && LOCAL_ONLY_CODES.has(payload.code))
       throw new LocalOnlyError(failureMessage(payload, response.status), payload.code)
-    throw new Error(failureMessage(payload, response.status))
+    throw new RequestError(failureMessage(payload, response.status), isRecord(payload) ? payload.detail : undefined)
   }
 
   return payload as T

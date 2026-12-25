@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { Bind, LogLine, ServerView } from '@shared/contracts'
+import type { Bind, DeployFailure, LogLine, ServerView } from '@shared/contracts'
 import type { Outcome } from '@/composables/useControlPlane'
 import { parseBind } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
+import { deployFailureOf } from '@shared/deploy-failure'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
 import { serverKey } from '@shared/server-key'
@@ -19,6 +20,7 @@ import Sparkline from '@/components/Sparkline.vue'
 import StatusChip from '@/components/StatusChip.vue'
 import { unwatchLogs, useControlPlane, watchLogs } from '@/composables/useControlPlane'
 import { flash, useUi } from '@/composables/useUi'
+import { RequestError } from '@/lib/api'
 import {
   briefBytes,
   formatAgo,
@@ -135,7 +137,7 @@ const probeVerdict = computed(() => probeBand(responseMs.value))
 /** Whether this entry has deploy steps, and how its last deploy went. */
 const deploy = computed(() => props.server.deploy)
 /** With the server it is about: this view is reused for the next one chosen, and a deploy outlasts that. */
-const deployError = ref<{ key: string, text: string } | null>(null)
+const deployError = ref<{ key: string, text: string, failure?: DeployFailure | null } | null>(null)
 
 const jobError = ref<string | null>(null)
 
@@ -150,7 +152,7 @@ async function runDeploy(): Promise<void> {
       deployError.value = { key, text: `the steps finished, but the restart was refused: ${restart.error ?? 'unknown'}` }
   }
   catch (caught) {
-    deployError.value = { key, text: caught instanceof Error ? caught.message : String(caught) }
+    deployError.value = { key, text: caught instanceof Error ? caught.message : String(caught), failure: caught instanceof RequestError ? deployFailureOf(caught.detail) : null }
   }
   finally {
     busy.value = false
@@ -312,9 +314,19 @@ async function clearBuffer(): Promise<void> {
         </label>
       </div>
 
-      <p v-if="deployError?.key === serverKey(workspaceId, server.id)" class="note note--error">
+      <div v-if="deployError?.key === serverKey(workspaceId, server.id)" class="note note--error">
         {{ deployError.text }}
-      </p>
+        <template v-if="deployError.failure">
+          <pre class="crash-lines faint">{{ deployError.failure.command }}</pre>
+          <template v-if="deployError.failure.outputHidden">
+            your account may not read this server's logs, so the step's output is not shown
+          </template>
+          <template v-else-if="deployError.failure.output?.length">
+            its last lines:
+            <pre class="crash-lines">{{ deployError.failure.output.join('\n') }}</pre>
+          </template>
+        </template>
+      </div>
       <p v-if="jobError" class="note note--error">
         {{ jobError }}
       </p>

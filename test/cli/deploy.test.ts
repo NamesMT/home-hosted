@@ -71,11 +71,11 @@ describe('deploy offline', () => {
     const home = await homeWith({
       id: 'app',
       command: process.execPath,
-      deploy: { steps: [{ command: process.execPath, args: ['-e', 'process.exitCode = 4'] }], restart: false },
+      deploy: { steps: [{ command: process.execPath, args: ['-e', 'console.log("the reason"); process.exitCode = 4'] }], restart: false },
     })
     const run = runCli(['deploy', 'app'], { home })
     expect(run.status).toBe(1)
-    expect(run.output).toMatch(/code 4/)
+    expect(run.stderr).toMatch(/failed at step 1 of 1: exited with code 4\n {2}command: .*\n {2}its last lines:\n {2}\| the reason\n/)
   })
 
   it('records the deploy in the audit log, failed or not, and never what a step printed', async () => {

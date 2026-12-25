@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ServerView } from '@shared/contracts'
+import type { DeployFailure, ServerView } from '@shared/contracts'
 import type { ServerSeries } from '@/lib/telemetry'
 import {
   CircleAlert,
@@ -15,6 +15,7 @@ import {
 } from '@lucide/vue'
 import { cpuCapacity } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
+import { deployFailureOf } from '@shared/deploy-failure'
 import { portReading } from '@shared/port-reading'
 import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
@@ -30,6 +31,7 @@ import Tip from '@/components/ui/Tip.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useWorkspaces } from '@/composables/useWorkspaces'
 import { t } from '@/i18n'
+import { RequestError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { formatAgo, formatBytesShort, formatCpuPercent, formatDuration, formatRatio, relativeFrom } from '@/lib/format'
 import { HISTORY_TYPE_LABEL_KEY, HISTORY_TYPE_TONE, serverTone, TONE_TEXT } from '@/lib/status'
@@ -52,6 +54,7 @@ const workspace = useWorkspaces()
 const busy = ref(false)
 /** A deploy's refusal, shown beside the button that produced it. */
 const deployError = ref<string | null>(null)
+const deployFailure = ref<DeployFailure | null>(null)
 /** A run's refusal, shown the same way. */
 const jobError = ref<string | null>(null)
 const confirmRemove = ref(false)
@@ -141,6 +144,7 @@ const deploy = computed(() => props.server.deploy)
 async function runDeploy(): Promise<void> {
   busy.value = true
   deployError.value = null
+  deployFailure.value = null
   try {
     const { restart } = await control.deploy(props.workspaceId, props.server.id)
     if (restart?.outcome === 'refused')
@@ -149,6 +153,7 @@ async function runDeploy(): Promise<void> {
   catch (caught) {
     // The refusal is already a sentence that names the step, so it is shown as it is.
     deployError.value = caught instanceof Error ? caught.message : String(caught)
+    deployFailure.value = caught instanceof RequestError ? deployFailureOf(caught.detail) : null
   }
   finally {
     busy.value = false
@@ -451,7 +456,17 @@ function openDetail(): void {
     </p>
     <p v-if="deployError" class="mt-2 flex items-start gap-1.5 text-2xs leading-4 text-danger">
       <CircleAlert class="mt-px size-3 shrink-0" />
-      <span>{{ deployError }}</span>
+      <span class="min-w-0 flex-1">
+        <span class="break-words">{{ deployError }}</span>
+        <template v-if="deployFailure">
+          <code class="block break-all font-mono text-muted">{{ deployFailure.command }}</code>
+          <span v-if="deployFailure.outputHidden" class="block text-muted">{{ t('serverDeploy.outputHidden') }}</span>
+          <template v-else-if="deployFailure.output?.length">
+            <span class="block text-muted">{{ t('serverDeploy.lastLines') }}</span>
+            <code class="block whitespace-pre-wrap break-all font-mono text-ink">{{ deployFailure.output.join('\n') }}</code>
+          </template>
+        </template>
+      </span>
     </p>
     <p v-else-if="deploy?.lastOutcome === 'failed'" class="mt-2 flex items-start gap-1.5 text-2xs leading-4 text-danger">
       <CircleAlert class="mt-px size-3 shrink-0" />

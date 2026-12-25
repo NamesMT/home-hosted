@@ -117,7 +117,7 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `INVALID_CONFIG` | 400 | the jobs file could not be read, and was left untouched |
 | `NO_DEPLOY` | 400 | the server has no `deploy` steps to run |
 | `DEPLOY_RUNNING` | 409 | a deploy is already running for that server |
-| `DEPLOY_FAILED` | 409 | a deploy step failed — the previous process is still running |
+| `DEPLOY_FAILED` | 409 | a deploy step failed — the previous process is still running; `detail` [describes the step](#a-failed-deploy-step) |
 | `ACCOUNT_EXISTS` | 409 | an account with that id already exists |
 | `UNKNOWN_ACCOUNT` | 404 | no account has that id |
 | `CANNOT_REVOKE_SELF` | 400 | that is the account making the request |
@@ -204,6 +204,21 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `LIBRARY_INSTALL_FAILED` | 400 | LibreHardwareMonitor could not be installed |
 
 </details>
+
+### A failed deploy step
+
+`POST /api/servers/:id/deploy` answers `409 DEPLOY_FAILED` when a step fails, and `detail` says which one:
+
+```json
+{ "step": 2, "steps": 3, "command": "pnpm build", "exitCode": 1, "output": ["src/a.ts: error", "build failed"] }
+```
+
+- `exitCode` is absent when the step was killed or did not start; `timedOut` is `true` when it ran out of time.
+- `output` is the step's own last lines, [bounded and masked](./SERVERS.md#when-a-step-fails), oldest first.
+  Treat it as untrusted text that may still hold a secret. A caller that may not read this server's logs
+  gets `outputHidden: true` instead.
+- `detail` is absent from an older panel, and when the deploy was stopped rather than failed.
+- In the TypeScript client it is `error.detail` on the `HomeHostedError`, typed as `DeployFailure`.
 
 ## Endpoints
 

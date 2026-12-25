@@ -23,17 +23,17 @@ beforeAll(() => {
   vi.resetModules()
 })
 
+afterEach(() => {
+  vi.restoreAllMocks()
+  requestControl.mockReset()
+})
+
 afterAll(() => {
   if (previousHome === undefined)
     delete process.env.HHOSTED_HOME
   else
     process.env.HHOSTED_HOME = previousHome
   fs.rmSync(home, { recursive: true, force: true })
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  requestControl.mockReset()
 })
 
 describe('how long the CLI waits for a deploy', () => {
@@ -80,6 +80,23 @@ describe('the deploy request itself', () => {
     panel(null)
     await expect(runCommand(deployCommand, { rawArgs: ['web', '-w', 'media'] })).rejects.toThrow('exited')
     expect(stderr.mock.calls.join('')).toMatch(/within 70 minutes.*logs web (?:-w|--workspace) media/)
+  })
+
+  it('prints the failed step with its last lines, and an older panel\'s refusal as it is', async () => {
+    const { deployCommand } = await import('#src/cli/run-deploy')
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exited')
+    })
+    const body = { code: 'DEPLOY_FAILED', message: 'step 2 timed out after 1000ms' }
+    panel({ status: 409, body: { ...body, detail: { step: 2, steps: 3, command: 'pnpm build', timedOut: true, output: ['one', 'two'], later: 'field' } } })
+    await expect(runCommand(deployCommand, { rawArgs: ['web'] })).rejects.toThrow('exited')
+    expect(stderr.mock.calls.join('')).toMatch(/failed at step 2 of 3: timed out after 1000ms\n {2}command: pnpm build\n {2}its last lines:\n {2}\| one\n {2}\| two\nthe whole log: .* logs web/)
+
+    stderr.mockClear()
+    panel({ status: 409, body })
+    await expect(runCommand(deployCommand, { rawArgs: ['web'] })).rejects.toThrow('exited')
+    expect(stderr.mock.calls.join('')).toMatch(/step 2 timed out after 1000ms\n$/)
   })
 
   it('is given the entry\'s own limit by the stdio MCP bridge', async () => {

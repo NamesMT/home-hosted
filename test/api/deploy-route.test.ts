@@ -56,6 +56,31 @@ describe('the deploy route', () => {
     expect(await response.json()).toMatchObject({ ok: true })
   })
 
+  it('names the failed step, and gives its lines only to a caller that may read the logs', async () => {
+    const created = await fixture({ password: 'a-long-enough-password' })
+    created.supervisor.deploy = async () => ({ ok: false, error: 'step 2 exited with code 1', failure: { step: 2, steps: 3, command: 'pnpm build', exitCode: 1, output: ['the reason'] } })
+    const { secret } = created.globalSecrets.createAccount({ id: 'bot', label: 'bot', scopes: ['lifecycle'] })
+    const headers = { 'authorization': `Bearer bot:${secret}`, 'content-type': 'application/json' }
+    const deploy = async () => (await created.app.request('/api/servers/web/deploy', { method: 'POST', headers })).json() as Promise<{ detail: unknown }>
+
+    expect(await deploy()).toEqual({ message: 'step 2 exited with code 1', code: 'DEPLOY_FAILED', detail: { step: 2, steps: 3, command: 'pnpm build', exitCode: 1, output: ['the reason'] } })
+    const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'deploy_server', arguments: { id: 'web' } } }
+    const answer = await (await created.app.request('/api/mcp', { method: 'POST', headers, body: JSON.stringify(call) })).json() as { result: { isError: boolean, content: Array<{ text: string }> } }
+    expect(answer.result.isError).toBe(true)
+    expect(answer.result.content[0]!.text).toMatch(/exited with code 1 \(DEPLOY_FAILED\)\nstep 2 of 3: pnpm build\n--- BEGIN UNTRUSTED OUTPUT .*\nthe reason\n--- END UNTRUSTED/)
+
+    // Every scope that deploys implies `logs` today, so the rule itself is what is asked here.
+    const { deployAndWait } = await import('#src/api/server-ops')
+    const refused = await deployAndWait({ supervisor: created.supervisor } as never, 'web', { actor: 'agent' } as never, false).catch((error: unknown) => error)
+    expect(refused).toMatchObject({ code: 'DEPLOY_FAILED', detail: { step: 2, command: 'pnpm build', outputHidden: true } })
+    expect(JSON.stringify(refused)).not.toContain('the reason')
+    const { mayReadServerLogs } = await import('#src/middleware/token-scope')
+    expect(mayReadServerLogs({ scopes: ['proxy'] }, 'default')).toBe(false)
+    expect(mayReadServerLogs({ scopes: ['lifecycle'], workspaces: ['media'] }, 'default')).toBe(false)
+    expect(mayReadServerLogs({ scopes: ['lifecycle'], workspaces: ['media'] }, 'media')).toBe(true)
+    expect(mayReadServerLogs(undefined, 'default')).toBe(true)
+  })
+
   it('declares a token scope, so the spec walk sees it', async () => {
     const { tokenScopesFor } = await import('#src/middleware/token-scope')
     expect(tokenScopesFor('POST', '/api/servers/web/deploy')).toBe('lifecycle')

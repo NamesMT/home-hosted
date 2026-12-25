@@ -1,5 +1,5 @@
 import type { DeployWait } from '#src/cli/server'
-import type { DeployResponse } from '#src/shared/contracts'
+import type { DeployFailure, DeployResponse } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { workspaceFlag } from '#src/cli/entry-ref'
@@ -18,6 +18,16 @@ export const deployArgs = {
   wait: { type: 'boolean', negativeDescription: 'return once the restart was started, without waiting for the server to be healthy' },
   json: { type: 'boolean', description: 'print one document on stdout' },
 } as const
+
+/** The step, its command and how it ended, then what it printed. `|` marks a step's line, so none can pass as the CLI's own. */
+export function failedStepText(error: string, failure: DeployFailure): string {
+  const output = failure.output ?? []
+  return [
+    `deploy failed at step ${failure.step} of ${failure.steps}: ${error.replace(/^step \d+ /, '')}`,
+    `  command: ${failure.command}`,
+    ...(output.length === 0 ? ['  it printed nothing'] : ['  its last lines:', ...output.map(line => `  | ${line}`)]),
+  ].join('\n')
+}
 
 type Restart = NonNullable<DeployResponse['restart']>
 
@@ -90,8 +100,12 @@ export const deployCommand = defineCommand({
           : `the control panel is not answering on ${recorded.probeUrl}`)
       }
       if (answer.status !== 200) {
-        const body = answer.body as { message?: string, code?: string } | null
+        const body = answer.body as { message?: string, code?: string, detail?: unknown } | null
         const message = body?.message ?? `the panel answered ${answer.status}`
+        const { deployFailureOf } = await import('#src/shared/deploy-failure')
+        const failure = body?.code === 'DEPLOY_FAILED' ? deployFailureOf(body.detail) : null
+        if (failure !== null)
+          fail(`${failedStepText(message, failure)}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``)
         fail(body?.code === 'UNKNOWN_SERVER' ? await unknownRefusal(message, { kind: 'server', id, command: 'deploy' }) : message)
       }
       await reportRestart(id, workspace, (answer.body as DeployResponse | null)?.restart, { json: args.json === true, wait: args.wait !== false })
@@ -130,7 +144,8 @@ export const deployCommand = defineCommand({
       return
     }
     if (!outcome.ok) {
-      fail(`deploy failed at step ${outcome.failedStep ?? '?'}: ${outcome.error ?? 'unknown'} — the old process is still what runs`)
+      const error = outcome.error ?? 'unknown'
+      fail(`${outcome.failure === undefined ? `deploy failed at step ${outcome.failedStep ?? '?'}: ${error}` : failedStepText(error, outcome.failure)}\nthe old process is still what runs`)
     }
     process.stdout.write(`${green('deployed')} ${id} in ${Math.round(outcome.durationMs / 1000)}s\n`)
     process.stdout.write(`${dim(`the panel is not running, so nothing was restarted — \`${invocation()} restart ${id}${workspaceFlag(workspace)}\` when it is`)}\n`)

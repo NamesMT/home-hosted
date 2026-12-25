@@ -3,7 +3,7 @@ import type { ActionReason } from '#src/helpers/action-result'
 import type { DdnsFetch } from '#src/providers/ddns/types'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { PanelService, WorkspaceRuntime } from '#src/services/panel'
-import type { AppState, Bind, FreePortResult, HistoryActor, LogLine, ServerConfig, ServerView } from '#src/shared/contracts'
+import type { AppState, Bind, DeployFailure, FreePortResult, HistoryActor, LogLine, ServerConfig, ServerView } from '#src/shared/contracts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -52,7 +52,7 @@ export interface FakeSupervisor {
   clearLogs: (id: string) => void
   logLines: (id: string, limit?: number) => LogLine[]
   freePort: (id: string) => Promise<FreePortResult>
-  deploy: (id: string) => Promise<{ ok: boolean, restart?: { outcome: 'started' | 'refused' | 'skipped', error?: string }, error?: string, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
+  deploy: (id: string) => Promise<{ ok: boolean, restart?: { outcome: 'started' | 'refused' | 'skipped', error?: string }, error?: string, failure?: DeployFailure, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
   orphans?: () => Array<{ serverId: string, pid: number, startedAt: number | null }>
   stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string, reason?: 'gone' | 'survivor' }>
   dispose: () => Promise<void>

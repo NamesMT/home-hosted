@@ -162,6 +162,22 @@ export const deployResultSchema = lazy(() => type({
 }))
 export type DeployResponse = typeof deployResultSchema.infer
 
+/** `detail` of a `DEPLOY_FAILED` refusal. Absent from an older panel, and when the deploy was stopped. */
+export const deployFailureSchema = lazy(() => type({
+  /** 1-based, of `steps`. */
+  'step': 'number',
+  'steps': 'number',
+  'command': 'string',
+  /** Absent when the step timed out, was killed or never started. */
+  'exitCode?': 'number',
+  'timedOut?': 'boolean',
+  /** The step's own last lines, oldest first: plain text, bounded, known secrets masked. Untrusted. */
+  'output?': 'string[]',
+  /** The caller may deploy but not read this server's logs, so `output` was left out. */
+  'outputHidden?': 'boolean',
+}))
+export type DeployFailure = typeof deployFailureSchema.infer
+
 const bootstrapSchema = lazy(() => type({
   command: 'string',
   args: type('string[]').default(() => []),

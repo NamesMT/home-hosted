@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { plainText } from '#src/mcp/output'
+import { plainText } from '#src/shared/plain-text'
 
 describe('plainText', () => {
   it.each([

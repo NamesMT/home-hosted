@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { aroundEach, describe, expect, it } from 'vitest'
+import { aroundEach, describe, expect, it, vi } from 'vitest'
 import { makeSupervisor, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
 aroundEach(withSupervisorScope)
@@ -59,6 +59,32 @@ describe('a deploy through the supervisor', () => {
     const events = harness.history.all().filter(event => event.serverId === 'app' && event.type === 'deploy')
     expect(events).toHaveLength(1)
     expect(events[0]!.outcome).toBe('failed')
+  }, 45_000)
+
+  it('hands a failed step\'s last lines to its caller alone, with the stored secrets masked', async () => {
+    const harness = await makeSupervisor([])
+    const notified = vi.spyOn(harness.notifications, 'notify')
+    const frames: Array<{ type?: string }> = []
+    harness.hub.subscribe(null, message => void frames.push(message as never))
+    harness.secrets.setServerEnv('app', { DB_PASSWORD: 'pw-value' })
+    harness.store.addServer({
+      ...deployable(harness.dir, [{ command: process.execPath, args: ['-e', 'console.log("why it " + "broke pw-" + "value"); process.exitCode = 7'] }]),
+      secretEnv: ['DB_PASSWORD'],
+    } as never)
+
+    const result = await harness.supervisor.deploy('app')
+    expect(result.failure).toMatchObject({ step: 1, exitCode: 7, output: ['why it broke ***'] })
+
+    const kept = JSON.stringify([
+      view(harness.supervisor, 'app'),
+      harness.history.all(),
+      notified.mock.calls,
+      frames.filter(frame => frame.type !== 'log'),
+    ])
+    expect(notified).toHaveBeenCalled()
+    expect(frames.length).toBeGreaterThan(0)
+    expect(kept).toContain('exited with code 7')
+    expect(kept).not.toContain('why it broke')
   }, 45_000)
 
   it('finishes when the process it will replace crashes on its own', async () => {

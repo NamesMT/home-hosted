@@ -25,6 +25,7 @@ export type {
   ActionResultBody,
   AppState,
   ControlView,
+  DeployFailure,
   ServerConfig,
   ServerView,
   SseMessage,
