@@ -26,15 +26,18 @@ const props = defineProps<{
    * one cannot be given a value yet.
    */
   savedDeclared: string[]
+  /** The running process, if any: it keeps the values it was started with. */
+  pid?: number | null
 }>()
 
 const emit = defineEmits<{ changed: [] }>()
 
-const { drafts, busy, error, done, isSet, unsaved, save, remove, take, storeMoved } = useSecretValues({
+const { drafts, busy, error, done, needsRestart, isSet, unsaved, save, remove, take, storeMoved } = useSecretValues({
   declared: () => props.declared,
   savedDeclared: () => props.savedDeclared,
   setNames: () => props.setNames,
   write: body => api.setServerSecrets(props.serverId, body, props.workspaceId),
+  pid: () => props.pid ?? null,
   changed: () => emit('changed'),
 })
 
@@ -111,6 +114,7 @@ defineExpose({ take, storeMoved })
     </p>
     <p v-else-if="message" class="text-2xs leading-4 text-accent sm:col-span-2">
       {{ message }}
+      <span v-if="needsRestart" class="text-warn">{{ t('secretEnv.needsRestart') }}</span>
     </p>
   </FieldGroup>
 </template>

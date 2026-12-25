@@ -11,6 +11,8 @@ export interface SecretValuesSource {
   /** Nothing can take a value yet: the entry itself is not stored. */
   blocked?: () => boolean
   write: (body: { set?: Record<string, string>, unset?: string[] }) => Promise<unknown>
+  /** The process the entry runs as, `null` when none does. A job leaves it out: it reads its secrets at each run. */
+  pid?: () => number | null
   changed: () => void
 }
 
@@ -24,6 +26,10 @@ export function useSecretValues(source: SecretValuesSource) {
   const error = ref<string | null>(null)
   /** The last write that worked, for the caller to word. */
   const done = ref<{ action: 'saved' | 'removed', name: string } | null>(null)
+
+  /** The process that ran while `done` was written; it keeps its old values until another one starts. */
+  const stalePid = ref<number | null>(null)
+  const needsRestart = computed(() => done.value !== null && stalePid.value !== null && source.pid?.() === stalePid.value)
 
   const saved = computed(() => new Set(source.savedDeclared()))
   const isSet = computed(() => new Set(source.setNames()))
@@ -50,6 +56,7 @@ export function useSecretValues(source: SecretValuesSource) {
       await write()
       if (action === 'saved')
         drafts[name] = ''
+      stalePid.value = source.pid?.() ?? null
       done.value = { action, name }
       source.changed()
     }
@@ -99,5 +106,5 @@ export function useSecretValues(source: SecretValuesSource) {
     return true
   }
 
-  return { drafts, busy, error, done, isSet, unsaved, inert, save, remove, take, storeMoved }
+  return { drafts, busy, error, done, needsRestart, isSet, unsaved, inert, save, remove, take, storeMoved }
 }

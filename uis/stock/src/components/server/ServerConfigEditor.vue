@@ -33,6 +33,8 @@ const props = defineProps<{
   config: ServerConfig
   /** The names whose values are stored, from the server view. Optional: a panel may predate it. */
   secretEnvSet?: string[]
+  /** The running process, if any: it keeps the values it was started with. */
+  pid?: number | null
 }>()
 
 const emit = defineEmits<{ saved: [], cancel: [] }>()
@@ -259,6 +261,7 @@ async function save(): Promise<void> {
           :declared="draftSecretNames"
           :saved-declared="props.config.secretEnv ?? []"
           :set-names="props.secretEnvSet ?? []"
+          :pid="props.pid"
           :workspace-id="props.workspaceId"
           @changed="emit('saved')"
         />

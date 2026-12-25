@@ -79,3 +79,25 @@ describe('a name typed into the form, not yet saved', () => {
     })
   })
 })
+
+describe('a value changed while the server runs', () => {
+  it.each([[4242, true], [null, false]])('with pid %s, the restart note shows: %s', async (pid, shown) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    try {
+      const wrapper = mountBlock([], ['API_KEY'])
+      await wrapper.setProps({ pid })
+      expect(wrapper.text()).not.toContain('until you restart')
+      await wrapper.find('input').setValue('v')
+      await wrapper.find('input').trigger('keydown', { key: 'Enter' })
+      await vi.waitFor(() => expect(wrapper.text()).toContain('API_KEY was stored'))
+      expect(wrapper.text().includes('until you restart')).toBe(shown)
+      // Another process has read the new value.
+      await wrapper.setProps({ pid: 5151 })
+      expect(wrapper.text()).not.toContain('until you restart')
+      wrapper.unmount()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

@@ -76,6 +76,8 @@ in the entry's config page. A name is `^[A-Za-z_][A-Za-z0-9_]*$` and may not rep
 - Values never appear in the config, a log, history or an error
   ([SECURITY.md](./SECURITY.md#a-servers-secret-environment-never-enters-its-config)).
 - Changing `secretEnv` needs a restart; the view says so through `restartRequired`.
+  A new **value** needs one too: `secret set` and the config page say so when they store it, but
+  `restartRequired` does not track values.
 
 ### Placeholders
 

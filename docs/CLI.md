@@ -203,6 +203,9 @@ home-hosted secret unset app DATABASE_URL
   When the value cannot be stored, the name is taken out again.
 - `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after
   `set`, and `nameAdded` is `true` when `--declare` added the name.
+- **A running server keeps the values it was started with.** `set` and `unset` then print the `restart`
+  command to run; in `--json`, `restartRequired: true` with `restartCommand`. A job reads its secrets at
+  each run, so it needs nothing.
 - **No command prints a value** — not `ls`, not `--json`, not an error.
 - `add` and `edit` warn when a variable set in plain `env` is named like a secret (`*_TOKEN`,
   `*_PASSWORD`, `*_SECRET`, `*_API_KEY`, `*_PRIVATE_KEY`, …) and print the commands that move it. They

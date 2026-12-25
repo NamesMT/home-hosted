@@ -465,6 +465,7 @@ async function remove(): Promise<void> {
             :declared="draftSecretNames"
             :saved-declared="config.secretEnv ?? []"
             :set-names="server.secretEnvSet ?? []"
+            :pid="server.pid"
             :workspace-id="workspace.activeId.value"
             @changed="workspace.refresh()"
           />

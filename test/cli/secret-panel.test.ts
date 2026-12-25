@@ -20,10 +20,10 @@ it('names the workspace on every request: without one, a panel uses its first', 
   expect(about.filter(request => !request.includes('workspace=default'))).toEqual([])
 })
 
-/** The real routes over one server, which declares nothing yet. */
-async function panelWith(status: ServerStatus, before?: Parameters<typeof serveApp>[2]) {
-  const config = { id: 'app', command: 'node' }
-  const fixture = await makeFixture({ servers: [config], views: [makeView('app', { status, config: { ...config, secretEnv: [] } as never })] })
+/** The real routes over one server. */
+async function panelWith(status: ServerStatus, before?: Parameters<typeof serveApp>[2], secretEnv: string[] = []) {
+  const config = { id: 'app', command: 'node', secretEnv }
+  const fixture = await makeFixture({ servers: [config], views: [makeView('app', { status, config: config as never })] })
   onTestFinished(() => fixture.cleanup())
   writeRuntime(await serveApp(fixture.app, servers, before))
   return fixture
@@ -51,4 +51,17 @@ it('takes the name back when the panel refuses the value', async () => {
   expect(failed.status).toBe(1)
   expect(failed.stderr).toMatch(/the disk is full — so "KEY" was not declared either/)
   expect(fixture.store.getServer('app')!.secretEnv).toEqual([])
+})
+
+it('names the restart a running server needs, and says nothing for a stopped one', async () => {
+  await panelWith('running', undefined, ['KEY'])
+  expect((await set()).stdout).toMatch(/keeps what it was started with until `.* restart app`/)
+  const json = JSON.parse((await set('--json', '-w', 'default')).stdout) as Record<string, unknown>
+  expect(json).toMatchObject({ stored: true, restartRequired: true, restartCommand: expect.stringMatching(/ restart app -w default$/) })
+  const unset = await runCli(['secret', 'unset', 'app', 'KEY'])
+  expect(unset.stdout, unset.stderr).toContain('restart app')
+
+  await panelWith('stopped', undefined, ['KEY'])
+  const quiet = await set('--json')
+  expect(JSON.parse(quiet.stdout)).toEqual({ server: 'app', workspace: 'default', name: 'KEY', stored: true })
 })

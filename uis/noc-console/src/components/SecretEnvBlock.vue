@@ -19,15 +19,18 @@ const props = defineProps<{
   declared: string[]
   /** What the **stored** config declares. */
   savedDeclared: string[]
+  /** The running process, if any: it keeps the values it was started with. */
+  pid?: number | null
 }>()
 
 const emit = defineEmits<{ changed: [] }>()
 
-const { drafts, busy, error, done, isSet, unsaved, save, remove, take, storeMoved } = useSecretValues({
+const { drafts, busy, error, done, needsRestart, isSet, unsaved, save, remove, take, storeMoved } = useSecretValues({
   declared: () => props.declared,
   savedDeclared: () => props.savedDeclared,
   setNames: () => props.setNames,
   write: body => api.setServerSecrets(props.serverId, body, props.workspaceId),
+  pid: () => props.pid ?? null,
   changed: () => emit('changed'),
 })
 
@@ -92,8 +95,8 @@ defineExpose({ take, storeMoved })
     <p v-if="error" class="note note--error">
       {{ error }}
     </p>
-    <p v-else-if="message" class="note">
-      {{ message }}
+    <p v-else-if="message" class="note" :class="{ 'note--warn': needsRestart }">
+      {{ message }}{{ needsRestart ? ' — the running process keeps what it was started with until you restart the server' : '' }}
     </p>
   </section>
 </template>

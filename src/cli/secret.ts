@@ -174,6 +174,24 @@ async function declareAndStore(id: string, name: string, value: string, context:
 }
 
 /**
+ * Whether the server still runs with what it was started with: a process reads its secrets when it
+ * starts, a job at each run. With no panel only a persistent entry can be running. An answer that does
+ * not come is no: the write already succeeded.
+ */
+async function runsWithOldValue(id: string, { workspace, domain }: SecretContext, runtime: import('#src/helpers/daemon').Runtime | null): Promise<boolean> {
+  if (domain === 'job')
+    return false
+  if (runtime === null) {
+    const { livePersistents } = await import('#src/cli/down')
+    return (await livePersistents()).some(handle => handle.workspaceId === workspace && handle.serverId === id)
+  }
+  const { requestControl } = await import('#src/helpers/daemon')
+  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspace)}`, 15_000, 'GET')
+  const status = (answer?.body as { status?: string } | null)?.status
+  return status === 'running' || status === 'starting'
+}
+
+/**
  * The value, without echo or a shell history entry: `--stdin` reads one line, else a prompt with echo
  * off. Empty is refused — it is indistinguishable from unset.
  */
@@ -267,8 +285,6 @@ export const secretCommand = defineCommand({
       fail(`"${name}" is not declared in ${id}'s secretEnv (declared: ${context.secretEnv.length === 0 ? 'none' : context.secretEnv.join(', ')})${hint}`)
     }
 
-    // `stored`, not `set`: in `ls --json` that is the list of names.
-    const document = { [context.domain]: id, workspace: context.workspace, name, stored: command === 'set', ...(undeclared ? { nameAdded: true } : {}) }
     if (command === 'set') {
       const value = await readValue(id, name, args.stdin === true)
       // Read again: the list may have changed while the prompt was open.
@@ -277,19 +293,21 @@ export const secretCommand = defineCommand({
         await apply(id, fresh.workspace, fresh.domain, { set: { [name]: value } }, runtime)
       else
         await declareAndStore(id, name, value, fresh, runtime)
-      if (args.json === true) {
-        printJson(document)
-        return
-      }
-      process.stdout.write(`${green(undeclared ? 'declared and set' : 'set')} ${bold(name)} on ${id}${runtime === null ? dim(' (the panel is not running; it reads this on its next start)') : ''}\n`)
-      return
+    }
+    else {
+      await apply(id, context.workspace, context.domain, { unset: [name] }, runtime)
     }
 
-    await apply(id, context.workspace, context.domain, { unset: [name] }, runtime)
+    const restart = await runsWithOldValue(id, context, runtime) ? `${invocation()} restart ${id}${workspaceFlag(workspace)}` : null
     if (args.json === true) {
-      printJson(document)
+      // `stored`, not `set`: in `ls --json` that is the list of names.
+      printJson({ [context.domain]: id, workspace: context.workspace, name, stored: command === 'set', ...(undeclared ? { nameAdded: true } : {}), ...(restart === null ? {} : { restartRequired: true, restartCommand: restart }) })
       return
     }
-    process.stdout.write(`${green('unset')} ${bold(name)} on ${id}\n`)
+    const verb = command === 'unset' ? 'unset' : undeclared ? 'declared and set' : 'set'
+    const offline = runtime === null && restart === null && command === 'set' ? dim(' (the panel is not running; it reads this on its next start)') : ''
+    process.stdout.write(`${green(verb)} ${bold(name)} on ${id}${offline}\n`)
+    if (restart !== null)
+      process.stdout.write(`the running process keeps what it was started with until ${runtime === null ? `the panel is up again and you run ` : ''}\`${restart}\`\n`)
   },
 })
