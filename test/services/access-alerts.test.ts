@@ -144,6 +144,46 @@ describe('access alerts', () => {
     expect(events).toHaveLength(1)
   })
 
+  it('is not kept waiting by more news, and never drops a change for it', async () => {
+    const alerts = start()
+    await pass(alerts)
+    accounts = [...accounts, account('intruder', { scopes: ['admin'] })]
+    for (let step = 0; step < 100; step++) {
+      alerts.used('owner', `203.0.${step}.7`)
+      await alerts.tick(now += 5000)
+    }
+    expect(events[0]!.detail).toContain('account "intruder" was created with admin')
+    expect(events[0]!.detail).toMatch(/"owner" was used from \d networks it was not used from before, among them 203\.0\.0\.7, /)
+  })
+
+  it('tells of an account that keeps changing networks less and less often', async () => {
+    const alerts = start()
+    await pass(alerts)
+    for (let round = 0; round < 2; round++) {
+      for (let step = 0; step < 144; step++) {
+        alerts.used('constructor', `10.0.${step}.7`)
+        accounts = [account('constructor')]
+        await pass(alerts, 600)
+      }
+    }
+    expect(events.length).toBeGreaterThan(5)
+    expect(events.length).toBeLessThan(12)
+  })
+
+  it('says how many lines it could not keep', async () => {
+    const alerts = start()
+    await pass(alerts)
+    outcome = 'failed'
+    for (let step = 0; step < 60; step++) {
+      accounts = [...accounts, account(`extra-${step}`)]
+      await alerts.tick(now += 5000)
+    }
+    outcome = 'sent'
+    await pass(start(), 86_400)
+    expect(events.at(-1)!.detail).toContain('account "extra-0" was created')
+    expect(events.at(-1)!.detail).toContain('and 50 more')
+  })
+
   it('keeps an undelivered message over a restart, and drops one nobody wants', async () => {
     const alerts = start()
     await pass(alerts)
@@ -156,6 +196,7 @@ describe('access alerts', () => {
     expect(events).toHaveLength(2)
 
     outcome = 'unwanted'
+    now += 3_600_000
     const next = start()
     next.used('owner', '198.51.100.1')
     await pass(next)

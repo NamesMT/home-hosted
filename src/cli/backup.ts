@@ -6,7 +6,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { runBackupTest } from '#src/cli/backup-test'
-import { agreed, bold, dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { agreed, bold, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
@@ -482,8 +482,10 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     requireArchiveFile(source.path)
 
   const service = online ? null : (await offlineBackup()).service
-  if (service !== null)
+  if (service !== null) {
     await service.warm()
+    exitOnSignals()
+  }
 
   // Read at each call: the password may be asked for after the first plan.
   const restoreOptions = (confirm: boolean) => ({

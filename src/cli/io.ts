@@ -96,6 +96,12 @@ export function refusal(message: string): void {
 }
 
 /** A `--json` answer: one pretty-printed document on stdout. */
+/** For a command that leaves temporary files behind when it is killed: `exit` handlers run only on a real exit. */
+export function exitOnSignals(): void {
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const)
+    process.once(signal, () => process.exit(code))
+}
+
 export function printJson(document: unknown): void {
   process.stdout.write(`${JSON.stringify(document, null, 2)}\n`)
 }

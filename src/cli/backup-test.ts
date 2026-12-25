@@ -1,7 +1,7 @@
 import type { BackupTest } from '#src/shared/contracts'
 import path from 'node:path'
 import process from 'node:process'
-import { bold, dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { bold, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { formatBytes } from '#src/shared/ui-format'
 
 /**
@@ -11,6 +11,7 @@ import { formatBytes } from '#src/shared/ui-format'
 export async function runBackupTest(options: { name?: string, from?: string, password?: string, json: boolean }): Promise<void> {
   const { service } = (await import('#src/cli/backup-offline')).createOfflineBackup()
   await service.warm()
+  exitOnSignals()
   const archive = options.from ?? service.resolve(options.name ?? '')
   if (archive === null)
     fail(`no backup named "${options.name}" in ${service.directory} — \`${invocation()} backup list\` shows them; --from <path> tests a file elsewhere`)

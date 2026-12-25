@@ -19,7 +19,12 @@ const RETRY_MAX_MS = 24 * 60 * 60_000
 const LISTED = 10
 /** Lines kept while no destination answers. */
 const PENDING_MAX = 50
-const NETWORKS_MAX = 50
+/** The longest a line waits for others to join it. */
+const JOIN_MS = 15_000
+const NETWORKS_MAX = 200
+/** An account that keeps changing networks is told of ever less often, down to once a day. */
+const NETWORK_PAUSE_MS = 10 * 60_000
+const DAY_MS = 24 * 60 * 60_000
 /** How often "nothing changed" is written, so a change made while the panel is off is not put down to an old request. */
 const SAVE_MS = 10 * 60_000
 
@@ -35,8 +40,11 @@ interface AccessRecord {
   snapshotAt: number
   /** The networks each account has been used from. */
   networks: Record<string, string[]>
-  /** Lines nobody has been told yet. */
+  /** New networks nobody has been told yet, and when the next message about the account may go. */
+  arrivals: Record<string, { ips: string[], count: number, notBefore: number, pause: number }>
+  /** Lines nobody has been told yet: the first ones, and how many more there were. */
   pending: string[]
+  dropped: number
   /** Where to look in the audit log for who asked for the changes among them. */
   pendingSince: number | null
 }
@@ -149,6 +157,8 @@ export class AccessAlerts {
   private savedAt = 0
   /** Set while new lines wait one check, so changes made together share one message. */
   private settling = false
+  /** When the oldest of them came. */
+  private waitingSince: number | null = null
   private sending = false
   private attempts = 0
   private retryAt = 0
@@ -160,13 +170,14 @@ export class AccessAlerts {
   /** An account was used, by sign-in or by a bearer credential. `ip` is `null` when the request had none. */
   used(accountId: string, ip: string | null): void {
     const network = networkOf(ip)
-    if (network === null || isOwnAddress(ip))
-      return
-    const known = this.record.networks[accountId] ?? []
-    if (known.includes(network))
+    // An id can be `constructor`.
+    const known = Object.hasOwn(this.record.networks, accountId) ? this.record.networks[accountId]! : []
+    if (network === null || known.includes(network) || isOwnAddress(ip))
       return
     this.record.networks[accountId] = [...known, network].slice(-NETWORKS_MAX)
-    this.add([`account "${accountId}" was used from ${ip}, a network it was not used from before`])
+    const arrival = Object.hasOwn(this.record.arrivals, accountId) ? this.record.arrivals[accountId]! : { ips: [], count: 0, notBefore: 0, pause: 0 }
+    this.record.arrivals[accountId] = { ...arrival, ips: [...arrival.ips, ip!].slice(0, 3), count: arrival.count + 1 }
+    this.settling = true
     this.save()
   }
 
@@ -183,8 +194,12 @@ export class AccessAlerts {
     catch (error) {
       logger.warn(`the access check failed: ${errorMessage(error)}`)
     }
-    if (settled && !this.settling && this.record.pending.length > 0 && now >= this.retryAt)
-      await this.send(now)
+    const arrived = Object.keys(this.record.arrivals).filter(id => this.record.arrivals[id]!.count > 0 && now >= this.record.arrivals[id]!.notBefore)
+    if (this.record.pending.length + arrived.length === 0)
+      return
+    this.waitingSince ??= now
+    if (now >= this.retryAt && ((settled && !this.settling) || now - this.waitingSince >= JOIN_MS))
+      await this.send(now, arrived)
   }
 
   private check(now: number): void {
@@ -208,14 +223,18 @@ export class AccessAlerts {
     this.record.snapshotAt = now
     const accounts = new Set(current.accounts.map(account => account.id))
     for (const id of Object.keys(this.record.networks)) {
-      if (!accounts.has(id))
+      if (!accounts.has(id)) {
         delete this.record.networks[id]
+        delete this.record.arrivals[id]
+      }
     }
     this.save()
   }
 
   private add(lines: string[]): void {
-    this.record.pending = [...this.record.pending, ...lines].slice(-PENDING_MAX)
+    const all = [...this.record.pending, ...lines]
+    this.record.pending = all.slice(0, PENDING_MAX)
+    this.record.dropped += all.length - this.record.pending.length
     this.settling = true
     this.attempts = 0
     this.retryAt = 0
@@ -229,8 +248,12 @@ export class AccessAlerts {
     return by.length === 0 ? [] : [`asked for by ${[...new Set(by)].slice(0, LISTED).join(', ')}`]
   }
 
-  private async send(now: number): Promise<void> {
-    const { pending: lines, pendingSince } = this.record
+  private async send(now: number, arrived: string[]): Promise<void> {
+    const { pending, dropped, pendingSince } = this.record
+    const told = new Map(arrived.map(id => [id, this.record.arrivals[id]!]))
+    const lines = [...pending, ...[...told].map(([id, { ips, count }]) =>
+      `account "${id}" was used from ${count === 1 ? `${ips[0]}, a network it was not used from before` : `${count} networks it was not used from before, among them ${ips.join(', ')}`}`)]
+    const more = lines.length + dropped - LISTED
     this.sending = true
     let outcome: AnnounceOutcome = 'failed'
     try {
@@ -240,7 +263,7 @@ export class AccessAlerts {
         reason: 'access',
         detail: [
           ...lines.slice(0, LISTED),
-          ...(lines.length > LISTED ? [`and ${lines.length - LISTED} more`] : []),
+          ...(more > 0 ? [`and ${more} more`] : []),
           ...(pendingSince === null ? [] : this.askedFor(pendingSince)),
           `If this was not you: Global settings → Authentication lists every change and who asked, and \`${invocation()} account revoke <id>\` closes an account.`,
         ].join('\n'),
@@ -258,15 +281,24 @@ export class AccessAlerts {
       return
     }
     // Nobody wants it: dropped all the same, or a destination added later hears old news.
-    this.record.pending = this.record.pending.filter(line => !lines.includes(line))
+    this.record.pending = this.record.pending.slice(pending.length)
+    this.record.dropped -= dropped
     if (this.record.pending.length === 0)
       this.record.pendingSince = null
+    for (const [id, { count, notBefore, pause: before }] of told) {
+      const since = this.record.arrivals[id]
+      if (since === undefined)
+        continue
+      const pause = now - notBefore > DAY_MS ? NETWORK_PAUSE_MS : Math.min(DAY_MS, before * 2)
+      this.record.arrivals[id] = { ips: since.count > count ? since.ips.slice(-1) : [], count: since.count - count, notBefore: now + pause, pause }
+    }
+    this.waitingSince = null
     this.attempts = 0
     this.save()
   }
 
   private load(): AccessRecord {
-    const empty: AccessRecord = { snapshot: null, snapshotAt: 0, networks: {}, pending: [], pendingSince: null }
+    const empty: AccessRecord = { snapshot: null, snapshotAt: 0, networks: {}, arrivals: {}, pending: [], dropped: 0, pendingSince: null }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.options.file, 'utf8')) as Partial<AccessRecord> | null
       return typeof parsed?.snapshot === 'object' && typeof parsed.networks === 'object' && parsed.networks !== null && Array.isArray(parsed.pending) ? { ...empty, ...parsed } : empty

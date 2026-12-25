@@ -4,7 +4,9 @@ import crypto from 'node:crypto'
 import { invocation } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES } from '#src/config/secrets'
 import { parseCookies } from '#src/helpers/cookies'
+import { logger } from '#src/helpers/logger'
 import { withTemporaryScopes } from '#src/shared/api-scopes'
+import { errorMessage } from '#src/shared/error-message'
 
 export const SESSION_COOKIE = 'hh_session'
 
@@ -170,7 +172,7 @@ export class AuthService {
       catch {
         // A read-only secrets file (a mounted config, a full disk) is not a reason to refuse.
       }
-      this.onUsed?.(account.id, options.ip ?? null)
+      this.tellUsed(account.id, options.ip ?? null)
       return { authenticated: true, method: 'token', session: null, account: withTemporaryScopes(account) }
     }
     return ANONYMOUS
@@ -392,9 +394,18 @@ export class AuthService {
     catch {
       // A read-only secrets file must not refuse a correct sign-in.
     }
-    this.onUsed?.(account.id, ip)
+    this.tellUsed(account.id, ip)
 
     return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
+  }
+
+  private tellUsed(accountId: string, ip: string | null): void {
+    try {
+      this.onUsed?.(accountId, ip)
+    }
+    catch (error) {
+      logger.warn(`could not note where account "${accountId}" was used from: ${errorMessage(error)}`)
+    }
   }
 
   /** Counts one failed guess; at the limit the address is locked out, twice as long each time. */

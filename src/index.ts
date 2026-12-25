@@ -50,6 +50,7 @@ import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
 import { BackupAlerts } from '#src/services/backup-alerts'
 import { BackupService } from '#src/services/backups'
+import { sweepStaging } from '#src/services/backups/retention'
 import { CertificateAlerts, panelCertificate } from '#src/services/certificate-alerts'
 import { ControlServer, probeUrlFor } from '#src/services/control-server'
 import { EventHub } from '#src/services/events'
@@ -421,6 +422,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
   await controlServer.start()
   // Warmed so the first state frame shows which backups are password-protected.
   await backups.warm()
+  // What a killed run unpacked, which nothing else removes until the next backup.
+  sweepStaging(backups.directory)
   // Reattach to an engine that outlived the panel, or start the one this config asks for.
   await proxy.initialize()
 

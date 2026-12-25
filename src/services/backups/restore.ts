@@ -17,7 +17,7 @@ import { admitArchive, MANIFEST } from '#src/services/backups/archive-safety'
 import { readableGlobalSettings, readArchivedServers } from '#src/services/backups/archived-config'
 import { planDataItems } from '#src/services/backups/restore-data'
 import { planGlobalItems, planWorkspaceItems } from '#src/services/backups/restore-plan'
-import { stagingDirName, sweepStaging } from '#src/services/backups/retention'
+import { makeStaging, removeStaging, sweepStaging } from '#src/services/backups/retention'
 import { readText } from '#src/services/backups/sources'
 import { selectionOf } from '#src/shared/backup-scope'
 import { serverSchema, workspaceIdSchema } from '#src/shared/contracts'
@@ -84,9 +84,9 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
   if (!admitted.ok)
     return { ...plan, error: admitted.error }
 
-  const staging = path.join(host.place.directory, stagingDirName('restore'))
-
+  let staging: string | null = null
   try {
+    staging = makeStaging(host.place.directory, 'restore')
     const opened = await openArchive(plan, admitted.entries, archivePath, staging, password)
     // A refusal before anything is written is answered, not thrown: the plan is the answer.
     if (!('ok' in opened))
@@ -132,7 +132,8 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
     return { ...plan, error: `${errorMessage(error)}${done}` }
   }
   finally {
-    fs.rmSync(staging, { recursive: true, force: true })
+    if (staging !== null)
+      await removeStaging(staging)
     // A killed restore leaves an unpacked tree; now the directory is known not to be in use.
     sweepStaging(host.place.directory)
   }

@@ -89,6 +89,9 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
     if (commit !== null && 'error' in commit) {
       const error = `nothing was deployed: ${commit.error}`
       ctx.log(entry, 'system', error)
+      record(error, error)
+      ctx.notify(entry, 'deploy', error)
+      ctx.publishServer(entry)
       return { ok: false, error }
     }
     const known = commit?.commit ?? null
@@ -97,14 +100,14 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
     ctx.publishServer(entry)
     const outcome = await steps(entry.config, 'deploy', known)
 
-    /** Runs the `undo` steps; `again` restarts what they brought back. Answers how it went, for the message. */
-    const goBack = async (again: boolean): Promise<{ text: string, failure?: DeployFailure }> => {
+    /** Runs the `undo` steps, then restarts what they brought back unless a process still runs or `again` is off. Answers how it went, for the message. */
+    const goBack = async (again: boolean, replaced: boolean): Promise<{ text: string, failure?: DeployFailure }> => {
       ctx.log(entry, 'system', `undo: ${undo.length} step${undo.length === 1 ? '' : 's'}`)
       // The entry's config of now, so what is withheld and where it runs follow an edit made meanwhile.
       const undone = await steps({ ...entry.config, deploy: { ...deploy, steps: undo } }, 'undo', known)
       if (!undone.ok)
         return { text: cancelled() ? 'the undo was stopped' : `the undo failed too: ${undone.error ?? 'unknown'}`, ...(undone.failure === undefined ? {} : { failure: undone.failure }) }
-      if (!again)
+      if (!again || (!replaced && ['running', 'starting'].includes(entry.status)))
         return { text: 'the undo steps ran' }
       const restarted = await restart()
       const problem = 'error' in restarted ? `the restart was refused: ${restarted.error}` : await watch(restarted.startedAt)
@@ -121,8 +124,8 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
         return { ok: false, error: 'the deploy was stopped' }
       }
       ctx.log(entry, 'system', statusOf(entry) === 'running' ? 'deploy failed — the old process is still running' : 'deploy failed')
-      // The old process still runs, so what it was built from comes back without a restart.
-      const back = undo.length === 0 ? null : await goBack(false)
+      // The old process usually still runs, and then what it was built from comes back without a restart.
+      const back = undo.length === 0 ? null : await goBack(wasUp && deploy.restart !== false, false)
       const message = back === null ? error : `${error}; ${back.text}`
       if (back !== null) {
         entry.deployLastError = message
@@ -167,7 +170,7 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
 
     const why = `the new version is not up: ${problem}`
     ctx.log(entry, 'system', why)
-    const back = await goBack(true)
+    const back = await goBack(true, true)
     const message = `${why}; ${back.text}`
     record(message, message)
     ctx.log(entry, 'system', back.text)

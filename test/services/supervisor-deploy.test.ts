@@ -160,6 +160,14 @@ describe('a deploy through the supervisor', () => {
       expect(view(harness.supervisor, 'app')).toMatchObject({ status: 'running', pid: before })
     }, 45_000)
 
+    it('starts the server again after a failed step that took the old process down', async () => {
+      const { harness, before } = await versioned(['bad', 'exit'], ['good'])
+      const down = `process.kill(${before}, "SIGKILL"); setTimeout(() => process.exit(4), 1000)`
+      harness.store.updateServer('app', { deploy: { steps: [{ command: process.execPath, args: ['-e', down] }] } } as never)
+      expect((await harness.supervisor.deploy('app')).error).toBe('step 1 exited with code 4; the undo steps ran, and the server is up again')
+      expect(view(harness.supervisor, 'app').status).toBe('running')
+    }, 45_000)
+
     it('stops at an undo step that fails, and tries nothing more', async () => {
       const { harness, version } = await versioned(['bad'], ['exit', 'good'])
       const result = await harness.supervisor.deploy('app')
@@ -207,6 +215,7 @@ describe('a deploy through the supervisor', () => {
       harness.store.addServer({ ...deployable(harness.dir, []), cwd: repo, deploy: { steps: [step] } } as never)
       expect((await harness.supervisor.deploy('app')).error).toMatch(/^nothing was deployed: .*git names no commit/)
       expect(fs.existsSync(path.join(repo, 'commit'))).toBe(false)
+      expect(harness.history.all().filter(event => event.type === 'deploy').map(event => event.outcome)).toEqual(['failed'])
 
       const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' }).trim()
       git('init', '-q')

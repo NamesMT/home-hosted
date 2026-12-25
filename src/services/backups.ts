@@ -15,7 +15,7 @@ import { captureSelection } from '#src/services/backups/capture'
 import { backupEntries } from '#src/services/backups/entries'
 import { OffsiteCopies } from '#src/services/backups/offsite'
 import { restoreArchive } from '#src/services/backups/restore'
-import { pruneArchives, stagingDirName, sweepStaging } from '#src/services/backups/retention'
+import { makeStaging, pruneArchives, removeStaging, sweepStaging } from '#src/services/backups/retention'
 import { BackupSchedule } from '#src/services/backups/schedule'
 import { testArchive } from '#src/services/backups/trial-restore'
 import { errorMessage } from '#src/shared/error-message'
@@ -151,20 +151,19 @@ export class BackupService {
     const automatic = options.automatic === true
     const dir = this.archives.directory
     const sources = this.options.getSources()
-    // The pid lets a later run reclaim a tree a SIGKILL left behind.
-    const staging = path.join(dir, stagingDirName('staging'))
     const createdAt = Date.now()
     const name = archiveName(createdAt, automatic)
     const destination = path.join(dir, name)
 
+    let staging: string | null = null
     try {
+      staging = makeStaging(dir, 'staging')
       const captured = await captureSelection(staging, this.archives, sources, options, createdAt)
       if (!captured.ok)
         return captured
 
       await createZip(staging, destination, password === null ? {} : { password })
 
-      await fs.promises.rm(staging, { recursive: true, force: true })
       this.prune()
       // A successful run is the one moment this service knows a dead run's tree is not in use.
       sweepStaging(this.archives.directory)
@@ -176,9 +175,12 @@ export class BackupService {
       return { ok: true, file, ...(warnings.length === 0 ? {} : { warnings }) }
     }
     catch (error) {
-      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => {})
       await fs.promises.rm(destination, { force: true }).catch(() => {})
       return { ok: false, error: errorMessage(error) }
+    }
+    finally {
+      if (staging !== null)
+        await removeStaging(staging)
     }
   }
 

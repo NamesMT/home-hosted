@@ -15,7 +15,7 @@ import { backupEntries } from '#src/services/backups/entries'
 import { newRestorePlan, openArchive, restoreContext, runApply } from '#src/services/backups/restore'
 import { planDataItems } from '#src/services/backups/restore-data'
 import { planGlobalItems, planWorkspaceItems } from '#src/services/backups/restore-plan'
-import { stagingDirName, sweepStaging } from '#src/services/backups/retention'
+import { makeStaging, removeStaging, sweepStaging } from '#src/services/backups/retention'
 import { errorMessage } from '#src/shared/error-message'
 
 /** Kept free beside what the archive unpacks to: a test must not be what fills the disk. */
@@ -54,10 +54,11 @@ export async function testArchive(archivePath: string, password: string | null, 
     return { ...report, problems: [admitted.error] }
   report.encrypted = admitted.entries.some(entry => entry.encrypted)
 
-  const root = path.join(live.place.directory, stagingDirName('test'))
-  const staging = path.join(root, 'archive')
-  const home = path.join(root, 'home')
+  let root: string | null = null
   try {
+    root = makeStaging(live.place.directory, 'test')
+    const staging = path.join(root, 'archive')
+    const home = path.join(root, 'home')
     ensureStateDir(home)
     const needed = admitted.entries.reduce((sum, entry) => sum + entry.size, 0)
     const { bavail, bsize } = fs.statfsSync(root)
@@ -126,7 +127,9 @@ export async function testArchive(archivePath: string, password: string | null, 
     return { ...report, problems: [...report.problems, errorMessage(error)] }
   }
   finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    const left = root === null ? null : await removeStaging(root)
+    if (left !== null)
+      report.notes.push(left)
     sweepStaging(live.place.directory)
   }
 }

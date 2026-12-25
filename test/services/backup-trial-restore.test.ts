@@ -1,12 +1,15 @@
 import { Buffer } from 'node:buffer'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOfflineBackup } from '#src/cli/backup-offline'
 import { createZip, extractZip, listZip } from '#src/providers/archive'
-import { runCli } from '../support/run-cli'
+import { cliArgv, runCli } from '../support/run-cli'
 
 const dirs: string[] = []
 
@@ -124,6 +127,38 @@ describe('a trial restore', () => {
     expect(plan.error).toBeDefined()
     expect(plan.applied).toEqual([])
   })
+
+  it.runIf(process.platform !== 'win32')('copes with a read-only folder, in a backup and in a test', async () => {
+    const fixture = makeHome()
+    const locked = path.join(fixture.data, 'locked')
+    fs.mkdirSync(locked)
+    fs.writeFileSync(path.join(locked, 'file'), 'x')
+    fs.chmodSync(locked, 0o555)
+    try {
+      const archive = await take(fixture)
+      expect(await fixture.open().test(archive)).toMatchObject({ ok: true, notes: [] })
+      expect(fs.readdirSync(path.dirname(archive)).filter(name => name.startsWith('.'))).toEqual([])
+    }
+    finally {
+      fs.chmodSync(locked, 0o755)
+    }
+  })
+
+  it.runIf(process.platform !== 'win32')('leaves nothing unpacked when it is interrupted, and lets nobody else read it meanwhile', async () => {
+    const fixture = makeHome()
+    for (let index = 0; index < 60; index++) fs.writeFileSync(path.join(fixture.data, `blob-${index}`), randomBytes(1024 * 1024))
+    const archive = await take(fixture)
+    const dir = path.dirname(archive)
+    const unpacked = () => fs.readdirSync(dir).filter(name => name.startsWith('.test-'))
+    const [executable, ...argv] = cliArgv(['backup', 'test', path.basename(archive)], fixture.home)
+    const child = spawn(executable, argv, { stdio: 'ignore' })
+    const ended = once(child, 'exit')
+    await vi.waitFor(() => expect(unpacked()).toHaveLength(1), { timeout: 20_000, interval: 5 })
+    expect(fs.statSync(path.join(dir, unpacked()[0]!)).mode & 0o777).toBe(0o700)
+    child.kill('SIGINT')
+    expect((await ended)[0]).toBe(130)
+    expect(unpacked()).toEqual([])
+  }, 30_000)
 
   it('asks for the password of an encrypted archive', async () => {
     const fixture = makeHome()

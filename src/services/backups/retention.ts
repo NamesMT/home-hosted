@@ -2,17 +2,80 @@ import type { ArchiveStore } from '#src/services/backups/archives'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { logger } from '#src/helpers/logger'
+import { ensureStateDir } from '#src/helpers/paths'
 import { isProcessAlive } from '#src/providers/port'
 import { isAutomatic, isManual, SUFFIX } from '#src/services/backups/archives'
+import { errorMessage } from '#src/shared/error-message'
 
 /** What leaves the archive directory: archives past their limit, and the debris of runs that were killed. */
 
-/** A staging tree's name, carrying the owning pid so a later run can tell dead debris from a live capture. */
-export function stagingDirName(kind: 'staging' | 'restore' | 'test'): string {
-  return `.${kind}-${process.pid}-${Date.now()}`
+const live = new Set<string>()
+let made = 0
+
+/**
+ * A new staging tree, readable by this user alone: it holds an archive's content unencrypted. One still
+ * there when this process exits goes with it.
+ */
+export function makeStaging(dir: string, kind: 'staging' | 'restore' | 'test'): string {
+  const staging = path.join(dir, `.${kind}-${process.pid}-${Date.now()}${made++}`)
+  ensureStateDir(dir)
+  fs.mkdirSync(staging, { mode: 0o700 })
+  if (live.size === 0)
+    process.once('exit', removeLive)
+  live.add(staging)
+  return staging
 }
 
-/** The pid a staging directory belongs to, or null — a name with no pid is never guessed at. */
+function removeLive(): void {
+  for (const staging of live) {
+    try {
+      removeTree(staging)
+    }
+    catch {
+      // The next run's sweep tries again.
+    }
+  }
+}
+
+/** Why the tree could not be removed, or `null`. */
+export async function removeStaging(staging: string): Promise<string | null> {
+  try {
+    // Off the event loop, for a large tree; the other way is for what this one cannot remove.
+    await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => removeTree(staging))
+    return null
+  }
+  catch (error) {
+    const problem = `could not remove the temporary folder ${staging}: ${errorMessage(error)}`
+    logger.warn(problem)
+    return problem
+  }
+  finally {
+    live.delete(staging)
+    if (live.size === 0)
+      process.removeListener('exit', removeLive)
+  }
+}
+
+/** A copied folder keeps its mode, and nothing can be removed from a read-only one. */
+function removeTree(root: string): void {
+  try {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+  catch {
+    const unlock = (dir: string): void => {
+      fs.chmodSync(dir, 0o700)
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory())
+          unlock(path.join(dir, entry.name))
+      }
+    }
+    unlock(root)
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/** The pid in a staging tree's name, which tells dead debris from a live capture, or null — a name with no pid is never guessed at. */
 function stagingOwner(name: string): number | null {
   const match = /^\.[a-z]+-(\d+)-\d+$/.exec(name)
   if (match === null)
@@ -80,7 +143,7 @@ export function sweepStaging(dir: string): void {
     if (owner === null || owner === process.pid || isProcessAlive(owner))
       continue
     try {
-      fs.rmSync(path.join(dir, name), { recursive: true, force: true })
+      removeTree(path.join(dir, name))
     }
     catch {
       // A tree this process may not remove is the next run's attempt, not a backup failure.

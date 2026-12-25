@@ -213,8 +213,9 @@ Give the entry `undo` steps, and a deploy that goes wrong takes itself back:
 ```
 
 - **When they run:** a step failed, or the restarted server crashed, was refused or did not get
-  [healthy](./CLI.md#deploying) in time. After a failed step the old process still runs, so it is not
-  restarted. After a bad restart, the server is restarted from what the undo steps brought back.
+  [healthy](./CLI.md#deploying) in time. After a failed step the server is
+  restarted only if the old process went down meanwhile. After a bad restart it always is, from what the undo
+  steps brought back.
 - **When not:** a person stopped the server meanwhile. With `restart` off, or a server that was not up, nothing
   is restarted, so only a failed step is undone. An undo step that fails ends the undo, and nothing is tried twice.
 - A command that exits and leaves another process serving counts as crashed, so such a server is always undone.

@@ -95,7 +95,8 @@ workspace's** destinations get them. Switch the toggle off where you do not want
   - the sign-in settings, the panel's address, port, allowed hosts and TLS switch;
   - the proxy's switch and ports, and a route that was added, removed or changed;
   - an account used from a network it was never used from (`/24` for IPv4, `/64` for IPv6), by sign-in or
-    by a script. Requests from this machine are ignored. Behind a proxy the panel does not trust
+    by a script. An account that keeps
+    changing networks is told of less and less often, down to once a day. Requests from this machine are ignored. Behind a proxy the panel does not trust
     (`trustProxy`), every request seems to come from the proxy.
 
   It compares what is stored, so a change made by the CLI, by hand or while the panel was off counts too.
