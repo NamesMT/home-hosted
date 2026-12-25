@@ -44,6 +44,7 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       log: (stream, text) => ctx.log(entry, stream, text),
       // The env its spawn resolves, minus the secrets no step was given.
       env: withhold => resolveSpawn(ctx, entry, withhold).env,
+      current: () => entry.config,
     })
 
     entry.deployChild = null

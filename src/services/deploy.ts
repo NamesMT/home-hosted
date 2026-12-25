@@ -30,6 +30,8 @@ export interface DeployContext {
    * secrets store and `envFile` loader; required so no caller silently falls back to a subset.
    */
   env: (withhold: readonly string[]) => Record<string, string>
+  /** The entry's config now: `env` reads the live one, so a secret declared mid-deploy is withheld too. */
+  current?: () => ServerConfig
   spawn?: typeof spawnManaged
   now?: () => number
 }
@@ -53,15 +55,23 @@ export async function runDeploy(
   const spawnImpl = context.spawn ?? spawnManaged
   const vars = serverTemplateVars(config)
   const baseCwd = resolveCwd(config.cwd)
-  const withhold = secretsWithheldFromDeploy(config)
-  if (withhold.length > 0)
-    context.log('system', `deploy: the steps run without ${withhold.join(', ')} — if one needs a secret, add its name to deploy.secretEnv`)
+  const withheld = new Set<string>()
+  const withholdNow = (): string[] => {
+    const added = [...secretsWithheldFromDeploy(config), ...secretsWithheldFromDeploy(context.current?.() ?? config)]
+      .filter((name, index, names) => !withheld.has(name) && names.indexOf(name) === index)
+    if (added.length > 0)
+      context.log('system', `deploy: the steps run without ${added.join(', ')} — if one needs a secret, add its name to deploy.secretEnv`)
+    for (const name of added)
+      withheld.add(name)
+    return [...withheld]
+  }
 
   for (const [index, step] of deploy.steps.entries()) {
     const position = index + 1
     if (cancel.cancelled())
       return failed(position, 'the deploy was stopped')
 
+    const withhold = withholdNow()
     // A step's `cwd` resolves against the entry's.
     const cwd = step.cwd === undefined ? baseCwd : path.resolve(baseCwd, step.cwd)
     const args = resolveTemplates(step.args, vars)

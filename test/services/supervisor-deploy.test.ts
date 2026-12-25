@@ -178,6 +178,38 @@ describe('the environment a step runs with', () => {
     expect(step).not.toHaveProperty('DB_PASSWORD')
     expect(log).toMatch(/the steps run without DB_PASSWORD —/)
   }, 45_000)
+
+  it('withholds a secret declared while the deploy runs, and one undeclared meanwhile', async () => {
+    const harness = await makeSupervisor([])
+    const file = (name: string): string => path.join(harness.dir, name)
+    const js = (code: string) => ({ command: process.execPath, args: ['-e', code] })
+    const envFile = file('app.env')
+    fs.writeFileSync(envFile, 'EARLY=early-value\n')
+    harness.store.addServer({
+      id: 'app',
+      command: process.execPath,
+      port: null,
+      envFile,
+      secretEnv: ['EARLY'],
+      deploy: {
+        steps: [
+          js(`const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(file('one'))}, ""); setInterval(() => fs.existsSync(${JSON.stringify(file('go'))}) && process.exit(0), 20)`),
+          js(`require("node:fs").writeFileSync(${JSON.stringify(file('two'))}, JSON.stringify([process.env.EARLY, process.env.LATE]))`),
+        ],
+      },
+    } as never)
+
+    const deploying = harness.supervisor.deploy('app')
+    await waitFor(() => fs.existsSync(file('one')))
+    harness.store.updateServer('app', { secretEnv: ['LATE'] })
+    harness.secrets.setServerEnv('app', { LATE: 'late-value' })
+    fs.writeFileSync(file('go'), '')
+    expect(await deploying).toMatchObject({ ok: true })
+
+    expect(JSON.parse(fs.readFileSync(file('two'), 'utf8'))).toEqual([null, null])
+    const log = harness.supervisor.logLines('app').map(line => line.text).filter(text => text.includes('run without'))
+    expect(log).toEqual([expect.stringContaining('without EARLY —'), expect.stringContaining('without LATE —')])
+  }, 45_000)
 })
 
 describe('what a deploy says about its restart', () => {
