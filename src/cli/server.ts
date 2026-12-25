@@ -1,9 +1,11 @@
+import type { DeployedView } from '#src/shared/deploy-verdict'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { workspaceFlag } from '#src/cli/entry-ref'
 import { delay, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { plainIdProblem, unknownRefusal } from '#src/cli/server-ref'
+import { deployGoal, deployVerdict, READY_SLACK_MS, START_SETTLE_MS } from '#src/shared/deploy-verdict'
 
 /**
  * `start`/`stop`/`restart` for one supervised server, driven through the running panel's local
@@ -124,22 +126,11 @@ function label(id: string, workspace?: string): string {
   return workspace === undefined ? id : `${workspace}/${id}`
 }
 
-/** `start` answers on spawn; an entry without a port is watched this long, to catch a crash on boot. */
-const START_SETTLE_MS = 1000
 /** How often a start is read back while it comes up. */
 const POLL_MS = 250
-/** Past the entry's own readiness timeout, so the panel's verdict lands before this gives up. */
-const READY_SLACK_MS = 2000
 
-/** Only the fields this command reads, loose because an older panel may answer. */
-interface LooseServerAnswer {
-  status?: string
-  health?: string
-  portState?: string
-  lastError?: string | null
+interface LooseServerAnswer extends DeployedView {
   restarts?: number
-  startedAt?: number | null
-  config?: { port?: number | null, health?: { enabled?: boolean, mode?: string, startTimeoutMs?: number, intervalMs?: number, timeoutMs?: number, unhealthyThreshold?: number } }
 }
 
 /** The entry's live view, or null when the panel cannot say (an old panel, a transient error). */
@@ -357,8 +348,7 @@ export interface DeployWait {
 }
 
 /**
- * Watches the run a deploy started (`startedAt`) until it is healthy, or up when nothing checks it.
- * Stricter than `start`: a crash the panel already retries, a stop and an unhealthy server all end it.
+ * Watches the run a deploy started (`startedAt`) until `deployVerdict` has its answer.
  */
 export async function awaitDeployed(id: string, workspace: string | undefined, startedAt: number, announce: (text: string) => void): Promise<DeployWait> {
   const { readRuntime } = await import('#src/helpers/daemon')
@@ -372,38 +362,15 @@ export async function awaitDeployed(id: string, workspace: string | undefined, s
     if (read.status !== 200)
       return { error: read.view.message ?? `the panel answered ${read.status}` }
     const { view } = read
-    const health = view.config?.health
-    const hasPort = typeof view.config?.port === 'number'
-    const checked = hasPort && health?.enabled !== false
-    const readyMs = hasPort ? health?.startTimeoutMs ?? 20_000 : START_SETTLE_MS
-    // An http check starts once the port answers, and takes this long to call it unhealthy.
-    const probesMs = checked && health?.mode === 'http' ? (health.unhealthyThreshold ?? 3) * ((health.intervalMs ?? 0) + (health.timeoutMs ?? 0)) : 0
-    const limitMs = readyMs + probesMs + READY_SLACK_MS
-    const waited = Date.now() - began
-
     if (!announced) {
       announced = true
-      const goal = checked ? `healthy on port ${view.config!.port}` : hasPort ? `accepting connections on port ${view.config!.port}` : 'up (it has no port to check)'
+      const { checked, port, limitMs } = deployGoal(view.config)
+      const goal = checked ? `healthy on port ${port}` : port !== null ? `accepting connections on port ${port}` : 'up (it has no port to check)'
       announce(`steps finished; waiting until ${label(id, workspace)} is ${goal}, at most ${Math.ceil(limitMs / 1000)}s`)
     }
-
-    // First: a stop leaves the old run's `startedAt` behind.
-    if (view.status === 'stopped' || view.status === 'stopping')
-      return { view, error: view.lastError ? view.lastError : 'it was stopped during the wait' }
-    if (view.status === 'crashed' || view.status === 'backoff' || view.status === 'conflict')
-      return { view, error: view.lastError ? view.lastError : `status is ${view.status}` }
-    if (view.startedAt !== startedAt)
-      return { view, error: 'the new process ended and another one was started' }
-    if (view.status === 'running') {
-      // The panel calls an unchecked entry `running` once its start window is over, answering or not.
-      if (checked ? view.health === 'healthy' : hasPort ? view.portState === 'in-use' : waited >= START_SETTLE_MS)
-        return { view }
-      // A slow boot can fail its first checks, so the verdict counts once its start window is over.
-      if (view.health === 'unhealthy' && waited >= readyMs)
-        return { view, error: `it is running but unhealthy after ${Math.round(waited / 1000)}s` }
-    }
-    if (waited >= limitMs)
-      return { view, error: `${checked || !hasPort ? 'it is not healthy' : `nothing answered on port ${view.config!.port}`} after ${Math.round(waited / 1000)}s` }
+    const verdict = deployVerdict(view, startedAt, Date.now() - began)
+    if (verdict !== null)
+      return { view, ...verdict }
     await delay(POLL_MS)
   }
 }

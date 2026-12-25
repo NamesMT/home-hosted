@@ -63,6 +63,9 @@ describe('the deploy route', () => {
     expect(await save({ secretEnv: ['NPM_TOKEN'], deploy: { steps } })).toMatchObject({ secretEnv: ['NPM_TOKEN'] })
     expect(await save({ deploy: { steps, secretEnv: [] } })).toMatchObject({ secretEnv: [] })
     await save({ deploy: { steps, secretEnv: ['NPM_TOKEN'] } })
+    // The same for its undo steps.
+    await save({ deploy: { steps, undo: steps } })
+    expect(await save({ deploy: { steps } })).toMatchObject({ undo: [{ command: 'true' }] })
     await save({ deploy: null })
     expect(await save({ deploy: { steps } })).not.toHaveProperty('secretEnv')
   })

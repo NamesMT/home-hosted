@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type { TornLine } from '#src/services/log-buffer'
 import type { DeployFailure, ServerConfig } from '#src/shared/contracts'
+import { execFile } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
 import { expandEnvRecord, loadEnvFile, resolveEnvFilePath } from '#src/helpers/env-file'
@@ -36,6 +37,10 @@ export interface DeployOutcome {
 
 /** The seams a test needs: spawn, the log sink, the clock, and the environment. */
 export interface DeployContext {
+  /** What the log calls these steps; `deploy` when absent. */
+  kind?: 'deploy' | 'undo'
+  /** Placeholders beside the entry's own. */
+  vars?: { previousCommit: string }
   log: (stream: 'stdout' | 'stderr' | 'system', text: string) => void
   /**
    * The entry's own environment, resolved as its spawn does (`env` < `envFile` < `dataEnvs` <
@@ -74,6 +79,27 @@ function secretsInEnvironments(configs: Iterable<ServerConfig>, stepEnv: Record<
   return [...values]
 }
 
+const COMMIT = '{previousCommit}'
+
+/**
+ * What `{previousCommit}` stands for: the commit checked out in the entry's directory before the deploy.
+ * `null` when no step names it. A deploy whose undo could not run must not start.
+ */
+export async function previousCommit(config: ServerConfig): Promise<{ commit: string } | { error: string } | null> {
+  const steps = [...config.deploy?.steps ?? [], ...config.deploy?.undo ?? []]
+  if (!steps.some(step => step.args.some(arg => arg.includes(COMMIT))))
+    return null
+  const cwd = resolveCwd(config.cwd)
+  return await new Promise((resolve) => {
+    execFile('git', ['rev-parse', '--verify', 'HEAD'], { cwd, timeout: 10_000, windowsHide: true }, (error, stdout) => {
+      const commit = String(stdout).trim()
+      resolve(error === null && /^[0-9a-f]{40,64}$/.test(commit)
+        ? { commit }
+        : { error: `a step uses ${COMMIT}, and git names no commit in ${cwd}` })
+    })
+  })
+}
+
 /**
  * Runs every step. **Never throws for a step failure.** `cancelled()` is re-checked between steps and
  * while one runs, so a stop kills the step's process group and ends the sequence.
@@ -91,14 +117,15 @@ export async function runDeploy(
     return { ok: false, error: 'this entry has no deploy steps', durationMs: 0 }
 
   const spawnImpl = context.spawn ?? spawnManaged
-  const vars = serverTemplateVars(config)
+  const kind = context.kind ?? 'deploy'
+  const vars = { ...serverTemplateVars(config), ...context.vars }
   const baseCwd = resolveCwd(config.cwd)
   const withheld = new Set<string>()
   const withholdNow = (): string[] => {
     const added = [...secretsWithheldFromDeploy(config), ...secretsWithheldFromDeploy(context.current?.() ?? config)]
       .filter((name, index, names) => !withheld.has(name) && names.indexOf(name) === index)
     if (added.length > 0)
-      context.log('system', `deploy: the steps run without ${added.join(', ')} — if one needs a secret, add its name to deploy.secretEnv`)
+      context.log('system', `${kind}: the steps run without ${added.join(', ')} — if one needs a secret, add its name to deploy.secretEnv`)
     for (const name of added)
       withheld.add(name)
     return [...withheld]
@@ -114,7 +141,7 @@ export async function runDeploy(
     const cwd = step.cwd === undefined ? baseCwd : path.resolve(baseCwd, step.cwd)
     const args = resolveTemplates(step.args, vars)
     const command = resolveCommand(step.command, cwd, projectDir)
-    context.log('system', `deploy ${position}/${deploy.steps.length}: ${step.command} ${args.join(' ')}`.trim())
+    context.log('system', `${kind} ${position}/${deploy.steps.length}: ${step.command} ${args.join(' ')}`.trim())
 
     let env: Record<string, string> = {}
     const printed = new StepOutput()
@@ -130,7 +157,7 @@ export async function runDeploy(
       if (text.trim().length === 0)
         return
       printed.push(text, torn)
-      context.log(stream, `[deploy] ${text}`)
+      context.log(stream, `[${kind}] ${text}`)
     }
     const stdout = new LineSplitter(emit)
     const stderr = new LineSplitter(emit)
@@ -142,7 +169,7 @@ export async function runDeploy(
     }
     catch (error) {
       const message = (error as Error).message
-      context.log('system', `deploy step ${position} could not start: ${message}`)
+      context.log('system', `${kind} step ${position} could not start: ${message}`)
       return failed(position, message, failure())
     }
     cancel.onChild?.(child)
@@ -207,26 +234,26 @@ export async function runDeploy(
     cancel.onChild?.(null)
 
     if (cancel.cancelled()) {
-      context.log('system', 'deploy stopped')
+      context.log('system', `${kind} stopped`)
       return failed(position, 'the deploy was stopped')
     }
     if (timedOut) {
       await drain()
       const message = `step ${position} timed out after ${step.timeoutMs}ms`
-      context.log('system', `deploy failed: ${message}`)
+      context.log('system', `${kind} failed: ${message}`)
       return failed(position, message, failure({ timedOut: true }))
     }
     if (spawnError !== null && exitCode === null) {
-      context.log('system', `deploy step ${position} did not run: ${spawnError}`)
+      context.log('system', `${kind} step ${position} did not run: ${spawnError}`)
       return failed(position, spawnError, failure())
     }
     if (exitCode !== 0) {
       await drain()
       const message = `step ${position} exited with code ${exitCode}`
-      context.log('system', `deploy failed: ${message}`)
+      context.log('system', `${kind} failed: ${message}`)
       return failed(position, message, failure(exitCode === null ? {} : { exitCode }))
     }
-    context.log('system', `deploy step ${position}/${deploy.steps.length} finished`)
+    context.log('system', `${kind} step ${position}/${deploy.steps.length} finished`)
   }
 
   return { ok: true, durationMs: now() - started }

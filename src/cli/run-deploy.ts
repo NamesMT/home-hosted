@@ -20,10 +20,10 @@ export const deployArgs = {
 } as const
 
 /** The step, its command and how it ended, then what it printed. `|` marks a step's line, so none can pass as the CLI's own. */
-export function failedStepText(error: string, failure: DeployFailure): string {
+export function failedStepText(error: string, failure: DeployFailure, undo = false): string {
   const output = failure.output ?? []
   return [
-    `deploy failed at step ${failure.step} of ${failure.steps}: ${error.replace(/^step \d+ /, '')}`,
+    undo ? `${error}\nundo step ${failure.step} of ${failure.steps}` : `deploy failed at step ${failure.step} of ${failure.steps}: ${error.replace(/^step \d+ /, '')}`,
     `  command: ${failure.command}`,
     ...(output.length === 0 ? ['  it printed nothing'] : ['  its last lines:', ...output.map(line => `  | ${line}`)]),
   ].join('\n')
@@ -103,9 +103,9 @@ export const deployCommand = defineCommand({
         const body = answer.body as { message?: string, code?: string, detail?: unknown } | null
         const message = body?.message ?? `the panel answered ${answer.status}`
         const { deployFailureOf } = await import('#src/shared/deploy-failure')
-        const failure = body?.code === 'DEPLOY_FAILED' ? deployFailureOf(body.detail) : null
+        const failure = body?.code === 'DEPLOY_FAILED' || body?.code === 'DEPLOY_UNHEALTHY' ? deployFailureOf(body.detail) : null
         if (failure !== null)
-          fail(`${failedStepText(message, failure)}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``)
+          fail(`${failedStepText(message, failure, body?.code === 'DEPLOY_UNHEALTHY')}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``)
         fail(body?.code === 'UNKNOWN_SERVER' ? await unknownRefusal(message, { kind: 'server', id, command: 'deploy' }) : message)
       }
       await reportRestart(id, workspace, (answer.body as DeployResponse | null)?.restart, { json: args.json === true, wait: args.wait !== false })
@@ -120,7 +120,10 @@ export const deployCommand = defineCommand({
     if (entry.deploy === undefined || entry.deploy === null)
       fail(`server "${id}" has no deploy steps — add a \`deploy\` block to its entry`)
 
-    const { runDeploy } = await import('#src/services/deploy')
+    const { previousCommit, runDeploy } = await import('#src/services/deploy')
+    const commit = await previousCommit(entry)
+    if (commit !== null && 'error' in commit)
+      fail(`nothing was deployed: ${commit.error}`)
     const { resolveRecord } = await import('#src/helpers/template')
     const { serverTemplateVars } = await import('#src/providers/server-vars')
     // Offline, `envFile` and the steps' own secrets are unreachable; they are reported missing, not silently absent.
@@ -133,12 +136,19 @@ export const deployCommand = defineCommand({
       out.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'the deploy.secretEnv values' : ''} — start the panel and re-run to get them`)}\n`)
     }
     const [{ SecretsStore }, { workspaceSecretsPath }] = await Promise.all([import('#src/config/secrets'), import('#src/helpers/paths')])
-    const outcome = await runDeploy(entry, { cancelled: () => false }, {
+    const steps = (config: typeof entry, kind: 'deploy' | 'undo') => runDeploy(config, { cancelled: () => false }, {
+      kind,
+      ...(commit === null ? {} : { vars: { previousCommit: commit.commit } }),
       log: (stream, text) => out.write(`${dim(`[${stream}]`)} ${text}\n`),
       env: () => resolveRecord({ ...entry.env, ...entry.dataEnvs }, vars),
       // For the mask only.
       secrets: () => Object.values(new SecretsStore(workspaceSecretsPath(workspaceId), undefined, 'workspace').serverEnv(id)),
     })
+    const outcome = await steps(entry, 'deploy')
+    if (!outcome.ok && (entry.deploy.undo ?? []).length > 0) {
+      const undone = await steps({ ...entry, deploy: { ...entry.deploy, steps: entry.deploy.undo! } }, 'undo')
+      outcome.error = `${outcome.error ?? 'unknown'}; ${undone.ok ? 'the undo steps ran' : `the undo failed too: ${undone.error ?? 'unknown'}`}`
+    }
     await (await import('#src/cli/audit')).auditCli('deploy', { workspace: workspaceId, id, ...(outcome.ok ? {} : { outcome: 'failed' }) })
     if (args.json === true) {
       printJson({ server: id, ...outcome })

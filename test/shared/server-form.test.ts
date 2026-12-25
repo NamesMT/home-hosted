@@ -35,6 +35,17 @@ describe('the shared server edit form', () => {
     expect(serverEditPatch(form, filled).deploy).toMatchObject({ steps: [{ command: 'sh', args: ['-c', 'make all'], timeoutMs: 9000 }] })
   })
 
+  it('keeps undo steps through a save, and clears them with an emptied box', () => {
+    const filled = config({ deploy: { steps: [{ command: 'git', args: ['pull'] }], undo: [{ command: 'git', args: ['reset', '--hard', '{previousCommit}'], timeoutMs: 9000 }] } })
+    const form = serverEditForm(filled)
+    form.deploySteps = 'git fetch'
+    expect(serverEditPatch(form, filled).deploy).toMatchObject({ undo: filled.deploy!.undo })
+    form.deployUndo = ''
+    expect(serverEditPatch(form, filled).deploy).toMatchObject({ undo: [] })
+    form.deployUndo = 'git "reset'
+    expect(unclosedStepQuote(form)).toBe('"')
+  })
+
   it('changes only the edited deploy step, and refuses a quote that is never closed', () => {
     const steps = [{ command: 'sh', args: ['-c', 'set -e\npnpm build'] }, { command: 'git', args: ['pull'], timeoutMs: 9000 }]
     const filled = config({ deploy: { steps } })

@@ -438,6 +438,14 @@ async function save(): Promise<void> {
           :rows="3"
         />
         <TextAreaField
+          v-model="form.deployUndo"
+          :label="t('serverDeploy.undo')"
+          :placeholder="t('serverForm.example', { value: 'git reset --hard {previousCommit}' })"
+          :hint="t('serverDeploy.undoHint', { commit: '{previousCommit}' })"
+          class="font-mono text-xs"
+          :rows="3"
+        />
+        <TextAreaField
           v-model="form.deploySecretEnv"
           :label="t('serverDeploy.secretEnv')"
           :placeholder="t('secretEnv.envPlaceholder')"

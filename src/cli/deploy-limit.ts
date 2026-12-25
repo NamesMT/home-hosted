@@ -11,14 +11,14 @@ const MARGIN_MS = 600_000
 const MAX_TIMER_MS = 2 ** 31 - 1
 
 export interface DeployLimitConfig {
-  deploy?: { steps?: Array<{ timeoutMs?: number }> } | null
+  deploy?: { steps?: Array<{ timeoutMs?: number }>, undo?: Array<{ timeoutMs?: number }> } | null
   bootstrap?: { timeoutMs?: number } | null
   stop?: { graceMs?: number }
 }
 
 /** Never under the margin, so an entry that cannot be read keeps a usable limit. */
 export function deployRequestTimeoutMs(config: DeployLimitConfig | undefined): number {
-  const steps = (config?.deploy?.steps ?? []).reduce((sum, step) => sum + (step.timeoutMs ?? 0), 0)
+  const steps = [...config?.deploy?.steps ?? [], ...config?.deploy?.undo ?? []].reduce((sum, step) => sum + (step.timeoutMs ?? 0), 0)
   return Math.min(MAX_TIMER_MS, steps + (config?.stop?.graceMs ?? 0) + (config?.bootstrap?.timeoutMs ?? 0) + MARGIN_MS)
 }
 

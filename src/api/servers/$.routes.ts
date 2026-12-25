@@ -356,13 +356,13 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Run the deploy steps, then restart (waits for the outcome by default)',
-        description: 'Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node\'s `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" | "refused" | "skipped", error?, startedAt? }`. Started is not healthy yet: read the server.',
+        description: 'Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node\'s `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" | "refused" | "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. With `deploy.undo` steps the answer also waits until the new process is up; if it is not, the undo steps run, it is restarted and the answer is `409 DEPLOY_UNHEALTHY`.',
         responses: {
           200: { description: 'The steps ran; `restart` says what became of the restart', content: jsonBody(deployResultSchema) },
           202: { description: 'Started, with `?wait=false`; the outcome is in the log and history', content: jsonBody(okResponseSchema) },
           400: { description: 'The entry has no deploy steps (`NO_DEPLOY`)', content: ERROR_RESPONSES[400].content },
           404: ERROR_RESPONSES[404],
-          409: { description: 'A step failed (`DEPLOY_FAILED`: `detail` names it, with its last lines), or a deploy is already running (`DEPLOY_RUNNING`)', content: ERROR_RESPONSES[409].content },
+          409: { description: 'A step failed (`DEPLOY_FAILED`: `detail` names it, with its last lines), the new version did not come up and was undone (`DEPLOY_UNHEALTHY`: the message says how the undo went, and `detail` names an undo step that failed), or a deploy is already running (`DEPLOY_RUNNING`)', content: ERROR_RESPONSES[409].content },
         },
       }),
       validate('query', deployQuery),

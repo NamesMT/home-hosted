@@ -123,6 +123,8 @@ const deployStepSchema = lazy(() => type({
 const deploySchema = lazy(() => type({
   'steps': deployStepSchema.array().atLeastLength(1),
   'restart': 'boolean = true',
+  /** Steps that bring the old version back, run when a step fails or the restarted server does not come up. */
+  'undo?': deployStepSchema.array(),
   /** Names from the entry's `secretEnv` its steps may read; every other declared secret is withheld. */
   'secretEnv?': secretEnvNamesSchema,
 }).onUndeclaredKey('reject'))
@@ -137,6 +139,7 @@ const deployStepPatchSchema = lazy(() => type({
 const deployPatchSchema = lazy(() => type({
   'steps?': deployStepPatchSchema.array().atLeastLength(1),
   'restart?': 'boolean',
+  'undo?': deployStepPatchSchema.array(),
   'secretEnv?': secretEnvNamesSchema,
 }).onUndeclaredKey('reject'))
 const deployOrNullSchema = lazy(() => deploySchema.or(type('null')))
@@ -162,7 +165,7 @@ export const deployResultSchema = lazy(() => type({
 }))
 export type DeployResponse = typeof deployResultSchema.infer
 
-/** `detail` of a `DEPLOY_FAILED` refusal. Absent from an older panel, and when the deploy was stopped. */
+/** `detail` of a `DEPLOY_FAILED` refusal, and the undo step that failed for `DEPLOY_UNHEALTHY`. Absent from an older panel, and when the deploy was stopped. */
 export const deployFailureSchema = lazy(() => type({
   /** 1-based, of `steps`. */
   'step': 'number',

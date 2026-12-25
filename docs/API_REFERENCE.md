@@ -56,7 +56,7 @@ The processes being supervised.
 | `POST /api/servers/:id/restart` | Restart a server. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/clear-logs` | Forget the buffered log lines. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/free-port` | Ask whatever holds this server's port to stop. A holder this panel supervises is refused. | `lifecycle` | ✅ |
-| `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. Query: `wait`. | `lifecycle` | ✅ |
+| `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. With `deploy.undo` steps the answer also waits until the new process is up; if it is not, the undo steps run, it is restarted and the answer is `409 DEPLOY_UNHEALTHY`. Query: `wait`. | `lifecycle` | ✅ |
 | `PUT /api/servers/:id/secrets` | Set or clear a server's secret environment values (write-only). The values go to the workspace secrets file (0600); nothing is echoed back. A name the entry's `secretEnv` does not declare is refused; `declare: true` adds it in the same step. The view reports `secretEnvSet` (names only). | `config` | ✅ |
 
 ### jobs
@@ -240,6 +240,7 @@ The panel certificate.
 | `INVALID_WORKSPACE` | 400 | the workspace registry refused the change (a bad id or label, or removing the only workspace) |
 | `NO_DEPLOY` | 400 | this server has no deploy steps — nothing to run. Add a `deploy` block to its entry |
 | `DEPLOY_RUNNING` | 409 | a deploy is already running for this server; wait for it, or stop the server to cancel it |
+| `DEPLOY_UNHEALTHY` | 409 | the deploy steps succeeded but the restarted server did not come up, so its `deploy.undo` steps ran; the message says how that went |
 | `DEPLOY_FAILED` | 409 | a deploy step failed — the previous process is still running; `detail` describes the step |
 | `ACCOUNT_EXISTS` | 409 | an account with that id already exists — ids are what a login is keyed on, so two cannot share one |
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |

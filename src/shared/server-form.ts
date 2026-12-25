@@ -65,6 +65,8 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   secretEnv: string
   /** One deploy step per line: `command arg "an arg with spaces"`. */
   deploySteps: string
+  /** The steps that bring the old version back, as `deploySteps`. */
+  deployUndo: string
   deployRestart: boolean
   /** Secret **names** the steps may read, one per line. */
   deploySecretEnv: string
@@ -109,7 +111,8 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     dependsOn: config.dependsOn.join(', '),
     envFile: config.envFile,
     secretEnv: (config.secretEnv ?? []).join('\n'),
-    deploySteps: deployStepLines(config),
+    deploySteps: stepLines(config.deploy?.steps),
+    deployUndo: stepLines(config.deploy?.undo),
     deployRestart: config.deploy?.restart !== false,
     deploySecretEnv: (config.deploy?.secretEnv ?? []).join('\n'),
     maxRssMb: config.resources.maxRssBytes > 0 ? Math.round(config.resources.maxRssBytes / 1024 / 1024) : null,
@@ -171,40 +174,51 @@ function lifecycle<T>(group: object, filled: T): T {
   return repairNumbers(read, filled as Record<string, unknown>) as T
 }
 
-/** The steps as the box shows them. */
-function deployStepLines(config: ServerConfig): string {
-  return (config.deploy?.steps ?? []).map(step => joinStepLine([step.command, ...step.args])).join('\n')
+type DeploySteps = NonNullable<ServerConfig['deploy']>['steps']
+
+/** The steps as their box shows them. */
+function stepLines(steps: DeploySteps | undefined): string {
+  return (steps ?? []).map(step => joinStepLine([step.command, ...step.args])).join('\n')
 }
 
-/** The quote the step box never closes, for the page to refuse the save with. */
-export function unclosedStepQuote(form: Pick<ServerEditForm, 'deploySteps'>): string | null {
-  const steps = splitStepLines(form.deploySteps)
-  return Array.isArray(steps) ? null : steps.quote
+/** The quote a step box never closes, for the page to refuse the save with. */
+export function unclosedStepQuote(form: Pick<ServerEditForm, 'deploySteps' | 'deployUndo'>): string | null {
+  for (const box of [form.deploySteps, form.deployUndo]) {
+    const steps = splitStepLines(box)
+    if (!Array.isArray(steps))
+      return steps.quote
+  }
+  return null
 }
 
-/**
- * `null` removes the group (the schema refuses an empty step list). A step's `cwd`/`timeoutMs` are
- * kept from the config by position.
- */
+/** A box as steps, each keeping the `cwd`/`timeoutMs` of the one in its place. `null` when it cannot be read. */
+function readSteps(box: string, filled: DeploySteps | undefined) {
+  const steps = splitStepLines(box)
+  return !Array.isArray(steps)
+    ? null
+    : steps.map((words, index) => {
+        const [command = '', ...args] = words.map(word => word.text)
+        const previous = filled?.[index]
+        return {
+          command,
+          args,
+          ...(previous?.cwd === undefined ? {} : { cwd: previous.cwd }),
+          ...(previous?.timeoutMs === undefined ? {} : { timeoutMs: previous.timeoutMs }),
+        }
+      })
+}
+
+/** `null` removes the group (the schema refuses an empty step list). */
 function deployPayload(form: ServerEditForm, filled: ServerConfig) {
-  const steps = splitStepLines(form.deploySteps)
-  if (Array.isArray(steps) && steps.length === 0)
+  const steps = readSteps(form.deploySteps, filled.deploy?.steps)
+  const undo = readSteps(form.deployUndo, filled.deploy?.undo)
+  if (steps?.length === 0)
     return null
   const secretEnv = linesToArray(form.deploySecretEnv)
   return {
     // Steps that cannot be read are never guessed at: the schema refuses an empty list too.
-    steps: !Array.isArray(steps)
-      ? []
-      : steps.map((words, index) => {
-          const [command = '', ...args] = words.map(word => word.text)
-          const previous = filled.deploy?.steps[index]
-          return {
-            command,
-            args,
-            ...(previous?.cwd === undefined ? {} : { cwd: previous.cwd }),
-            ...(previous?.timeoutMs === undefined ? {} : { timeoutMs: previous.timeoutMs }),
-          }
-        }),
+    steps: steps ?? [],
+    ...(undo === null || (undo.length === 0 && filled.deploy?.undo === undefined) ? {} : { undo }),
     restart: form.deployRestart,
     // Left out rather than sent empty, so an entry that never had it is unchanged by a save.
     ...(secretEnv.length === 0 && filled.deploy?.secretEnv === undefined ? {} : { secretEnv }),

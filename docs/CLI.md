@@ -236,6 +236,8 @@ home-hosted deploy web --json       # { server, ok, deployed, restart, status?, 
 - **A failed step prints why:** its number, its command, its exit code or timeout, and
   [its last lines](./SERVERS.md#when-a-step-fails), each after a `|`. A panel older than the CLI sends only
   the number and the exit code; `logs <id>` has the rest.
+- **With [`deploy.undo`](./SERVERS.md#undoing-a-bad-deploy) steps** a deploy that goes wrong is taken back; the command
+  says how that went and still exits 1.
 - A server that was stopped, or has `deploy.restart` off, is not restarted, so there is nothing to wait
   for and the command exits 0. A panel older than the CLI does not report its restart: the command says
   so instead of waiting.

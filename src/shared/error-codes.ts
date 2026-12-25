@@ -54,6 +54,7 @@ export const ERROR_CODES = {
   INVALID_WORKSPACE: { status: 400, meaning: 'the workspace registry refused the change (a bad id or label, or removing the only workspace)' },
   NO_DEPLOY: { status: 400, meaning: 'this server has no deploy steps — nothing to run. Add a `deploy` block to its entry' },
   DEPLOY_RUNNING: { status: 409, meaning: 'a deploy is already running for this server; wait for it, or stop the server to cancel it' },
+  DEPLOY_UNHEALTHY: { status: 409, meaning: 'the deploy steps succeeded but the restarted server did not come up, so its `deploy.undo` steps ran; the message says how that went' },
   DEPLOY_FAILED: { status: 409, meaning: 'a deploy step failed — the previous process is still running; `detail` describes the step' },
   ACCOUNT_EXISTS: { status: 409, meaning: 'an account with that id already exists — ids are what a login is keyed on, so two cannot share one' },
   UNKNOWN_JOB: { status: 404, meaning: 'no job has that id in this workspace' },

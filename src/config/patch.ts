@@ -33,15 +33,19 @@ export function applyPatch(target: Record<string, unknown>, patch: Record<string
 }
 
 /**
- * `deploy` is replaced whole, but a client older than `deploy.secretEnv` sends it without that key on any
- * save: then the stored names stay, except those the entry no longer declares. An empty list clears them.
+ * `deploy` is replaced whole, but a client older than `deploy.secretEnv` or `deploy.undo` sends it without
+ * them on any save: then the stored ones stay, except secrets the entry no longer declares. An empty list clears one.
  */
-export function keepDeploySecretEnv(before: Record<string, unknown>, after: Record<string, unknown>): void {
-  const stored = isRecord(before.deploy) ? before.deploy.secretEnv : undefined
-  if (!Array.isArray(stored) || !isRecord(after.deploy) || after.deploy.secretEnv !== undefined)
+export function keepDeployExtras(before: Record<string, unknown>, after: Record<string, unknown>): void {
+  if (!isRecord(before.deploy) || !isRecord(after.deploy))
     return
+  const { secretEnv, undo } = before.deploy
   const declared: unknown[] = Array.isArray(after.secretEnv) ? after.secretEnv : []
-  after.deploy = { ...after.deploy, secretEnv: stored.filter(name => declared.includes(name)) }
+  after.deploy = {
+    ...(Array.isArray(undo) ? { undo } : {}),
+    ...(Array.isArray(secretEnv) ? { secretEnv: secretEnv.filter(name => declared.includes(name)) } : {}),
+    ...after.deploy,
+  }
 }
 
 /** Merges one nested group recursively (`health.http` is its own group); `null` removes a key. */

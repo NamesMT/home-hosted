@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -110,6 +111,90 @@ describe('a deploy through the supervisor', () => {
     // The new version is started, not left down with the crashed one.
     await waitForStatus(harness.supervisor, 'app', 'running')
   }, 45_000)
+
+  describe('with undo steps', () => {
+    /** The server runs whatever `version` says: `good` stays up, `bad` exits at once. */
+    async function versioned(steps: string[], undo: string[]) {
+      const harness = await makeSupervisor([])
+      const version = path.join(harness.dir, 'version')
+      fs.writeFileSync(version, 'good')
+      const js = (code: string) => ({ command: process.execPath, args: ['-e', code] })
+      const write = (text: string) => js(text.startsWith('exit') ? 'process.exit(4)' : `require("node:fs").writeFileSync(${JSON.stringify(version)}, ${JSON.stringify(text)})`)
+      harness.store.addServer({
+        ...deployable(harness.dir, []),
+        ...js(`if (require("node:fs").readFileSync(${JSON.stringify(version)}, "utf8") !== "good") process.exit(3); setInterval(() => {}, 1000)`),
+        deploy: { steps: steps.map(write), undo: undo.map(write) },
+      } as never)
+      await harness.supervisor.start('app')
+      await waitForStatus(harness.supervisor, 'app', 'running')
+      const notified = vi.spyOn(harness.notifications, 'notify')
+      return { harness, version, notified, before: view(harness.supervisor, 'app').pid }
+    }
+
+    it('takes back a version that does not stay up, and says so once', async () => {
+      const { harness, version, notified, before } = await versioned(['bad'], ['good'])
+      const result = await harness.supervisor.deploy('app')
+      expect(result).toMatchObject({ ok: false, code: 'DEPLOY_UNHEALTHY' })
+      expect(result.error).toMatch(/the new version is not up: .*; the undo steps ran, and the server is up again$/)
+      expect(fs.readFileSync(version, 'utf8')).toBe('good')
+      const after = view(harness.supervisor, 'app')
+      expect(after).toMatchObject({ status: 'running', deploy: { running: false, lastOutcome: 'failed' } })
+      expect(after.pid).not.toBe(before)
+      expect(notified.mock.calls.filter(([event]) => event.reason === 'deploy')).toHaveLength(1)
+    }, 45_000)
+
+    it('leaves a good version alone', async () => {
+      const { harness, version } = await versioned(['good'], ['undone'])
+      expect(await harness.supervisor.deploy('app')).toMatchObject({ ok: true, restart: { outcome: 'started' } })
+      expect(fs.readFileSync(version, 'utf8')).toBe('good')
+    }, 45_000)
+
+    it('undoes a failed step without restarting the process that still runs', async () => {
+      const { harness, version, before } = await versioned(['bad', 'exit'], ['good'])
+      const result = await harness.supervisor.deploy('app')
+      expect(result.code).toBeUndefined()
+      expect(result.error).toBe('step 2 exited with code 4; the undo steps ran')
+      expect(result.failure).toMatchObject({ step: 2, exitCode: 4 })
+      expect(fs.readFileSync(version, 'utf8')).toBe('good')
+      expect(view(harness.supervisor, 'app')).toMatchObject({ status: 'running', pid: before })
+    }, 45_000)
+
+    it('stops at an undo step that fails, and tries nothing more', async () => {
+      const { harness, version } = await versioned(['bad'], ['exit', 'good'])
+      const result = await harness.supervisor.deploy('app')
+      expect(result.error).toContain('the undo failed too: step 1 exited with code 4')
+      expect(result.failure).toMatchObject({ step: 1, steps: 2 })
+      expect(fs.readFileSync(version, 'utf8')).toBe('bad')
+    }, 45_000)
+
+    it('does not undo what a person stopped meanwhile', async () => {
+      const { harness, version } = await versioned(['good'], ['undone'])
+      harness.store.updateServer('app', { port: 1, health: { enabled: true, startTimeoutMs: 20_000 } } as never)
+      const deploying = harness.supervisor.deploy('app')
+      const before = view(harness.supervisor, 'app').pid
+      await waitFor(() => (view(harness.supervisor, 'app').pid ?? before) !== before)
+      await harness.supervisor.stop('app', { actor: 'user' })
+      expect(await deploying).toMatchObject({ ok: true })
+      expect(fs.readFileSync(version, 'utf8')).toBe('good')
+      expect(view(harness.supervisor, 'app').status).toBe('stopped')
+    }, 45_000)
+
+    it('knows the commit from before the deploy, and deploys nothing without one', async () => {
+      const harness = await makeSupervisor([])
+      const repo = path.join(harness.dir, 'repo')
+      fs.mkdirSync(repo)
+      const step = { command: process.execPath, args: ['-e', 'require("node:fs").writeFileSync("commit", process.argv[1])', '{previousCommit}'] }
+      harness.store.addServer({ ...deployable(harness.dir, []), cwd: repo, deploy: { steps: [step] } } as never)
+      expect((await harness.supervisor.deploy('app')).error).toMatch(/^nothing was deployed: .*git names no commit/)
+      expect(fs.existsSync(path.join(repo, 'commit'))).toBe(false)
+
+      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' }).trim()
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', 'one')
+      expect((await harness.supervisor.deploy('app')).ok).toBe(true)
+      expect(fs.readFileSync(path.join(repo, 'commit'), 'utf8')).toBe(git('rev-parse', 'HEAD'))
+    }, 45_000)
+  })
 
   it('refuses a second deploy while one is running', async () => {
     const harness = await makeSupervisor([])
