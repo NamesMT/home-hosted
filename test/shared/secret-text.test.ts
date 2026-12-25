@@ -1,0 +1,26 @@
+/* eslint-disable no-template-curly-in-string */
+import { describe, expect, it } from 'vitest'
+import { SECRET_MASK as M, maskSecretArgs, maskSecretText } from '#src/shared/secret-text'
+
+describe('secrets in arguments and text', () => {
+  it.each([
+    [['--token', 'abc', '--port', '80'], ['--token', M, '--port', '80']],
+    [['--db-password=abc', '--apiKey', 'abc'], [`--db-password=${M}`, '--apiKey', M]],
+    [['run', '-e', 'API_TOKEN=abc', '-e', 'MODE=dev'], ['run', '-e', `API_TOKEN=${M}`, '-e', 'MODE=dev']],
+    [['-c', 'app --verbose --token "a b" --env DB_PASSWORD=abc && echo ok'], ['-c', `app --verbose --token ${M} --env DB_PASSWORD=${M} && echo ok`]],
+    [['-H', 'Authorization: Bearer abc', 'X-Api-Key: abc'], ['-H', `Authorization: ${M}`, `X-Api-Key: ${M}`]],
+    [['postgres://me:p@ss@db/app'], [`postgres://me:${M}@db/app`]],
+  ])('hides them in %j', (args, shown) => expect(maskSecretArgs(args)).toEqual(shown))
+
+  it.each([
+    [['--token', '--port', '80']],
+    [['--token', '${TOKEN}', '--password-file', '/run/pw', '--max-tokens', '100']],
+    [['server.js', '--host=0.0.0.0', 'https://example.com:8080/a@b', 'postgres://me:${DB_PASS}@db/app']],
+  ])('leaves %j alone', args => expect(maskSecretArgs(args)).toEqual(args))
+
+  it('stays fast on a long line', () => {
+    const started = performance.now()
+    maskSecretText(`${'-a '.repeat(20_000)}${'a-'.repeat(20_000)}${'://'.repeat(20_000)}`)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+})

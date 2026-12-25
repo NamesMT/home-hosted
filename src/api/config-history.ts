@@ -23,6 +23,7 @@ import { undoCalls, undoSteps } from '#src/services/config-undo'
 import { configHistorySchema, configUndoneSchema } from '#src/shared/contracts'
 import { secretLookingEnv } from '#src/shared/env-secrets'
 import { lazy } from '#src/shared/lazy'
+import { maskSecretArgs, maskSecretText, SECRET_MASK } from '#src/shared/secret-text'
 import { isRecord } from '#src/shared/shape'
 
 const changeParam = lazy(() => type({ id: 'string >= 1' }))
@@ -30,18 +31,18 @@ const changeParam = lazy(() => type({ id: 'string >= 1' }))
 /** Where a log's changes live now: each file's current content, by kind. */
 type Files = Partial<Record<ConfigFileKind, () => Record<string, unknown>>>
 
-const MASK = '••••••'
-
 /** The live config shows such a value; a history would go on showing it after it was moved out. */
 function masked(value: unknown, path: readonly string[] = []): unknown {
   const name = path.at(-1)
   // A webhook's: one often carries a bearer token.
   if (name === 'headers' && typeof value === 'string' && value !== '')
-    return MASK
+    return SECRET_MASK
   if (typeof value === 'string' && name !== undefined && ['env', 'dataEnvs'].includes(path.at(-2)!) && secretLookingEnv({ [name]: value }).length > 0)
-    return MASK
+    return SECRET_MASK
+  if (typeof value === 'string')
+    return maskSecretText(value)
   if (Array.isArray(value))
-    return value.map(entry => masked(entry, []))
+    return value.every(entry => typeof entry === 'string') ? maskSecretArgs(value) : value.map(entry => masked(entry, []))
   return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, masked(inner, [...path, key])])) : value
 }
 

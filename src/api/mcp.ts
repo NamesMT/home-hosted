@@ -52,7 +52,7 @@ const jsonRpcResponseSchema = lazy(() => type({
 const mcpDoc = {
   tags: ['mcp'],
   summary: 'Model Context Protocol (Streamable HTTP, JSON answers)',
-  description: 'One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs. `tools/list` shows only what the credential\'s scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`).',
+  description: 'One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs, undoing a config change. `tools/list` shows only what the credential\'s scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`).',
   responses: {
     200: { description: 'A JSON-RPC response', get content() { return jsonBody(jsonRpcResponseSchema) } },
     400: { description: 'A JSON-RPC error: an unsupported version (-32022), a header that disagrees with the body (-32020) or a malformed message' },

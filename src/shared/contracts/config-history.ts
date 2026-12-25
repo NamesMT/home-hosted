@@ -12,7 +12,7 @@ const configChangeSchema = lazy(() => type({
   /** Epoch ms. */
   'at': 'number',
   'file': configFileKindSchema,
-  /** `before` is absent for something added, `after` for something removed. A secret-looking `env` value is masked. */
+  /** `before` is absent for something added, `after` for something removed. What looks like a secret is masked. */
   'changes': type({ 'path': 'string', 'before?': 'unknown', 'after?': 'unknown' }).array(),
   /** The change this one undid. */
   'undoes?': 'string',

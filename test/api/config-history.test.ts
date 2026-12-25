@@ -179,7 +179,7 @@ describe('a workspace\'s config history', () => {
 
   it('masks a secret-looking env value, before and after', async () => {
     const { send } = await panel({ servers: [WEB] })
-    await ok(await send('PATCH', '/api/servers/web', { env: { API_TOKEN: 'hunter2', MODE: 'dev' } }))
+    await ok(await send('PATCH', '/api/servers/web', { env: { API_TOKEN: 'hunter2', MODE: 'dev' }, args: ['--password', 'hunter2', 'postgres://me:hunter2@db/app'] }))
     await ok(await send('DELETE', '/api/servers/web'))
     const text = JSON.stringify(await changes(send))
     expect(text).toContain('dev')

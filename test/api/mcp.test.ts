@@ -150,6 +150,36 @@ describe('job tools', () => {
   })
 })
 
+describe('config history tools', () => {
+  it('shows a change with who made it, and takes it back as the caller', async () => {
+    const created = await fixture()
+    const config = bearer(created, ['config'])
+    const tool = async (name: string, args: Record<string, unknown>, headers = config, path = '/api/mcp'): Promise<any> => (await rpc(created, headers, 'tools/call', { name, arguments: args }, path)).body.result
+    await tool('update_server', { id: 'web', changes: { args: ['--token', 'hunter2', 'x'.repeat(400)] } })
+    await tool('add_server', { id: 'api', command: 'node' })
+
+    const listed = await tool('config_history', {})
+    expect(listed.structuredContent).toMatchObject({ total: 2, changes: [{ via: 'mcp', changes: [{ path: 'servers.api' }] }, { actor: 'agent', changes: [{ path: 'servers.web.args' }] }] })
+    const [text] = listed.content.map((part: { text: string }) => part.text)
+    expect(text).not.toContain('hunter2')
+    expect(text.length, 'a long value is cut').toBeLessThan(1200)
+
+    const [added, edited] = listed.structuredContent.changes
+    expect(await tool('undo_config_change', { id: edited.id })).toMatchObject({ isError: false, structuredContent: { ok: true, warnings: [] } })
+    expect(created.store.raw.servers.servers).toEqual([{ id: 'web', command: 'node' }, { id: 'api', command: 'node' }])
+    expect((await tool('undo_config_change', { id: edited.id })).content[0].text).toContain('CHANGED_SINCE')
+
+    // The stdio bridge's channel has no account; its undo is an agent's all the same.
+    const bridge = { 'x-home-hosted-token': 'runtime-token', 'content-type': 'application/json' }
+    expect(await tool('undo_config_change', { id: added.id }, bridge, '/_hh/mcp')).toMatchObject({ isError: false })
+    expect((await tool('config_history', { limit: 1 })).structuredContent.changes).toMatchObject([{ via: 'mcp', undoes: added.id }])
+
+    const staging = bearer(created, ['config'], ['staging'])
+    expect((await tool('config_history', { workspace: 'default' }, staging)).isError).toBe(true)
+    expect((await tool('undo_config_change', { id: added.id }, bearer(created, ['read']))).content[0].text).toContain('`config` scope')
+  })
+})
+
 /** A change must say whether it needs a restart: a blind bounce on every edit costs uptime for nothing. */
 describe('update_server', () => {
   it('answers with the panel\'s verdict on whether the running process is stale', async () => {

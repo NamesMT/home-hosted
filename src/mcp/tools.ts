@@ -7,7 +7,7 @@
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
-import type { ActionResultBody, ServerHistory, ServerView } from '#src/shared/contracts'
+import type { ActionResultBody, ConfigChange, ConfigUndone, ServerHistory, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { untrustedLines } from '#src/mcp/output'
 import { deployFailureOf } from '#src/shared/deploy-failure'
@@ -414,6 +414,14 @@ function changeAnswer(id: string, view: ChangedView, what: string): ToolResult {
   return { text, structured: { ok: true, id, restartRequired: needed, status: view.status ?? null, warnings: view.warnings ?? null } }
 }
 
+const CHANGE_VALUE_CHARS = 300
+
+/** A whole removed entry can be long; what it was is on record, and undoing puts all of it back. */
+function clipped(value: unknown): unknown {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  return text !== undefined && text.length > CHANGE_VALUE_CHARS ? `${text.slice(0, CHANGE_VALUE_CHARS)}…` : value
+}
+
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'list_workspaces',
@@ -607,6 +615,38 @@ export const MCP_TOOLS: readonly McpTool[] = [
     },
   },
   {
+    name: 'config_history',
+    title: 'See what changed in the configuration',
+    description: 'The changes to one workspace\'s servers, jobs and settings, newest first: when, who made each, and every value before and after. Use it to find what a change broke, or the id for undo_config_change. `changedSince` names what was edited again since; such a change cannot be undone. What looks like a secret is masked.',
+    scope: 'config',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: lazy(() => type({
+      'workspace?': workspace,
+      'limit?': type('1 <= number.integer <= 50').describe('how many changes; default 10'),
+    }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const { changes } = await api.request('GET', '/api/config-history', inWorkspaceOf(args)) as { changes: ConfigChange[] }
+      return data({ total: changes.length, changes: changes.slice(0, (args.limit as number | undefined) ?? 10).map(({ at, changes: values, changedSince, ...change }) => ({
+        ...change,
+        at: new Date(at).toISOString(),
+        changes: values.map(({ path, ...sides }) => ({ path, ...Object.fromEntries(Object.entries(sides).map(([side, value]) => [side, clipped(value)])) })),
+        ...(changedSince.length === 0 ? {} : { changedSince }),
+      })) })
+    },
+  },
+  {
+    name: 'undo_config_change',
+    title: 'Undo a configuration change',
+    description: 'Take back one change from config_history; later changes to anything else stay. Undo your own mistakes; ask first when someone else made the change. Undoing an added server or job stops and removes it with its stored secrets: confirm with the user first. A removed one comes back stopped, without its secret values. The undo is a change too, so it can be undone. Report every warning.',
+    scope: 'config',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    input: lazy(() => type({ 'id': type('string >= 1').describe('the change\'s id, from config_history'), 'workspace?': workspace }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const { warnings } = await api.request('POST', `/api/config-history/${enc(args.id as string)}/undo`, inWorkspaceOf(args)) as ConfigUndone
+      return { text: [`${String(args.id)} undone`, ...warnings].join('\n'), structured: { ok: true, warnings } }
+    },
+  },
+  {
     name: 'list_jobs',
     title: 'List jobs',
     description: 'Every job in a workspace: its schedule, whether it is running, and how its last run ended.',
@@ -709,6 +749,8 @@ export function mcpInstructions(tools: readonly McpTool[]): string {
     guidance.push('For server_logs or job_log ask for the workspace and id; this connection cannot list them.')
   if (names.has('add_server'))
     guidance.push('Use add_server for long-lived services and add_job for short commands. Ask before persistence or removal; have the user set secrets privately.')
+  if (names.has('undo_config_change'))
+    guidance.push('If a config change was a mistake, take it back with config_history and undo_config_change rather than by hand.')
   if (names.has('start_server'))
     guidance.push('Use start_server for a declared service. Pass waitSeconds to wait for readiness; acceptance is not readiness. Verify changes on the same target.')
   return guidance.join(' ')

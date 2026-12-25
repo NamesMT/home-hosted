@@ -94,7 +94,7 @@ The Model Context Protocol server: the panel's tools for an AI client.
 
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
-| `POST /api/mcp` | Model Context Protocol (Streamable HTTP, JSON answers). One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs. `tools/list` shows only what the credential's scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`). | `logs` |  |
+| `POST /api/mcp` | Model Context Protocol (Streamable HTTP, JSON answers). One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs, undoing a config change. `tools/list` shows only what the credential's scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`). | `logs` |  |
 | `GET /api/mcp` | Not offered: the MCP server opens no stream. | `read` |  |
 | `DELETE /api/mcp` | Not offered: the MCP server keeps no session. | `read` |  |
 

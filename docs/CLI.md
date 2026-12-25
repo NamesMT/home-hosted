@@ -343,8 +343,9 @@ change too, so undoing it redoes the first one. Both UIs have the same list in t
   the list, does not start it, and does not return its secret values, logs or files: `undo` names the
   secrets to set again.
 - The last 200 changes of each workspace and of the panel are kept, in `.logs/config-changes.ndjson` beside
-  the config (0600). A value stays there after you change it. The list hides webhook headers and `env`
-  values whose name looks like a secret's, but not `args`.
+  the config (0600). A value stays there after you change it. The list hides webhook headers and what
+  looks like a secret by its name: `env` values, `--token x` in `args`, a password in a URL. That is a
+  guess, so declare secrets in `secretEnv`.
 - What makes no difference to the panel is left in the file, and `undo` names it: a value that is the
   default anyway, the order of a list of servers, or a key this release does not use.
 - An edit to a config file is recorded while the panel runs, not while it is stopped.
@@ -562,13 +563,16 @@ expect.
   `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`,
-  `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `list_jobs`, `add_job`,
+  `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `config_history`, `undo_config_change`, `list_jobs`, `add_job`,
   `update_job`, `remove_job`, `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
   routine repair. It asks for explicit approval before changing autostart or persistence.
   The four add and update tools put a warning in `warnings` when an `env` they were given names a secret.
+- **Undo.** `config_history` lists what changed in a workspace's servers, jobs and settings, and
+  `undo_config_change` takes one change back, as [`history`](#undoing-a-config-change) does. The
+  panel-wide settings have no MCP tools.
 - **Wait for readiness.** `start_server` and `restart_server` take `waitSeconds` (1 to 50; many clients
   drop a request at 60). The answer says `ready`, `running` (no health check, so nothing confirms it
   serves), `starting`, or what went wrong with the last error. Still starting is not an error.
