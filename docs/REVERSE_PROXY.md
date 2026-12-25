@@ -219,6 +219,8 @@ The routes are in the [API reference](./API_REFERENCE.md#proxy); writes need the
 
 - `PATCH /api/proxy` changes the settings or replaces the route list, then applies. A `200` means saved;
   `applyError` in the answer says the engine did not apply it.
+- `POST /api/proxy/routes`, `PATCH` and `DELETE /api/proxy/routes/:id` add, change or remove one route and leave
+  the others alone.
 - `POST /api/proxy/engine` takes `{ "version": "" }` for the current release.
 - `PUT /api/proxy/certificates/:id` takes `{ label, certificate, privateKey }`.
 - `POST /_acme/present` and `/_acme/cleanup` are the engine's own DNS-01 channel: loopback only, behind

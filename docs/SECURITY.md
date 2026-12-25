@@ -196,7 +196,8 @@ accounts and revoke unintended access; treat any secret printed in the session a
 scopes determine `tools/list`; workspace and server limits apply at call time. `home-hosted mcp` on this
 machine uses the `run.json` channel like the rest of the CLI, so it acts with every scope unless
 `--scope` narrows it. Configure client approval explicitly; the tools that declare
-or change a server or job need `config`, which is command execution.
+or change a server or job need `config`, which is command execution. The proxy route tools need `proxy`, and
+can publish a service on this machine or its network.
 
 Anyone who can make a server log a line can put text in front of an agent. The tools therefore mark
 process output as untrusted, between boundary lines a log cannot forge, and remove terminal control

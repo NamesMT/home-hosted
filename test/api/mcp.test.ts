@@ -340,3 +340,32 @@ describe('the local channel, POST /_hh/mcp', () => {
     expect(created.store.getServer('api')).toMatchObject({ command: 'node', args: ['api.js'], port: 6891 })
   })
 })
+
+describe('proxy and backup tools', () => {
+  async function call(created: Fixture, headers: Record<string, string>, name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean, structuredContent: any, content: Array<{ text: string }> }> {
+    return (await rpc(created, headers, 'tools/call', { name, arguments: args })).body.result
+  }
+
+  it('adds, changes and removes one route, and says when nothing serves it', async () => {
+    const created = await fixture()
+    const headers = bearer(created, ['read', 'proxy'])
+    const added = await call(created, headers, 'add_proxy_route', { id: 'web', host: 'web.example.com', server: 'web', tls: 'off' })
+    expect(added.structuredContent).toMatchObject({ ok: true, serving: false, route: { id: 'web', host: 'web.example.com', to: 'default/web' } })
+    expect(added.content[0]!.text).toContain('the reverse proxy is off')
+    expect((await call(created, headers, 'update_proxy_route', { id: 'web', url: 'http://10.0.0.5:8080' })).structuredContent.route.to).toBe('http://10.0.0.5:8080')
+    expect((await call(created, headers, 'list_proxy_routes')).structuredContent).toMatchObject({ enabled: false, routes: [{ id: 'web' }] })
+    expect((await call(created, headers, 'update_proxy_route', { id: 'web', url: 'http://10.0.0.5', server: 'web' })).isError).toBe(true)
+    expect((await call(created, bearer(created, ['config']), 'remove_proxy_route', { id: 'web' })).isError).toBe(true)
+    expect((await call(created, headers, 'remove_proxy_route', { id: 'web' })).structuredContent.ok).toBe(true)
+    expect(created.settings.proxy.routes).toEqual([])
+  })
+
+  it('takes, lists and tests a backup', async () => {
+    const created = await fixture()
+    const headers = bearer(created, ['read', 'config'])
+    const { name } = (await call(created, headers, 'create_backup')).structuredContent.backup
+    expect((await call(created, headers, 'list_backups')).structuredContent).toMatchObject({ total: 1, backups: [{ name, automatic: false, encrypted: false }] })
+    expect((await call(created, headers, 'test_backup', { name })).structuredContent).toMatchObject({ needsPassword: false, restored: expect.any(Number) })
+    expect((await call(created, bearer(created, ['read', 'config'], ['staging']), 'create_backup')).isError, 'a workspace limit cannot archive the whole panel').toBe(true)
+  })
+})

@@ -95,7 +95,7 @@ The Model Context Protocol server: the panel's tools for an AI client.
 
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
-| `POST /api/mcp` | Model Context Protocol (Streamable HTTP, JSON answers). One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs, undoing a config change. `tools/list` shows only what the credential's scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`). | `logs` |  |
+| `POST /api/mcp` | Model Context Protocol (Streamable HTTP, JSON answers). One JSON-RPC message per POST; a notification is answered `202` with no body. Tools: servers, logs, lifecycle, jobs, undoing a config change, proxy routes, backups. `tools/list` shows only what the credential's scopes allow; every call runs the matching `/api` route as the caller. Serves protocol 2026-07-28 (`server/discover`) and 2024-11-05 to 2025-11-25 (`initialize`). | `logs` |  |
 | `GET /api/mcp` | Not offered: the MCP server opens no stream. | `read` |  |
 | `DELETE /api/mcp` | Not offered: the MCP server keeps no session. | `read` |  |
 
@@ -179,6 +179,9 @@ The reverse proxy: engine, routes and certificates.
 | `POST /api/proxy/engine` | Install or update the proxy engine. An engine that installed but did not apply the configuration answers `200` with `applyError`. | `proxy` |  |
 | `POST /api/proxy/start` | Start the proxy engine. | `proxy` |  |
 | `POST /api/proxy/stop` | Stop the proxy engine. | `proxy` |  |
+| `POST /api/proxy/routes` | Add one proxy route. Leaves every other route alone, so no `ifRoutes` is needed. A `target: "server"` route without a `workspace` takes the default one. | `proxy` |  |
+| `PATCH /api/proxy/routes/:id` | Change one proxy route. Only the fields sent change. A new `target` clears the fields of the old one, and a route that points somewhere else verifies its upstream certificate again unless `upstreamSkipVerify` is sent. | `proxy` |  |
+| `DELETE /api/proxy/routes/:id` | Remove one proxy route. | `proxy` |  |
 | `POST /api/proxy/routes/:id/retry-certificate` | Make the engine ask the CA again for one route. | `proxy` |  |
 | `POST /api/proxy/apply` | Regenerate and reload the engine configuration. | `proxy` |  |
 | `POST /api/proxy/revert` | Go back to the engine configuration that applied before the last one. | `proxy` |  |
@@ -262,6 +265,7 @@ The panel certificate.
 | `CURSOR_OUT_OF_RANGE` | 400 | an `?after=`/`?before=` log cursor is older than the lines this route reads; download the log file for the full history |
 | `INVALID_PROXY` | 400 | the proxy configuration failed validation; `detail` lists the problems |
 | `PROXY_DISABLED` | 400 | the reverse proxy is switched off |
+| `PROXY_ROUTE_EXISTS` | 409 | a proxy route with that id exists already |
 | `PROXY_ROUTE_UNKNOWN` | 404 | no proxy route has that id |
 | `PROXY_CERT_NOT_MANAGED` | 400 | that host is not one a CA issues for, so there is no certificate to retry |
 | `PROXY_CERT_RETRY_LAST_ROUTE` | 409 | that is the only route on its name; the certificate could not be dropped for a retry |

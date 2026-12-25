@@ -171,20 +171,30 @@ export const proxyViewSchema = lazy(() => type({
 export type ProxyView = typeof proxyViewSchema.infer
 
 /** A route as a patch sends it: every field but `id`/`host` optional. */
-const proxyRoutePatchSchema = lazy(() => type({
-  id: 'string',
-  host: 'string',
+const proxyRouteFieldsPatch = {
   enabled: 'boolean?',
-  target: proxyTargetSchema.optional(),
+  get target() { return proxyTargetSchema.optional() },
   workspace: 'string?',
   server: 'string?',
   url: 'string?',
   path: 'string?',
-  tls: proxyTlsModeSchema.optional(),
+  get tls() { return proxyTlsModeSchema.optional() },
   dnsAccount: 'string?',
   upstreamSkipVerify: 'boolean?',
+} as const
+
+export const proxyRoutePatchSchema = lazy(() => type({
+  id: 'string',
+  host: 'string',
+  ...proxyRouteFieldsPatch,
 }).onUndeclaredKey('reject'))
 export type ProxyRoutePatch = typeof proxyRoutePatchSchema.infer
+
+/** `PATCH /api/proxy/routes/:id`. */
+export const proxyRouteChangeSchema = lazy(() => type({
+  host: 'string?',
+  ...proxyRouteFieldsPatch,
+}).onUndeclaredKey('reject'))
 
 /** No defaults; `routes` and `certificates` are replaced whole, since a merge cannot remove one. */
 export const proxyPatchSchema = lazy(() => type({

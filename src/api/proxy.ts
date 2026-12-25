@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
-import type { ProxyConfig, ProxyPatch, ProxyRoute } from '#src/shared/contracts'
+import type { ProxyConfig, ProxyPatch, ProxyRoute, ProxyRoutePatch } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -18,6 +18,8 @@ import {
   proxyConfigSchema,
   proxyEngineInstallSchema,
   proxyPatchSchema,
+  proxyRouteChangeSchema,
+  proxyRoutePatchSchema,
   proxyRouteSchema,
   proxyViewSchema,
 } from '#src/shared/contracts'
@@ -83,10 +85,13 @@ function limitedRoutes(current: ProxyRoute[], sent: NonNullable<ProxyPatch['rout
 export function createProxyRoute(deps: AppDeps) {
   const proxy = () => deps.proxy
   /** The view, narrowed to what the credential may act on — writes answer it too. */
-  const answer = (c: Context, applyError: string | null = null) => {
+  const answer = (c: Context, applyError: string | null = null, status: 200 | 201 = 200) => {
     const view = narrowProxyFor(proxy().view(), workspaceLimit(c))
-    return c.json(applyError === null ? view : { ...view, applyError })
+    return c.json(applyError === null ? view : { ...view, applyError }, status)
   }
+
+  const inWorkspace = <T extends ProxyRoutePatch>(route: T): T =>
+    (route.target ?? 'server') === 'server' && !route.workspace ? { ...route, workspace: deps.panel.defaultId() } : route
 
   /** Everything that has to hold before a change is written to disk. */
   const guard = (candidate: ProxyConfig): void => {
@@ -122,6 +127,37 @@ export function createProxyRoute(deps: AppDeps) {
     }
   }
 
+  /** Checks and saves a patch, then applies it. Answers why the engine did not apply it, or `null`. */
+  const save = async (c: Context, sent: ProxyPatch): Promise<string | null> => {
+    // A workspace limit confines the rows of the route table, not the engine's own knobs.
+    const limit = workspaceLimit(c)
+    const patch = limit !== null && sent.routes !== undefined
+      ? { ...sent, routes: limitedRoutes(proxy().config.routes, sent.routes, limit) }
+      : sent
+    guard(candidateConfig(proxy().config, patch))
+
+    try {
+      proxy().update(patch)
+    }
+    catch (error) {
+      throw configFailure(error, 'INVALID_PROXY')
+    }
+
+    // Saved is saved: an engine that then fails to apply is reported in the answer, not as a failed
+    // write a client would retry.
+    return await reconcile().then(() => null, (error: unknown) => errorMessage(error))
+  }
+
+  /** The table as this account sees it, which is what it may send back. */
+  const visibleRoutes = (c: Context): ProxyRoute[] => narrowProxyFor(proxy().view(), workspaceLimit(c)).config.routes
+
+  const storedRoute = (c: Context, id: string): ProxyRoute => {
+    const route = visibleRoutes(c).find(entry => entry.id === id)
+    if (route === undefined)
+      throw new DetailedError(`unknown route "${id}"`, { statusCode: 404, code: 'PROXY_ROUTE_UNKNOWN' })
+    return route
+  }
+
   return appFactory.createApp()
     .get(
       '/proxy',
@@ -146,28 +182,10 @@ export function createProxyRoute(deps: AppDeps) {
       validate('query', patchQuery),
       validate('json', proxyPatchSchema),
       async (c) => {
-        const limit = workspaceLimit(c)
         const { ifRoutes } = c.req.valid('query')
-        if (ifRoutes !== undefined && ifRoutes !== routesTag(narrowProxyFor(proxy().view(), limit).config.routes))
+        if (ifRoutes !== undefined && ifRoutes !== routesTag(visibleRoutes(c)))
           throw new DetailedError('the routes changed since they were read — read them again', { statusCode: 409, code: 'ROUTES_CHANGED' })
-        // A workspace limit confines the rows of the route table, not the engine's own knobs.
-        let patch = c.req.valid('json')
-        if (limit !== null && patch.routes !== undefined)
-          patch = { ...patch, routes: limitedRoutes(proxy().config.routes, patch.routes, limit) }
-        const candidate = candidateConfig(proxy().config, patch)
-        guard(candidate)
-
-        try {
-          proxy().update(patch)
-        }
-        catch (error) {
-          throw configFailure(error, 'INVALID_PROXY')
-        }
-
-        // Saved is saved: an engine that then fails to apply is reported in the answer, not as a failed
-        // write a client would retry.
-        const applyError = await reconcile().then(() => null, (error: unknown) => errorMessage(error))
-        return answer(c, applyError)
+        return answer(c, await save(c, c.req.valid('json')))
       },
     )
 
@@ -210,6 +228,66 @@ export function createProxyRoute(deps: AppDeps) {
       async (c) => {
         await proxy().stop()
         return answer(c)
+      },
+    )
+
+    .post(
+      '/proxy/routes',
+      describeRoute({
+        tags: ['proxy'],
+        summary: 'Add one proxy route',
+        description: 'Leaves every other route alone, so no `ifRoutes` is needed. A `target: "server"` route without a `workspace` takes the default one.',
+        responses: { 201: { description: 'Added; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 409: ERROR_RESPONSES[409] },
+      }),
+      validate('json', proxyRoutePatchSchema),
+      async (c) => {
+        const route = inWorkspace(c.req.valid('json'))
+        const routes = visibleRoutes(c)
+        if (routes.some(stored => stored.id === route.id))
+          throw new DetailedError(`route "${route.id}" already exists`, { statusCode: 409, code: 'PROXY_ROUTE_EXISTS' })
+        return answer(c, await save(c, { routes: [...routes, route] }), 201)
+      },
+    )
+
+    .patch(
+      '/proxy/routes/:id',
+      describeRoute({
+        tags: ['proxy'],
+        summary: 'Change one proxy route',
+        description: 'Only the fields sent change. A new `target` clears the fields of the old one, and a route that points somewhere else verifies its upstream certificate again unless `upstreamSkipVerify` is sent.',
+        responses: { 200: { description: 'Saved; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('param', certificateParam),
+      validate('json', proxyRouteChangeSchema),
+      async (c) => {
+        const { id } = c.req.valid('param')
+        const change = c.req.valid('json')
+        const stored = storedRoute(c, id)
+        const retargeted = change.target !== undefined && change.target !== stored.target
+        const edited = inWorkspace({ ...stored, ...(retargeted ? { workspace: '', server: '', url: '' } : {}), ...change })
+        const moved = (['target', 'workspace', 'server', 'url'] as const).some(key => edited[key] !== stored[key])
+        if (moved && change.upstreamSkipVerify === undefined)
+          delete edited.upstreamSkipVerify
+        return answer(c, await save(c, { routes: visibleRoutes(c).map(route => route.id === id ? edited : route) }))
+      },
+    )
+
+    .delete(
+      '/proxy/routes/:id',
+      describeRoute({
+        tags: ['proxy'],
+        summary: 'Remove one proxy route',
+        responses: { 200: { description: 'Removed; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('param', certificateParam),
+      async (c) => {
+        const { id } = c.req.valid('param')
+        const { workspace } = storedRoute(c, id)
+        const limit = workspaceLimit(c)
+        // It sees routes that name no workspace, and a table without one reads as "unchanged".
+        if (limit !== null && !limit.includes(workspace))
+          throw new DetailedError(`this account is limited to ${limit.join(', ')} — "${id}" is outside it`, { statusCode: 403, code: 'TOKEN_SCOPE', detail: { workspaces: limit } })
+        return answer(c, await save(c, { routes: visibleRoutes(c).filter(route => route.id !== id) }))
       },
     )
 

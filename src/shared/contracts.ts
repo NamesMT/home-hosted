@@ -108,6 +108,8 @@ export {
   proxyEngineInstallSchema,
   proxyEngineStatusSchema,
   proxyPatchSchema,
+  proxyRouteChangeSchema,
+  proxyRoutePatchSchema,
   proxyRouteSchema,
   proxyRouteViewSchema,
   proxyStatusSchema,

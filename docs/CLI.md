@@ -569,7 +569,8 @@ expect.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`, `search_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`,
   `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `config_history`, `undo_config_change`, `list_jobs`, `add_job`,
-  `update_job`, `remove_job`, `run_job`, `job_log`. Each one runs the matching `/api` route, so its validation, refusals and
+  `update_job`, `remove_job`, `run_job`, `job_log`, `list_proxy_routes`, `add_proxy_route`, `update_proxy_route`,
+  `remove_proxy_route`, `list_backups`, `create_backup`, `test_backup`. Each one runs the matching `/api` route, so its validation, refusals and
   history are the API's. `update_server` and `update_job` merge `env` key by key (`null` removes a
   variable), and `update_server` answers `restartRequired`, the panel's own verdict: restart only when
   it is `true`, never on every change. The tool distinguishes requested recovery behaviour from
@@ -578,6 +579,10 @@ expect.
 - **Undo.** `config_history` lists what changed in a workspace's servers, jobs and settings, and
   `undo_config_change` takes one change back, as [`history`](#undoing-a-config-change) does. The
   panel-wide settings have no MCP tools.
+- **Proxy routes** need the `proxy` scope to change. The tools add, change and remove single routes; switching
+  the proxy on, its ports, certificates and a route to the panel itself stay with you.
+- **Backups.** An agent can take an unencrypted backup and test one. There is no restore or delete tool, and
+  an encrypted archive's password never goes through a tool: test that one with [`backup test`](./BACKUPS.md#testing-an-archive).
 - **Wait for readiness.** `start_server` and `restart_server` take `waitSeconds` (1 to 50; many clients
   drop a request at 60). The answer says `ready`, `running` (no health check, so nothing confirms it
   serves), `starting`, or what went wrong with the last error. Still starting is not an error.

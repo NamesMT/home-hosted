@@ -83,6 +83,7 @@ export const ERROR_CODES = {
   // ── Reverse proxy ────────────────────────────────────────────────────────────────────────────────
   INVALID_PROXY: { status: 400, meaning: 'the proxy configuration failed validation; `detail` lists the problems' },
   PROXY_DISABLED: { status: 400, meaning: 'the reverse proxy is switched off' },
+  PROXY_ROUTE_EXISTS: { status: 409, meaning: 'a proxy route with that id exists already' },
   PROXY_ROUTE_UNKNOWN: { status: 404, meaning: 'no proxy route has that id' },
   PROXY_CERT_NOT_MANAGED: { status: 400, meaning: 'that host is not one a CA issues for, so there is no certificate to retry' },
   PROXY_CERT_RETRY_LAST_ROUTE: { status: 409, meaning: 'that is the only route on its name; the certificate could not be dropped for a retry' },

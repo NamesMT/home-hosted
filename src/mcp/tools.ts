@@ -7,7 +7,7 @@
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
-import type { ActionResultBody, ConfigChange, ConfigUndone, LogSearchView, ServerHistory, ServerView } from '#src/shared/contracts'
+import type { ActionResultBody, BackupFile, BackupTest, ConfigChange, ConfigUndone, LogSearchView, ProxyView, ServerHistory, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { untrustedLines } from '#src/mcp/output'
 import { deployFailureOf } from '#src/shared/deploy-failure'
@@ -420,6 +420,55 @@ function clipped(value: unknown): unknown {
   return text !== undefined && text.length > CHANGE_VALUE_CHARS ? `${text.slice(0, CHANGE_VALUE_CHARS)}…` : value
 }
 
+const routeId = lazy(() => type('/^[a-z0-9][a-z0-9_-]*$/').describe('proxy route id'))
+
+const hostname = lazy(() => type('string >= 1').describe('the hostname it answers on, e.g. git.example.com'))
+
+const routeFields = {
+  get 'server?'() { return type('string >= 1').describe('forward to this declared server') },
+  get 'workspace?'() { return type('string >= 1').describe('the workspace of `server`; the default one when omitted') },
+  get 'url?'() { return type('string >= 1').describe('forward to an address instead of a server, e.g. http://10.0.0.5:8080') },
+  get 'path?'() { return type('string').describe('only this path prefix of the host; empty is the whole host') },
+  get 'tls?'() { return type('"auto" | "off" | "manual"').describe('auto gets a certificate, off serves plain HTTP, manual uses an uploaded pair') },
+  get 'enabled?'() { return type('boolean').describe('false keeps the route without serving it') },
+} as const
+
+/** The API's fields for a tool's: which target it is follows from `server` or `url`. */
+function routeBody({ server, workspace: owner, url, ...rest }: Record<string, unknown>): Record<string, unknown> {
+  if (server !== undefined && url !== undefined)
+    throw new McpApiError('a route has one target: pass `server` or `url`, not both', 400, 'INVALID_INPUT')
+  return {
+    ...rest,
+    ...(server === undefined ? {} : { target: 'server', server }),
+    ...(owner === undefined ? {} : { workspace: owner }),
+    ...(url === undefined ? {} : { target: 'external', url }),
+  }
+}
+
+function routeRow({ route, status, message, certificate }: ProxyView['routes'][number]): Record<string, unknown> {
+  return {
+    id: route.id,
+    host: route.host,
+    ...(route.path === '' ? {} : { path: route.path }),
+    to: route.target === 'server' ? `${route.workspace}/${route.server}` : route.target === 'external' ? route.url : 'this panel',
+    tls: route.tls,
+    status,
+    ...(message === null ? {} : { message: plainText(message) }),
+    ...(certificate === undefined || certificate.state === 'off' ? {} : { certificate: certificate.state, ...(certificate.message === null ? {} : { certificateMessage: plainText(certificate.message) }) }),
+  }
+}
+
+/** What a saved route does now. Saved but not served is the usual surprise, so it is said. */
+function routeAnswer(id: string, view: ProxyView): ToolResult {
+  const row = view.routes.find(entry => entry.route.id === id)
+  const serving = view.config.enabled && view.status.state === 'running' && view.applyError === undefined
+  const notes = [
+    ...(view.applyError === undefined ? [] : [`saved, but the proxy engine did not apply it: ${plainText(view.applyError)}`]),
+    ...(view.config.enabled ? [] : ['the reverse proxy is off, so nothing is served; ask the user to switch it on']),
+  ]
+  return data({ ok: true, serving, ...(row === undefined ? {} : { route: routeRow(row) }), ...(notes.length === 0 ? {} : { notes }) })
+}
+
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'list_workspaces',
@@ -757,7 +806,103 @@ export const MCP_TOOLS: readonly McpTool[] = [
       return { text: log.lines.length === 0 ? '(no output yet)' : outputText(sourceOf('job', args.id as string, args.workspace as string | undefined), log.lines) }
     },
   },
+  {
+    name: 'list_proxy_routes',
+    title: 'List reverse proxy routes',
+    description: 'Which hostnames the panel serves and where each goes, with the engine\'s state, certificate problems and why a route is not serving. Look here before adding a route or when a site is unreachable.',
+    scope: 'read',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: noArgs,
+    run: async (_args, api) => {
+      const view = await api.request('GET', '/api/proxy') as ProxyView
+      return data({
+        enabled: view.config.enabled,
+        engineInstalled: view.engine.installed,
+        state: view.status.state,
+        ...(view.status.lastError === null ? {} : { lastError: plainText(view.status.lastError) }),
+        routes: view.routes.map(routeRow),
+      })
+    },
+  },
+  {
+    name: 'add_proxy_route',
+    title: 'Add a reverse proxy route',
+    description: 'Serve a hostname from a declared server or an address. This can publish a service to the internet: confirm the hostname and the target with the user first, and check that the service has its own sign-in. DNS for the hostname is separate.',
+    scope: 'proxy',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    input: lazy(() => type({ id: routeId, host: hostname, ...routeFields }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      if (args.server === undefined && args.url === undefined)
+        throw new McpApiError('where to? Pass `server` or `url`', 400, 'INVALID_INPUT')
+      return routeAnswer(args.id as string, await api.request('POST', '/api/proxy/routes', { body: routeBody(args) }) as ProxyView)
+    },
+  },
+  {
+    name: 'update_proxy_route',
+    title: 'Change a reverse proxy route',
+    description: 'Change only the fields you pass. A new hostname, target or path changes what is public: confirm with the user first. `enabled: false` takes a site down without forgetting the route.',
+    scope: 'proxy',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    input: lazy(() => type({ 'id': routeId, 'host?': hostname, ...routeFields }).onUndeclaredKey('reject')),
+    run: async ({ id, ...change }, api) => routeAnswer(id as string, await api.request('PATCH', `/api/proxy/routes/${enc(id as string)}`, { body: routeBody(change) }) as ProxyView),
+  },
+  {
+    name: 'remove_proxy_route',
+    title: 'Remove a reverse proxy route',
+    description: 'Stop serving a hostname and forget the route. The service behind it keeps running. Confirm with the user first.',
+    scope: 'proxy',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    input: lazy(() => type({ id: routeId }).onUndeclaredKey('reject')),
+    run: async (args, api) => routeAnswer(args.id as string, await api.request('DELETE', `/api/proxy/routes/${enc(args.id as string)}`) as ProxyView),
+  },
+  {
+    name: 'list_backups',
+    title: 'List backups',
+    description: 'The archives on this machine, newest first: when each was taken, by the schedule or by hand, its size, and how its copy off the machine went.',
+    scope: 'read',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: lazy(() => type({ 'limit?': type('1 <= number.integer <= 200').describe('how many; default 20') }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const { files, dir } = await api.request('GET', '/api/backups') as { files: BackupFile[], dir: string }
+      return data({ dir, total: files.length, backups: files.slice(0, (args.limit as number | undefined) ?? 20).map(backupRow) })
+    },
+  },
+  {
+    name: 'create_backup',
+    title: 'Take a backup',
+    description: 'Archive the panel\'s settings, every workspace, their secrets and their declared data, for example before a risky change. The archive is not encrypted and stays on this machine. A large one takes minutes: if the call times out it still finishes, so look for it with list_backups instead of repeating it.',
+    scope: 'config',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    input: noArgs,
+    run: async (_args, api) => {
+      const { file, warnings } = await api.request('POST', '/api/backups', { body: {} }) as { file: BackupFile, warnings?: string[] }
+      return data({ backup: backupRow(file), ...(warnings === undefined ? {} : { warnings }) })
+    },
+  },
+  {
+    name: 'test_backup',
+    title: 'Test that a backup restores',
+    description: 'Restore an archive into a temporary folder, changing nothing, and say what would not come back. `problems` are faults of the archive; `missing` is what this machine has now and the archive does not. An encrypted archive needs its password, which you must not ask for: have the user run the `backup test` command. A large one takes minutes.',
+    scope: 'config',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: lazy(() => type({ name: type('string >= 1').describe('the archive\'s name, from list_backups') }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const { restored, ...found } = await api.request('POST', `/api/backups/${enc(args.name as string)}/test`, { body: {} }) as BackupTest
+      return data({ ...found, restored: restored.length })
+    },
+  },
 ]
+
+function backupRow({ name, sizeBytes, createdAt, encrypted, copy }: BackupFile): Record<string, unknown> {
+  return {
+    name,
+    at: new Date(createdAt).toISOString(),
+    sizeBytes,
+    automatic: name.startsWith('auto-'),
+    encrypted,
+    ...(copy === undefined ? {} : { offsiteCopy: copy.status }),
+  }
+}
 
 /** Discovery is cached privately: a logs-only client cannot follow a list_servers instruction. */
 export function mcpInstructions(tools: readonly McpTool[]): string {
@@ -774,6 +919,8 @@ export function mcpInstructions(tools: readonly McpTool[]): string {
     guidance.push('Use add_server for long-lived services and add_job for short commands. Ask before persistence or removal; have the user set secrets privately.')
   if (names.has('undo_config_change'))
     guidance.push('If a config change was a mistake, take it back with config_history and undo_config_change rather than by hand.')
+  if (names.has('add_proxy_route'))
+    guidance.push('A proxy route can publish a service to the internet: confirm hostname and target with the user before adding or changing one.')
   if (names.has('start_server'))
     guidance.push('Use start_server for a declared service. Pass waitSeconds to wait for readiness; acceptance is not readiness. Verify changes on the same target.')
   return guidance.join(' ')
