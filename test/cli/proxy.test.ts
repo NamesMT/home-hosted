@@ -63,6 +63,18 @@ describe('proxy routes', () => {
     expect(proxy.config.routes[0]).toMatchObject({ server: 'api', workspace: 'media' })
   })
 
+  it('checks the certificate of a new target again, and says so', async () => {
+    const { proxy } = await panel()
+    const same = await runCli(['proxy', 'edit', 'nas', '--url', NAS.url, '--path', '/x'])
+    expect(same.stdout).not.toContain('certificate')
+    expect(proxy.config.routes[0]).toMatchObject({ upstreamSkipVerify: true })
+
+    const moved = await runCli(['proxy', 'edit', 'nas', '--url', 'https://other.lan'])
+    expect(moved.status, moved.stderr).toBe(0)
+    expect(moved.stdout).toContain('certificate is verified again')
+    expect(proxy.config.routes[0]).not.toHaveProperty('upstreamSkipVerify')
+  })
+
   it('switches one off and on, and removes it only when confirmed', async () => {
     const { proxy } = await panel()
     expect((await runCli(['proxy', 'disable', 'nas'])).status).toBe(0)

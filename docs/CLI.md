@@ -319,7 +319,7 @@ sign-in** to what you publish. A change takes effect at once.
 - The table is read again right before each write. Two changes in the same instant still end with the last
   one, as with `PATCH /api/proxy`.
 - DNS-01, uploaded certificates, staging and `upstreamSkipVerify` are set in the UI or the API; `edit`
-  keeps them.
+  keeps them, except that a new target clears `upstreamSkipVerify`: its certificate is verified again.
 
 </details>
 

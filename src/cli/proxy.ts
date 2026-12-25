@@ -81,13 +81,14 @@ function routeLines({ routes: rows, status: engine }: ProxyView): string[] {
 }
 
 /** The lines and the document of a route that was just written. */
-function reportRoute(verb: string, id: string, view: ProxyView, json: boolean): void {
+function reportRoute(verb: string, id: string, view: ProxyView, json: boolean, notes: string[] = []): void {
   const row = view.routes.find(entry => entry.route.id === id)
   if (row === undefined)
     fail(`the panel did not answer with route "${id}" — \`${invocation()} proxy ls\` shows what is stored`)
   report(view, { route: row }, [
     `${green(verb)} ${bold(id)}: ${address(row.route)} → ${target(row.route)}`,
     ...(row.message === null ? [] : [`  ${row.message}`]),
+    ...notes,
     ...(view.config.enabled ? [] : [dim(`the reverse proxy is off, so nothing is served yet — \`${invocation()} proxy on\``)]),
   ], json)
 }
@@ -222,8 +223,17 @@ const editCommand = defineCommand({
     if (Object.keys(routeArgs).every(name => args[name as keyof typeof routeArgs] === undefined))
       fail(`nothing to change: pass --host, --server, --url, --panel, --path or --tls — \`${invocation()} proxy edit ${id} --tls off\``)
     const { routes } = (await readView()).config
-    const change = await routeChange(args, existing(routes, id))
-    reportRoute('updated', id, await patchProxy({ routes: routes.map(route => route.id === id ? { ...route, ...change } : route) }), args.json === true)
+    const current = existing(routes, id)
+    const edited: ProxyRoute = { ...current, ...await routeChange(args, current) }
+    // Skipping the check was a decision about the old target, and no flag here shows or clears it.
+    const checksAgain = current.upstreamSkipVerify === true && target(edited) !== target(current)
+    if (checksAgain)
+      delete edited.upstreamSkipVerify
+    const view = await patchProxy({ routes: routes.map(route => route.id === id ? edited : route) })
+    // The panel's own certificate is never verified.
+    reportRoute('updated', id, view, args.json === true, checksAgain && edited.target !== 'panel'
+      ? ['  the target changed, so an https certificate is verified again; a self-signed one needs `upstreamSkipVerify`, set in the UI or the API']
+      : [])
   },
 })
 
