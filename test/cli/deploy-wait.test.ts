@@ -1,5 +1,7 @@
 import type net from 'node:net'
+import fs from 'node:fs'
 import http from 'node:http'
+import path from 'node:path'
 import { describe, expect } from 'vitest'
 import { cliTest } from '../support/cli-case'
 import { writeRunRecord } from '../support/run-record'
@@ -49,6 +51,7 @@ describe.concurrent('deploy waits for the server it restarted', () => {
       [web({ status: 'stopping' }), 'stopped during the wait'],
       [web({ health: 'unhealthy' }), 'unhealthy after'],
       [web({ health: 'unknown' }), 'not healthy after'],
+      [web({ health: 'disabled', portState: 'free', config: { port: 8080, health: { ...health, enabled: false } } }), 'nothing answered on port 8080 after'],
     ]
     for (const [view, reason] of cases) {
       await panel(started, [view])
@@ -58,6 +61,18 @@ describe.concurrent('deploy waits for the server it restarted', () => {
       expect(run.stderr).toContain(reason)
       expect(run.stdout).not.toContain('deployed web')
     }
+  })
+
+  it('does not show the log of a crashed server, whose last lines can be the deploy steps\'', async ({ home, panel, runCli }) => {
+    await panel(started, [web({ status: 'crashed', lastError: 'code 3' })])
+    const logs = path.join(home, '.hh', 'default', '.logs')
+    fs.mkdirSync(logs, { recursive: true })
+    fs.writeFileSync(path.join(logs, 'web.log'), `${JSON.stringify({ stream: 'stderr', text: '[deploy] npm warn' })}\n`)
+    const run = await runCli(['deploy', 'web'])
+    expect(run.status).toBe(1)
+    expect(run.stderr).toContain('is not up: code 3')
+    expect(run.stderr).toContain('logs web')
+    expect(run.output).not.toContain('npm warn')
   })
 
   it('reports a refused restart instead of hiding it, waiting or not', async ({ panel, runCli }) => {
@@ -84,6 +99,15 @@ describe.concurrent('deploy waits for the server it restarted', () => {
       expect(run.stdout).toContain(note)
       expect(reads()).toBe(0)
     }
+  })
+
+  it('takes a port that answers as up when the health check is off', async ({ panel, runCli }) => {
+    const unchecked = (portState: string): View => web({ health: 'disabled', portState, config: { port: 8080, health: { ...health, enabled: false } } })
+    const { reads } = await panel(started, [unchecked('free'), unchecked('in-use')])
+    const run = await runCli(['deploy', 'web'])
+    expect(run.status, run.output).toBe(0)
+    expect(run.stdout).toContain('waiting until web is accepting connections on port 8080')
+    expect(reads(), 'running alone was not enough').toBe(2)
   })
 
   it('takes a server nothing checks as up once it stays running, and prints one document with --json', async ({ panel, runCli }) => {

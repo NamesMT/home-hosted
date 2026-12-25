@@ -135,6 +135,7 @@ const READY_SLACK_MS = 2000
 interface LooseServerAnswer {
   status?: string
   health?: string
+  portState?: string
   lastError?: string | null
   restarts?: number
   startedAt?: number | null
@@ -353,8 +354,6 @@ export interface DeployWait {
   view?: LooseServerAnswer
   /** Why it is not up, when it is not. */
   error?: string
-  /** Its last output, for a run that ended. */
-  tail?: string[]
 }
 
 /**
@@ -392,18 +391,19 @@ export async function awaitDeployed(id: string, workspace: string | undefined, s
     if (view.status === 'stopped' || view.status === 'stopping')
       return { view, error: view.lastError ? view.lastError : 'it was stopped during the wait' }
     if (view.status === 'crashed' || view.status === 'backoff' || view.status === 'conflict')
-      return { view, error: view.lastError ? view.lastError : `status is ${view.status}`, tail: await lastErrorLines(id, workspace) }
+      return { view, error: view.lastError ? view.lastError : `status is ${view.status}` }
     if (view.startedAt !== startedAt)
-      return { view, error: 'the new process ended and another one was started', tail: await lastErrorLines(id, workspace) }
+      return { view, error: 'the new process ended and another one was started' }
     if (view.status === 'running') {
-      if (!checked ? hasPort || waited >= START_SETTLE_MS : view.health === 'healthy')
+      // The panel calls an unchecked entry `running` once its start window is over, answering or not.
+      if (checked ? view.health === 'healthy' : hasPort ? view.portState === 'in-use' : waited >= START_SETTLE_MS)
         return { view }
       // A slow boot can fail its first checks, so the verdict counts once its start window is over.
       if (view.health === 'unhealthy' && waited >= readyMs)
         return { view, error: `it is running but unhealthy after ${Math.round(waited / 1000)}s` }
     }
     if (waited >= limitMs)
-      return { view, error: `it is not healthy after ${Math.round(waited / 1000)}s` }
+      return { view, error: `${checked || !hasPort ? 'it is not healthy' : `nothing answered on port ${view.config!.port}`} after ${Math.round(waited / 1000)}s` }
     await delay(POLL_MS)
   }
 }

@@ -1,5 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import process from 'node:process'
+import { PassThrough } from 'node:stream'
+import { runCommand } from 'citty'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deployedByMcp, deployRequestTimeoutMs } from '#src/cli/deploy-limit'
+import { mcpCommand } from '#src/cli/mcp'
+import { deployCommand } from '#src/cli/run-deploy'
+
+const requestControl = vi.hoisted(() => vi.fn())
+vi.mock('#src/helpers/daemon', async importOriginal => ({
+  ...await importOriginal<typeof import('#src/helpers/daemon')>(),
+  readRuntime: () => ({ probeUrl: 'http://127.0.0.1:1' }),
+  runtimeIsAlive: async () => true,
+  requestControl,
+}))
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  requestControl.mockReset()
+})
 
 describe('how long the CLI waits for a deploy', () => {
   it('is never less than what the steps, the stop and the bootstrap may take', () => {
@@ -18,5 +36,42 @@ describe('how long the CLI waits for a deploy', () => {
     expect(deployedByMcp(call('restart_server', { id: 'web' }))).toBeNull()
     expect(deployedByMcp({ jsonrpc: '2.0', id: 1, method: 'ping' })).toBeNull()
     expect(deployedByMcp(null)).toBeNull()
+  })
+})
+
+describe('the deploy request itself', () => {
+  const HOUR = 3_600_000
+  /** A panel whose entry has an hour-long step, and answers its one POST with `answer`. */
+  function panel(answer: unknown): void {
+    requestControl.mockImplementation(async (_runtime: unknown, _path: string, _timeoutMs: number, method: string) =>
+      method === 'GET' ? { status: 200, body: { config: { deploy: { steps: [{ timeoutMs: HOUR }] } } } } : answer)
+  }
+  const posted = (): unknown[] => requestControl.mock.calls.find(call => call[3] === 'POST')!
+
+  it('is given the entry\'s own limit by `deploy`, and names the workspace when that runs out', async () => {
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    panel({ status: 200, body: { ok: true, restart: { outcome: 'skipped' } } })
+    await runCommand(deployCommand, { rawArgs: ['web'] })
+    expect(posted()[1]).toBe('/_hh/servers/web/deploy')
+    expect(posted()[2]).toBeGreaterThan(HOUR)
+
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exited')
+    })
+    panel(null)
+    await expect(runCommand(deployCommand, { rawArgs: ['web', '-w', 'media'] })).rejects.toThrow('exited')
+    expect(stderr.mock.calls.join('')).toMatch(/within 70 minutes.*logs web (?:-w|--workspace) media/)
+  })
+
+  it('is given the entry\'s own limit by the stdio MCP bridge', async () => {
+    const input = new PassThrough()
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as never)
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    panel({ status: 202, body: null })
+    input.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'deploy_server', arguments: { id: 'web' } } })}\n`)
+    await runCommand(mcpCommand, { rawArgs: [] })
+    expect(posted()[1]).toBe('/_hh/mcp')
+    expect(posted()[2]).toBeGreaterThan(HOUR)
   })
 })

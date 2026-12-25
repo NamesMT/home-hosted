@@ -2,6 +2,7 @@ import type { DeployWait } from '#src/cli/server'
 import type { DeployResponse } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { workspaceFlag } from '#src/cli/entry-ref'
 import { dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { declaredElsewhere, plainId, unknownRefusal } from '#src/cli/server-ref'
 
@@ -22,7 +23,6 @@ type Restart = NonNullable<DeployResponse['restart']>
 
 /** What the restart came to. The steps ran by now, so every failure here says so. */
 async function reportRestart(id: string, workspace: string | undefined, restart: Restart | undefined, options: { json: boolean, wait: boolean }): Promise<void> {
-  const { workspaceFlag } = await import('#src/cli/entry-ref')
   const flag = workspaceFlag(workspace)
   const notes: string[] = []
   let problem = restart?.outcome === 'refused' ? `the restart was refused: ${restart.error ?? 'unknown'}` : null
@@ -57,10 +57,8 @@ async function reportRestart(id: string, workspace: string | undefined, restart:
       process.exitCode = 1
     return
   }
-  if (problem !== null) {
-    const tail = seen.tail ?? []
-    fail(`the deploy steps of ${id} succeeded, but ${problem}${tail.length === 0 ? '' : ` — its last output:\n${tail.map(line => `  ${line}`).join('\n')}`}\nthe whole log: \`${invocation()} logs ${id}${flag}\``)
-  }
+  if (problem !== null)
+    fail(`the deploy steps of ${id} succeeded, but ${problem}\nthe whole log: \`${invocation()} logs ${id}${flag}\``)
   const health = seen.view?.health
   process.stdout.write(`${green('deployed')} ${id}${seen.view === undefined ? '' : ` — running${health === 'healthy' ? ', healthy' : ''}`}\n`)
   for (const note of notes)
@@ -88,7 +86,7 @@ export const deployCommand = defineCommand({
       const answer = await requestControl(recorded, `/_hh/servers/${encodeURIComponent(id)}/deploy${where}`, limitMs, 'POST')
       if (answer === null) {
         fail(await runtimeIsAlive(recorded)
-          ? `the panel did not answer the deploy within ${Math.round(limitMs / 60_000)} minutes; it may still be running — \`${invocation()} logs ${id}\` shows it`
+          ? `the panel did not answer the deploy within ${Math.round(limitMs / 60_000)} minutes; it may still be running — \`${invocation()} logs ${id}${workspaceFlag(workspace)}\` shows it`
           : `the control panel is not answering on ${recorded.probeUrl}`)
       }
       if (answer.status !== 200) {
@@ -135,6 +133,6 @@ export const deployCommand = defineCommand({
       fail(`deploy failed at step ${outcome.failedStep ?? '?'}: ${outcome.error ?? 'unknown'} — the old process is still what runs`)
     }
     process.stdout.write(`${green('deployed')} ${id} in ${Math.round(outcome.durationMs / 1000)}s\n`)
-    process.stdout.write(`${dim(`the panel is not running, so nothing was restarted — \`${invocation()} restart ${id}\` when it is`)}\n`)
+    process.stdout.write(`${dim(`the panel is not running, so nothing was restarted — \`${invocation()} restart ${id}${workspaceFlag(workspace)}\` when it is`)}\n`)
   },
 })
