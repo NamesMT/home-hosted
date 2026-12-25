@@ -95,7 +95,7 @@ export interface Entry {
   stopping: boolean
   /** Bumped by every stop and run end, so async work that awaited across one knows it is stale. */
   runToken: number
-  /** Bumped by every stop only: what cancels a deploy, which a crash of the old process must not. */
+  /** Bumped by every stop but the panel's own restarts: what cancels a deploy, which a crash or a restart must not. */
   stopCount: number
   /** The restart-relevant config this run started from (`null` while nothing runs). */
   startedFrom: Pick<ServerConfig, 'command' | 'args' | 'cwd' | 'env' | 'envFile' | 'secretEnv' | 'port' | 'bind' | 'persistent' | 'stop' | 'dataEnvs'> | null

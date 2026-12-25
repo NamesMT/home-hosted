@@ -231,7 +231,6 @@ export {
   tlsUploadSchema,
   uiInstallResponseSchema,
   usageViewSchema,
-  workspaceSettingsSavedSchema,
   workspaceSettingsViewSchema,
 } from './contracts/responses'
 export type {

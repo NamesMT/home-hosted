@@ -91,6 +91,17 @@ describe('access alerts', () => {
     expect(fs.readFileSync(path.join(dir, 'access.json'), 'utf8')).not.toContain('hash-of')
   })
 
+  it('does not name a request from before the last quiet look', async () => {
+    const alerts = start()
+    await pass(alerts)
+    audit = [{ at: new Date(now).toISOString(), actor: 'user', via: 'ui', account: 'alice', action: 'PATCH /api/settings/workspace', outcome: 'ok', durationMs: 5 }]
+    await pass(alerts, 60)
+    proxy = proxyConfigSchema.assert({ enabled: true })
+    await pass(alerts)
+    expect(events[0]!.detail).toContain('reverse proxy enabled: false → true')
+    expect(events[0]!.detail).not.toContain('alice')
+  })
+
   it('announces temporary access once, and not its natural end', async () => {
     const alerts = start()
     await pass(alerts)

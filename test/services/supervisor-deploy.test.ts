@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { aroundEach, describe, expect, it, vi } from 'vitest'
+import { testPort } from '../support/ports'
 import { makeSupervisor, view, waitFor, waitForStatus, withSupervisorScope } from '../support/supervisor-harness'
 
 aroundEach(withSupervisorScope)
@@ -165,6 +166,25 @@ describe('a deploy through the supervisor', () => {
       expect(result.error).toContain('the undo failed too: step 1 exited with code 4')
       expect(result.failure).toMatchObject({ step: 1, steps: 2 })
       expect(fs.readFileSync(version, 'utf8')).toBe('bad')
+    }, 45_000)
+
+    it('undoes a version that answers but is unhealthy, whatever restarts the panel would make meanwhile', async () => {
+      const { harness, version } = await versioned(['sick'], ['good'])
+      const port = await testPort()
+      const probe = { enabled: true, mode: 'http', startTimeoutMs: 3000, intervalMs: 500, timeoutMs: 400, unhealthyThreshold: 1, forceRestartAfterMs: 300 }
+      harness.store.updateServer('app', {
+        port,
+        health: probe,
+        restart: { enabled: true, maxRetries: 5 },
+        args: ['-e', `const bad = require("node:fs").readFileSync(${JSON.stringify(version)}, "utf8") !== "good"; require("node:http").createServer((q, r) => { r.statusCode = bad ? 500 : 200; r.end() }).listen(${port}, "127.0.0.1")`],
+      } as never)
+      await harness.supervisor.restart('app')
+      await waitFor(() => view(harness.supervisor, 'app').health === 'healthy')
+      const result = await harness.supervisor.deploy('app')
+      expect(result).toMatchObject({ ok: false, code: 'DEPLOY_UNHEALTHY', error: expect.stringContaining('the server is up again') })
+      const events = harness.history.all().filter(event => event.serverId === 'app')
+      expect(events.filter(event => event.type === 'forced-restart')).toEqual([])
+      expect(events.filter(event => event.type === 'deploy').map(event => event.outcome)).toEqual(['failed'])
     }, 45_000)
 
     it('does not undo what a person stopped meanwhile', async () => {

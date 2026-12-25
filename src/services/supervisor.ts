@@ -98,7 +98,7 @@ export class Supervisor {
       resolveSpawn: entry => resolveSpawn(ctx, entry),
       isDisposed: () => this.disposed,
       start: (id: string, request?: { retry?: boolean }) => this.start(id, request),
-      restart: (id, origin) => this.restart(id, origin),
+      restart: (id, origin) => this.restart(id, origin, true),
       restartInBackground: id => this.restartInBackground(id),
       stopEntry: entry => this.stopEntry(entry),
       forgetSample: pid => this.sampler.forget(pid),
@@ -371,17 +371,18 @@ export class Supervisor {
       this.runPendingLoadInBackground(entry)
   }
 
-  async stop(id: string, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
+  async stop(id: string, options: Partial<ActionOrigin> = {}, forRestart = false): Promise<StartResult> {
     const entry = this.entries.get(id)
     if (!entry)
       return missingServer(id)
-    return this.stopEntry(entry, options)
+    return this.stopEntry(entry, options, forRestart)
   }
 
-  async restart(id: string, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
+  /** `own`: the panel decided it (a policy, a deploy), so it does not end a deploy in flight. */
+  async restart(id: string, options: Partial<ActionOrigin> = {}, own = false): Promise<StartResult> {
     // A force restart's owed outcome survives the internal stop; `start()` clears it for a user's restart.
     const owed = this.entries.get(id)?.pendingRestart ?? null
-    const stopped = await this.stop(id, options)
+    const stopped = await this.stop(id, options, own)
     const entry = this.entries.get(id)
     if (entry !== undefined && owed !== null && entry.pendingRestart === null)
       entry.pendingRestart = owed
@@ -394,7 +395,7 @@ export class Supervisor {
 
   /** A restart the tick asked for: awaited inline it held every other entry's probes for its stop grace. */
   private restartInBackground(id: string): void {
-    void this.restart(id).catch((error: unknown) => {
+    void this.restart(id, {}, true).catch((error: unknown) => {
       logger.error(`could not restart ${id}`, error)
     })
   }
@@ -459,11 +460,11 @@ export class Supervisor {
     })
   }
 
-  private async stopEntry(entry: Entry, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
+  private async stopEntry(entry: Entry, options: Partial<ActionOrigin> = {}, forRestart = false): Promise<StartResult> {
     // Overlapping stops join one task: a bare `stopping` flag let one tail clear it while the other still ran.
     if (entry.stopTask !== null)
       return entry.stopTask
-    const task = runStop(this.ctx, this.persistent, entry, options)
+    const task = runStop(this.ctx, this.persistent, entry, options, forRestart)
     // Assigned after `runStop` has run synchronously up to its first await (it sets `stopping`
     // before then), so no second caller can slip in between.
     entry.stopTask = task

@@ -23,8 +23,9 @@ export interface StopContext extends SupervisorContext {
 /**
  * One stop, from cancelling whatever start is in flight to saying what is left running. It runs
  * synchronously up to its first await and sets `stopping` before then: the caller relies on it.
+ * `forRestart` is the panel's own restart, which a deploy in flight goes on through.
  */
-export async function runStop(ctx: StopContext, persistent: PersistentEntries, entry: Entry, options: Partial<ActionOrigin> = {}): Promise<StartResult> {
+export async function runStop(ctx: StopContext, persistent: PersistentEntries, entry: Entry, options: Partial<ActionOrigin> = {}, forRestart = false): Promise<StartResult> {
   // Who asked, on the entry for the exit this teardown causes to record. Only a stop *someone asked
   // for* has one: a self-exit, a policy restart and a removed entry's teardown all leave it null.
   entry.stopOrigin = options.actor === undefined ? null : originOf(options, options.actor)
@@ -35,12 +36,14 @@ export async function runStop(ctx: StopContext, persistent: PersistentEntries, e
   entry.stopping = true
   // A start in flight is cancelled and waited out, so nothing it was about to do lands after this.
   entry.runToken += 1
-  entry.stopCount += 1
   killBootstrap(entry)
-  // A deploy step in flight is ended with its process group, or the stop waits out its whole timeout.
-  if (entry.deployChild !== null) {
-    ctx.log(entry, 'system', 'stopping the deploy step in flight')
-    killDeployStep(entry)
+  if (!forRestart) {
+    entry.stopCount += 1
+    // A deploy step in flight is ended with its process group, or the stop waits out its whole timeout.
+    if (entry.deployChild !== null) {
+      ctx.log(entry, 'system', 'stopping the deploy step in flight')
+      killDeployStep(entry)
+    }
   }
 
   await entry.startTask?.catch(() => undefined)

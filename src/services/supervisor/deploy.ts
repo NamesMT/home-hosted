@@ -31,9 +31,9 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
   entry.deployChild = null
   // Whether it was meant to be up: a build can crash the old process, and the new version must still start.
   const wasUp = ['running', 'starting', 'backoff'].includes(entry.status)
-  // A stop cancels the sequence; the old process ending on its own does not, nor the stop in our own restart.
-  let stops = entry.stopCount
-  const cancelled = (): boolean => ctx.isDisposed() || entry.stopping || entry.stopCount > stops
+  // A stop cancels the sequence; the old process ending on its own does not, nor a restart by the panel.
+  const stops = entry.stopCount
+  const cancelled = (): boolean => ctx.isDisposed() || entry.stopCount !== stops
   const startedAt = Date.now()
 
   const { previousCommit, runDeploy } = await import('#src/services/deploy')
@@ -67,7 +67,6 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
   }
   const restart = async (): Promise<{ error: string } | { startedAt: number | null }> => {
     ctx.publishServer(entry)
-    stops = entry.stopCount + 1
     const restarted = await ctx.restart(id, origin)
     return restarted.ok ? { startedAt: entry.startedAt } : { error: restarted.error ?? 'unknown' }
   }
@@ -134,14 +133,18 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
       return { ok: false, error: message, ...(outcome.failure === undefined ? {} : { failure: outcome.failure }) }
     }
 
-    record(null, `deployed ${deploy.steps.length} step${deploy.steps.length === 1 ? '' : 's'}`)
+    const done = (): void => record(null, `deployed ${deploy.steps.length} step${deploy.steps.length === 1 ? '' : 's'}`)
     ctx.log(entry, 'system', 'deploy finished')
     // The restart is a separate action whose failure must not re-label the deploy. `deploying` stays set
     // across it so a second deploy cannot start over a service still starting.
     if (deploy.restart === false || !(wasUp || entry.status === 'running' || entry.status === 'starting')) {
+      done()
       ctx.publishServer(entry)
       return { ok: true, restart: { outcome: 'skipped' } }
     }
+    // With a way back, how the deploy ended is known only once the new process is up.
+    if (undo.length === 0)
+      done()
     const restarted = await restart()
     if ('error' in restarted)
       ctx.log(entry, 'system', `deployed, but the restart was refused: ${restarted.error}`)
@@ -152,12 +155,15 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
         : { outcome: 'started', ...(restarted.startedAt === null ? {} : { startedAt: restarted.startedAt }) },
     }
     // Without a way back the caller decides what to do, and need not wait for the verdict here.
-    if (undo.length === 0 || cancelled())
+    if (undo.length === 0)
       return answer
     const problem = 'error' in restarted ? `the restart was refused: ${restarted.error}` : await watch(restarted.startedAt)
     // A person who stopped it meanwhile decided already.
-    if (problem === null || cancelled())
+    if (problem === null || cancelled()) {
+      done()
+      ctx.publishServer(entry)
       return answer
+    }
 
     const why = `the new version is not up: ${problem}`
     ctx.log(entry, 'system', why)

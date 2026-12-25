@@ -215,14 +215,17 @@ Give the entry `undo` steps, and a deploy that goes wrong takes itself back:
 - **When they run:** a step failed, or the restarted server crashed, was refused or did not get
   [healthy](./CLI.md#deploying) in time. After a failed step the old process still runs, so it is not
   restarted. After a bad restart, the server is restarted from what the undo steps brought back.
-- **Never:** when a person stops the server meanwhile, when `restart` is off or the server was not up, or a
-  second time in one deploy. An undo step that fails ends the undo.
+- **When not:** a person stopped the server meanwhile. With `restart` off, or a server that was not up, nothing
+  is restarted, so only a failed step is undone. An undo step that fails ends the undo, and nothing is tried twice.
+- A command that exits and leaves another process serving counts as crashed, so such a server is always undone.
+- The panel holds back a health restart of this server until the deploy is over.
 - **`{previousCommit}`** is the Git commit checked out in the entry's directory before the first step, usable
   in any step's `args`. When Git names none, nothing is deployed.
 - **`git reset --hard` throws away uncommitted changes** in that directory, and undoing cannot take back a
   database migration. Write the steps for what your deploy really changes.
 - The deploy counts as failed in the history and the notification, which say how the undo went. The API
-  answers `409 DEPLOY_UNHEALTHY`, and only once that is known, so the call takes longer than without `undo`.
+  answers `409 DEPLOY_UNHEALTHY`, and only once that is known, so the call takes longer than without `undo`,
+  also for `home-hosted deploy --no-wait`.
 
 The editor has a box for them. From a shell: `home-hosted edit web --set 'deploy.undo=[{"command":"git","args":["reset","--hard","{previousCommit}"]}]'`.
 

@@ -228,7 +228,7 @@ const COMMON = {
   loadEnv: { label: 'env — KEY=value per line', control: 'textarea', rows: 2, enabledBy: 'loadEnabled', full: true },
   secretEnv: { label: 'secret env names', control: 'textarea', rows: 2, placeholder: 'e.g. DATABASE_URL', hint: 'one name per line — set each value in the boxes right below; values live in the workspace secrets file, never in this config', full: true },
   deploySteps: { label: 'deploy steps', control: 'textarea', rows: 3, placeholder: 'e.g. git pull', hint: 'one step per line: command arg "an arg with spaces"; a line break inside quotes belongs to the argument. A failed step stops the sequence and leaves the running process alone', full: true },
-  deployUndo: { label: 'undo steps', control: 'textarea', rows: 2, placeholder: 'e.g. git reset --hard {previousCommit}', hint: 'run when a step fails or the restarted server does not come up, then it is restarted. {previousCommit} is the commit from before the deploy', full: true },
+  deployUndo: { label: 'undo steps', control: 'textarea', rows: 2, placeholder: 'e.g. git reset --hard {previousCommit}', hint: 'run when a step fails, or when the restarted server does not come up, which is then restarted again. {previousCommit} is the commit from before the deploy', full: true },
   deployRestart: { label: 'restart after a successful deploy', control: 'check' },
   deploySecretEnv: { label: 'secrets the steps may read', control: 'textarea', rows: 2, placeholder: 'e.g. REGISTRY_TOKEN', hint: 'one name per line, from secret env names. Steps get no other secret; the deploy log names the ones left out', full: true },
 } satisfies Partial<Record<FieldKey, FieldSpec>>

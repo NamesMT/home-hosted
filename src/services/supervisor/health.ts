@@ -294,6 +294,9 @@ function unhealthyTooLong(entry: Entry, now: number): boolean {
   const { port, health } = entry.config
   if (port === null || entry.status !== 'running' || entry.health !== 'unhealthy')
     return false
+  // A deploy is about to replace it, or is watching it to decide whether to undo.
+  if (entry.deploying)
+    return false
   // With the probe off nothing measures health, so there is nothing to restart over.
   if (!health.enabled || entry.unhealthySince === null || health.forceRestartAfterMs <= 0)
     return false

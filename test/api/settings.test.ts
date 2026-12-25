@@ -2,7 +2,7 @@ import type { Fixture } from './fixture'
 import fs from 'node:fs'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { settingsSavedSchema, settingsViewSchema, workspaceSettingsSavedSchema, workspaceSettingsViewSchema } from '#src/shared/contracts'
+import { settingsSavedSchema, settingsViewSchema, workspaceSettingsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
 
 /** The settings group the parser refuses, for a refusal no request body can cause. */
@@ -217,7 +217,7 @@ describe('workspace settings route', () => {
     const read = workspaceSettingsViewSchema(await (await created.app.request('/api/settings/workspace')).json())
     expect(read instanceof type.errors ? read.summary : 'ok').toBe('ok')
 
-    const saved = workspaceSettingsSavedSchema(await (await patch(created, { logs: { keep: 7 } }, '/api/settings/workspace')).json())
+    const saved = workspaceSettingsViewSchema(await (await patch(created, { logs: { keep: 7 } }, '/api/settings/workspace')).json())
     expect(saved instanceof type.errors ? saved.summary : 'ok').toBe('ok')
   })
 })

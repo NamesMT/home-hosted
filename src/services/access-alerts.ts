@@ -20,6 +20,8 @@ const LISTED = 10
 /** Lines kept while no destination answers. */
 const PENDING_MAX = 50
 const NETWORKS_MAX = 50
+/** How often "nothing changed" is written, so a change made while the panel is off is not put down to an old request. */
+const SAVE_MS = 10 * 60_000
 
 /** Requests that can change what is watched, to name who asked. */
 const RELATED = /^(?:cli (?:account|migrate|backup restore)|.*\/(?:auth\/(?:accounts|password)|settings|proxy|config-history|backups\/restore)(?:\/|$))/
@@ -29,7 +31,7 @@ type Snapshot = Record<string, Record<string, string>>
 
 interface AccessRecord {
   snapshot: Snapshot | null
-  /** When `snapshot` was taken: whatever changed it was asked for later. */
+  /** When `snapshot` was last seen to hold: whatever changed it was asked for later. Written now and then. */
   snapshotAt: number
   /** The networks each account has been used from. */
   networks: Record<string, string[]>
@@ -144,6 +146,7 @@ function requestedBy({ account, client, via }: AuditRecord): string {
 export class AccessAlerts {
   private readonly record: AccessRecord
   private checkedAt = 0
+  private savedAt = 0
   /** Set while new lines wait one check, so changes made together share one message. */
   private settling = false
   private sending = false
@@ -190,8 +193,12 @@ export class AccessAlerts {
       return
     const { snapshot: before, snapshotAt } = this.record
     const after = snapshotOf(current)
-    if (before !== null && JSON.stringify(before) === JSON.stringify(after))
+    if (before !== null && JSON.stringify(before) === JSON.stringify(after)) {
+      this.record.snapshotAt = now
+      if (now - this.savedAt >= SAVE_MS)
+        this.save()
       return
+    }
     const lines = before === null ? [] : differences(before, after, now)
     if (lines.length > 0) {
       this.record.pendingSince ??= snapshotAt
@@ -217,7 +224,7 @@ export class AccessAlerts {
   /** Read when the message is sent: an entry is written once its request has ended, after the change. */
   private askedFor(since: number): string[] {
     const by = this.options.recentChanges()
-      .filter(entry => entry.outcome !== 'refused' && Date.parse(entry.at) >= since && RELATED.test(entry.action))
+      .filter(entry => entry.outcome !== 'refused' && Date.parse(entry.at) + (entry.durationMs ?? 0) >= since && RELATED.test(entry.action))
       .map(requestedBy)
     return by.length === 0 ? [] : [`asked for by ${[...new Set(by)].slice(0, LISTED).join(', ')}`]
   }
@@ -271,6 +278,7 @@ export class AccessAlerts {
   }
 
   private save(): void {
+    this.savedAt = Date.now()
     try {
       writeFileAtomic(this.options.file, `${JSON.stringify(this.record, null, 2)}\n`, { mode: 0o600 })
     }

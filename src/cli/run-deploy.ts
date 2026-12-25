@@ -102,6 +102,12 @@ export const deployCommand = defineCommand({
       if (answer.status !== 200) {
         const body = answer.body as { message?: string, code?: string, detail?: unknown } | null
         const message = body?.message ?? `the panel answered ${answer.status}`
+        // The steps ran, so this is a result, as an unhealthy server without `undo` steps is.
+        if (body?.code === 'DEPLOY_UNHEALTHY' && args.json === true) {
+          printJson({ server: id, ok: false, deployed: true, error: message, ...(body.detail === undefined ? {} : { failure: body.detail }) })
+          process.exitCode = 1
+          return
+        }
         const { deployFailureOf } = await import('#src/shared/deploy-failure')
         const failure = body?.code === 'DEPLOY_FAILED' || body?.code === 'DEPLOY_UNHEALTHY' ? deployFailureOf(body.detail) : null
         if (failure !== null)

@@ -227,9 +227,9 @@ export function buildPatch(flags: PatchFlags, options: BuildOptions = {}): Built
         node = node !== null && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined
       if (node === null || typeof node !== 'object' || !(parts.at(-1)! in (node as object)))
         return { error: `--unset ${key}: there is no such key to clear` }
-      // Left out, the panel keeps the stored names (`keepDeployExtras`); an empty list clears them.
-      if (key === 'deploy.secretEnv')
-        patch.deploy = { ...node, secretEnv: [] }
+      // Left out, the panel keeps the stored list (`keepDeployExtras`); an empty one clears it.
+      if (key === 'deploy.secretEnv' || key === 'deploy.undo')
+        patch.deploy = { ...node, [parts[1]!]: [] }
       else
         delete (node as Record<string, unknown>)[parts.at(-1)!]
       continue

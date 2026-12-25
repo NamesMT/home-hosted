@@ -365,7 +365,7 @@ describe('proxy and backup tools', () => {
     const headers = bearer(created, ['read', 'config'])
     const { name } = (await call(created, headers, 'create_backup')).structuredContent.backup
     expect((await call(created, headers, 'list_backups')).structuredContent).toMatchObject({ total: 1, backups: [{ name, automatic: false, encrypted: false }] })
-    expect((await call(created, headers, 'test_backup', { name })).structuredContent).toMatchObject({ needsPassword: false, restored: expect.any(Number) })
+    expect((await call(created, headers, 'test_backup', { name })).structuredContent).toMatchObject({ needsPassword: false, restored: expect.any(Number), problems: expect.any(Array) })
     expect((await call(created, bearer(created, ['read', 'config'], ['staging']), 'create_backup')).isError, 'a workspace limit cannot archive the whole panel').toBe(true)
   })
 })

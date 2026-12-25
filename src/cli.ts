@@ -126,7 +126,7 @@ const LOGS_SECTION: OptionSection = {
     ['<id>', 'one server\'s own log instead of the panel console (optional); <workspace>/<id> works too'],
     ['--all', 'every server\'s and job\'s log at once, in the order written; -w keeps to one workspace'],
     ['--lines <n>', 'how many lines to show: 1 or more (default 50), or `all`'],
-    ['--search <text>', 'only lines containing it, in any case; every filter reads the whole log, then keeps the last --lines'],
+    ['--search <text>', 'only lines containing it, in any case; every filter reads the whole log (with --all the last 100,000 lines of each), then keeps the last --lines'],
     ['--stream <name>', 'only stdout, stderr or system (what the panel itself noted); needs an id or --all'],
     ['--since <when>', 'only lines since an age (30m, 2h, 3d) or an ISO date; needs an id or --all, not with --follow'],
     ['--timestamps', 'put each line\'s date and time before it; needs an id'],

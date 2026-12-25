@@ -149,8 +149,6 @@ export const workspaceSettingsViewSchema = lazy(() => type({
 
 export type WorkspaceSettingsView = typeof workspaceSettingsViewSchema.infer
 
-export const workspaceSettingsSavedSchema = workspaceSettingsViewSchema
-
 /** One server's live resource reading for `home-hosted usage`; an absent reading is not zero. */
 const usageEntrySchema = lazy(() => type({
   'id': 'string',

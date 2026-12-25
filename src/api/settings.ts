@@ -34,7 +34,6 @@ import {
   settingsViewSchema,
   uiInstallResponseSchema,
   workspaceSettingsPatchSchema,
-  workspaceSettingsSavedSchema,
   workspaceSettingsViewSchema,
 } from '#src/shared/contracts'
 
@@ -316,7 +315,7 @@ export function createSettingsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Edit one workspace\'s server defaults, logs and notifications',
-        responses: { 200: { description: 'Saved', content: jsonBody(workspaceSettingsSavedSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
+        responses: { 200: { description: 'Saved', content: jsonBody(workspaceSettingsViewSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
       }),
       validate('query', workspaceQuerySchema),
       validate('json', workspaceSettingsPatchSchema),

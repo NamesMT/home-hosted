@@ -52,6 +52,10 @@ describe.concurrent('server declarations from the CLI, panel down', () => {
     expect(refused.stderr).toContain('deploy.secretEnv names "OTHER"')
     expect((await runCli(['edit', 'web', '--deploy-step'])).status).toBe(1)
 
+    await runCli(['edit', 'web', '--set', 'deploy.undo=[{"command":"git","args":["reset","--hard"]}]'])
+    const undo = await runCli(['edit', 'web', '--unset', 'deploy.undo', '--json'])
+    expect(undo.status, undo.stderr).toBe(0)
+    expect(undo.stdout).not.toContain('--hard')
     const cleared = await runCli(['edit', 'web', '--unset', 'deploy.secretEnv'])
     expect(cleared.status, cleared.output).toBe(0)
     expect(await deploy()).toMatchObject({ steps: [{ command: 'make', args: [] }], secretEnv: [] })
