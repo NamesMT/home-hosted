@@ -72,7 +72,7 @@ export async function answeredAbout(answer: PanelAnswer, subject: Subject): Prom
 }
 
 /** The live panel, required: refuse with how to start it. */
-export async function requirePanelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, why: string, about?: Subject }): Promise<Record<string, unknown>> {
+export async function requirePanelApi(method: ControlMethod, path: string, options: { query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number, why: string, about?: Subject }): Promise<Record<string, unknown>> {
   const answer = await panelApi(method, path, options)
   if (answer === null)
     fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)

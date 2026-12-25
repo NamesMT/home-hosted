@@ -277,6 +277,45 @@ Everything but `ls` needs a running panel. Every other command picks a workspace
 something takes a plain id and prints the `-w` form to paste. An unknown id names the workspace that
 does declare it.
 
+## Reverse proxy
+
+What a route is, and what the engine does: [REVERSE_PROXY.md](./REVERSE_PROXY.md).
+
+```bash
+home-hosted proxy install                                       # download the engine (once; again to update it)
+home-hosted proxy on --email me@example.com --http-port 4480 --https-port 4443
+home-hosted proxy add git --host git.example.com --server gitea # to a managed server; -w <workspace>
+home-hosted proxy add nas --host nas.lan --url http://10.0.0.5:8080 --tls off
+home-hosted proxy ls                                            # hostname, target, state, certificate
+home-hosted proxy edit git --path /git                          # only the fields named change
+home-hosted proxy disable git                                   # stays configured; enable brings it back
+home-hosted proxy rm git                                        # asks; --yes
+home-hosted proxy status                                        # the engine, its ports, its last error
+home-hosted proxy off                                           # every route goes dark, none is lost
+```
+
+Every `proxy` command needs a running panel and has its rules: a public hostname needs the e-mail, and
+`--panel` (the panel itself as the target) needs authentication and your own secret. **The proxy adds no
+sign-in** to what you publish. A change takes effect at once.
+
+<details>
+<summary>Details for scripts</summary>
+
+- **Saved is not applied.** When the engine does not take a change (it is not installed, a port is
+  busy), the change stays saved, the reason is on stderr (`applyError` in the `--json` document) and the
+  exit code is 1. Fix the cause, then `proxy on` tries again.
+- `add`, `edit`, `enable` and `disable --json` print `{ route }`, the same row as `ls --json` and
+  `GET /api/proxy`; `on`, `off`, `install` and `status --json` print the engine's side.
+- `edit --server <id>` without `-w` keeps the route's workspace; `add` takes the default one.
+- `install` is refused while the engine runs: `proxy off`, `proxy install`, `proxy on`. `--tag <version>`
+  picks a release.
+- The table is read again right before each write. Two changes in the same instant still end with the last
+  one, as with `PATCH /api/proxy`.
+- DNS-01, uploaded certificates, staging and `upstreamSkipVerify` are set in the UI or the API; `edit`
+  keeps them.
+
+</details>
+
 ## What `status` tells you
 
 ```text
@@ -607,7 +646,8 @@ the way you installed it, then run `home-hosted restart`. A failed check only sh
   state files.
 - A question whose input ends (Ctrl-D) is a **no** for a yes/no question; any other is refused with exit 1.
 - `--json` prints **one JSON document on stdout, or nothing**; a refusal goes to stderr, except that
-  `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document. Branch on the exit
+  `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document, and so does a `proxy`
+  change that was saved but not applied. Branch on the exit
   code first, then the document. The one exception is a stream: `logs --follow --json`
   prints one `{ path, line }` object per line.
 - Piping into `head` or `grep -q` exits 0, not with a broken-pipe error, so `set -o pipefail` is safe.

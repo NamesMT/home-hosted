@@ -206,7 +206,7 @@ readiness. If a request times out, inspect state before retrying; jobs can repea
 | Server | \`GET /api/servers/<id>\` or \`{{hh}} show <id>\` | Check status, port and health. \`starting\` is pending; over the API, deploy success does not prove restart. Inspect logs on failure. |
 | Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`{{hh}} job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
 | Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
-| Reverse proxy | \`GET /api/proxy\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
+| Reverse proxy | \`GET /api/proxy\` or \`{{hh}} proxy ls\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
 | Backup | \`GET /api/backups\` | Review the restore plan before confirming any overwrite. |
 
 **Before a route or a wider bind makes a service reachable from the LAN or the internet**, tell the user

@@ -7,7 +7,7 @@ The engine is **Caddy**, downloaded and supervised by the panel. You never edit 
 configuration — the panel generates it from the route table and applies it atomically: a
 configuration that does not load leaves the running one in place.
 
-Setup is **Others → Reverse Proxy** in the sidebar.
+Setup is **Others → Reverse Proxy** in the sidebar, or [`home-hosted proxy`](./CLI.md#reverse-proxy).
 
 ## Quick start
 

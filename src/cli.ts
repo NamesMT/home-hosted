@@ -53,6 +53,7 @@ const SYNOPSIS: Record<string, string> = {
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'deploy': 'home-hosted deploy <id> [--no-wait] [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
+  'proxy': 'home-hosted proxy ls|add|edit|rm|enable|disable|on|off|status|install [<id>] [--host <name>] [--server <id> [--workspace <id>]|--url <url>|--panel] [--path <prefix>] [--tls auto|off|manual] [--json]',
 }
 
 const SUMMARIES: Record<string, string> = {
@@ -85,6 +86,7 @@ const SUMMARIES: Record<string, string> = {
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
   'deploy': 'run an entry\'s deploy steps, then wait until it is up and healthy again',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
+  'proxy': 'the HTTPS reverse proxy: list, add, change or remove a route, switch it on or off',
   'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
 }
 
@@ -416,6 +418,27 @@ const JOB_SECTION: OptionSection = {
   ],
 }
 
+const PROXY_SECTION: OptionSection = {
+  heading: 'Commands for proxy',
+  lines: [
+    ['ls', 'every route: hostname, target, state, and where its certificate stands'],
+    ['add <id> --host <name>', 'a new route; needs a target: --server, --url or --panel'],
+    ['edit <id>', 'change only the fields given'],
+    ['rm <id> [--yes]', 'remove it (asks first)'],
+    ['enable|disable <id>', 'serve a route or not, keeping it configured'],
+    ['on | off', 'the whole reverse proxy; on also takes --email, --http-port and --https-port'],
+    ['status', 'the engine, its ports and its last error'],
+    ['install [--tag <version>]', 'download or update the engine (off first, if it runs)'],
+    ['--server <id>', 'forward to a managed server, at the port it declares'],
+    ['-w, --workspace <id>', 'the workspace of --server (default: the default workspace)'],
+    ['--url <url>', 'forward to an http(s) address outside the panel'],
+    ['--panel', 'forward to this control panel (needs authentication and your own secret)'],
+    ['--path <prefix>', 'only this path of the host, e.g. /app; an empty string clears it'],
+    ['--tls <mode>', 'auto (default: a certificate is obtained), off (plain HTTP) or manual (an uploaded pair)'],
+    ['--json', 'print one document on stdout; `applyError` means saved but not applied, exit 1'],
+  ],
+}
+
 const EVERYWHERE_SECTION: OptionSection = {
   heading: 'Everywhere',
   lines: [
@@ -504,6 +527,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'import': IMPORT_SECTION,
   'deploy': DEPLOY_SECTION,
   'job': JOB_SECTION,
+  'proxy': PROXY_SECTION,
   'show': EDIT_SECTION,
   'edit': EDIT_SECTION,
   'rm': EDIT_SECTION,
@@ -572,6 +596,7 @@ const COMMANDS = {
   'import': () => import('#src/cli/import').then(module => module.importCommand),
   'deploy': () => import('#src/cli/run-deploy').then(module => module.deployCommand),
   'job': () => import('#src/cli/job').then(module => module.jobCommand),
+  'proxy': () => import('#src/cli/proxy').then(module => module.proxyCommand),
   'show': () => import('#src/cli/server-config').then(module => module.showCommand),
   'edit': () => import('#src/cli/server-config').then(module => module.editCommand),
   'rm': () => import('#src/cli/server-config').then(module => module.rmCommand),
