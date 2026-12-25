@@ -158,12 +158,6 @@ describe('the error-code catalogue', () => {
     const unreachable = Object.keys(ERROR_CODES).filter(code => !new RegExp(`\\b${code}\\b`).test(haystack))
     expect(unreachable, 'a catalogued code nothing can ever send is a promise the API does not keep').toEqual([])
   })
-
-  it('is listed in docs/API.md', () => {
-    const doc = fs.readFileSync(path.join(root, 'docs', 'API.md'), 'utf8')
-    const unlisted = Object.keys(ERROR_CODES).filter(code => !doc.includes(code))
-    expect(unlisted, 'every catalogued code must appear in docs/API.md').toEqual([])
-  })
 })
 
 /** `process` is imported for `platform` guards in the repo's other scans; kept explicit here. */

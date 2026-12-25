@@ -215,7 +215,7 @@ overrides the nameservers the engine checks the record against — what split-ho
 
 ## API
 
-The routes are in [API.md](./API.md#endpoints); writes need the `proxy` scope.
+The routes are in the [API reference](./API_REFERENCE.md#proxy); writes need the `proxy` scope.
 
 - `PATCH /api/proxy` changes the settings or replaces the route list, then applies. A `200` means saved;
   `applyError` in the answer says the engine did not apply it.

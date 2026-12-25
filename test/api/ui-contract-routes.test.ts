@@ -23,7 +23,7 @@ describe('the UI contract route table', () => {
     expect(called.size, 'the clients must name several routes').toBeGreaterThanOrEqual(20)
     expect([...called].some(r => r.startsWith('/api/ddns')), 'the scoped half must be included').toBe(true)
 
-    const doc = fs.readFileSync(path.join(root, 'docs/API.md'), 'utf8')
+    const doc = fs.readFileSync(path.join(root, 'docs/API_REFERENCE.md'), 'utf8')
     const undocumented = [...called].filter((route) => {
       const stem = route.split('/').slice(0, 3).join('/')
       return !doc.includes(stem)

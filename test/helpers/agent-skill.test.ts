@@ -114,7 +114,7 @@ describe('renderAgentSkill', () => {
   })
 
   it('pairs operational advice with supported API reads and failure checks', () => {
-    const api = fs.readFileSync(path.join(process.cwd(), 'docs', 'API.md'), 'utf8')
+    const api = ['API.md', 'API_REFERENCE.md'].map(name => fs.readFileSync(path.join(process.cwd(), 'docs', name), 'utf8')).join('\n')
     for (const route of ['/api/jobs', '/api/jobs/<id>/runs', '/api/ddns', '/api/proxy', '/api/backups']) {
       expect(body).toContain(`GET ${route}`)
       expect(api).toContain(route.replace('<id>', ':id'))

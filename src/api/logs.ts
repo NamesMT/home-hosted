@@ -144,7 +144,7 @@ export function createLogsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['logs'],
         summary: 'Persisted log lines, with search, a stream filter and cursors',
-        description: 'Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`.',
+        description: '`tail` is 50 to 5000; `stream` is `stdout`, `stderr` or `system`. A cursor older than the lines it can read is `400 CURSOR_OUT_OF_RANGE`. Each line carries a `cursor`; pass it back as `?after=` (oldest first) or `?before=` (newest last) to page without repeating or skipping a line. These are log positions, not the `?since=<seq>` of the event streams; `?since=` here is the older name for `?after=`.',
         responses: { 200: { description: 'Lines', content: jsonBody(logHistoryViewSchema) }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', historyQuery),
@@ -174,6 +174,7 @@ export function createLogsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['logs'],
         summary: 'Download one rotated log file',
+        description: '`file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise).',
         responses: { 200: { description: 'the log file, one JSON line per entry', content: { 'application/x-ndjson': {} } }, 404: ERROR_RESPONSES[404] },
       }),
       validate('query', downloadQuery),

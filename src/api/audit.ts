@@ -16,7 +16,7 @@ export function createAuditRoute(deps: Pick<AppDeps, 'audit'>) {
     .get('/audit', describeRoute({
       tags: ['panel'],
       summary: 'Every change asked for over the API, the CLI and MCP, newest first',
-      description: '`account` is the account that was authenticated. `client` is what the caller calls itself, which anyone can set. Values are never recorded, only the names of changed fields.',
+      description: '`limit` is 1 to 1000, 200 by default. An account with a `workspaces` limit is refused. `account` is the account that was authenticated. `client` is what the caller calls itself, which anyone can set. Values are never recorded, only the names of changed fields.',
       responses: { 200: { description: 'The newest entries, 200 unless `limit` says otherwise', content: jsonBody(auditListSchema) } },
     }), validate('query', auditQuery), c => c.json({ entries: deps.audit?.recent(c.req.valid('query').limit ?? 200) ?? [] }))
 }

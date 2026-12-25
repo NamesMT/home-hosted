@@ -42,7 +42,7 @@ export function createEventsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Panel state and log frames as server-sent events',
-        description: 'Every frame carries an `id:` sequence. Reconnect with `Last-Event-ID` (or `?since=<seq>`) to replay the buffered `log` frames after one current snapshot.',
+        description: 'Narrowed for an account with a `workspaces` limit, like `GET /api/state`. Every frame carries an `id:` sequence. Reconnect with `Last-Event-ID` (or `?since=<seq>`) to replay the buffered `log` frames after one current snapshot.',
         parameters: [{
           name: 'since',
           in: 'query',

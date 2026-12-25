@@ -22,6 +22,7 @@ export function createHealthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Liveness for monitors — no session required',
+        description: 'Per-server counts are added for a credential or the local `run.json` token, and `home`, a fingerprint of the state directory, for a caller on this machine.',
         responses: {
           200: {
             description: 'Serving',

@@ -51,6 +51,7 @@ export function createStateRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Full snapshot of the panel',
+        description: 'Settings, every workspace and server, host vitals. An account with a `workspaces` limit gets only its own workspaces.',
         responses: { 200: { description: 'The snapshot', content: jsonBody(appStateSchema) } },
         // Documentation only: `stateQuery` refuses the key, and the spec names it so a client that reads
         // the route list learns the snapshot is panel-wide instead of guessing at a narrowing.

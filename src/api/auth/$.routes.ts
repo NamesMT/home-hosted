@@ -156,6 +156,7 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Every account, without its secret (signed-in session required)',
+        description: '`servers` absent is every server and `[]` is none. `scopes` lists every scope and whether a workspace limit narrows it.',
         responses: { 200: { description: 'The accounts', content: jsonBody(accountListSchema) }, 401: ERROR_RESPONSES[401], 403: { description: 'Needs a session and the `admin` scope' } },
       }),
       (c) => {
@@ -224,6 +225,7 @@ export function createAuthRoute(deps: AppDeps) {
       describeRoute({
         tags: ['auth'],
         summary: 'Set a new secret for the signed-in account (signed-in session required)',
+        description: 'Needs the current one: `{ currentSecret, newSecret }`. Keeps the session that made the change and ends the account\'s others.',
         responses: { 200: { description: 'Updated', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 401: { description: '`currentSecret` is wrong (`CURRENT_PASSWORD_WRONG`), or no session' }, 403: { description: 'Needs a signed-in session (`SESSION_REQUIRED`)' } },
       }),
       validate('json', accountSecretSchema),

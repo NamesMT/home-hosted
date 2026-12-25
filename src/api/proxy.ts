@@ -126,6 +126,7 @@ export function createProxyRoute(deps: AppDeps) {
       describeRoute({
         tags: ['proxy'],
         summary: 'Reverse proxy policy, engine and resolved routes',
+        description: 'An account with a `workspaces` limit sees only its own workspaces\' routes and DNS accounts.',
         responses: { 200: { description: 'The proxy view', content: jsonBody(proxyViewSchema) } },
       }),
       // Every row names its workspace, so a limit narrows the route table and the DNS-account picker.
@@ -169,6 +170,7 @@ export function createProxyRoute(deps: AppDeps) {
       describeRoute({
         tags: ['proxy'],
         summary: 'Install or update the proxy engine',
+        description: 'An engine that installed but did not apply the configuration answers `200` with `applyError`.',
         responses: { 200: { description: 'Installed', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400] },
       }),
       validate('json', proxyEngineInstallSchema),

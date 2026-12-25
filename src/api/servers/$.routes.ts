@@ -79,6 +79,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Add a server to a workspace',
+        description: 'The answer has an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line).',
         responses: {
           201: { description: 'Created. An `autostart` entry is not started: autostart applies when the panel starts — start it with `POST /api/servers/{id}/start`', content: jsonBody(serverWriteResponseSchema) },
           400: ERROR_RESPONSES[400],
@@ -103,6 +104,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Create or replace one entry (idempotent)',
+        description: 'The body is the whole entry and must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `201` when it created, `200` when it replaced.',
         responses: {
           200: { description: 'Replaced', content: jsonBody(serverWriteResponseSchema) },
           201: { description: 'Created', content: jsonBody(serverWriteResponseSchema) },
@@ -202,7 +204,7 @@ export function createServersRoute(deps: AppDeps) {
 
     .get(
       '/:id/logs',
-      describeRoute({ tags: ['servers'], summary: 'Buffered log lines from memory', responses: { 200: { description: 'Lines', content: jsonBody(bufferedLogsResponseSchema) }, 404: ERROR_RESPONSES[404] } }),
+      describeRoute({ tags: ['servers'], summary: 'Buffered log lines from memory', description: '`limit` is 1 to 100000.', responses: { 200: { description: 'Lines', content: jsonBody(bufferedLogsResponseSchema) }, 404: ERROR_RESPONSES[404] } }),
       validate('query', bufferedLogsQuery),
       validate('param', idParam),
       (c) => {
@@ -311,6 +313,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Ask whatever holds this server\'s port to stop',
+        description: 'A holder this panel supervises is refused.',
         responses: {
           200: { description: 'What was signalled', content: jsonBody(freePortResultSchema) },
           404: ERROR_RESPONSES[404],
@@ -354,6 +357,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Run the deploy steps, then restart (waits for the outcome by default)',
+        description: 'Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node\'s `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" | "refused" | "skipped", error?, startedAt? }`. Started is not healthy yet: read the server.',
         responses: {
           200: { description: 'The steps ran; `restart` says what became of the restart', content: jsonBody(deployResultSchema) },
           202: { description: 'Started, with `?wait=false`; the outcome is in the log and history', content: jsonBody(okResponseSchema) },

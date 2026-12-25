@@ -36,6 +36,7 @@ export function createBackupsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['backups'],
         summary: 'Archives on disk, and the paths a backup would capture',
+        description: 'The selection model of a backup dialog: fetch it when one opens. It is not in the state frame.',
         responses: { 200: { description: 'Backups', content: jsonBody(backupSelectionSchema) } },
       }),
       c => c.json(deps.backups.selection()),
@@ -117,6 +118,7 @@ export function createBackupsRoute(deps: AppDeps) {
     .post('/backups/restore', describeRoute({
       tags: ['backups'],
       summary: 'Plan or apply a restore from a stored or uploaded archive',
+      description: 'Only plans, and changes nothing, unless `?confirm=true`.',
       requestBody: { required: false, content: { 'application/json': { schema: resolver(restoreRequestSchema) } } },
       responses: { 200: { description: 'The plan', content: jsonBody(restorePlanSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 413: ERROR_RESPONSES[413] },
     }), validate('query', restoreQuery),

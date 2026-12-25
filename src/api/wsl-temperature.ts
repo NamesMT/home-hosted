@@ -53,6 +53,7 @@ export function createWslTemperatureRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Whether the WSL temperature bridge is set up, and what it last read',
+        description: '`supported: false` anywhere but WSL2: hide the control.',
         responses: { 200: { description: 'The bridge state', content: jsonBody(wslTemperatureSchema) } },
       }),
       async (c) => {

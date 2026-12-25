@@ -1,7 +1,7 @@
 /**
  * Every error code this API can answer — a code is contract, so a script can branch on it. A map, not
  * a runtime constraint: `test/shared/error-codes.test.ts` fails on a literal `code:` in `src/` missing
- * here. A new code also gets a line in `docs/API.md`.
+ * here. `pnpm run docs:api` lists them in `docs/API_REFERENCE.md`.
  */
 
 export interface ErrorCodeSpec {
@@ -52,7 +52,7 @@ export const ERROR_CODES = {
   INVALID_WORKSPACE: { status: 400, meaning: 'the workspace registry refused the change (a bad id or label, or removing the only workspace)' },
   NO_DEPLOY: { status: 400, meaning: 'this server has no deploy steps — nothing to run. Add a `deploy` block to its entry' },
   DEPLOY_RUNNING: { status: 409, meaning: 'a deploy is already running for this server; wait for it, or stop the server to cancel it' },
-  DEPLOY_FAILED: { status: 409, meaning: 'a deploy step failed — the previous process is still running, and its log names the step' },
+  DEPLOY_FAILED: { status: 409, meaning: 'a deploy step failed — the previous process is still running; `detail` describes the step' },
   ACCOUNT_EXISTS: { status: 409, meaning: 'an account with that id already exists — ids are what a login is keyed on, so two cannot share one' },
   UNKNOWN_JOB: { status: 404, meaning: 'no job has that id in this workspace' },
   JOB_EXISTS: { status: 409, meaning: 'a job with that id already exists — the id names its log and its history, so two would interleave output that cannot be untangled' },

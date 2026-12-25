@@ -10,6 +10,7 @@ an AI agent — can do it too. The stock UI is just one client of it.
 - **Under `/api`:** an agent that expects the spec beside the REST routes finds it — the paths
   `/api/openapi/{spec.json,index.json,ui}` answer `308` to the `/openapi` document. Every other route
   under `/api` needs a session or token.
+- **Reference:** [every endpoint and error code](./API_REFERENCE.md), as tables.
 - **Live data:** server-sent events on `GET /api/events`.
 - **Base URL:** wherever the panel listens — `http://127.0.0.1:3999` by default.
 
@@ -87,125 +88,8 @@ path under `/api` other than the session routes and the `/api/openapi/*` shims i
 AUTH_REQUIRED` before routing can answer `404`. A miss under `/api` also carries `detail.routes`,
 naming `/openapi/index.json`, because a guessed route name is the usual cause.
 
-### Every code
-
-<details>
-<summary>The full catalogue (also served as <code>errorCodes</code> by <code>GET /api/meta</code>)</summary>
-
-| `code` | status | meaning |
-| --- | --- | --- |
-| `INVALID_INPUT` | 400 | the body, query or path did not validate; `detail` lists the fields |
-| `ID_MISMATCH` | 400 | a `PUT` body's `id` does not match the path id |
-| `NOT_FOUND` | 404 | no route matches this method and path |
-| `PAYLOAD_TOO_LARGE` | 413 | the request body was larger than the panel accepts (1 MB, or the route's own ceiling for an upload) |
-| `LENGTH_REQUIRED` | 411 | the request body was chunked, so its size could not be checked before reading it — send a `Content-Length` |
-| `INTERNAL_ERROR` | 500 | a failure with no more specific code; the panel logged it |
-| `DETAILED_ERROR` | 500 | a `DetailedError` thrown without a code — a bug in the panel |
-| `HTTP_EXCEPTION` | 500 | a refusal from the HTTP framework itself; the status line carries its real status |
-| `AUTH_REQUIRED` | 401 | no valid session or token; show the login screen |
-| `AUTH_UNARMED` | 401 | authentication is on but no password is set, and the caller is not this machine |
-| `AUTH_DISABLED_REMOTE` | 401 | authentication is off and the caller is not this machine (a proxy counts) |
-| `LOGIN_FAILED` | 401 | a sign-in failed: wrong id or secret (401), or no account can sign in yet (409) |
-| `LOGIN_THROTTLED` | 429 | too many failed sign-ins; wait for `Retry-After` (also `detail.retryAfterMs`). Older panels sent `LOGIN_FAILED` with the same 429 |
-| `SESSION_REQUIRED` | 403 | this operation needs a signed-in session, not a bearer credential (this machine passes while authentication is off or has no account) |
-| `TOKEN_SCOPE` | 403 | the account's scopes do not cover this route, or its workspace or server limit excludes it — `detail` names what it needed and what it holds |
-| `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
-| `UNKNOWN_JOB_RUN` | 404 | that job has no run with this id; only its last 50 runs are kept |
-| `JOB_EXISTS` | 409 | a job with that id already exists |
-| `JOB_RUNNING` | 409 | that job is already running |
-| `INVALID_JOB` | 400 | the job would not be runnable |
-| `INVALID_CONFIG` | 400 | the jobs file could not be read, and was left untouched |
-| `NO_DEPLOY` | 400 | the server has no `deploy` steps to run |
-| `DEPLOY_RUNNING` | 409 | a deploy is already running for that server |
-| `DEPLOY_FAILED` | 409 | a deploy step failed — the previous process is still running; `detail` [describes the step](#a-failed-deploy-step) |
-| `ACCOUNT_EXISTS` | 409 | an account with that id already exists |
-| `UNKNOWN_ACCOUNT` | 404 | no account has that id |
-| `CANNOT_REVOKE_SELF` | 400 | that is the account making the request |
-| `LAST_ACCOUNT` | 400 | the last account that can sign in; revoking it would lock the panel |
-| `LAST_ADMIN` | 400 | the last enabled account with `admin`; taking it away would leave no one able to manage accounts from the panel |
-| `CURRENT_PASSWORD_WRONG` | 401 | `currentSecret` was incorrect (the code keeps its older name) |
-| `EXPOSED_WITHOUT_PASSWORD` | 400 | this would expose the panel with authentication off or no password |
-| `EXPOSURE_BLOCKED` | 400 | the listener change would expose the panel without auth and a custom secret |
-| `PROXY_EXPOSURE_BLOCKED` | 400 | a proxy route to the panel would expose it without auth and a custom secret |
-| `CROSS_ORIGIN` | 403 | a cookie-authenticated write from another origin |
-| `HOST_NOT_ALLOWED` | 421 | the `Host` header names a host this panel does not answer to |
-| `INVALID_TOKEN` | 403 | the local `/_hh` token does not match `run.json` |
-| `NOT_LOOPBACK` | 403 | this local-only operation was called from another machine |
-| `METHOD_NOT_ALLOWED` | 405 | `/api/mcp` answers POST only: it opens no stream and keeps no session |
-| `INVALID_SETTINGS` | 400 | the settings patch was rejected by the store |
-| `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
-| `UNKNOWN_CHANGE` | 404 | no config change has that id; only the last 200 of each history are kept |
-| `CHANGED_SINCE` | 409 | the setting an undo would put back changed again since; `detail.paths` names it |
-| `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
-| `SERVER_EXISTS` | 409 | a server with this id already exists in the workspace |
-| `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |
-| `WORKSPACE_EXISTS` | 409 | a workspace with that id already exists |
-| `INVALID_WORKSPACE` | 400 | the workspace registry refused the change (a bad id or label, or removing the only workspace) |
-| `UNKNOWN_SERVER` | 404 | no server has that id in the workspace |
-| `SERVER_DISABLED` | 409 | the entry is switched off (`enabled: false`) |
-| `SERVER_BUSY` | 409 | a stop, or the same action, is already in flight |
-| `PORT_IN_USE` | 409 | the port asked for is held: an entry's that could not be freed, or a new one for the panel |
-| `FREE_PORT_FAILED` | 409 | the port could not be freed: nothing holds it, or the holder is supervised by this panel |
-| `DEPENDENCY_FAILED` | 409 | an entry in `dependsOn` could not be started |
-| `ACTION_FAILED` | 409 | a lifecycle refusal none of the more specific codes describes |
-| `UNKNOWN_ORPHAN` | 404 | no orphaned process is running under that id |
-| `ORPHAN_SURVIVED` | 409 | an orphaned process ignored the stop |
-| `UNKNOWN_LOG_FILE` | 404 | that file is not one of this entry's log rotations |
-| `CURSOR_OUT_OF_RANGE` | 400 | an `?after=`/`?before=` log cursor is older than the lines this route reads; download the log file for the full history |
-| `INVALID_PROXY` | 400 | the proxy configuration failed validation; `detail` lists the problems |
-| `PROXY_DISABLED` | 400 | the reverse proxy is switched off |
-| `PROXY_ROUTE_UNKNOWN` | 404 | no proxy route has that id |
-| `PROXY_CERT_NOT_MANAGED` | 400 | that host is not one a CA issues for, so there is no certificate to retry |
-| `PROXY_CERT_RETRY_LAST_ROUTE` | 409 | that is the only route on its name; the certificate could not be dropped for a retry |
-| `PROXY_TLS_IN_USE` | 400 | that certificate is still used by a route |
-| `PROXY_PORT_IN_USE` | 409 | a proxy port is held by something else; `detail.holders` names them |
-| `PROXY_CONFIG_REJECTED` | 400 | the engine refused the generated configuration |
-| `PROXY_NO_PREVIOUS` | 400 | there is no earlier engine configuration to revert to |
-| `PROXY_NO_ADMIN_PORT` | 500 | no free loopback port was found for the engine admin endpoint |
-| `INVALID_CERTIFICATE` | 400 | an uploaded PEM pair was rejected |
-| `UNKNOWN_ENGINE` | 500 | the configured proxy engine name is not one this panel implements |
-| `ENGINE_MISSING` | 400 | the proxy engine is not installed yet |
-| `ENGINE_NOT_RUNNING` | 400 | the proxy engine is not running |
-| `ENGINE_NOT_READY` | 502 | the engine started but never answered on its admin endpoint |
-| `ENGINE_UNREACHABLE` | 502 | the engine admin endpoint did not answer |
-| `ENGINE_ALREADY_RUNNING` | 409 | an engine is running whose admin endpoint the panel does not know |
-| `ENGINE_BUSY` | 409 | the engine is running, so it cannot be replaced |
-| `ENGINE_INTEGRITY` | 409 | the installed engine binary is not the one the panel downloaded |
-| `ENGINE_MODULE_NOT_INSTALLED` | 400 | the engine module is not available in this install |
-| `ENGINE_DOWNLOAD_FAILED` | 502 | the engine download or its verification failed |
-| `ENGINE_DOWNLOAD_UNTRUSTED` | 502 | the engine download did not come from where it should |
-| `INVALID_ENGINE_VERSION` | 400 | that is not a version of this engine |
-| `UNSUPPORTED_PLATFORM` | 400 | the engine has no build for this platform/architecture |
-| `BACKUP_FAILED` | 400 | the archive could not be written |
-| `BACKUP_NOT_FOUND` | 404 | no archive has that name |
-| `OFFSITE_UNAVAILABLE` | 409 | off-site copies are switched off, or that archive is already being copied |
-| `BACKUP_PASSWORD_IN_USE` | 409 | automatic backups are encrypted with that password; switch the encryption off first |
-| `MISSING_ARCHIVE` | 400 | a restore needs a backup name or an uploaded file |
-| `INVALID_INCLUDE` | 400 | an upload's `include` field is not a JSON array of item ids |
-| `INVALID_EXCLUDE` | 400 | an upload's `exclude` field is not a JSON array of item ids |
-| `MISSING_FILE` | 400 | the multipart body carried no `file` field |
-| `MISSING_NAME` | 400 | a restore needs `name` (or `from`) |
-| `NAME_AND_FROM` | 400 | a restore takes `name` or `from`, not both |
-| `FROM_NOT_ABSOLUTE` | 400 | `from` must be an absolute path |
-| `RESTORE_FAILED` | 400 | the restore plan could not be applied; `detail` names the items |
-| `RESTORE_IN_PROGRESS` | 409 | a restore is already running |
-| `INVALID_UI` | 400 | the uploaded UI zip was rejected |
-| `UPLOAD_TOO_LARGE` | 413 | the upload is larger than the limit |
-| `CONFIG_COPY_CONFLICT` | 400 | a directory could not be copied over a non-directory |
-| `TELEGRAM_TOKEN_REJECTED` | 400 | Telegram did not accept the bot token |
-| `TELEGRAM_LIST_FAILED` | 400 | listing chats from Telegram failed |
-| `TELEGRAM_SEND_FAILED` | 400 | the test message could not be delivered through Telegram |
-| `WEBHOOK_SEND_FAILED` | 400 | the test webhook could not be delivered |
-| `UNKNOWN_DESTINATION` | 404 | no notification destination has that id in this workspace |
-| `INVALID_DDNS` | 400 | the DDNS configuration failed validation; `detail` lists the problems |
-| `INVALID_DDNS_CREDENTIALS` | 400 | the DDNS account credentials were rejected by their provider |
-| `UNKNOWN_DDNS_PROVIDER` | 400 | no DDNS provider has that id |
-| `NOT_WSL` | 400 | the temperature bridge is WSL2-only |
-| `WINDOWS_DRIVE_MISSING` | 400 | the Windows drive is not mounted where the helper must be written |
-| `SCRIPT_WRITE_FAILED` | 400 | the temperature helper could not be written |
-| `LIBRARY_INSTALL_FAILED` | 400 | LibreHardwareMonitor could not be installed |
-
-</details>
+Every code, with its status and meaning, is in the [API reference](./API_REFERENCE.md#error-codes) (also
+served as `errorCodes` by `GET /api/meta`).
 
 ### A failed deploy step
 
@@ -224,49 +108,8 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 
 ## Endpoints
 
-✅ takes `?workspace=<id>`; everything else is panel-wide. The spec documents every `/api`
-and `/healthz` operation with its body and responses.
-
-| Endpoint | What it is | |
-| --- | --- | --- |
-| `GET /api/state` | the whole snapshot: settings, every workspace and server, host vitals. An account with a `workspaces` limit gets only its own workspaces | |
-| `GET /api/meta` | what this panel is and what this credential may not do ([below](#what-this-panel-is)) | |
-| `GET /api/events` | the live feed ([below](#live-events)), narrowed for a limited account like `/api/state` | ✅ optional |
-| `GET`/`POST /api/workspaces`, `PATCH`/`DELETE /api/workspaces/:id` | the workspace registry. `GET` narrows to the workspaces a limited account names | |
-| `GET`/`POST /api/servers` | one workspace's entries. A create answers an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line) | ✅ |
-| `GET`/`PUT`/`PATCH`/`DELETE /api/servers/:id` | one entry. `PUT` is create-or-replace (201, then 200); its body must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `DELETE` stops the entry first and keeps it when the stop fails (`409`, with the lifecycle `code`). See `restartRequired` below | ✅ |
-| `PUT /api/servers/:id/secrets` | `{ set?, unset? }` — the entry's secret environment values, write-only. A name the entry does not declare in `secretEnv` is refused | ✅ |
-| `POST /api/servers/:id/{start,stop,restart,free-port,clear-logs}` | lifecycle; `free-port` asks whatever holds the port to stop (a supervised holder is refused) | ✅ |
-| `POST /api/servers/:id/deploy` | run the entry's `deploy` steps, then restart. **Waits** for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, which suits a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server (`NO_DEPLOY`, `DEPLOY_RUNNING`, `DEPLOY_FAILED`) | ✅ |
-| `POST /api/servers/orphans/:id/stop` | stop a process the panel started that no entry claims any more (listed on the workspace view) | ✅ |
-| `POST /api/servers/{start-all,stop-all}` | the whole workspace (`?withPersistent=true` includes persistent entries) | ✅ |
-| `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |
-| `GET /api/servers/:id/stream` | one server's SSE: `server` frame, then its last 200 `log` lines, then live frames | ✅ |
-| `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&after=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `after`/`before` are **log cursors**, exclusive on both ends: pass back a line's `cursor` (`<ts>:<n>`, the `n`th line of millisecond `ts`) and paging neither repeats nor skips a line. **Not** the `?since=<seq>` of the event streams: here `?since=` is the older name for `?after=`, and a bare `<ts>` stands for that whole millisecond. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
-| `GET /api/config-history`, `POST /api/config-history/:id/undo` | what changed in a workspace's servers, jobs and settings, and undoing one change ([CLI.md](./CLI.md#undoing-a-config-change)). `changedSince` lists what an undo would discard (`409 CHANGED_SINCE`). The undo runs the matching routes as the caller | ✅ |
-| `GET /api/settings/history`, `POST /api/settings/history/:id/undo` | the same for the panel-wide settings and the reverse proxy | |
-| `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups ([off-site copies](./BACKUPS.md#a-copy-off-the-machine) too), UI | |
-| `GET`/`PATCH /api/settings/workspace` | server defaults, log retention, notifications | ✅ |
-| `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |
-| `PUT`/`DELETE /api/notifications/destinations/:id/token`, `POST …/{test,detect-chats}`, `POST /api/notifications/test-webhook` | notification credentials and test sends | ✅ |
-| `GET`/`PATCH /api/proxy`, `POST /api/proxy/{engine,start,stop,apply,revert}`, `POST /api/proxy/routes/:id/retry-certificate`, `PUT`/`DELETE /api/proxy/certificates/:id` | the reverse proxy ([REVERSE_PROXY.md](./REVERSE_PROXY.md)). A limited account sees only its own workspaces' routes and DNS accounts; a `PATCH` row naming another workspace, or a changed or new row naming none (`panel`/`external`), is `403 TOKEN_SCOPE`; the rows it may not touch stay where they are. A `PATCH` or engine install that saved but the engine did not apply answers `200` with `applyError` | |
-| `GET`/`POST /api/backups`, `DELETE /api/backups/:name`, `POST /api/backups/restore`, `POST /api/backups/:name/copy`, `GET /api/backups/:name/download` | archives; `copy` answers `202` and sends one [off the machine](./BACKUPS.md#a-copy-off-the-machine) again; `GET` is the selection model, fetch it when a dialog opens. A restore only plans unless `?confirm=true` | |
-| `PUT`/`DELETE /api/settings/backup-password` | the automatic backups' password; write-only, `backups.schedulePasswordSet` says whether one is stored | |
-| `POST`/`DELETE /api/settings/ui`, `POST`/`DELETE /api/settings/tls` | install a UI zip / a PEM pair | |
-| `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout` | the session | |
-| `DELETE /api/auth/password` | switch authentication off (session only; the accounts stay on disk) | |
-| `GET`/`POST /api/auth/accounts`, `PATCH`/`DELETE /api/auth/accounts/:id` | the accounts (admin session only; a new secret is shown once). See [account scopes and limits](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something). `servers` limits direct starts, stops, restarts and deploys across allowed workspaces; `[]` allows none, `null` on patch lifts the limit. The list carries `scopes: [{ scope, workspaceLimited }]`. `scopes` is never empty. A `DELETE`, or a `PATCH` that disables an account or takes its `admin`, refuses the account making the request (`CANNOT_REVOKE_SELF`), the last one that can sign in (`LAST_ACCOUNT`) and the last enabled admin (`LAST_ADMIN`); a duplicate id is `409 ACCOUNT_EXISTS`, any other refused value `400 INVALID_INPUT`. Each route's requirement is published in the spec as `x-required-scope` | |
-| `POST /api/auth/accounts/me/secret` | change **your own** secret: `{ currentSecret, newSecret }`, both required (a missing `currentSecret` is `400 INVALID_INPUT`, a wrong one `401 CURRENT_PASSWORD_WRONG`); keeps the session that made the change | |
-| `GET`/`POST /api/jobs`, `GET`/`PATCH`/`DELETE /api/jobs/:id` | a workspace's [jobs](./JOBS.md): commands run on demand or on a schedule | ✅ |
-| `POST /api/jobs/:id/run` | start a run now: `202 { runId }`. `?wait=true` holds up to 30 s for `200 { runId, run }`; a failed run is still a `200`, its `outcome` is the answer. A run already going is `409 JOB_RUNNING` | ✅ |
-| `POST /api/jobs/:id/stop` | end the run in flight and wait for it; `{ stopped: false }` when nothing ran | ✅ |
-| `GET /api/jobs/:id/runs`, `GET /api/jobs/:id/runs/:runId` | the last 50 runs, newest first; one run with the lines it wrote | ✅ |
-| `GET /api/jobs/:id/log` | a job's own log; takes a server log's `tail`/`search`/`stream` and `after`/`before` cursors | ✅ |
-| `PUT /api/jobs/:id/secrets` | a job's secret environment values, write-only, names declared in `secretEnv` only | ✅ |
-| `GET`/`POST`/`DELETE /api/host/temperature` | the WSL2 temperature bridge: status, install, remove (`supported: false` off WSL — hide the control) | |
-| `GET /api/audit?limit=` | who changed what, newest first (1–1000 entries, default 200). Needs `admin` and no workspace limit ([SECURITY.md](./SECURITY.md#who-changed-what)) | |
-| `GET /api/metrics` | Prometheus text ([below](#metrics)) | |
-| `GET /healthz` | **no credential**: `200`/`503` and uptime; per-server counts with a credential or the local `run.json` token; to a caller on this machine, `home` — a fingerprint of the state directory | |
+Every endpoint, with the scope it needs, is in the [API reference](./API_REFERENCE.md#endpoints), which is
+generated from the code. The spec has the bodies and responses too.
 
 An entry body is **partial**: send only the fields the person chose, and the workspace's server
 defaults fill the rest. Sending a default explicitly freezes it against later default changes.

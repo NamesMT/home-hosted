@@ -227,6 +227,7 @@ export function createSettingsRoute(deps: AppDeps) {
     .put('/settings/backup-password', describeRoute({
       tags: ['backups'],
       summary: 'Store the password automatic backups are encrypted with (write-only)',
+      description: '`backups.schedulePasswordSet` in the settings says whether one is stored.',
       responses: { 200: { description: 'Stored', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400] },
     }), validate('json', backupPasswordSchema), (c) => {
       deps.secrets.setBackupPassword(c.req.valid('json').password)

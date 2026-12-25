@@ -39,7 +39,7 @@ Tests mirror the source path under `test/`; `test/api/fixture.ts` builds a full 
 
 | You change… | Also |
 | --- | --- |
-| an API route | schemas in `src/shared/contracts/`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts` and `docs/API.md` |
+| an API route | schemas in `src/shared/contracts/`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts`; then `pnpm run docs:api` |
 | a server field | `serverSchema` **and** its patch schema; merge keys in `src/config/patch.ts` if nested; `uis/stock/src/components/server/` and `uis/noc-console/src/lib/serverForm.ts`; `docs/SERVERS.md` |
 | a panel/workspace setting | schema + patch; a new group also in `src/services/config-undo.ts`; the store (`src/config/settings.ts` or `store.ts`); the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` and `uis/noc-console/src/views/*SettingsView.vue` |
 | a CLI command | `src/cli.ts` (`subCommands`, help text); `docs/CLI.md` and the README table; the agent skill (`src/helpers/agent-skill.ts`) if it names the command |
@@ -70,6 +70,7 @@ pnpm run cli <command>         # any CLI command against .dev-state/, never ~/.h
 pnpm exec vitest run <files>   # targeted tests
 pnpm run check:fast            # after each change: cached lint/types/doc links + the tests your changes reach
 pnpm run check                 # THE GATE, once before pushing: everything, with coverage floors
+pnpm run docs:api              # rewrite docs/API_REFERENCE.md from the routes and error codes
 pnpm run build                 # dist/ (CLI and client) + the stock UI
 pnpm run smoke                 # BUILT panel, every route in Chromium: after any change under uis/
 pnpm run verify:actions        # BUILT panel, every mutating action: after a request or response shape changes
