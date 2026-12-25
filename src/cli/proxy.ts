@@ -262,7 +262,10 @@ function toggleCommand(enabled: boolean) {
 function readPort(raw: string | undefined, flag: string): number | undefined {
   if (raw === undefined)
     return undefined
-  return decimalPort(raw) ?? fail(`${flag} takes a port from 1 to 65535, not "${raw}"`)
+  const port = decimalPort(raw)
+  if (port === null)
+    fail(`${flag} takes a port from 1 to 65535, not "${raw}"`)
+  return port
 }
 
 const onCommand = defineCommand({

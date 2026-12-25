@@ -113,6 +113,7 @@ describe('the pure-symbol table covers the files that exist', () => {
       'nearest',
       'offline-store',
       'panel-api',
+      'proxy',
       'run-deploy',
       'secret',
       'server-config',
