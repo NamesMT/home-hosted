@@ -77,6 +77,7 @@ const form = reactive({
       onDdns: true,
       onBackup: true,
       onCertificate: true,
+      onAccess: true,
       cooldownMs: 120000,
     } as PolicyDraft,
     /** One list, whatever the kind, because a panel alerts more than one place. */
@@ -136,6 +137,7 @@ const POLICY_TOGGLES = [
   { key: 'onDdns', label: 'dynamic DNS' },
   { key: 'onBackup', label: 'scheduled backups' },
   { key: 'onCertificate', label: 'expiring certificates' },
+  { key: 'onAccess', label: 'access changes' },
 ] as const
 
 /** A row's own message (test result, token saved), by destination id. */

@@ -94,6 +94,8 @@ export class AuthService {
   private readonly listeners = new Set<() => void>()
   private readonly timer: NodeJS.Timeout
   private readonly limits: Required<AuthLimits>
+  /** Told of each accepted credential, with the address it came from. */
+  onUsed: ((accountId: string, ip: string | null) => void) | null = null
   private globalFailures = { count: 0, windowStart: 0 }
 
   constructor(
@@ -168,6 +170,7 @@ export class AuthService {
       catch {
         // A read-only secrets file (a mounted config, a full disk) is not a reason to refuse.
       }
+      this.onUsed?.(account.id, options.ip ?? null)
       return { authenticated: true, method: 'token', session: null, account: withTemporaryScopes(account) }
     }
     return ANONYMOUS
@@ -389,6 +392,7 @@ export class AuthService {
     catch {
       // A read-only secrets file must not refuse a correct sign-in.
     }
+    this.onUsed?.(account.id, ip)
 
     return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
   }

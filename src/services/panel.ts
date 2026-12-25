@@ -80,7 +80,7 @@ export interface PanelServiceOptions {
   backups: BackupService
   ui: UiService
   hostMonitor: HostMonitor
-  /** Panel-wide alerts with a durable record (backups, certificates). */
+  /** Panel-wide alerts with a durable record (backups, certificates, access). */
   alerts?: Array<{ tick: (now: number) => unknown }>
   hub: EventHub
   updates: UpdateCheckService

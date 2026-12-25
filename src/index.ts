@@ -44,6 +44,7 @@ import {
 import { resolveTemplate } from '#src/helpers/template'
 import { appVersion, packageRoot } from '#src/helpers/version'
 import { isPortFree, listPortHolders } from '#src/providers/port'
+import { AccessAlerts } from '#src/services/access-alerts'
 import { AcmeChallengeService } from '#src/services/acme-challenge'
 import { AuditLog } from '#src/services/audit-log'
 import { AuthService } from '#src/services/auth'
@@ -318,6 +319,19 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     },
   })
 
+  const audit = new AuditLog({ file: auditLogPath, onError: error => logger.warn(`audit:    a change could not be recorded: ${errorMessage(error)}`) })
+  const accessAlerts = new AccessAlerts({
+    file: path.join(alertsDir, 'access.json'),
+    announce,
+    current: () => {
+      const { accounts } = secrets
+      // Read first: the read is what finds the error.
+      return secrets.configError !== null || settings.configError !== null ? null : { accounts, control: settings.control, proxy: settings.proxy }
+    },
+    recentChanges: () => audit.recent(100),
+  })
+  auth.onUsed = (accountId, ip) => accessAlerts.used(accountId, ip)
+
   // The panel and backups need each other; one closure bridges the pair.
   const backups = new BackupService({
     dataRoot: hhDir,
@@ -339,7 +353,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     backups,
     ui,
     hostMonitor,
-    alerts: [backupAlerts, certificateAlerts],
+    alerts: [backupAlerts, certificateAlerts, accessAlerts],
     hub,
     updates: new UpdateCheckService({ enabled: () => settings.control.updateCheck, file: updateCheckPath, running: appVersion() }),
     control: () => controlServer.endpoint,
@@ -400,7 +414,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     runtimeToken: token,
     // Every MCP tool call, so "what did that agent do" is answerable from the panel.
     mcpCalls: new McpCallLog({ file: mcpCallLogPath, onError: error => logger.warn(`mcp:      a tool call could not be recorded: ${errorMessage(error)}`) }),
-    audit: new AuditLog({ file: auditLogPath, onError: error => logger.warn(`audit:    a change could not be recorded: ${errorMessage(error)}`) }),
+    audit,
     onShutdown: options => shutdown('shutdown requested locally', options),
   })
 

@@ -1,0 +1,281 @@
+import type { AccountRecord } from '#src/config/secrets'
+import type { AuditRecord } from '#src/services/audit-log'
+import type { AnnounceOutcome, NotificationEvent } from '#src/services/notifications'
+import type { ControlConfig, ProxyConfig } from '#src/shared/contracts'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import { invocation } from '#src/cli/io'
+import { writeFileAtomic } from '#src/helpers/atomic'
+import { logger } from '#src/helpers/logger'
+import { networkOf } from '#src/helpers/network-of'
+import { isOwnAddress } from '#src/middleware/loopback'
+import { reasonLine } from '#src/services/standing-alerts'
+import { errorMessage } from '#src/shared/error-message'
+
+const CHECK_MS = 5000
+const RETRY_MS = 5 * 60_000
+const RETRY_MAX_MS = 24 * 60 * 60_000
+/** Keeps a message inside a chat's size limit. */
+const LISTED = 10
+/** Lines kept while no destination answers. */
+const PENDING_MAX = 50
+const NETWORKS_MAX = 50
+
+/** Requests that can change what is watched, to name who asked. */
+const RELATED = /^(?:cli (?:account|migrate|backup restore)|.*\/(?:auth\/(?:accounts|password)|settings|proxy|config-history|backups\/restore)(?:\/|$))/
+
+/** What is watched, as text: `account "ops"` → `scopes` → `read, config`. Every field is always present. */
+type Snapshot = Record<string, Record<string, string>>
+
+interface AccessRecord {
+  snapshot: Snapshot | null
+  /** When `snapshot` was taken: whatever changed it was asked for later. */
+  snapshotAt: number
+  /** The networks each account has been used from. */
+  networks: Record<string, string[]>
+  /** Lines nobody has been told yet. */
+  pending: string[]
+  /** Where to look in the audit log for who asked for the changes among them. */
+  pendingSince: number | null
+}
+
+export interface WatchedAccess {
+  accounts: AccountRecord[]
+  control: ControlConfig
+  proxy: ProxyConfig
+}
+
+export interface AccessAlertsOptions {
+  file: string
+  announce: (event: NotificationEvent) => Promise<AnnounceOutcome>
+  /** `null` while the files cannot be read: that is not a change. */
+  current: () => WatchedAccess | null
+  /** The newest audit entries, newest first. */
+  recentChanges: () => AuditRecord[]
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value || 'none' : Array.isArray(value) ? value.join(', ') || 'none' : value === undefined ? 'none' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+function fields(value: object): Record<string, string> {
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, text(entry)]))
+}
+
+function snapshotOf({ accounts, control, proxy }: WatchedAccess): Snapshot {
+  const snapshot: Snapshot = {
+    'panel sign-in': fields(control.auth),
+    'panel address': fields({ bind: control.host, port: control.port, allowedHosts: control.allowedHosts, tls: control.tls.enabled }),
+    'reverse proxy': fields({ enabled: proxy.enabled, httpPort: proxy.httpPort, httpsPort: proxy.httpsPort }),
+  }
+  for (const account of accounts) {
+    snapshot[`account "${account.id}"`] = {
+      enabled: String(account.enabled),
+      scopes: text(account.scopes),
+      workspaces: account.workspaces === undefined ? 'all' : text(account.workspaces),
+      servers: account.servers === undefined ? 'all' : text(account.servers),
+      temporary: account.temporary === undefined ? 'none' : `${account.temporary.scopes.join(', ')} until ${new Date(account.temporary.until).toISOString()}`,
+      // Only tells one secret from the next.
+      secret: crypto.createHash('sha256').update(account.hash).digest('hex').slice(0, 16),
+    }
+  }
+  for (const { id, upstreamSkipVerify, ...route } of proxy.routes)
+    snapshot[`proxy route "${id}"`] = fields({ ...route, upstreamSkipVerify: upstreamSkipVerify === true })
+  return snapshot
+}
+
+function ended(grant: string, now: number): boolean {
+  return Date.parse(grant.split(' until ')[1] ?? '') <= now
+}
+
+function added(name: string, value: Record<string, string>): string {
+  if (name.startsWith('account '))
+    return `${name} was created with ${value.scopes}${value.temporary === 'none' ? '' : `, and temporary ${value.temporary}`}`
+  return `${name} was added: ${value.host}${value.path === 'none' ? '' : value.path} to ${value.target === 'server' ? `${value.workspace}/${value.server}` : value.target === 'external' ? value.url : value.target}`
+}
+
+function changed(name: string, before: Record<string, string>, after: Record<string, string>, now: number): string | null {
+  const parts: string[] = []
+  for (const [field, value] of Object.entries(after)) {
+    const old = before[field]
+    // A field this release added is not a change.
+    if (old === undefined || old === value)
+      continue
+    if (field === 'secret')
+      parts.push('has a new secret')
+    else if (field !== 'temporary')
+      parts.push(`${field}: ${old} → ${value}`)
+    else if (value !== 'none')
+      parts.push(`has temporary ${value}`)
+    else if (!ended(old, now))
+      parts.push('temporary access ended early')
+  }
+  return parts.length === 0 ? null : `${name} ${parts.join('; ')}`
+}
+
+/** What differs, one line each. */
+function differences(before: Snapshot, after: Snapshot, now: number): string[] {
+  const lines: string[] = []
+  for (const [name, value] of Object.entries(after)) {
+    const old = before[name]
+    const line = old !== undefined ? changed(name, old, value, now) : /^(?:account|proxy route) /.test(name) ? added(name, value) : null
+    if (line !== null)
+      lines.push(line)
+  }
+  for (const name of Object.keys(before)) {
+    if (after[name] === undefined)
+      lines.push(`${name} was removed`)
+  }
+  return lines.map(reasonLine)
+}
+
+function requestedBy({ account, client, via }: AuditRecord): string {
+  const who = account ?? client
+  return who === undefined ? via ?? 'unknown' : `${who} (${via})`
+}
+
+/**
+ * Tells the owner when who can reach the panel, or what it exposes, changed: an account, the sign-in
+ * settings, a proxy route, or an account used from a network it was never used from.
+ *
+ * It compares what is stored rather than listening to requests, so a change made by the CLI, by hand
+ * or while the panel was off is noticed too.
+ */
+export class AccessAlerts {
+  private readonly record: AccessRecord
+  private checkedAt = 0
+  /** Set while new lines wait one check, so changes made together share one message. */
+  private settling = false
+  private sending = false
+  private attempts = 0
+  private retryAt = 0
+
+  constructor(private readonly options: AccessAlertsOptions) {
+    this.record = this.load()
+  }
+
+  /** An account was used, by sign-in or by a bearer credential. `ip` is `null` when the request had none. */
+  used(accountId: string, ip: string | null): void {
+    const network = networkOf(ip)
+    if (network === null || isOwnAddress(ip))
+      return
+    const known = this.record.networks[accountId] ?? []
+    if (known.includes(network))
+      return
+    this.record.networks[accountId] = [...known, network].slice(-NETWORKS_MAX)
+    this.add([`account "${accountId}" was used from ${ip}, a network it was not used from before`])
+    this.save()
+  }
+
+  /** Never rejects; one pass at a time. */
+  async tick(now = Date.now()): Promise<void> {
+    if (this.sending || Math.abs(now - this.checkedAt) < CHECK_MS)
+      return
+    this.checkedAt = now
+    const settled = !this.settling
+    this.settling = false
+    try {
+      this.check(now)
+    }
+    catch (error) {
+      logger.warn(`the access check failed: ${errorMessage(error)}`)
+    }
+    if (settled && !this.settling && this.record.pending.length > 0 && now >= this.retryAt)
+      await this.send(now)
+  }
+
+  private check(now: number): void {
+    const current = this.options.current()
+    if (current === null)
+      return
+    const { snapshot: before, snapshotAt } = this.record
+    const after = snapshotOf(current)
+    if (before !== null && JSON.stringify(before) === JSON.stringify(after))
+      return
+    const lines = before === null ? [] : differences(before, after, now)
+    if (lines.length > 0) {
+      this.record.pendingSince ??= snapshotAt
+      this.add(lines)
+    }
+    this.record.snapshot = after
+    this.record.snapshotAt = now
+    const accounts = new Set(current.accounts.map(account => account.id))
+    for (const id of Object.keys(this.record.networks)) {
+      if (!accounts.has(id))
+        delete this.record.networks[id]
+    }
+    this.save()
+  }
+
+  private add(lines: string[]): void {
+    this.record.pending = [...this.record.pending, ...lines].slice(-PENDING_MAX)
+    this.settling = true
+    this.attempts = 0
+    this.retryAt = 0
+  }
+
+  /** Read when the message is sent: an entry is written once its request has ended, after the change. */
+  private askedFor(since: number): string[] {
+    const by = this.options.recentChanges()
+      .filter(entry => entry.outcome !== 'refused' && Date.parse(entry.at) >= since && RELATED.test(entry.action))
+      .map(requestedBy)
+    return by.length === 0 ? [] : [`asked for by ${[...new Set(by)].slice(0, LISTED).join(', ')}`]
+  }
+
+  private async send(now: number): Promise<void> {
+    const { pending: lines, pendingSince } = this.record
+    this.sending = true
+    let outcome: AnnounceOutcome = 'failed'
+    try {
+      outcome = await this.options.announce({
+        serverId: 'access',
+        label: 'Panel access',
+        reason: 'access',
+        detail: [
+          ...lines.slice(0, LISTED),
+          ...(lines.length > LISTED ? [`and ${lines.length - LISTED} more`] : []),
+          ...(pendingSince === null ? [] : this.askedFor(pendingSince)),
+          `If this was not you: \`${invocation()} audit\` shows who asked, and \`${invocation()} account revoke <id>\` closes an account.`,
+        ].join('\n'),
+      })
+    }
+    catch (error) {
+      logger.warn(`notification failed: ${errorMessage(error)}`)
+    }
+    finally {
+      this.sending = false
+    }
+    if (outcome === 'failed') {
+      this.attempts += 1
+      this.retryAt = now + Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.attempts - 1))
+      return
+    }
+    // Nobody wants it: dropped all the same, or a destination added later hears old news.
+    this.record.pending = this.record.pending.filter(line => !lines.includes(line))
+    if (this.record.pending.length === 0)
+      this.record.pendingSince = null
+    this.attempts = 0
+    this.save()
+  }
+
+  private load(): AccessRecord {
+    const empty: AccessRecord = { snapshot: null, snapshotAt: 0, networks: {}, pending: [], pendingSince: null }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.options.file, 'utf8')) as Partial<AccessRecord> | null
+      return typeof parsed?.snapshot === 'object' && typeof parsed.networks === 'object' && parsed.networks !== null && Array.isArray(parsed.pending) ? { ...empty, ...parsed } : empty
+    }
+    catch {
+      // No record, or a damaged one: what is stored now becomes the starting point.
+      return empty
+    }
+  }
+
+  private save(): void {
+    try {
+      writeFileAtomic(this.options.file, `${JSON.stringify(this.record, null, 2)}\n`, { mode: 0o600 })
+    }
+    catch (error) {
+      logger.warn(`could not record the access alerts, so a restart may repeat or miss one: ${errorMessage(error)}`)
+    }
+  }
+}

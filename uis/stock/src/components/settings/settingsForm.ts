@@ -128,6 +128,7 @@ export interface PolicyForm {
   onDdns: boolean
   onBackup: boolean
   onCertificate: boolean
+  onAccess: boolean
   cooldownMs: number
 }
 
@@ -217,6 +218,7 @@ export function createWorkspaceForm(): WorkspaceSettingsForm {
       onDdns: true,
       onBackup: true,
       onCertificate: true,
+      onAccess: true,
       cooldownMs: 120_000,
     },
     // Filled from the live status on load; empty until then.
@@ -430,7 +432,7 @@ export function logsPatch(current: LogsConfig, form: LogsForm, filled?: unknown)
 }
 
 /** The general block as the form holds it. */
-export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean }): PolicyForm {
+export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'onUnhealthy' | 'onForcedRestart' | 'onRecovered' | 'onHost' | 'cooldownMs'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean, onAccess?: boolean }): PolicyForm {
   return {
     onCrash: status.onCrash,
     onUnhealthy: status.onUnhealthy,
@@ -441,6 +443,7 @@ export function policyBaseline(status: Pick<NotificationDefaults, 'onCrash' | 'o
     onDdns: status.onDdns ?? true,
     onBackup: status.onBackup ?? true,
     onCertificate: status.onCertificate ?? true,
+    onAccess: status.onAccess ?? true,
     cooldownMs: status.cooldownMs,
   }
 }
@@ -474,8 +477,8 @@ export function policyPatch(current: NotificationDefaults, form: PolicyForm): Pa
  * A destination's own policy on the wire. The newer toggles travel only when off: the list is replaced,
  * so absent means on, and an older panel refuses a key it does not know.
  */
-function policyWire({ onBackup, onCertificate, ...policy }: PolicyForm): Record<string, unknown> {
-  return { ...policy, ...(onBackup ? {} : { onBackup }), ...(onCertificate ? {} : { onCertificate }) }
+function policyWire({ onBackup, onCertificate, onAccess, ...policy }: PolicyForm): Record<string, unknown> {
+  return { ...policy, ...(onBackup ? {} : { onBackup }), ...(onCertificate ? {} : { onCertificate }), ...(onAccess ? {} : { onAccess }) }
 }
 
 /** One destination as the API takes it: an inheriting one sends no policy columns. */

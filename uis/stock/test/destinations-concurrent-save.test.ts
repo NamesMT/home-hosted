@@ -26,7 +26,7 @@ function destinationRow(id: string) {
 }
 
 describe('a destination with its own policy', () => {
-  it.each(['onBackup', 'onCertificate'] as const)('sends %s only when off, so an older panel accepts the save', (toggle) => {
+  it.each(['onBackup', 'onCertificate', 'onAccess'] as const)('sends %s only when off, so an older panel accepts the save', (toggle) => {
     const own = { ...destinationRow('hook'), useOwnSettings: true, [toggle]: undefined } as never
     const form = createWorkspaceForm()
     form.destinations = [destinationBaseline(own)]
@@ -53,7 +53,7 @@ describe('a replaced destination list survives a concurrent save', () => {
       method: 'POST',
       format: 'json',
       headers: '',
-      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 },
+      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, onAccess: true, cooldownMs: 120_000 },
     }]
     const filled = filledDestinations(workspaceBlockSnapshot(form, 'notifications'))
     expect(filled?.map(entry => entry.id)).toEqual(['alpha'])
@@ -75,7 +75,7 @@ describe('a replaced destination list survives a concurrent save', () => {
       method: 'POST' as const,
       format: 'json' as const,
       headers: '',
-      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 },
+      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, onAccess: true, cooldownMs: 120_000 },
     }
     form.destinations = [base]
     const filled = filledDestinations(workspaceBlockSnapshot(form, 'notifications'))
@@ -99,7 +99,7 @@ describe('a replaced destination list survives a concurrent save', () => {
       method: 'POST' as const,
       format: 'json' as const,
       headers: '',
-      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 },
+      policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, onAccess: true, cooldownMs: 120_000 },
     }
     form.destinations = [base, { ...base, id: 'beta', url: 'http://127.0.0.1:9/beta' }]
     const filled = filledDestinations(workspaceBlockSnapshot(form, 'notifications'))
@@ -128,7 +128,7 @@ describe('a same-destination clash is refused, not silently resolved', () => {
     method: 'POST' as const,
     format: 'json' as const,
     headers: '',
-    policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 },
+    policy: { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, onAccess: true, cooldownMs: 120_000 },
   }
 
   it('names the destination both this form and another client changed', () => {

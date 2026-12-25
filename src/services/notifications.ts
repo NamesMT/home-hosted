@@ -5,7 +5,7 @@ import { formatTelegramMessage, listTelegramChats, sendTelegramMessage, verifyTe
 import { sendWebhook, targetProblem } from '#src/providers/webhook'
 import { errorMessage } from '#src/shared/error-message'
 
-export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed'
+export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed' | 'access'
 
 /** `unwanted`: no destination has this event switched on. */
 export type AnnounceOutcome = 'sent' | 'failed' | 'unwanted'
@@ -37,6 +37,7 @@ const REASON_LABEL: Record<NotificationReason, string> = {
   'backup-recovered': 'is working again',
   'certificate-expiring': 'needs attention',
   'certificate-renewed': 'is valid again',
+  'access': 'changed',
 }
 
 const TITLE: Record<NotificationReason, string> = {
@@ -56,6 +57,7 @@ const TITLE: Record<NotificationReason, string> = {
   'backup-recovered': '🟢 scheduled backup recovered',
   'certificate-expiring': '🟠 certificate expiring',
   'certificate-renewed': '🟢 certificate renewed',
+  'access': '🔐 panel access changed',
 }
 
 /** Which toggles apply to a reason. `rss` rides the crash toggle: an out-of-memory restart is the same event to a reader. */
@@ -78,6 +80,7 @@ const COVERS: Record<NotificationReason, (policy: NotificationDefaults) => boole
   'backup-recovered': policy => policy.onBackup,
   'certificate-expiring': policy => policy.onCertificate,
   'certificate-renewed': policy => policy.onCertificate,
+  'access': policy => policy.onAccess,
 }
 
 /**
@@ -174,6 +177,7 @@ export class NotificationService {
         onDdns: target.onDdns,
         onBackup: target.onBackup,
         onCertificate: target.onCertificate,
+        onAccess: target.onAccess,
         cooldownMs: target.cooldownMs,
       }
     }

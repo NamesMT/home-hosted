@@ -94,15 +94,15 @@ describe('the destinations section renders', () => {
 
 describe('the policy fields component has one root', () => {
   it('renders every toggle and the cooldown for the policy it is given', () => {
-    const policy = { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, cooldownMs: 120_000 }
+    const policy = { onCrash: true, onUnhealthy: true, onForcedRestart: true, onRecovered: false, onHost: true, onDdns: true, onBackup: true, onCertificate: true, onAccess: true, cooldownMs: 120_000 }
     const fields = mount(NotificationPolicyFields, { props: { modelValue: policy } })
 
     /** Vue renders a multi-root template as a placeholder plus sibling fields, so assert the root tag. */
     expect(fields.element.tagName, 'a single root element, so the fields must sit inside one element').toBe('DIV')
     expect(fields.element.className, 'the root is the fields wrapper').toBe('contents')
-    expect(fields.element.children.length, 'every field is inside that root').toBe(9)
+    expect(fields.element.children.length, 'every field is inside that root').toBe(10)
     const labels = fields.findAll('label').map(label => label.text()).join(' ')
-    for (const expected of ['Retries exhausted', 'Port unhealthy', 'Forced restart', 'Recovered', 'Host vitals breached', 'Dynamic DNS', 'Scheduled backup failed', 'Certificate expiring'])
+    for (const expected of ['Retries exhausted', 'Port unhealthy', 'Forced restart', 'Recovered', 'Host vitals breached', 'Dynamic DNS', 'Scheduled backup failed', 'Certificate expiring', 'Panel access changed'])
       expect(labels, `${expected} must render`).toContain(expected)
     expect(fields.text()).toContain('Cooldown')
   })

@@ -41,7 +41,10 @@ export function isLoopbackRequest(c: { req: { raw: unknown } }): boolean {
  * to a LAN address alone. It grants nothing — only `isLoopbackRequest` may.
  */
 export function isOwnAddressRequest(c: { req: { raw: unknown } }): boolean {
-  const ip = requestIp(c)?.replace(/^::ffff:/, '')
-  return ip !== undefined && !isRelayed(c)
-    && Object.values(os.networkInterfaces()).some(addresses => addresses?.some(({ address }) => address === ip))
+  return !isRelayed(c) && isOwnAddress(requestIp(c))
+}
+
+export function isOwnAddress(ip: string | null): boolean {
+  const own = ip?.replace(/^::ffff:/, '')
+  return own !== undefined && Object.values(os.networkInterfaces()).some(addresses => addresses?.some(({ address }) => address === own))
 }

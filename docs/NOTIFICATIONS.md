@@ -63,6 +63,7 @@ it.
 | a [dynamic DNS](./DDNS.md) record changed, or a pass failed | `onDdns` | ✅ |
 | the [scheduled backup](./BACKUPS.md#automatic-backups) started failing, and works again | `onBackup` | ✅ |
 | a certificate is close to its end and nothing renewed it, and it is renewed | `onCertificate` | ✅ |
+| who can reach the panel, or what it exposes, changed | `onAccess` | ✅ |
 
 A job that succeeded or that a person stopped sends nothing. A **forced restart** is two messages: the
 restart, then its outcome (serving again, or a crash). Host thresholds — disk, memory, swap, load,
@@ -70,7 +71,7 @@ temperature — are set in **Global settings → Host vitals**.
 
 ### Panel-wide alerts
 
-Host vitals, scheduled backups and certificates belong to the panel, not to one workspace, so **every
+Host vitals, scheduled backups, certificates and panel access belong to the panel, not to one workspace, so **every
 workspace's** destinations get them. Switch the toggle off where you do not want them.
 
 - **Scheduled backup**: one message when it starts failing, with the reason, and one when it works
@@ -88,8 +89,19 @@ workspace's** destinations get them. Switch the toggle off where you do not want
   - The engine's own CA (local names, and the fallback) and a name that never got a certificate send
     nothing; the Reverse Proxy page shows those.
   - A route that is removed or disabled closes its alert silently.
+- **Panel access**: one message, within about ten seconds, naming what changed and who asked:
+  - an account that was created, removed, disabled, given other scopes or limits, temporary access or a
+    new secret;
+  - the sign-in settings, the panel's address, port, allowed hosts and TLS switch;
+  - the proxy's switch and ports, and a route that was added, removed or changed;
+  - an account used from a network it was never used from (`/24` for IPv4, `/64` for IPv6), by sign-in or
+    by a script. Requests from this machine are ignored. Behind a proxy the panel does not trust
+    (`trustProxy`), every request seems to come from the proxy.
+
+  It compares what is stored, so a change made by the CLI, by hand or while the panel was off counts too.
+  Someone with the `config` scope can switch this alert off first: `home-hosted audit` still records it.
 - What was sent is kept in `.hh/.alerts/`, so a panel restart repeats nothing.
-- The cooldown below does not apply to these two. A message no destination accepted is tried again
+- The cooldown below does not apply to these three. A message no destination accepted is tried again
   after 5 minutes, then ever more slowly, up to once a day.
 
 ## Webhooks

@@ -740,7 +740,7 @@ describe('dynamic DNS schema', () => {
     expect(settingsPatchSchema({ notifications: { defaults: {} } } as unknown) instanceof type.errors).toBe(true)
   })
 
-  it.each(['onBackup', 'onCertificate'] as const)('carries %s into the general policy, defaulting on', (toggle) => {
+  it.each(['onBackup', 'onCertificate', 'onAccess'] as const)('carries %s into the general policy, defaulting on', (toggle) => {
     expect(unwrap(notificationDefaultsSchema({}))[toggle]).toBe(true)
     const patch = unwrap(workspaceSettingsPatchSchema({ notifications: { defaults: { [toggle]: false } } }))
     expect(patch.notifications?.defaults).toEqual({ [toggle]: false })

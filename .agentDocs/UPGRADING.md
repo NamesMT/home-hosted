@@ -11,6 +11,9 @@ update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand a
 **In a script, clear a proxy route's path with `proxy edit <id> --path /`.** `--path ""` is now refused, because an
 unset variable widened the route to its whole host. `proxy on --email ""` is refused too.
 
+**Expect a message when an account, a sign-in setting or a proxy route changes; switch off `onAccess` where you do not want it.**
+The first use of each account from another machine's network after the upgrade is announced once too.
+
 ## 0.28.0
 
 **If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.**

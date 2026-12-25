@@ -18,6 +18,7 @@ export interface PolicyDraft {
   onDdns: boolean
   onBackup: boolean
   onCertificate: boolean
+  onAccess: boolean
   cooldownMs: number
 }
 
@@ -62,7 +63,7 @@ export function cloneHealth(health: ServerDefaults['health']): ServerDefaults['h
 }
 
 /** The general block as the form holds it. */
-export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup' | 'onCertificate'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean }): PolicyDraft {
+export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup' | 'onCertificate' | 'onAccess'> & { onDdns?: boolean, onBackup?: boolean, onCertificate?: boolean, onAccess?: boolean }): PolicyDraft {
   return {
     onCrash: status.onCrash,
     onUnhealthy: status.onUnhealthy,
@@ -73,6 +74,7 @@ export function policyConfig(status: Omit<PolicyDraft, 'onDdns' | 'onBackup' | '
     onDdns: status.onDdns !== false,
     onBackup: status.onBackup !== false,
     onCertificate: status.onCertificate !== false,
+    onAccess: status.onAccess !== false,
     cooldownMs: status.cooldownMs,
   }
 }
@@ -95,6 +97,7 @@ export function destinationWire(entry: DestinationDraft): Record<string, unknown
     // Sent only when off: the list is replaced, so absent means on, and an older panel refuses the keys.
     ...(entry.useOwnSettings && entry.onBackup === false ? { onBackup: false } : {}),
     ...(entry.useOwnSettings && entry.onCertificate === false ? { onCertificate: false } : {}),
+    ...(entry.useOwnSettings && entry.onAccess === false ? { onAccess: false } : {}),
   }
 }
 

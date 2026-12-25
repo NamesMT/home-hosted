@@ -167,6 +167,7 @@ describe('reason toggles', () => {
       ['backup-recovered', 'onBackup'],
       ['certificate-expiring', 'onCertificate'],
       ['certificate-renewed', 'onCertificate'],
+      ['access', 'onAccess'],
     ]
 
     for (const [reason, toggle] of cases) {

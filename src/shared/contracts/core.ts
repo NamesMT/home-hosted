@@ -526,6 +526,8 @@ const notificationPolicyShape = {
   onBackup: 'boolean = true',
   /** Certificates near their end that nothing renewed, and the recovery. */
   onCertificate: 'boolean = true',
+  /** Accounts, sign-in settings and proxy routes that changed, and an account used from a new network. */
+  onAccess: 'boolean = true',
   /** Per server *and* reason, so a flapping server cannot spam the chat. */
   cooldownMs: 'number >= 0 = 120000',
 } as const
@@ -726,6 +728,7 @@ const notificationPolicyPatchShape = {
   onDdns: 'boolean?',
   onBackup: 'boolean?',
   onCertificate: 'boolean?',
+  onAccess: 'boolean?',
   cooldownMs: 'number >= 0?',
 } as const
 
@@ -996,6 +999,8 @@ const notificationPolicyStatusShape = {
   onBackup: 'boolean?',
   /** Optional for an older panel. */
   onCertificate: 'boolean?',
+  /** Optional for an older panel. */
+  onAccess: 'boolean?',
   cooldownMs: 'number',
 } as const
 

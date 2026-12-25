@@ -342,6 +342,20 @@ describe('bearer credentials', () => {
     expect(verifyApiToken('hh_secret-value', { hash: '' })).toBe(false)
   })
 
+  it('reports the address of each accepted credential, and of no refused one', async () => {
+    const { auth, secrets } = await makeAuth()
+    const { secret } = secrets.createAccount({ id: 'ops', scopes: ['read'] })
+    const used: Array<[string, string | null]> = []
+    auth.onUsed = (id, ip) => used.push([id, ip])
+
+    auth.login('ops', 'wrong', '203.0.113.1')
+    auth.authenticate({ cookieToken: null, bearerToken: 'ops:wrong' }, { ip: '203.0.113.2' })
+    expect(used).toEqual([])
+    auth.login('ops', secret, '203.0.113.3')
+    auth.authenticate({ cookieToken: null, bearerToken: `ops:${secret}` }, { ip: '203.0.113.4' })
+    expect(used).toEqual([['ops', '203.0.113.3'], ['ops', '203.0.113.4']])
+  })
+
   it('reads the Authorization header, header scheme included', () => {
     expect(bearerToken('Bearer abc123')).toBe('abc123')
     expect(bearerToken('bearer   abc123  ')).toBe('abc123')
