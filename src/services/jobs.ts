@@ -115,6 +115,11 @@ export class JobsService {
     return this.store.path
   }
 
+  /** The jobs file itself and what changed in it, for undoing a change. */
+  get config(): Pick<JobStore, 'changeLog' | 'document'> {
+    return this.store
+  }
+
   /** Why the jobs file cannot be read as a whole; `null` when it can. */
   get fileError(): string | null {
     return this.store.read().fileError

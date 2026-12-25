@@ -3,6 +3,7 @@ import type { BackupsConfig, ControlConfig, HostConfig, ProxyConfig, ProxyPatch,
 import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
+import { ConfigChangeLog } from '#src/config/change-log'
 import { planConfigMigrations, UNSTAMPED_SCHEMA } from '#src/config/migrations'
 import { parseGlobalSettings, parseTolerant, stampConfig } from '#src/config/parse'
 import { applyPatch, BACKUP_MERGE_KEYS, CONTROL_MERGE_KEYS, EMPTY_MERGE_KEYS, PROXY_MERGE_KEYS } from '#src/config/patch'
@@ -93,7 +94,11 @@ export class GlobalSettingsStore {
   private readonly listeners = new Set<() => void>()
   private readonly conflictListeners = new Set<() => void>()
 
-  constructor(private readonly file: string = globalSettingsPath, private readonly seed: Record<string, unknown> = SEED_GLOBAL_SETTINGS) {}
+  readonly changeLog: ConfigChangeLog
+
+  constructor(private readonly file: string = globalSettingsPath, private readonly seed: Record<string, unknown> = SEED_GLOBAL_SETTINGS) {
+    this.changeLog = ConfigChangeLog.beside(file)
+  }
 
   get path(): string {
     return this.file
@@ -197,7 +202,7 @@ export class GlobalSettingsStore {
     }
 
     const before = this.resolvedConfig
-    if (this.apply(parsed))
+    if (this.apply(parsed, { edited: true }))
       this.trustedText = text
     this.notify()
     return { changed: true, applied: this.resolvedConfig !== before, error: this.configError }
@@ -236,7 +241,7 @@ export class GlobalSettingsStore {
     }
 
     // A revision with schema problems never becomes the baseline, or the next save would restamp it.
-    if (this.apply(parsed))
+    if (this.apply(parsed, { edited: true }))
       this.trustedText = text
   }
 
@@ -302,8 +307,8 @@ export class GlobalSettingsStore {
     this.parseError = null
     this.diskError = null
     this.refusedError = null
-    this.raw = stamped
-    this.apply(stamped)
+    if (!this.apply(stamped))
+      this.raw = stamped
     this.notify()
   }
 
@@ -318,7 +323,7 @@ export class GlobalSettingsStore {
   }
 
   /** Adopts `raw` when it parses, and says whether it did; a file with errors only reports them. */
-  private apply(raw: unknown): boolean {
+  private apply(raw: unknown, options: { edited?: boolean } = {}): boolean {
     const parsed = parseGlobalSettings(raw)
     this.error = parsed.errors.length > 0 ? parsed.errors.join('; ') : null
     this.schemaVersion = parsed.schemaVersion
@@ -329,6 +334,8 @@ export class GlobalSettingsStore {
         : [`${path.basename(this.file)} carries ${parsed.unknownKeys.length} unrecognized key(s) this release ignores: ${parsed.unknownKeys.join(', ')}`]),
     ]
     if (parsed.config !== null) {
+      if (this.resolvedConfig !== undefined)
+        this.changeLog.record('panel', this.raw, raw, options)
       this.raw = structuredClone(raw as Record<string, unknown>)
       this.resolvedConfig = parsed.config
       return true

@@ -1,5 +1,5 @@
 /** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
-import type { AppState, AuditEntry, BackupSelection, DdnsConfig, DdnsView, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
+import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
 import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
 import { parseState } from './live-frames'
@@ -201,6 +201,19 @@ export interface AccountRow {
 export interface ScopeRow {
   scope: string
   workspaceLimited: boolean
+}
+
+/** `null` is the panel-wide settings and the proxy. */
+function historyPath(workspace: string | null, tail = ''): string {
+  return workspace === null ? `/api/settings/history${tail}` : scoped(`/api/config-history${tail}`, workspace)
+}
+
+export function fetchConfigHistory(workspace: string | null): Promise<{ changes: ConfigChange[] }> {
+  return request(historyPath(workspace))
+}
+
+export function undoConfigChange(workspace: string | null, id: string): Promise<ConfigUndone> {
+  return request(historyPath(workspace, `/${encodeURIComponent(id)}/undo`), { method: 'POST' })
 }
 
 /** Who changed what, newest first. Needs `admin`. */

@@ -1,5 +1,6 @@
 import type { JobConfig } from '#src/shared/contracts'
 import { type } from 'arktype'
+import { ConfigChangeLog } from '#src/config/change-log'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
 import { ConfigError } from '#src/config/settings'
 import { writeFileAtomic } from '#src/helpers/atomic'
@@ -33,8 +34,20 @@ export class JobStore {
   /** The raw entries the snapshot came from, so a write keeps a broken entry as the person left it. */
   private raw: unknown[] = []
   private stamp: string | null = null
+  /** The entries of the last file that could be read, which the next change is recorded against. */
+  private recorded: unknown[] | null = null
 
-  constructor(private readonly file: string) {}
+  readonly changeLog: ConfigChangeLog
+
+  constructor(private readonly file: string) {
+    this.changeLog = ConfigChangeLog.beside(file)
+  }
+
+  /** The entries as the file holds them, for undoing a change. */
+  get document(): { jobs: unknown[] } {
+    this.read()
+    return { jobs: this.raw }
+  }
 
   /** The exact file a backup captures. */
   get path(): string {
@@ -61,7 +74,7 @@ export class JobStore {
     if (this.snapshot !== null && fileStatKey(this.file) === this.stamp)
       return false
     const before = this.snapshot === null ? null : JSON.stringify(this.snapshot)
-    this.load()
+    this.load({ edited: true })
     return JSON.stringify(this.snapshot) !== before
   }
 
@@ -107,11 +120,13 @@ export class JobStore {
     return true
   }
 
-  private load(): void {
+  /** `edited`: the file was changed by something other than this store. */
+  private load(options: { edited?: boolean } = {}): void {
     this.stamp = fileStatKey(this.file)
     if (this.stamp === 'missing') {
       this.raw = []
       this.snapshot = EMPTY
+      this.recordChange(options)
       return
     }
     try {
@@ -119,11 +134,18 @@ export class JobStore {
       const document = readJobsDocument(readStateFile(this.file), this.file)
       this.raw = document
       this.snapshot = { entries: checkEntries(document), fileError: null }
+      this.recordChange(options)
     }
     catch (error) {
       this.raw = []
       this.snapshot = { entries: [], fileError: errorMessage(error) }
     }
+  }
+
+  private recordChange(options: { edited?: boolean }): void {
+    if (this.recorded !== null)
+      this.changeLog.record('jobs', { jobs: this.recorded }, { jobs: this.raw }, options)
+    this.recorded = this.raw
   }
 
   /** The entries a write builds on, after a fresh look; refuses a file it cannot parse (someone's unfinished edit). */

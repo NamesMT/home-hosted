@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
 import { invocation } from '#src/cli/io'
+import { ConfigChangeLog } from '#src/config/change-log'
 import { planConfigMigrations, UNSTAMPED_SCHEMA } from '#src/config/migrations'
 import { parseServersFile, parseWorkspaceSettings, stampConfig } from '#src/config/parse'
 import { applyPatch, DDNS_MERGE_KEYS, EMPTY_MERGE_KEYS, keepDeploySecretEnv, NOTIFICATION_MERGE_KEYS, SERVER_MERGE_KEYS } from '#src/config/patch'
@@ -94,6 +95,7 @@ export class WorkspaceStore {
   private serversSchemaVersion = UNSTAMPED_SCHEMA
   private readonly listeners = new Set<() => void>()
   private readonly conflictListeners = new Set<() => void>()
+  readonly changeLog: ConfigChangeLog
 
   constructor(
     private readonly workspaceId: string,
@@ -101,7 +103,14 @@ export class WorkspaceStore {
     private readonly serversFile: string,
     private readonly seedSettings: Record<string, unknown> = SEED_WORKSPACE_SETTINGS,
     private readonly seedServers: Record<string, unknown> = SEED_SERVERS_FILE,
-  ) {}
+  ) {
+    this.changeLog = ConfigChangeLog.beside(serversFile)
+  }
+
+  /** The files as they would be saved now, for undoing a change. */
+  get raw(): { settings: Record<string, unknown>, servers: Record<string, unknown> } {
+    return { settings: this.rawSettings, servers: this.rawServers }
+  }
 
   get id(): string {
     return this.workspaceId
@@ -199,7 +208,7 @@ export class WorkspaceStore {
   /** Reads both files, seeding a missing one; `{ write: false }` reads a missing file as its seed without creating it. */
   load(options: { write?: boolean } = {}): void {
     this.read(options.write !== false)
-    this.apply()
+    this.apply({ edited: true })
     this.notify()
   }
 
@@ -253,7 +262,7 @@ export class WorkspaceStore {
     if (!changed && !applied && this.configError === null)
       return { changed: false, applied: false, error: null }
 
-    this.apply()
+    this.apply({ edited: true })
     this.notify()
     return { changed, applied, error: this.configError }
   }
@@ -481,7 +490,8 @@ export class WorkspaceStore {
     this.notify()
   }
 
-  private apply(): void {
+  /** `edited`: the files were read again, not saved here. */
+  private apply(options: { edited?: boolean } = {}): void {
     const settings = parseWorkspaceSettings(this.liveSettings)
     const haveResolved = this.resolvedConfig !== undefined
     // A settings file that fails the schema keeps the defaults already in force.
@@ -516,10 +526,14 @@ export class WorkspaceStore {
     this.resolvedConfig = { ...settingsConfig, servers: nextServers }
 
     if (settings.config !== null) {
+      if (haveResolved)
+        this.changeLog.record('settings', this.rawSettings, this.liveSettings, options)
       this.rawSettings = structuredClone(this.liveSettings) as Record<string, unknown>
       this.trustedSettingsText = this.liveSettingsText
     }
     if (servers.errors.length === 0) {
+      if (haveResolved)
+        this.changeLog.record('servers', this.rawServers, this.liveServers, options)
       this.rawServers = structuredClone(this.liveServers) as Record<string, unknown>
       this.trustedServersText = this.liveServersText
     }

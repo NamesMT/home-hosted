@@ -53,6 +53,9 @@ export type {
   RestoreRequest,
   RestoreSkip,
 } from './contracts/backups'
+export { configHistorySchema, configUndoneSchema } from './contracts/config-history'
+
+export type { ConfigChange, ConfigFileKind, ConfigUndone } from './contracts/config-history'
 /** Every shared schema. The definitions are in `contracts/`, which never imports this file. */
 export * from './contracts/core'
 

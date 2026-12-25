@@ -41,7 +41,7 @@ Tests mirror the source path under `test/`; `test/api/fixture.ts` builds a full 
 | --- | --- |
 | an API route | schemas in `src/shared/contracts/`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts` and `docs/API.md` |
 | a server field | `serverSchema` **and** its patch schema; merge keys in `src/config/patch.ts` if nested; `uis/stock/src/components/server/` and `uis/noc-console/src/lib/serverForm.ts`; `docs/SERVERS.md` |
-| a panel/workspace setting | schema + patch; the store (`src/config/settings.ts` or `store.ts`); the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` and `uis/noc-console/src/views/*SettingsView.vue` |
+| a panel/workspace setting | schema + patch; a new group also in `src/services/config-undo.ts`; the store (`src/config/settings.ts` or `store.ts`); the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` and `uis/noc-console/src/views/*SettingsView.vue` |
 | a CLI command | `src/cli.ts` (`subCommands`, help text); `docs/CLI.md` and the README table; the agent skill (`src/helpers/agent-skill.ts`) if it names the command |
 | an MCP tool | `MCP_TOOLS` in `src/mcp/tools.ts`; the tool list in `docs/CLI.md#mcp` |
 | a workspace config file | the backup capture, restore plan, selection tree and scope ids (GOTCHAS, Data) |

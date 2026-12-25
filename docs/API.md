@@ -134,6 +134,8 @@ naming `/openapi/index.json`, because a guessed route name is the usual cause.
 | `METHOD_NOT_ALLOWED` | 405 | `/api/mcp` answers POST only: it opens no stream and keeps no session |
 | `INVALID_SETTINGS` | 400 | the settings patch was rejected by the store |
 | `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
+| `UNKNOWN_CHANGE` | 404 | no config change has that id; only the last 200 of each history are kept |
+| `CHANGED_SINCE` | 409 | the setting an undo would put back changed again since; `detail.paths` names it |
 | `UNKNOWN_WORKSPACE` | 404 | `?workspace=` names no workspace this panel has |
 | `SERVER_EXISTS` | 409 | a server with this id already exists in the workspace |
 | `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |
@@ -241,6 +243,8 @@ and `/healthz` operation with its body and responses.
 | `GET /api/servers/:id/logs?limit=` | the in-memory buffer (1–100000 lines) | ✅ |
 | `GET /api/servers/:id/stream` | one server's SSE: `server` frame, then its last 200 `log` lines, then live frames | ✅ |
 | `GET /api/logs`, `/api/logs/:id?tail=&search=&stream=&after=&before=`, `DELETE /api/logs/:id`, `/api/logs/:id/download?file=` | log files on disk. `tail` is 50–5000; `stream` filters `stdout`/`stderr`/`system`; `file` names one rotation (`404 UNKNOWN_LOG_FILE` otherwise). `after`/`before` are **log cursors**, exclusive on both ends: pass back a line's `cursor` (`<ts>:<n>`, the `n`th line of millisecond `ts`) and paging neither repeats nor skips a line. **Not** the `?since=<seq>` of the event streams: here `?since=` is the older name for `?after=`, and a bare `<ts>` stands for that whole millisecond. A cursor older than the readable window is `400 CURSOR_OUT_OF_RANGE` | ✅ |
+| `GET /api/config-history`, `POST /api/config-history/:id/undo` | what changed in a workspace's servers, jobs and settings, and undoing one change ([CLI.md](./CLI.md#undoing-a-config-change)). `changedSince` lists what an undo would discard (`409 CHANGED_SINCE`). The undo runs the matching routes as the caller | ✅ |
+| `GET /api/settings/history`, `POST /api/settings/history/:id/undo` | the same for the panel-wide settings and the reverse proxy | |
 | `GET`/`PATCH /api/settings` | panel-wide settings: listener, auth, TLS, host vitals, backups ([off-site copies](./BACKUPS.md#a-copy-off-the-machine) too), UI | |
 | `GET`/`PATCH /api/settings/workspace` | server defaults, log retention, notifications | ✅ |
 | `GET`/`PUT /api/ddns`, `PUT`/`DELETE /api/ddns/credentials/:id`, `POST /api/ddns/check` | dynamic DNS | ✅ |

@@ -11,6 +11,7 @@ import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import BindField from '@/components/BindField.vue'
+import ConfigHistorySection from '@/components/ConfigHistorySection.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import DdnsPanel from '@/components/DdnsPanel.vue'
 import LifecycleFields from '@/components/LifecycleFields.vue'
@@ -51,6 +52,13 @@ const saving = ref(false)
 const ddnsPatch = ref<DdnsConfig | null>(null)
 const ddnsBaseline = ref<DraftConfig | null>(null)
 const ddnsSection = ref<{ reload: () => Promise<void> } | null>(null)
+
+/** The other blocks follow the live state. This one reads its own copy, so an edit in progress is kept. */
+async function afterUndo(): Promise<void> {
+  await control.refresh()
+  if (ddnsPatch.value === null)
+    await ddnsSection.value?.reload()
+}
 
 const form = reactive({
   logs: {
@@ -753,6 +761,17 @@ async function sendTest(): Promise<void> {
             v-model:patch="ddnsPatch"
             v-model:baseline="ddnsBaseline"
           />
+        </div>
+      </section>
+
+      <section id="history" class="pane">
+        <div class="pane__head">
+          <span class="pane__title">config history</span>
+          <span class="view__spacer" />
+          <span class="faint">servers, jobs and settings</span>
+        </div>
+        <div class="pane__body">
+          <ConfigHistorySection v-if="activeId.length > 0" :workspace-id="activeId" :saving="saving" :undone="afterUndo" />
         </div>
       </section>
 

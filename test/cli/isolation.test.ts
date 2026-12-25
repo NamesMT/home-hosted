@@ -104,6 +104,7 @@ describe('the pure-symbol table covers the files that exist', () => {
       'args',
       'audit',
       'backup-offline',
+      'history',
       'import',
       'import-plan',
       'import-write',

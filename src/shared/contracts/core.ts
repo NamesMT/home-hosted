@@ -324,12 +324,12 @@ export type JobOutcome = typeof jobOutcomeSchema.infer
 const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent', 'boot'))
 export type HistoryActor = typeof historyActorSchema.infer
 
-/** How a request arrived. `open`: `/api` with authentication off, so nothing identified the caller. */
-const actionChannelSchema = lazy(() => type.enumerated('ui', 'api', 'cli', 'mcp', 'open'))
+/** How a request arrived. `open`: `/api` with authentication off, so nothing identified the caller. `file`: no request, the file was edited. */
+const actionChannelSchema = lazy(() => type.enumerated('ui', 'api', 'cli', 'mcp', 'open', 'file'))
 export type ActionChannel = typeof actionChannelSchema.infer
 
 /** Who asked for something, carried with it into history, job runs and the audit log. */
-const actionOriginSchema = lazy(() => type({
+export const actionOriginSchema = lazy(() => type({
   'actor': historyActorSchema,
   'via?': actionChannelSchema,
   /** The account that was authenticated. The only proven part. */

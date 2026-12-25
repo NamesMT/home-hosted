@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SettingsPatch } from '@shared/contracts'
+import type { ConfigUndone, SettingsPatch } from '@shared/contracts'
 import type { FormSnapshots, GlobalSettingsForm } from '@/components/settings/settingsForm'
 import type { SettingsView } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
@@ -9,6 +9,7 @@ import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { computed, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import AuthenticationSection from '@/components/settings/AuthenticationSection.vue'
 import BackupsSection from '@/components/settings/BackupsSection.vue'
+import ConfigHistorySection from '@/components/settings/ConfigHistorySection.vue'
 import HostSection from '@/components/settings/HostSection.vue'
 import InterfaceSection from '@/components/settings/InterfaceSection.vue'
 import ListenerSection from '@/components/settings/ListenerSection.vue'
@@ -52,6 +53,7 @@ const SECTIONS = computed(() => [
   { id: 'language', title: t('language.label') },
   { id: 'interface', title: t('views.globalSettings.sectionInterface') },
   { id: 'paths', title: t('views.globalSettings.sectionPaths') },
+  { id: 'history', title: t('settings.history.title') },
 ])
 
 const control = useControlPlane()
@@ -220,6 +222,17 @@ async function save(): Promise<void> {
   }
 }
 
+async function afterUndo({ move }: ConfigUndone): Promise<void> {
+  if (move !== undefined) {
+    const { leaving, failure } = await followRebinding(move)
+    if (leaving)
+      return
+    saveError.value = failure
+  }
+  await control.refresh()
+  await loadConfig()
+}
+
 function discard(): void {
   saveError.value = null
   saveMessage.value = null
@@ -353,6 +366,10 @@ function resetTls(): void {
         :panel-url="controlView?.url ?? null"
         :workspaces="control.workspaces.value"
       />
+    </SettingsSection>
+
+    <SettingsSection id="history" :title="t('settings.history.title')" :description="t('settings.history.description')">
+      <ConfigHistorySection :saving="saving" :undone="afterUndo" />
     </SettingsSection>
   </SettingsShell>
 </template>

@@ -53,6 +53,10 @@ Why each module exists and what it owns, so a change lands in the right file. Th
   the build does not catch that, and the page fails to load. A build error names what the precompiler cannot read. The server stays dynamic: its
   settings schemas render defaults into JSON Schema, which cannot be precompiled yet. `@ark/aot` needs
   exactly the `arktype` version in the lockfile, so bump both together.
+- **Config history:** the three config stores record each difference in `src/config/change-log.ts` (its
+  `AsyncLocalStorage` knows whose request it is). `src/services/config-undo.ts` turns an undo into calls to
+  the ordinary `/api` routes, run as the caller, so it needs no rules or side effects of its own. A new
+  settings group must be added there.
 - `uis/<name>/` — Vite + Vue 3 + Tailwind v4 through `uis/vite.shared.ts`. Aliases: `@` → the UI's
   `src`, `@shared` → `src/shared`, `@ui-shared` → `uis/shared`, `@server` → `src` (**types only**).
   `public/ui.json` is its identity.

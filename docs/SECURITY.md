@@ -154,7 +154,8 @@ newest, and `GET /api/audit` returns them to an `admin` account with no workspac
   name, or `HHOSTED_CLIENT` for the CLI (which also recognises an agent's shell). Anyone can send any
   label, so it is a hint and never grants anything. The UIs show it in quotes.
 - `via` is the channel: `ui`, `api`, `cli`, `mcp`, or `open` when authentication is off.
-- Changed fields are listed by name, never by value. Failed sign-ins and calls without a valid
+- Changed fields are listed by name, never by value (the [config history](./CLI.md#undoing-a-config-change)
+  keeps the values, for `config` accounts). Failed sign-ins and calls without a valid
   credential are left out, so a stranger cannot fill the log. At most 20 refusals a minute are kept for
   one caller.
 - It is a record, not a tamper-proof one: anything running as your user can edit the file, or change the

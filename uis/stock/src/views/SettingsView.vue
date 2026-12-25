@@ -7,6 +7,7 @@ import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { computed, reactive, ref, watch } from 'vue'
+import ConfigHistorySection from '@/components/settings/ConfigHistorySection.vue'
 import DdnsSection from '@/components/settings/DdnsSection.vue'
 import DefaultsSection from '@/components/settings/DefaultsSection.vue'
 import DestinationsSection from '@/components/settings/DestinationsSection.vue'
@@ -43,6 +44,7 @@ const SECTIONS = computed(() => [
   { id: 'logs', title: t('views.settings.sectionLogs') },
   { id: 'notifications', title: t('views.settings.sectionNotifications') },
   { id: 'ddns', title: t('views.settings.sectionDdns') },
+  { id: 'history', title: t('settings.history.title') },
 ])
 
 const control = useControlPlane()
@@ -219,6 +221,13 @@ function discard(): void {
   ddnsSection.value?.reload()
 }
 
+/** The other blocks follow the live state. This one reads its own copy, so an edit in progress is kept. */
+async function afterUndo(): Promise<void> {
+  await control.refresh()
+  if (ddnsPatch.value === null)
+    await ddnsSection.value?.reload()
+}
+
 // A workspace switch replaces every block on this page with a new workspace's own.
 watch(() => workspace.activeId.value, () => {
   forgetSnapshots()
@@ -305,6 +314,10 @@ watch(() => workspace.activeId.value, () => {
         v-model:patch="ddnsPatch"
         v-model:baseline="ddnsBaseline"
       />
+    </SettingsSection>
+
+    <SettingsSection id="history" :title="t('settings.history.title')" :description="t('settings.history.description')">
+      <ConfigHistorySection v-if="workspace.activeId.value.length > 0" :workspace-id="workspace.activeId.value" :saving="saving" :undone="afterUndo" />
     </SettingsSection>
   </SettingsShell>
 </template>

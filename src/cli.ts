@@ -54,6 +54,7 @@ const SYNOPSIS: Record<string, string> = {
   'deploy': 'home-hosted deploy <id> [--no-wait] [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
   'proxy': 'home-hosted proxy ls|add|edit|rm|enable|disable|on|off|status|install [<id>] [--host <name>] [--server <id> [--workspace <id>]|--url <url>|--panel] [--path <prefix>] [--tls auto|off|manual] [--json]',
+  'history': 'home-hosted history ls|undo [<id>] [--workspace <id>|--panel] [--limit <n>] [--yes] [--json]',
 }
 
 const SUMMARIES: Record<string, string> = {
@@ -87,6 +88,7 @@ const SUMMARIES: Record<string, string> = {
   'deploy': 'run an entry\'s deploy steps, then wait until it is up and healthy again',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
   'proxy': 'the HTTPS reverse proxy: list, add, change or remove a route, switch it on or off',
+  'history': 'what changed in the config, by whom — and take one change back',
   'account': 'the panel\'s accounts: create, list, edit, set a secret, revoke, recover',
 }
 
@@ -441,6 +443,17 @@ const PROXY_SECTION: OptionSection = {
   ],
 }
 
+const HISTORY_SECTION: OptionSection = {
+  heading: 'Commands for history',
+  lines: [
+    ['ls [--limit <n>]', 'the changes to servers, jobs and settings, newest first (default: 20; 200 are kept)'],
+    ['undo <id> [--yes]', 'take back what one change set, after asking; later changes to other settings stay'],
+    ['-w, --workspace <id>', 'the workspace (default: the default workspace)'],
+    ['--panel', 'the panel-wide settings and the reverse proxy instead'],
+    ['--json', 'print one document on stdout'],
+  ],
+}
+
 const EVERYWHERE_SECTION: OptionSection = {
   heading: 'Everywhere',
   lines: [
@@ -530,6 +543,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'deploy': DEPLOY_SECTION,
   'job': JOB_SECTION,
   'proxy': PROXY_SECTION,
+  'history': HISTORY_SECTION,
   'show': EDIT_SECTION,
   'edit': EDIT_SECTION,
   'rm': EDIT_SECTION,
@@ -599,6 +613,7 @@ const COMMANDS = {
   'deploy': () => import('#src/cli/run-deploy').then(module => module.deployCommand),
   'job': () => import('#src/cli/job').then(module => module.jobCommand),
   'proxy': () => import('#src/cli/proxy').then(module => module.proxyCommand),
+  'history': () => import('#src/cli/history').then(module => module.historyCommand),
   'show': () => import('#src/cli/server-config').then(module => module.showCommand),
   'edit': () => import('#src/cli/server-config').then(module => module.editCommand),
   'rm': () => import('#src/cli/server-config').then(module => module.rmCommand),
@@ -686,6 +701,12 @@ async function main(): Promise<void> {
   const problem = rejectUnknownFlags(target.argsFor, target.args)
   if (problem !== null)
     fail(problem)
+
+  // `up` can become the panel itself, whose requests say who asked.
+  if (invocation.argv[0] !== 'up') {
+    const [{ recordAsCli }, { clientLabelFromEnv }] = await Promise.all([import('#src/config/change-log'), import('#src/shared/client-label')])
+    recordAsCli(clientLabelFromEnv(process.env))
+  }
 
   // `runCommand`, not `runMain`: `runMain` prints its own usage and error, bypassing `fail()`.
   try {

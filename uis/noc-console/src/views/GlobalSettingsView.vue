@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AuthStatus, BackupScope, BackupsView, ControlView } from '@shared/contracts'
+import type { AuthStatus, BackupScope, BackupsView, ConfigUndone, ControlView } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
 import type { ListenerMove } from '@ui-shared/followMove'
 import type { Ref } from 'vue'
@@ -18,6 +18,7 @@ import AccountsSection from '@/components/AccountsSection.vue'
 import AuditSection from '@/components/AuditSection.vue'
 import BackupDialog from '@/components/BackupDialog.vue'
 import BindField from '@/components/BindField.vue'
+import ConfigHistorySection from '@/components/ConfigHistorySection.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import OffsiteCopy from '@/components/OffsiteCopy.vue'
 import RestoreDialog from '@/components/RestoreDialog.vue'
@@ -295,6 +296,19 @@ async function followPanel(move: ListenerMove, message: Ref<string | null>, erro
     flash(error.value, 'error')
   }
   return outcome !== 'leaving'
+}
+
+async function afterUndo({ move }: ConfigUndone): Promise<void> {
+  if (move !== undefined && !await followPanel(move, settingsMessage, settingsError))
+    return
+  await control.refresh()
+  try {
+    settings.value = await api.fetchSettings()
+    syncFromLive()
+  }
+  catch (caught) {
+    settingsError.value = errorMessage(caught)
+  }
 }
 
 async function saveSettings(): Promise<void> {
@@ -1238,6 +1252,17 @@ async function revertUi(): Promise<void> {
               <code>/api/metrics</code> uses this one.
             </p>
           </div>
+        </div>
+      </section>
+
+      <section class="pane">
+        <div class="pane__head">
+          <span class="pane__title">config history</span>
+          <span class="view__spacer" />
+          <span class="faint">panel-wide settings and the reverse proxy</span>
+        </div>
+        <div class="pane__body">
+          <ConfigHistorySection :saving="saving" :undone="afterUndo" />
         </div>
       </section>
 

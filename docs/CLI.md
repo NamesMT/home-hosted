@@ -327,6 +327,25 @@ sign-in** to what you publish. A change takes effect at once.
 
 </details>
 
+## Undoing a config change
+
+```bash
+home-hosted history ls                 # servers, jobs and settings of the default workspace, newest first; -w <workspace>
+home-hosted history ls --panel         # the panel-wide settings and the reverse proxy
+home-hosted history undo mb1x2c9f3a21  # asks first; --yes. Add -w or --panel as for ls
+```
+
+Each change shows who made it and every value before and after. **Undo takes back only that change**, and
+later changes to other settings stay. It is refused when the same setting changed again since. An undo is a
+change too, so undoing it redoes the first one. Both UIs have the same list in their settings pages.
+
+- Undoing an added server or job stops and removes it. Bringing back a removed one does not start it, and
+  does not return its secret values, logs or files: `undo` names the secrets to set again.
+- The last 200 changes of each workspace and of the panel are kept, in `.logs/config-changes.ndjson` beside
+  the config (0600). A value stays there after you change it.
+- An edit to a config file is recorded while the panel runs, not while it is stopped.
+- Accounts, secrets, certificates and workspaces (adding, renaming, removing) have no undo.
+
 ## What `status` tells you
 
 ```text

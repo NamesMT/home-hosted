@@ -87,6 +87,11 @@ const RULES: Record<string, TokenScopeRule> = {
   'DELETE /api/workspaces/:id': { scope: 'config', workspaceScoped: 'path' },
   'PATCH /api/settings': { scope: 'config', workspaceScoped: false },
   'PATCH /api/settings/workspace': { scope: 'config', workspaceScoped: true },
+  // `config`: it holds what a value was before, and undoing is a write.
+  'GET /api/config-history': { scope: 'config', workspaceScoped: true },
+  'POST /api/config-history/:id/undo': { scope: 'config', workspaceScoped: true },
+  'GET /api/settings/history': { scope: 'config', workspaceScoped: 'all' },
+  'POST /api/settings/history/:id/undo': { scope: 'config', workspaceScoped: 'all' },
   'PUT /api/ddns': { scope: 'config', workspaceScoped: true },
   'POST /api/ddns/check': { scope: 'config', workspaceScoped: true },
   'PUT /api/ddns/credentials/:id': { scope: 'config', workspaceScoped: true },

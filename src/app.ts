@@ -16,6 +16,7 @@ import { createAcmeChallengeRoute } from '#src/api/acme'
 import { createAuditRoute } from '#src/api/audit'
 import { createAuthRoute } from '#src/api/auth/$.routes'
 import { createBackupsRoute } from '#src/api/backups'
+import { createConfigHistoryRoute } from '#src/api/config-history'
 import { createControlRoute } from '#src/api/control'
 import { createDdnsRoute } from '#src/api/ddns'
 import { createEventsRoute } from '#src/api/events'
@@ -34,11 +35,12 @@ import { createStaticRoute } from '#src/api/static'
 import { createTlsRoute } from '#src/api/tls'
 import { createWorkspacesRoute } from '#src/api/workspaces/$.routes'
 import { createWslTemperatureRoute } from '#src/api/wsl-temperature'
+import { asChangeOf } from '#src/config/change-log'
 import { errorHandler } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
 import { createAudit } from '#src/middleware/audit'
-import { createAuthGuard } from '#src/middleware/auth'
+import { createAuthGuard, requestOrigin } from '#src/middleware/auth'
 import { createBodyLimitGuard } from '#src/middleware/body-limit'
 import { createHostGuard } from '#src/middleware/host'
 import { createTokenScopeGuard } from '#src/middleware/token-scope'
@@ -109,6 +111,8 @@ export function createRootApp(deps: AppDeps) {
     .use('/api/*', createAuthGuard({ auth: deps.auth }))
     // After the auth guard, so the identity is resolved.
     .use('/api/*', createTokenScopeGuard({ defaultWorkspaceId: () => deps.panel.defaultId() }))
+    // What a request saves is recorded in the config history as its caller's.
+    .use('/api/*', (c, next) => c.req.method === 'GET' ? next() : asChangeOf(requestOrigin(c, deps.auth), next))
     // After the guards, so an anonymous caller is refused on identity, not size.
     .use('/api/*', createBodyLimitGuard())
 
@@ -116,6 +120,7 @@ export function createRootApp(deps: AppDeps) {
     .route('/api', createStateRoute(deps))
     .route('/api', createEventsRoute(deps))
     .route('/api', createSettingsRoute(deps))
+    .route('/api', createConfigHistoryRoute(deps, self))
     .route('/api', createTlsRoute(deps))
     .route('/api', createWslTemperatureRoute(deps))
     .route('/api', createLogsRoute(deps))

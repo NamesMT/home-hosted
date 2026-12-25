@@ -1,6 +1,6 @@
 import type { ActionOrigin } from '#src/shared/contracts'
 
-const CHANNEL: Record<string, string> = { ui: 'UI', api: 'API', cli: 'CLI', mcp: 'MCP', open: 'API, no sign-in' }
+const CHANNEL: Record<string, string> = { ui: 'UI', api: 'API', cli: 'CLI', mcp: 'MCP', open: 'API, no sign-in', file: 'edited file' }
 
 /**
  * Who asked, in one line: `agents · “dsh” · API`. The quotes mark the part a caller says of itself,
