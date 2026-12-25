@@ -1,10 +1,11 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import process from 'node:process'
 import { PassThrough } from 'node:stream'
 import { runCommand } from 'citty'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { deployedByMcp, deployRequestTimeoutMs } from '#src/cli/deploy-limit'
-import { mcpCommand } from '#src/cli/mcp'
-import { deployCommand } from '#src/cli/run-deploy'
 
 const requestControl = vi.hoisted(() => vi.fn())
 vi.mock('#src/helpers/daemon', async importOriginal => ({
@@ -13,6 +14,22 @@ vi.mock('#src/helpers/daemon', async importOriginal => ({
   runtimeIsAlive: async () => true,
   requestControl,
 }))
+
+const previousHome = process.env.HHOSTED_HOME
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-deploy-limit-'))
+
+beforeAll(() => {
+  process.env.HHOSTED_HOME = home
+  vi.resetModules()
+})
+
+afterAll(() => {
+  if (previousHome === undefined)
+    delete process.env.HHOSTED_HOME
+  else
+    process.env.HHOSTED_HOME = previousHome
+  fs.rmSync(home, { recursive: true, force: true })
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -49,6 +66,7 @@ describe('the deploy request itself', () => {
   const posted = (): unknown[] => requestControl.mock.calls.find(call => call[3] === 'POST')!
 
   it('is given the entry\'s own limit by `deploy`, and names the workspace when that runs out', async () => {
+    const { deployCommand } = await import('#src/cli/run-deploy')
     vi.spyOn(process.stdout, 'write').mockReturnValue(true)
     panel({ status: 200, body: { ok: true, restart: { outcome: 'skipped' } } })
     await runCommand(deployCommand, { rawArgs: ['web'] })
@@ -65,6 +83,7 @@ describe('the deploy request itself', () => {
   })
 
   it('is given the entry\'s own limit by the stdio MCP bridge', async () => {
+    const { mcpCommand } = await import('#src/cli/mcp')
     const input = new PassThrough()
     vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as never)
     vi.spyOn(process.stdout, 'write').mockReturnValue(true)
