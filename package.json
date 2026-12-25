@@ -1,7 +1,7 @@
 {
   "name": "home-hosted",
   "type": "module",
-  "version": "0.27.1",
+  "version": "0.28.0",
   "packageManager": "pnpm@12.29.0",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
   "mcpName": "io.github.NamesMT/home-hosted",
@@ -216,6 +216,12 @@
     ],
     "0.27.0": [
       "In a script that reads why the API refused a request, match on `code` and `detail[].path`, not on the text."
+    ],
+    "0.28.0": [
+      "If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.",
+      "A script that runs `home-hosted deploy` now waits until the server is healthy and exits 1 if it is not.",
+      "Run `home-hosted down` before `home-hosted service install`: it is now refused while the panel is running.",
+      "After each update of the proxy engine on Linux, run its `setcap` command again if it uses ports 80 and 443."
     ]
   }
 }

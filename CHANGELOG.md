@@ -1,6 +1,53 @@
 # Changelog
 
 
+## v0.28.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.27.1...v0.28.0)
+
+### 🚀 Enhancements
+
+- **deploy:** ⚠️  Withhold an entry's secretEnv from its deploy steps unless deploy.secretEnv names them ([1f840793](https://github.com/NamesMT/home-hosted/commit/1f840793))
+- **cli:** Add --deploy-step to add and edit, one command line per step ([7c1155e7](https://github.com/NamesMT/home-hosted/commit/7c1155e7))
+- **cli:** ⚠️  Deploy waits until the restarted server is healthy, and as long as its steps may run ([4b250cb2](https://github.com/NamesMT/home-hosted/commit/4b250cb2))
+- **cli:** `proxy` lists, adds, changes and removes reverse proxy routes and switches the proxy on or off, through the panel's API ([bcd080cb](https://github.com/NamesMT/home-hosted/commit/bcd080cb))
+- **cli:** `secret set --declare` adds a new secret name and stores its value in one command, and takes the name back when the value cannot be stored ([dfd9543e](https://github.com/NamesMT/home-hosted/commit/dfd9543e))
+- Say that a running server keeps its old secret value and how to restart it, after a change in the CLI and both UIs ([4088c0fb](https://github.com/NamesMT/home-hosted/commit/4088c0fb))
+- **deploy:** Show a failed step's command and its own last lines to whoever ran the deploy, in the CLI, the API, MCP and both UIs, with known secrets masked ([2a5c1742](https://github.com/NamesMT/home-hosted/commit/2a5c1742))
+
+### 🩹 Fixes
+
+- **ui:** Keep a deploy step's quoted arguments whole when the form saves, instead of splitting them on every space ([070bc564](https://github.com/NamesMT/home-hosted/commit/070bc564))
+- **deploy:** Withhold a secret declared while the deploy runs, since each step reads the live config ([f94b2fdb](https://github.com/NamesMT/home-hosted/commit/f94b2fdb))
+- **ui-noc-console:** Show a refused restart and a failed deploy step, which were stored but never rendered ([940b0b8d](https://github.com/NamesMT/home-hosted/commit/940b0b8d))
+- **cli:** Deploy waits until an unchecked port really answers, and no longer shows log lines that can be the steps' own ([a5745be5](https://github.com/NamesMT/home-hosted/commit/a5745be5))
+- **service:** Refuse to install beside a running panel, because the service exited at once and was retried every few seconds while the command said it was running ([69f58484](https://github.com/NamesMT/home-hosted/commit/69f58484))
+- **ui:** Keep the server config form open when a secret is stored or removed, so the restart note is seen and other unsaved edits are kept ([3cd74218](https://github.com/NamesMT/home-hosted/commit/3cd74218))
+- **cli:** `secret set` looks for the running panel again once it has the value, so it never writes files under a panel that started meanwhile ([adde3932](https://github.com/NamesMT/home-hosted/commit/adde3932))
+- **cli:** `proxy edit` verifies the certificate of a new target again, instead of carrying over the old target's exception ([36804871](https://github.com/NamesMT/home-hosted/commit/36804871))
+- **cli:** Never show a hidden answer on screen, not even one pasted with its newline ([8251783d](https://github.com/NamesMT/home-hosted/commit/8251783d))
+- **proxy:** Add the engine's root certificate to this machine's trust store only while a local-only name is served, not for any HTTPS route ([06069b7b](https://github.com/NamesMT/home-hosted/commit/06069b7b))
+- **config:** Keep deploy.secretEnv when an older UI or client saves deploy without it; an empty list clears it ([dd00aa7a](https://github.com/NamesMT/home-hosted/commit/dd00aa7a))
+- **deploy:** Mask inherited and withheld secrets in a failed step's lines, and do not count lines that show nothing ([59293d85](https://github.com/NamesMT/home-hosted/commit/59293d85))
+
+### 📖 Documentation
+
+- **proxy:** Say that every engine update needs the setcap command again, because the permission belongs to the file it replaces ([ed844bf0](https://github.com/NamesMT/home-hosted/commit/ed844bf0))
+
+### ✅ Tests
+
+- **cli:** Classify the proxy command as acting on state, and check its port before returning it ([de68319e](https://github.com/NamesMT/home-hosted/commit/de68319e))
+- **cli:** Give the deploy limit tests their own home before they load the commands ([70eef674](https://github.com/NamesMT/home-hosted/commit/70eef674))
+
+#### ⚠️ Breaking Changes
+
+- **deploy:** ⚠️  Withhold an entry's secretEnv from its deploy steps unless deploy.secretEnv names them ([1f840793](https://github.com/NamesMT/home-hosted/commit/1f840793))
+- **cli:** ⚠️  Deploy waits until the restarted server is healthy, and as long as its steps may run ([4b250cb2](https://github.com/NamesMT/home-hosted/commit/4b250cb2))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.27.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.27.0...v0.27.1)
