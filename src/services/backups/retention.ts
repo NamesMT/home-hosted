@@ -8,7 +8,7 @@ import { isAutomatic, isManual, SUFFIX } from '#src/services/backups/archives'
 /** What leaves the archive directory: archives past their limit, and the debris of runs that were killed. */
 
 /** A staging tree's name, carrying the owning pid so a later run can tell dead debris from a live capture. */
-export function stagingDirName(kind: 'staging' | 'restore'): string {
+export function stagingDirName(kind: 'staging' | 'restore' | 'test'): string {
   return `.${kind}-${process.pid}-${Date.now()}`
 }
 
@@ -63,7 +63,7 @@ function sweepPartials(dir: string, now = Date.now()): void {
 }
 
 /**
- * Reclaims staging trees (capture or restore) a killed run left behind, where no `catch` ran. The
+ * Reclaims staging trees (capture, restore or test) a killed run left behind, where no `catch` ran. The
  * owner's pid decides, never an age: another live run's tree is a capture in progress.
  */
 export function sweepStaging(dir: string): void {

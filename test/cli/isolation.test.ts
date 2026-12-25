@@ -21,6 +21,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'logs': new Set(),
   'backup': new Set(),
   'backup-offsite': new Set(['copyLine']),
+  'backup-test': new Set(),
   'migrate': new Set(),
   'init': new Set(),
   'nanny': new Set(),

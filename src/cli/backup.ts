@@ -5,6 +5,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
+import { runBackupTest } from '#src/cli/backup-test'
 import { agreed, bold, dim, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
 import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
@@ -677,13 +678,14 @@ function restoreQuery(source: RestoreSource, options: { exclude?: string[] }, sc
   return base
 }
 
-type BackupAction = 'list' | 'create' | 'restore' | 'copy' | 'password'
+type BackupAction = 'list' | 'create' | 'restore' | 'test' | 'copy' | 'password'
 type BackupFlag = 'target' | 'unset' | 'from' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
 
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
   create: new Set(['password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json']),
   restore: new Set(['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
+  test: new Set(['target', 'from', 'password', 'json']),
   copy: new Set(['target', 'json']),
   password: new Set(['unset', 'json']),
 }
@@ -693,7 +695,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
     if (given[flag] === undefined || HONOURED[action].has(flag))
       continue
     if (flag === 'target')
-      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore and copy read one`
+      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore, test and copy read one`
     return `--${flag} does nothing for \`backup ${action}\` — drop it`
   }
   return null
@@ -715,10 +717,10 @@ export const backupCommand = defineCommand({
   meta: { name: 'backup' },
   args: {
     // citty reads positionals by name, in this order.
-    action: { type: 'positional', description: 'list (default) | create | restore | copy | password', required: false },
-    target: { type: 'positional', description: 'the archive name, for restore and copy', required: false },
+    action: { type: 'positional', description: 'list (default) | create | restore | test | copy | password', required: false },
+    target: { type: 'positional', description: 'the archive name, for restore, test and copy', required: false },
     unset: { type: 'boolean', description: 'password: forget the stored one' },
-    from: { type: 'string', description: 'restore from this archive file anywhere on the machine, instead of a name in the backups directory' },
+    from: { type: 'string', description: 'restore or test this archive file anywhere on the machine, instead of a name in the backups directory' },
     password: { type: 'string', description: 'deprecated: visible in shell history and `ps` — use HHOSTED_BACKUP_PASSWORD or --encrypt' },
     encrypt: { type: 'boolean', description: 'create: encrypt the archive with a password asked for without echo' },
     include: { type: 'string', description: 'comma-separated item ids to act on' },
@@ -730,8 +732,8 @@ export const backupCommand = defineCommand({
   async run({ args }) {
     try {
       const action = args.action === undefined || args.action.length === 0 ? 'list' : args.action
-      if (action !== 'list' && action !== 'create' && action !== 'restore' && action !== 'copy' && action !== 'password')
-        fail(`unknown action "${action}" — use list, create, restore, copy or password`)
+      if (action !== 'list' && action !== 'create' && action !== 'restore' && action !== 'test' && action !== 'copy' && action !== 'password')
+        fail(`unknown action "${action}" — use list, create, restore, test, copy or password`)
       refuseUnhonouredFlags(action, args)
       if (action === 'copy') {
         const name = args.target ?? ''
@@ -763,7 +765,16 @@ export const backupCommand = defineCommand({
         if (from !== undefined && name !== undefined)
           fail('pass an archive name or --from <path>, not both — they name two different archives')
         if (from === undefined && name === undefined)
-          fail('restore needs an archive — a name (`backup list` shows them), or --from <path> for a file anywhere on this machine')
+          fail(`${action} needs an archive — a name (\`backup list\` shows them), or --from <path> for a file anywhere on this machine`)
+        if (action === 'test') {
+          if (from !== undefined)
+            requireArchiveFile(resolveUserPath(from))
+          return await runBackupTest({
+            ...(from === undefined ? { name } : { from: resolveUserPath(from) }),
+            password: await backupPassword(args.password, false),
+            json: args.json === true,
+          })
+        }
         const suffix = from !== undefined
           ? `?from=${encodeURIComponent(resolveUserPath(from))}`
           : `?name=${encodeURIComponent(name!)}`

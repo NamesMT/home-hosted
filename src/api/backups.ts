@@ -18,7 +18,7 @@ import { ensureStateDir } from '#src/helpers/paths'
 import { parseOrThrow } from '#src/helpers/validate'
 import { validate } from '#src/helpers/validator'
 import { createBodyCeiling } from '#src/middleware/body-limit'
-import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, okResponseSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
+import { backupCreatedResponseSchema, backupCreateSchema, backupFilesResponseSchema, backupSelectionSchema, backupTestRequestSchema, backupTestSchema, okResponseSchema, restorePlanSchema, restoreRequestSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
@@ -107,6 +107,19 @@ export function createBackupsRoute(deps: AppDeps) {
           throw new DetailedError(problem.message, { statusCode: problem.code === 'BACKUP_NOT_FOUND' ? 404 : 409, code: problem.code })
         return c.json({ ok: true }, 202)
       },
+    )
+
+    .post(
+      '/backups/:name/test',
+      describeRoute({
+        tags: ['backups'],
+        summary: 'Restore one archive into a temporary folder and say what would not come back',
+        description: 'Changes nothing. Answers once the whole archive was read, and needs free space for what it unpacks to. `ok` is false when something in the archive cannot be restored; `missing` lists what this machine has now and the archive does not.',
+        responses: { 200: { description: 'What the test found', content: jsonBody(backupTestSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
+      }),
+      validate('param', nameParam),
+      validate('json', backupTestRequestSchema),
+      async c => c.json(await deps.backups.test(storedArchive(deps.backups, c.req.valid('param').name), c.req.valid('json').password)),
     )
 
     /**

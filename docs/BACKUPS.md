@@ -10,6 +10,7 @@ home-hosted backup create --all --confirm
 home-hosted backup create --all --exclude global:secrets --confirm
 home-hosted backup restore <name> --all --confirm
 home-hosted backup restore --from /media/usb/x.zip --all --confirm
+home-hosted backup test <name>                        # would it all come back? changes nothing
 home-hosted backup create --all --encrypt --confirm   # asks for an archive password, without echo
 ```
 
@@ -266,6 +267,23 @@ seen are created, data lands where *this* machine's config says, and `autostart`
   `home-hosted account reset`.
 - **DDNS credentials are sealed under `HHOSTED_DDNS_SECRET`**, which is not in the archive. Use the
   same value on the new host, or re-enter them.
+
+### Testing an archive
+
+`home-hosted backup test <name>` (or `--from <file>`) restores the archive as a blank machine would, into a
+temporary folder beside your archives, and removes it again. It reads and checks every byte, opens the
+restored configs the way `up` does, and lists:
+
+- **✗ what would not come back**, with the reason: a damaged file, a config this release cannot read, data no
+  config declares, an empty dump. The command then exits 1.
+- **Not in this archive**: what this machine has now and the archive does not, because it was left out or
+  added since. This alone exits 0.
+
+It needs free disk space for the unpacked archive, runs no `load` hook and starts no server, so whether a
+database accepts its dump is still yours to try. `--json` prints the result. Over HTTP:
+`POST /api/backups/:name/test` with `{}` or `{ "password": "…" }`.
+
+A real restore checks the same checksums, and refuses a damaged archive before it writes anything.
 
 ### What comes back
 

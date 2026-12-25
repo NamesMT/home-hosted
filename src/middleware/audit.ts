@@ -8,7 +8,7 @@ import { localControlRefusal, localOrigin } from '#src/middleware/local-control'
 import { isRecord } from '#src/shared/shape'
 
 /** Reads by another verb, or a session's own housekeeping: recording them would only bury the changes. */
-const NOT_CHANGES = new Set(['POST /api/mcp', 'POST /_hh/mcp', 'POST /api/auth/logout'])
+const NOT_CHANGES = new Set(['POST /api/mcp', 'POST /_hh/mcp', 'POST /api/auth/logout', 'POST /api/backups/:name/test'])
 
 /**
  * Records every change asked for over `/api` or `/_hh`. Before the guards, so a refusal is recorded

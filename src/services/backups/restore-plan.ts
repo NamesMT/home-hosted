@@ -1,5 +1,6 @@
 import type { ResolvedGlobalConfig } from '#src/config/schema'
 import type { SecretScope } from '#src/config/secret-parts'
+import type { copyTree } from '#src/helpers/copy-tree'
 import type { BackupManifest } from '#src/services/backups/archive-safety'
 import type { ArchivedWorkspace } from '#src/services/backups/archived-config'
 import type { ArchivePlace } from '#src/services/backups/paths'
@@ -44,6 +45,7 @@ export interface RestoreContext {
   place: ArchivePlace
   /** Where the archive was unpacked; removed by `restoreArchive`'s `finally`. */
   staging: string
+  copyData: typeof copyTree
   manifest: BackupManifest
   selects: ReturnType<typeof selectionOf>
   /** The writes to run, keyed by item id; insertion order is the apply order. */

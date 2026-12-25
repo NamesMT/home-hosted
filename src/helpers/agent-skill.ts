@@ -138,7 +138,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 | run declared deploy steps, wait until healthy | \`{{hh}} deploy <id>\` |
 | short-lived jobs | \`{{hh}} job ls\`, \`{{hh}} job run <id>\`, \`{{hh}} job runs <id>\`, \`{{hh}} job log <id>\` |
 | schedule a command | \`{{hh}} job add <id> --schedule "<cron>" -- <program> [args…]\` |
-| inspect backups | \`{{hh}} backup list\` |
+| inspect backups, check that one restores | \`{{hh}} backup list\`, \`{{hh}} backup test <name>\` (changes nothing) |
 
 ### Get these right
 

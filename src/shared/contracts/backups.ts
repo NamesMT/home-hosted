@@ -242,6 +242,32 @@ export const restorePlanSchema = lazy(() => type({
 }))
 export type RestorePlan = typeof restorePlanSchema.infer
 
+export const backupTestRequestSchema = lazy(() => type({
+  /** For an encrypted archive. Never stored. */
+  password: passwordValueSchema.optional(),
+}).onUndeclaredKey('reject'))
+
+/** What a trial restore into a temporary folder found. */
+export const backupTestSchema = lazy(() => type({
+  /** Everything in the archive can be restored; `missing` does not change it. */
+  'ok': 'boolean',
+  'encrypted': 'boolean',
+  /** No password was given for an encrypted archive, or it was wrong. */
+  'needsPassword': 'boolean',
+  'archive?': type({
+    'writtenBy?': 'string',
+    'schema?': 'number',
+  }),
+  /** What came back; `files` and `bytes` for a data path. */
+  'restored': type({ 'id': 'string', 'label': 'string', 'files?': 'number', 'bytes?': 'number' }).array(),
+  /** Why something in the archive would not come back. */
+  'problems': type('string[]'),
+  'notes': type('string[]'),
+  /** What this machine has now and the archive does not: left out, or added since. */
+  'missing': type({ id: 'string', label: 'string' }).array(),
+}))
+export type BackupTest = typeof backupTestSchema.infer
+
 export const backupCreateSchema = lazy(() => type({
   /** Optional: encrypts the archive. Never stored. */
   password: passwordValueSchema.optional(),

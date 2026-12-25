@@ -2,7 +2,6 @@ import type { ArchivedGlobal, RestoreContext } from '#src/services/backups/resto
 import type { RestoreItem } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
-import { copyTree } from '#src/helpers/copy-tree'
 import { isInsideResolved, isSecretDocument, resolveExisting } from '#src/services/backups/archive-safety'
 import { declaredData, legacySlug } from '#src/services/backups/paths'
 import { itemWriters } from '#src/services/backups/restore-plan'
@@ -143,7 +142,7 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
       { ...base, restorable: true, ...(target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }) },
       // `cpSync` follows symlinks already in the destination, so each destination is checked where the
       // link resolves; links themselves are never recreated.
-      () => copyTree(from, target.path, (_source, destination) => isInsideResolved(target.path, destination) && !isPanelFile(destination)),
+      () => ctx.copyData(from, target.path, (_source, destination) => isInsideResolved(target.path, destination) && !isPanelFile(destination)),
       aliases,
     )
   }

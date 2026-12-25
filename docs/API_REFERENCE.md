@@ -125,6 +125,7 @@ Archives of config, secrets, TLS and data paths.
 | `GET /api/backups/:name/download` | Download one archive. | `config` |  |
 | `DELETE /api/backups/:name` | Delete one archive. | `config` |  |
 | `POST /api/backups/:name/copy` | Send one archive off the machine again, in the background. | `config` |  |
+| `POST /api/backups/:name/test` | Restore one archive into a temporary folder and say what would not come back. Changes nothing. Answers once the whole archive was read, and needs free space for what it unpacks to. `ok` is false when something in the archive cannot be restored; `missing` lists what this machine has now and the archive does not. | `config` |  |
 | `POST /api/backups/restore` | Plan or apply a restore from a stored or uploaded archive. Only plans, and changes nothing, unless `?confirm=true`. Query: `confirm`. | `config` |  |
 
 ### auth

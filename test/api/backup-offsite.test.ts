@@ -130,3 +130,15 @@ describe('sending an archive again', () => {
     expect(created.backups.list().map(file => file.copy?.status)).toEqual(['copied', 'copied', 'copied', 'copied'])
   })
 })
+
+describe('pOST /api/backups/:name/test', () => {
+  it('says what the archive would bring back, and refuses an unknown name', async () => {
+    const created = await app()
+    const { file } = await created.backups.create({})
+    const test = (name: string) => created.app.request(`/api/backups/${name}/test`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    const answer = await test(file!.name)
+    expect(answer.status).toBe(200)
+    expect(await answer.json()).toMatchObject({ needsPassword: false, restored: expect.any(Array), missing: expect.any(Array) })
+    expect((await test('backup-nope.zip')).status).toBe(404)
+  })
+})

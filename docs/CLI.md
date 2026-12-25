@@ -491,9 +491,9 @@ history window — a flapping server climbs even while its CPU looks idle.
 
 ## Backups, UIs and temperature
 
-- **`backup`** — `list`, `create`, `restore`, `copy`, `password`, all with the panel stopped too:
+- **`backup`** — `list`, `create`, `restore`, `test`, `copy`, `password`, all with the panel stopped too:
   [BACKUPS.md](./BACKUPS.md). `list` also says how each archive's off-site copy went; with the panel
-  stopped, `create` and `copy` wait for that copy.
+  stopped, `create` and `copy` wait for that copy. `test` says what an archive would not bring back, and exits 1 if anything.
 - **`ui-switch`** installs a UI from a release asset (`--repo`, `--tag`, `--asset`, `--list`) or a zip
   (`--file <path|url>`). **`ui-update`** follows the installed UI's releases (`--check` only reports).
   Both read `--token`, `GITHUB_TOKEN` or `GH_TOKEN` for GitHub. **`ui-revert`** goes back to the stock UI.

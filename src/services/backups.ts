@@ -3,10 +3,11 @@ import type { RestoreHooks } from '#src/services/backups/restore'
 import type { RestoreCommandOptions } from '#src/services/backups/restore-plan'
 import type { ScheduleReporter } from '#src/services/backups/schedule'
 import type { BackupSources } from '#src/services/backups/sources'
-import type { BackupFile, BackupsConfig, BackupSelection, BackupsView, RestorePlan } from '#src/shared/contracts'
+import type { BackupFile, BackupsConfig, BackupSelection, BackupsView, BackupTest, RestorePlan } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
+import { copyTree } from '#src/helpers/copy-tree'
 import { acquireRestoreLock } from '#src/helpers/restore-lock'
 import { createZip } from '#src/providers/archive'
 import { archiveName, ArchiveStore, isAutomatic } from '#src/services/backups/archives'
@@ -16,6 +17,7 @@ import { OffsiteCopies } from '#src/services/backups/offsite'
 import { restoreArchive } from '#src/services/backups/restore'
 import { pruneArchives, stagingDirName, sweepStaging } from '#src/services/backups/retention'
 import { BackupSchedule } from '#src/services/backups/schedule'
+import { testArchive } from '#src/services/backups/trial-restore'
 import { errorMessage } from '#src/shared/error-message'
 
 /**
@@ -202,6 +204,7 @@ export class BackupService {
       return await restoreArchive(archivePath, options, {
         place: this.archives,
         getSources: () => this.options.getSources(),
+        copyData: copyTree,
         encryptsSchedule: () => this.options.getConfig().schedule.encrypt === true,
         ensureWorkspace: this.options.ensureWorkspace,
         onRestored: this.options.onRestored,
@@ -212,6 +215,11 @@ export class BackupService {
       if (lock !== null && !('heldBy' in lock))
         lock.release()
     }
+  }
+
+  /** Restores an archive into a temporary folder and says what would not come back. Changes nothing. */
+  async test(archivePath: string, password?: string): Promise<BackupTest> {
+    return await testArchive(archivePath, password || null, { place: this.archives, sources: this.options.getSources() })
   }
 
   private prune(): void {

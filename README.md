@@ -295,7 +295,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
 | 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with an optional memory ceiling |
 | 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with alert thresholds |
-| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups and expiring certificates ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
+| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups, expiring certificates and access changes ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
 | 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
 | 🔀 **Reverse proxy** | One Caddy engine, installed and supervised by the panel, with automatic HTTPS or your own certificates: `git.example.com` → a Gitea entry, `panel.example.com` → the panel ([REVERSE_PROXY.md](./docs/REVERSE_PROXY.md)) |
 | 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. Each can be [copied off the machine](./docs/BACKUPS.md#a-copy-off-the-machine) and checked |
@@ -381,7 +381,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |
 | `home-hosted history ls\|undo` | what changed in the config and by whom; take one change back ([more](./docs/CLI.md#undoing-a-config-change)) |
 | `home-hosted logs [<id>]` / `usage` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server |
-| `home-hosted backup` | `list`, `create`, `restore` — works with the panel stopped |
+| `home-hosted backup` | `list`, `create`, `restore`, `test` (would an archive restore?) — works with the panel stopped |
 | `home-hosted account` | accounts for people and scripts, without a browser |
 | `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |
 | `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |

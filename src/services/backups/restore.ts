@@ -48,6 +48,8 @@ export interface RestoreHost extends RestoreHooks {
   getSources: () => BackupSources
   /** Whether automatic backups are encrypted now, so the plan can say a restored setting turns it off. */
   encryptsSchedule: () => boolean
+  /** Writes declared data to its path; a test only measures it. */
+  copyData: typeof copyTree
 }
 
 /** What `openArchive` returns once the archive is admitted, unpacked and validated. */
@@ -57,7 +59,7 @@ interface OpenedArchive {
 }
 
 /** The plan a restore starts from: every field filled, so a refusal is a plan and not a throw. */
-function newRestorePlan(options: RestoreCommandOptions): AppRestorePlan {
+export function newRestorePlan(options: RestoreCommandOptions): AppRestorePlan {
   return {
     dryRun: !options.confirm,
     encrypted: false,
@@ -137,13 +139,14 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
 }
 
 /** The state every phase reads and writes, built once from the plan and the live sources. */
-function restoreContext(plan: AppRestorePlan, options: RestoreCommandOptions, manifest: BackupManifest, staging: string, host: RestoreHost): RestoreContext {
+export function restoreContext(plan: AppRestorePlan, options: RestoreCommandOptions, manifest: BackupManifest, staging: string, host: RestoreHost): RestoreContext {
   return {
     plan,
     options,
     sources: host.getSources(),
     place: host.place,
     staging,
+    copyData: host.copyData,
     manifest,
     selects: selectionOf(options),
     actions: new Map<string, () => void | Promise<void>>(),
@@ -156,7 +159,7 @@ function restoreContext(plan: AppRestorePlan, options: RestoreCommandOptions, ma
  * Unpacks the archive and refuses it before anything is written. A refusal is answered as a plan;
  * the one throw is a wrong password, which `restoreArchive` maps to `needsPassword`.
  */
-async function openArchive(
+export async function openArchive(
   plan: AppRestorePlan,
   entries: Awaited<ReturnType<typeof listZip>>,
   archivePath: string,
@@ -215,7 +218,7 @@ function noteRestartRequired(ctx: RestoreContext, global: ArchivedGlobal): void 
  * Runs every planned write in order, stopping at the first failure, which is returned for the
  * caller to reload what landed and rethrow.
  */
-async function runApply(ctx: RestoreContext): Promise<unknown> {
+export async function runApply(ctx: RestoreContext): Promise<unknown> {
   const { plan, actions } = ctx
 
   let failure: unknown = null
