@@ -2,7 +2,7 @@
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
 import { integerParam } from '../query-params'
-import { logLineSchema, serverStatusSchema } from './core'
+import { logLineSchema, serverStatusSchema } from './activity'
 
 /** `GET /api/servers/:id/logs` — the buffered lines, straight from memory: no window, no rotation. */
 export const bufferedLogsResponseSchema = lazy(() => type({

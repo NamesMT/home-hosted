@@ -1,7 +1,7 @@
 /** What changed in the config files, and undoing one change. */
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
-import { actionOriginSchema } from './core'
+import { actionOriginSchema } from './activity'
 
 /** `panel` is the panel-wide `settings.json`; the others are one workspace's files. */
 const configFileKindSchema = lazy(() => type.enumerated('servers', 'settings', 'jobs', 'panel'))

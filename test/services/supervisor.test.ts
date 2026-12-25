@@ -1466,7 +1466,7 @@ describe.concurrent('the documented state layout', () => {
 
 describe.concurrent('the documented field reference', () => {
   it('names every field serverSchema accepts', () => {
-    const contracts = fs.readFileSync(fileURLToPath(new URL('../../src/shared/contracts/core.ts', import.meta.url)), 'utf8')
+    const contracts = fs.readFileSync(fileURLToPath(new URL('../../src/shared/contracts/servers.ts', import.meta.url)), 'utf8')
     const start = contracts.indexOf('export const serverSchema = lazy(() => type({')
     let depth = 0
     let end = start

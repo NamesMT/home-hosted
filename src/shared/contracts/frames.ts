@@ -1,7 +1,8 @@
 /** The SSE frames and their `event:` names. */
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
-import { appStateSchema, logLineSchema, serverViewSchema } from './core'
+import { logLineSchema } from './activity'
+import { appStateSchema, serverViewSchema } from './views'
 
 /** One SSE frame, discriminated by `type`; each is exported because the spec's `GET /api/events` names it in a `oneOf`. */
 export const sseStateFrameSchema = lazy(() => type({

@@ -26,8 +26,9 @@ Why each module exists and what it owns, so a change lands in the right file. Th
   the plain-object predicate; `proxy-form.ts`/`ddns-form.ts` the forms both UIs edit; `fields.ts` the
   server form's textarea round-trips; `error-message.ts` the one rendering of a caught value;
   `cpu-scale.ts` and `host-readings.ts` the reading rules ([READINGS.md](READINGS.md)).
-  **`contracts/core.ts` keeps the entry groups and the response shapes built on them**: splitting those
-  further collapses the inferred types to `{ [x: string]: any }`, which still compiles.
+  In `contracts/`, imports go one way: `common` and `activity`, then `servers`, `jobs` and `settings`, then
+  `views` and `responses`. A cycle can collapse an inferred type to `any`, which still compiles, so
+  `test/shared/contract-types.test.ts` checks the deepest ones.
 - `src/config/` — `settings.ts` (`GlobalSettingsStore`: `.hh/settings.json`), `store.ts`
   (`WorkspaceStore`: a workspace's `settings.json` + `servers.config.json`, reporting
   `configError`/`configWarnings` instead of throwing), `jobs.ts` (`jobs.config.json`), `workspaces.ts`

@@ -151,7 +151,7 @@ describe('the unit is decided by the schema floor, not by the page', () => {
       ['healthSchema.timeoutMs', 100],
       ['healthSchema.intervalMs', 500],
     ] as const) {
-      expect(floors.get(key), `${key} must be declared in src/shared/contracts/core.ts`).toBe(floor)
+      expect(floors.get(key), `${key} must be declared in src/shared/contracts`).toBe(floor)
     }
     expect(shownInSeconds(floors.get('healthSchema.intervalMs')!), 'the 500 ms probe floor rounds to nothing in seconds').toBe(false)
     expect(shownInSeconds(floors.get('healthSchema.timeoutMs')!), 'the 100 ms probe floor rounds to nothing in seconds').toBe(false)

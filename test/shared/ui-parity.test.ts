@@ -47,7 +47,7 @@ describe('the UIs share one proxy form', () => {
     gather(path.join(root, 'src', 'shared'))
 
     expect(shared.size, 'the shared modules must be read').toBeGreaterThan(150)
-    expect(shared.get('UiStatus'), 'a known shared type must be found').toBe('src/shared/contracts/core.ts')
+    expect(shared.get('UiStatus'), 'a known shared type must be found').toBe('src/shared/contracts/views.ts')
 
     // A local walk rather than the shared `sources()` helper, which is declared in another describe.
     const files: Array<{ rel: string, body: string }> = []

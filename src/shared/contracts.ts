@@ -20,6 +20,26 @@ export type {
   LoginRequest,
 } from './contracts/accounts'
 export {
+  actionOriginSchema,
+  auditEntrySchema,
+  auditListSchema,
+  logLineSchema,
+  logStreamSchema,
+  serverStatusSchema,
+} from './contracts/activity'
+
+export type {
+  ActionChannel,
+  ActionOrigin,
+  AuditEntry,
+  HistoryActor,
+  HistoryEvent,
+  LogLine,
+  LogStream,
+  ServerHistory,
+  ServerStatus,
+} from './contracts/activity'
+export {
   backupCopiesFileSchema,
   backupCopiesViewSchema,
   backupCopySchema,
@@ -56,11 +76,36 @@ export type {
   RestoreRequest,
   RestoreSkip,
 } from './contracts/backups'
-export { configHistorySchema, configUndoneSchema } from './contracts/config-history'
-
-export type { ConfigChange, ConfigFileKind, ConfigUndone } from './contracts/config-history'
 /** Every shared schema. The definitions are in `contracts/`, which never imports this file. */
-export * from './contracts/core'
+export {
+  healthSchema,
+  logBufferLinesSchema,
+  newWorkspaceIdSchema,
+  onPortConflictSchema,
+  parseBind,
+  portSchema,
+  restartSchema,
+  secretEnvNameSchema,
+  secretEnvNamesSchema,
+  stopSchema,
+  workspaceCreateSchema,
+  workspaceIdSchema,
+  workspaceRenameSchema,
+  workspaceSchema,
+} from './contracts/common'
+export type {
+  Bind,
+  HealthConfig,
+  HttpCheckConfig,
+  OnPortConflict,
+  RestartConfig,
+  StopConfig,
+  Workspace,
+  WorkspaceCreate,
+} from './contracts/common'
+
+export { configHistorySchema, configUndoneSchema } from './contracts/config-history'
+export type { ConfigChange, ConfigFileKind, ConfigUndone } from './contracts/config-history'
 
 export {
   ddnsConfigSchema,
@@ -88,6 +133,36 @@ export type {
 
 export { SSE_EVENT_NAMES, sseLogFrameSchema, sseMessageSchema, ssePingFrameSchema, sseServerFrameSchema, sseStateFrameSchema } from './contracts/frames'
 export type { SseMessage } from './contracts/frames'
+
+export {
+  cronExpressionSchema,
+  entryHasJobFields,
+  JOB_TIMEOUT_MAX_SECONDS,
+  jobCreateSchema,
+  jobEntryViewSchema,
+  jobOutcomeSchema,
+  jobPatchSchema,
+  jobRunDetailSchema,
+  jobRunSchema,
+  jobRunsListSchema,
+  jobRunStartedSchema,
+  jobSchema,
+  jobsFileSchema,
+  jobsListSchema,
+  jobTriggerSchema,
+} from './contracts/jobs'
+export type {
+  JobConfig,
+  JobCreate,
+  JobEntryView,
+  JobOutcome,
+  JobPatch,
+  JobRun,
+  JobRunDetail,
+  JobRunStarted,
+  JobsList,
+  JobTrigger,
+} from './contracts/jobs'
 
 export {
   bufferedLogsResponseSchema,
@@ -133,3 +208,138 @@ export type {
   ProxyTlsMode,
   ProxyView,
 } from './contracts/proxy'
+
+export {
+  actionResultSchema,
+  apiErrorSchema,
+  backupCreatedResponseSchema,
+  backupFilesResponseSchema,
+  backupLocalResponseSchema,
+  backupPasswordSchema,
+  deliveryResultSchema,
+  destinationIdParamSchema,
+  destinationTestSchema,
+  freePortResultSchema,
+  logQuerySchema,
+  notificationActionSchema,
+  okResponseSchema,
+  serverSecretsSchema,
+  settingsSavedSchema,
+  settingsViewSchema,
+  telegramTokenSchema,
+  tlsReviewResponseSchema,
+  tlsUploadSchema,
+  uiInstallResponseSchema,
+  usageViewSchema,
+  workspaceSettingsSavedSchema,
+  workspaceSettingsViewSchema,
+} from './contracts/responses'
+export type {
+  ActionResultBody,
+  BackupPlanResponse,
+  FreePortResult,
+  SettingsSaved,
+  SettingsView,
+  WorkspaceSettingsView,
+} from './contracts/responses'
+
+export {
+  bootstrapOrNullSchema,
+  deployFailureSchema,
+  deployResultSchema,
+  deploySecretProblem,
+  duplicateSecretEnvNames,
+  secretsWithheldFromDeploy,
+  serverCreateSchema,
+  serverPatchSchema,
+  serverSchema,
+  serverWriteResponseSchema,
+} from './contracts/servers'
+export type {
+  BackupHookConfig,
+  DeployFailure,
+  DeployResponse,
+  ServerConfig,
+  ServerCreate,
+  ServerPatch,
+  ServerWriteResponse,
+} from './contracts/servers'
+
+export {
+  authSchema,
+  backupsSchema,
+  controlSchema,
+  defaultsSchema,
+  duplicateWebhookIds,
+  hostSchema,
+  logsSchema,
+  notificationDefaultsSchema,
+  notificationsSchema,
+  settingsPatchSchema,
+  tlsSchema,
+  workspaceSettingsPatchSchema,
+} from './contracts/settings'
+export type {
+  AuthConfig,
+  BackupsConfig,
+  ControlConfig,
+  HostConfig,
+  LogsConfig,
+  NotificationDefaults,
+  NotificationsConfig,
+  NotificationTarget,
+  ServerDefaults,
+  SettingsPatch,
+  WebhookTarget,
+  WorkspaceSettingsPatch,
+} from './contracts/settings'
+
+export {
+  entryStateSchema,
+  nannySpecSchema,
+  nannyStateSchema,
+} from './contracts/state-files'
+export type {
+  EntryState,
+  NannyExit,
+  NannySpec,
+  NannyState,
+} from './contracts/state-files'
+
+export {
+  appStateSchema,
+  credentialKindSchema,
+  credentialViewSchema,
+  healthResponseSchema,
+  metaViewSchema,
+  serverViewSchema,
+  sessionViewSchema,
+  telegramChatsSchema,
+  uiMetaSchema,
+  workspaceViewSchema,
+  wslTemperatureSchema,
+} from './contracts/views'
+export type {
+  AppState,
+  AuthStatus,
+  ControlView,
+  CredentialKind,
+  CredentialView,
+  DestinationStatusView,
+  HealthState,
+  HostView,
+  MetaView,
+  NotificationView,
+  PortState,
+  ProcessPart,
+  ProcessResources,
+  ServerOrphan,
+  ServerView,
+  SessionView,
+  TlsStatus,
+  UiMeta,
+  UiStatus,
+  UpdateView,
+  WorkspaceView,
+  WslTemperatureStatus,
+} from './contracts/views'
