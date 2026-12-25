@@ -13,7 +13,7 @@ import type { ConfigChange, ConfigFileKind, ConfigUndone, ServerConfig } from '#
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
-import { asChangeOf, undoDiffs } from '#src/config/change-log'
+import { asChangeOf, splitReordered, undoDiffs } from '#src/config/change-log'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
@@ -54,7 +54,7 @@ function list(log: ConfigChangeLog, files: Files): ConfigChange[] {
       ...('before' in diff ? { before: masked(diff.before, diff.path) } : {}),
       ...('after' in diff ? { after: masked(diff.after, diff.path) } : {}),
     })),
-    changedSince: undoDiffs(now[record.file], diffs).conflicts.map(path => path.join('.')),
+    changedSince: undoDiffs(now[record.file], splitReordered(diffs)).conflicts.map(path => path.join('.')),
   }))
 }
 
@@ -99,17 +99,17 @@ export function createConfigHistoryRoute(deps: AppDeps, self: AppSelf) {
       return undoCalls(record.file, current, next as Record<string, unknown>)
     }
 
-    callsFor(record.diffs)
-    const steps = undoSteps(record.file, record.diffs)
+    const diffs = splitReordered(record.diffs)
+    callsFor(diffs)
+    const steps = undoSteps(record.file, diffs)
     // An order of entries, a key this release does not know, or a value that is the default anyway: no route sets those.
-    const idle = record.diffs.filter(diff => callsFor([diff]).length === 0)
+    const idle = diffs.filter(diff => callsFor([diff]).length === 0)
     const useful = steps.filter(step => callsFor(step).length > 0)
     if (useful.length === 0)
       throw new DetailedError(`undoing ${names(record.diffs)} would change nothing the panel does: it is the default anyway, an order of entries, or a key this release does not use — edit the file to change it`, { statusCode: 409, code: 'NOTHING_TO_UNDO' })
 
     const undone: ConfigUndone = { ok: true, warnings: idle.length === 0 ? [] : [`left as it is, because it makes no difference to the panel: ${names(idle)}`] }
-    // A list is one difference only when its order changed; the calls set entries, not their places.
-    const reordered = record.diffs.filter(diff => diff.path.length === 1 && Array.isArray(diff.before) && !idle.includes(diff))
+    const reordered = record.diffs.filter(diff => !diffs.includes(diff))
     if (reordered.length > 0)
       undone.warnings.push(`the order was not put back: ${names(reordered)}`)
     const done: ConfigDiff[] = []

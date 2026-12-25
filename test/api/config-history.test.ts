@@ -92,10 +92,14 @@ describe('a workspace\'s config history', () => {
     expect(created.store.raw.servers.servers).toEqual([WEB])
   })
 
-  it('keeps what someone else saves while a server is stopping', async () => {
-    const { created, send } = await panel({ servers: [{ id: 'b', command: 'node' }] })
+  it.each([
+    ['', ['a', 'b', 'c']],
+    [', also after a new order', ['b', 'a', 'c']],
+  ])('keeps what someone else saves while a server is stopping%s', async (_name, order) => {
+    const { created, send } = await panel({ servers: [{ id: 'a', command: 'node' }, { id: 'b', command: 'node' }] })
     // One hand edit: `b` relabelled and `c` added.
-    const raw = { ...created.store.raw.servers, servers: [{ id: 'b', command: 'node', label: 'B' }, { id: 'c', command: 'node' }] }
+    const edited = order.map(id => ({ id, command: 'node', ...(id === 'b' ? { label: 'B' } : {}) }))
+    const raw = { ...created.store.raw.servers, servers: edited }
     fs.writeFileSync(created.store.path, JSON.stringify(raw))
     created.store.reloadFromDisk()
     const { stop } = created.supervisor
@@ -104,7 +108,8 @@ describe('a workspace\'s config history', () => {
       return stop(id)
     }
     await undoLast(send)
-    expect(created.store.raw.servers.servers).toEqual([{ id: 'b', command: 'node', port: 5555 }])
+    expect(created.store.servers.map(server => server.id)).toEqual(order.slice(0, 2))
+    expect((created.store.raw.servers.servers as { id: string }[]).find(server => server.id === 'b')).toEqual({ id: 'b', command: 'node', port: 5555 })
   })
 
   it('says so when there is nothing it could take back', async () => {

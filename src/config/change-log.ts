@@ -71,6 +71,17 @@ export function diffConfig(before: unknown, after: unknown, at: string[] = []): 
   return [{ path: at, ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) }]
 }
 
+/** A file's whole list in a new order, as the changes to its entries: no call sets the order, and each entry is undone by itself. */
+export function splitReordered(diffs: readonly ConfigDiff[]): ConfigDiff[] {
+  return diffs.flatMap((diff) => {
+    const { path: at, before, after } = diff
+    if (at.length !== 1 || !isKeyed(before) || !isKeyed(after))
+      return [diff]
+    const kept = before.flatMap(entry => after.find(next => next.id === entry.id) ?? [])
+    return diffConfig(before, [...kept, ...after.filter(entry => !kept.includes(entry))], at)
+  })
+}
+
 function read(container: unknown, key: string): unknown {
   if (Array.isArray(container))
     return container.find(entry => isRecord(entry) && entry.id === key)
