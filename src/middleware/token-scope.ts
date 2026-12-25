@@ -179,12 +179,6 @@ export function declaredTokenScopes(): Array<{ route: string, scope: ApiTokenSco
   return Object.entries(RULES).map(([route, rule]) => ({ route, scope: rule.scope, workspaceScoped: rule.workspaceScoped }))
 }
 
-/** Whether `GET /api/servers/:id/logs` would admit this account: another route may carry the same lines. No account is unarmed loopback. */
-export function mayReadServerLogs(account: { scopes: ApiTokenScope[], workspaces?: string[] } | undefined, workspaceId: string): boolean {
-  return account === undefined
-    || (tokenAllows(account.scopes, RULES['GET /api/servers/:id/logs']!.scope) && (account.workspaces === undefined || account.workspaces.includes(workspaceId)))
-}
-
 export interface TokenScopeGuardDeps {
   /** The workspace a request without `?workspace=` resolves to; the limit is checked against it. */
   defaultWorkspaceId: () => string

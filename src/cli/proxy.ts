@@ -105,13 +105,16 @@ const routeArgs = {
 
 interface RouteFlags { host?: string, server?: string, workspace?: string, url?: string, panel?: boolean, path?: string, tls?: string }
 
+/** An unset shell variable must not clear a field. */
+function needsValue(name: string, value: string | undefined): void {
+  if (value !== undefined && value.trim().length === 0)
+    fail(`--${name} needs a value`)
+}
+
 /** The route fields these flags change. `current` is the stored route, for `edit`. */
 async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Partial<ProxyRoute>> {
-  for (const name of ['host', 'server', 'workspace', 'url', 'tls'] as const) {
-    // An unset shell variable must not clear a field.
-    if (flags[name] !== undefined && flags[name].trim().length === 0)
-      fail(`--${name} needs a value`)
-  }
+  for (const name of ['host', 'server', 'workspace', 'url', 'tls'] as const)
+    needsValue(name, flags[name])
   const targets = [flags.server === undefined ? '' : '--server', flags.url === undefined ? '' : '--url', flags.panel === true ? '--panel' : ''].filter(Boolean)
   if (targets.length > 1)
     fail(`a route has one target — pick one of ${targets.join(' and ')}`)
@@ -287,6 +290,7 @@ const onCommand = defineCommand({
     'json': jsonArg,
   },
   run: async ({ args }) => {
+    needsValue('email', args.email)
     const httpPort = readPort(args['http-port'], '--http-port')
     const httpsPort = readPort(args['https-port'], '--https-port')
     const view = await patchProxy({

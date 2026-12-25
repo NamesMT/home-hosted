@@ -203,8 +203,6 @@ most 15, each cut at 400 characters, 4 KiB in all. The whole output is in the se
 - Only the answer to that one deploy carries them: in the CLI, on the card, from the API and from the MCP
   tool. They are never in a notification, the history, the live state, the metrics or the audit log. With
   `?wait=false` nobody gets them.
-- They need the right to read this server's logs. An account without it gets the step and its command,
-  and is told that the output was left out. Today every scope that can deploy also includes `logs`.
 - Terminal control sequences are removed, and of a line redrawn with `\r` (a progress bar) only the last
   state is kept.
 - These values appear as `***`, whether or not the step got them: the server's stored secrets, and any

@@ -135,7 +135,7 @@ const deployStepPatchSchema = lazy(() => type({
   'timeoutMs': 'number >= 1000?',
 }).onUndeclaredKey('reject'))
 const deployPatchSchema = lazy(() => type({
-  'steps?': deployStepPatchSchema.array(),
+  'steps?': deployStepPatchSchema.array().atLeastLength(1),
   'restart?': 'boolean',
   'secretEnv?': secretEnvNamesSchema,
 }).onUndeclaredKey('reject'))
@@ -173,8 +173,6 @@ export const deployFailureSchema = lazy(() => type({
   'timedOut?': 'boolean',
   /** The step's own last lines, oldest first: plain text, bounded, known secrets masked. Untrusted. */
   'output?': 'string[]',
-  /** The caller may deploy but not read this server's logs, so `output` was left out. */
-  'outputHidden?': 'boolean',
 }))
 export type DeployFailure = typeof deployFailureSchema.infer
 
@@ -1461,10 +1459,11 @@ export const apiErrorSchema = lazy(() => type({
   'detail?': 'unknown',
 }))
 
-/** `PUT /api/servers/:id/secrets`: values to set and names to remove; undeclared names are refused by the route. */
+/** `PUT /api/servers/:id/secrets`: values to set and names to remove. An undeclared name is refused, unless `declare` adds it. */
 export const serverSecretsSchema = lazy(() => type({
   'set?': type({ '[string]': 'string' }),
   'unset?': type('string[]'),
+  'declare?': 'boolean',
 }).onUndeclaredKey('reject'))
 
 /** `PUT /api/settings/backup-password`. Write-only: no route answers with the value. */

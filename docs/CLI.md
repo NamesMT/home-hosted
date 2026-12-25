@@ -200,7 +200,7 @@ home-hosted secret unset app DATABASE_URL
   one answered.
 - `set` refuses an undeclared name **before** it asks for a value, because it is usually a typo; the
   refusal prints the `--declare` command to use when it is not. A blank value is refused (use `unset`).
-- `--declare` adds the name to the entry's `secretEnv`, then stores the value, with the panel up or down.
+- `--declare` adds the name to the entry's `secretEnv` and stores the value in one step, with the panel up or down.
   When the value cannot be stored, the name is taken out again.
 - `set --json` and `unset --json` print `{ server|job, workspace, name, stored }`; `stored` is `true` after
   `set`, and `nameAdded` is `true` when `--declare` added the name.

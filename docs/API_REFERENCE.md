@@ -57,7 +57,7 @@ The processes being supervised.
 | `POST /api/servers/:id/clear-logs` | Forget the buffered log lines. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/free-port` | Ask whatever holds this server's port to stop. A holder this panel supervises is refused. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. Query: `wait`. | `lifecycle` | ✅ |
-| `PUT /api/servers/:id/secrets` | Set or clear a server's secret environment values (write-only). The values go to the workspace secrets file (0600); nothing is echoed back. Declare each name in the entry's `secretEnv` first — a name the entry does not declare is refused. The view reports `secretEnvSet` (names only). | `config` | ✅ |
+| `PUT /api/servers/:id/secrets` | Set or clear a server's secret environment values (write-only). The values go to the workspace secrets file (0600); nothing is echoed back. A name the entry's `secretEnv` does not declare is refused; `declare: true` adds it in the same step. The view reports `secretEnvSet` (names only). | `config` | ✅ |
 
 ### jobs
 
@@ -74,7 +74,7 @@ Commands run on demand or on a schedule — their own file, store and runs.
 | `POST /api/jobs/:id/stop` | Stop the run in flight. Waits for the run to end. `stopped: false` means nothing was running. | `lifecycle` | ✅ |
 | `GET /api/jobs/:id/runs` | A job's recent runs, newest first. | `read` | ✅ |
 | `GET /api/jobs/:id/runs/:runId` | One run and the lines it wrote. | `read` | ✅ |
-| `PUT /api/jobs/:id/secrets` | Set or clear a job's secret environment values (write-only). | `config` | ✅ |
+| `PUT /api/jobs/:id/secrets` | Set or clear a job's secret environment values (write-only). As for a server, `declare: true` included. | `config` | ✅ |
 | `GET /api/jobs/:id/log` | A job's own log lines, with search, a stream filter and cursors. Pages like `GET /api/logs/:id`: pass a line's `cursor` back as `?after=` or `?before=`. Query: `after`, `before`, `search`, `since`, `stream`, `tail`. | `logs` | ✅ |
 
 ### logs

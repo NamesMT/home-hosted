@@ -126,6 +126,7 @@ describe('proxy routes', () => {
 describe('the proxy itself', () => {
   it('reports a change the engine did not apply, and exits 1', async () => {
     const { proxy } = await panel()
+    expect((await runCli(['proxy', 'on', '--email', ''])).stderr).toContain('--email needs a value')
     const on = await runCli(['proxy', 'on', '--email', 'me@example.com', '--http-port', '4480', '--https-port', '4443'])
     expect(on.status).toBe(1)
     expect(on.stderr).toMatch(/saved, but the proxy engine did not apply it: .*not installed/)

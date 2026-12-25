@@ -163,6 +163,18 @@ describe('running a deploy', () => {
       expect(failure.command).not.toContain('stored-secret')
     })
 
+    it('mask a secret a very long line was cut inside, and one with several spaces in the command', async () => {
+      const secret = 'two  spaces  value'
+      const failure = await failing(
+        [{ ...js(''), args: ['-e', 'process.stdout.write("x".repeat(65530) + "TORNSECRETVALUE1 the end"); process.exitCode = 1', secret] }],
+        [],
+        { secrets: () => ['TORNSECRETVALUE1', secret] },
+      )
+      expect(failure.output!.join('\n')).not.toMatch(/VALUE1|TORN/)
+      expect(failure.output!.at(-1)).toBe('… the end')
+      expect(failure.command).toMatch(/\*\*\*$/)
+    })
+
     it('mask a secret the step inherits from the panel, and the withheld ones of every layer', async () => {
       const dir = await scratch()
       const { config } = configWith(dir, [js('console.log([process.env.HH_TEST_TOKEN, process.env.HH_TEST_DB, "from-panel", "from-file", "from-plain", "file-key", "visible"].join(" ")); process.exitCode = 1')])

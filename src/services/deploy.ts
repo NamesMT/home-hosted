@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
+import type { TornLine } from '#src/services/log-buffer'
 import type { DeployFailure, ServerConfig } from '#src/shared/contracts'
 import path from 'node:path'
 import process from 'node:process'
@@ -8,7 +9,7 @@ import { resolveRecord, resolveTemplates } from '#src/helpers/template'
 import { forceKillTree, resolveCommand, resolveCwd, spawnManaged, withoutEnv } from '#src/providers/process'
 import { serverTemplateVars } from '#src/providers/server-vars'
 import { LineSplitter } from '#src/services/log-buffer'
-import { safeLine, StepOutput } from '#src/services/step-output'
+import { maskSecrets, safeLine, StepOutput } from '#src/services/step-output'
 import { secretsWithheldFromDeploy } from '#src/shared/contracts'
 import { secretLookingEnv } from '#src/shared/env-secrets'
 
@@ -120,14 +121,15 @@ export async function runDeploy(
     const failure = (how: Pick<DeployFailure, 'exitCode' | 'timedOut'> = {}): DeployFailure => {
       const configs = new Set([config, context.current?.() ?? config])
       const secrets = [...secretsInEnvironments(configs, env, withhold), ...context.secrets?.() ?? []]
-      const line = [step.command, ...args].join(' ').replace(/\s+/g, ' ')
+      // Before the spaces are folded, or a secret holding two of them no longer matches.
+      const line = maskSecrets([step.command, ...args].join(' '), secrets).replace(/\s+/g, ' ')
       return { step: position, steps: deploy.steps.length, command: safeLine(line, secrets), ...how, output: printed.tail(secrets) }
     }
 
-    const emit: DeployContext['log'] = (stream, text) => {
+    const emit = (stream: 'stdout' | 'stderr' | 'system', text: string, torn: TornLine): void => {
       if (text.trim().length === 0)
         return
-      printed.push(text)
+      printed.push(text, torn)
       context.log(stream, `[deploy] ${text}`)
     }
     const stdout = new LineSplitter(emit)

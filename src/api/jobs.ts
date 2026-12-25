@@ -1,12 +1,14 @@
 import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
+import type { SecretValuesPatch } from '#src/config/entry-secrets'
 import type { JobsService } from '#src/services/jobs'
+import type { WorkspaceRuntime } from '#src/services/panel'
 import type { ActionOrigin, JobEntryView, JobLogView, JobRun, JobsList, LogLine } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { pageLogLines } from '#src/api/logs'
-import { requireDeclared } from '#src/api/server-ops'
+import { jobSecretEntry, writeEntrySecrets } from '#src/config/entry-secrets'
 import { ConfigError } from '#src/config/settings'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
@@ -305,6 +307,7 @@ export function createJobsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['jobs'],
         summary: 'Set or clear a job\'s secret environment values (write-only)',
+        description: 'As for a server, `declare: true` included.',
         responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
@@ -338,24 +341,18 @@ export function createJobsRoute(deps: AppDeps) {
 }
 
 /**
- * Writes or clears a job's secret values. A name the job does not declare is refused: declaring is
- * the consent. The **job** map, never `serverEnv`: an id is unique only within its own domain.
+ * Writes or clears a job's secret values. The **job** map, never `serverEnv`: an id is unique only
+ * within its own domain.
  */
-export function writeJobSecrets(
-  runtime: { jobs: JobsService, secrets: { jobEnv: (id: string) => Record<string, string>, setJobEnv: (id: string, values: Record<string, string>) => void, unsetJobEnv: (id: string, names: string[]) => void } },
-  id: string,
-  body: { set?: Record<string, string>, unset?: string[] },
-): void {
-  const job = runtime.jobs.get(id)
-  if (job === null)
+export function writeJobSecrets({ jobs, secrets }: Pick<WorkspaceRuntime, 'jobs' | 'secrets'>, id: string, body: SecretValuesPatch): void {
+  if (jobs.get(id) === null)
     throw unknownJob(id)
-  const writing = Object.keys(body.set ?? {})
-  requireDeclared(writing, job.secretEnv, 'job')
-  const clearing = body.unset ?? []
-  if (clearing.length > 0)
-    runtime.secrets.unsetJobEnv(id, clearing)
-  if (writing.length > 0)
-    runtime.secrets.setJobEnv(id, { ...runtime.secrets.jobEnv(id), ...body.set })
+  try {
+    writeEntrySecrets(jobSecretEntry(jobs, secrets, id), body)
+  }
+  catch (error) {
+    throw jobFailure(error)
+  }
   // `secretEnvSet` in the jobs slice changed.
-  runtime.jobs.notifyChanged()
+  jobs.notifyChanged()
 }

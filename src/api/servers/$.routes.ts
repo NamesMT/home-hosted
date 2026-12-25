@@ -17,8 +17,7 @@ import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
-import { guardIdentity, INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
-import { mayReadServerLogs } from '#src/middleware/token-scope'
+import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -363,7 +362,7 @@ export function createServersRoute(deps: AppDeps) {
           202: { description: 'Started, with `?wait=false`; the outcome is in the log and history', content: jsonBody(okResponseSchema) },
           400: { description: 'The entry has no deploy steps (`NO_DEPLOY`)', content: ERROR_RESPONSES[400].content },
           404: ERROR_RESPONSES[404],
-          409: { description: 'A step failed (`DEPLOY_FAILED`: `detail` names it, with its last lines for a caller that may read the logs), or a deploy is already running (`DEPLOY_RUNNING`)', content: ERROR_RESPONSES[409].content },
+          409: { description: 'A step failed (`DEPLOY_FAILED`: `detail` names it, with its last lines), or a deploy is already running (`DEPLOY_RUNNING`)', content: ERROR_RESPONSES[409].content },
         },
       }),
       validate('query', deployQuery),
@@ -380,7 +379,7 @@ export function createServersRoute(deps: AppDeps) {
           return c.json({ ok: true }, 202)
         }
 
-        return c.json(await deployAndWait(runtime, id, requestOrigin(c, deps.auth), mayReadServerLogs(guardIdentity(c)?.account, runtime.id)))
+        return c.json(await deployAndWait(runtime, id, requestOrigin(c, deps.auth)))
       },
     )
 
@@ -394,7 +393,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Set or clear a server\'s secret environment values (write-only)',
-        description: 'The values go to the workspace secrets file (0600); nothing is echoed back. Declare each name in the entry\'s `secretEnv` first — a name the entry does not declare is refused. The view reports `secretEnvSet` (names only).',
+        description: 'The values go to the workspace secrets file (0600); nothing is echoed back. A name the entry\'s `secretEnv` does not declare is refused; `declare: true` adds it in the same step. The view reports `secretEnvSet` (names only).',
         responses: { 200: { description: 'Written', content: jsonBody(okResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),

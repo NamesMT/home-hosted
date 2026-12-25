@@ -237,7 +237,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('param', idParam),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json(await deployAndWait(runtime, c.req.valid('param').id, localOrigin(c), true))
+        return c.json(await deployAndWait(runtime, c.req.valid('param').id, localOrigin(c)))
       },
     )
 

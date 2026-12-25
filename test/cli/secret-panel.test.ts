@@ -48,12 +48,28 @@ it('declares the name and stores the value through a running panel', async () =>
   expect(fixture.secrets.serverEnv('app')).toEqual({ KEY: 'the-value' })
 })
 
-it('takes the name back when the panel refuses the value', async () => {
-  const fixture = await panelWith('stopped', (method, path) => path.includes('/secrets/') ? { code: 'X', message: 'the disk is full' } : undefined)
+it('takes the name back when the panel cannot store the value', async () => {
+  const fixture = await panelWith('stopped', undefined, ['OLD'])
+  fixture.secrets.setServerEnv = () => {
+    throw new Error('the disk is full')
+  }
   const failed = await set('--declare')
   expect(failed.status).toBe(1)
-  expect(failed.stderr).toMatch(/the disk is full — so "KEY" was not declared either/)
-  expect(fixture.store.getServer('app')!.secretEnv).toEqual([])
+  expect(fixture.store.getServer('app')!.secretEnv).toEqual(['OLD'])
+})
+
+it('keeps every name and value of several run at once', async () => {
+  const fixture = await panelWith('stopped')
+  const names = ['A', 'B', 'C', 'D']
+  const runs = await Promise.all(names.map(name => runCliAsync(['secret', 'set', 'app', name, '--declare', '--stdin'], { home, input: `value-${name}\n` })))
+  expect(runs.map(run => run.status), runs.map(run => run.stderr).join()).toEqual([0, 0, 0, 0])
+  expect([...fixture.store.getServer('app')!.secretEnv].sort()).toEqual(names)
+  expect(Object.keys(fixture.secrets.serverEnv('app')).sort()).toEqual(names)
+})
+
+it('says to restart a panel too old to declare a name with its value', async () => {
+  await panelWith('stopped', (_method, path) => path.includes('/secrets/') ? { status: 400, code: 'INVALID_INPUT', message: 'validation failed', detail: [{ message: 'declare must be removed' }] } : undefined)
+  expect((await set('--declare')).stderr).toMatch(/cannot declare a name this way — restart it/)
 })
 
 it('names the restart a running server needs, and says nothing for a stopped one', async () => {

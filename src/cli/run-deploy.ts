@@ -132,9 +132,12 @@ export const deployCommand = defineCommand({
     if (withFile || withSecrets) {
       out.write(`${dim(`note: running without ${withFile ? 'envFile' : ''}${withFile && withSecrets ? ' and ' : ''}${withSecrets ? 'the deploy.secretEnv values' : ''} — start the panel and re-run to get them`)}\n`)
     }
+    const [{ SecretsStore }, { workspaceSecretsPath }] = await Promise.all([import('#src/config/secrets'), import('#src/helpers/paths')])
     const outcome = await runDeploy(entry, { cancelled: () => false }, {
       log: (stream, text) => out.write(`${dim(`[${stream}]`)} ${text}\n`),
       env: () => resolveRecord({ ...entry.env, ...entry.dataEnvs }, vars),
+      // For the mask only.
+      secrets: () => Object.values(new SecretsStore(workspaceSecretsPath(workspaceId), undefined, 'workspace').serverEnv(id)),
     })
     await (await import('#src/cli/audit')).auditCli('deploy', { workspace: workspaceId, id, ...(outcome.ok ? {} : { outcome: 'failed' }) })
     if (args.json === true) {

@@ -182,7 +182,6 @@ describe.concurrent('secret set --declare, with no panel', () => {
     fs.writeFileSync(file, '{ broken')
     const failed = await runCli(['secret', 'set', 'app', 'NEW_KEY', '--declare', '--stdin'], `${SECRET}\n`)
     expect(failed.status).toBe(1)
-    expect(failed.stderr).toContain('"NEW_KEY" was not declared either')
     expect(failed.output).not.toContain('pa55')
     expect(declared(home)).toEqual(['DATABASE_URL', 'EMPTY_ONE'])
     expect(fs.readFileSync(file, 'utf8')).toBe('{ broken')

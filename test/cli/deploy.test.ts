@@ -43,6 +43,14 @@ describe('deploy offline', () => {
     expect(fs.readFileSync(out, 'utf8'), 'the tracked env reached the step').toBe('yes')
   })
 
+  it('masks the stored secrets in a failed step\'s lines', async () => {
+    const home = await homeWith({ id: 'app', command: process.execPath, deploy: { steps: [{ command: process.execPath, args: ['-e', 'console.log("it is hidden-value"); process.exitCode = 1'] }] } })
+    fs.writeFileSync(path.join(home, '.hh', 'default', '.secrets.json'), JSON.stringify({ serverEnv: { app: { KEY: 'hidden-value' } } }), { mode: 0o600 })
+    const run = runCli(['deploy', 'app', '--json'], { home })
+    expect(run.status).toBe(1)
+    expect(JSON.parse(run.stdout).failure.output).toEqual(['it is ***'])
+  })
+
   it('says what it cannot supply, rather than running without it silently', async () => {
     const home = await homeWith({
       id: 'app',

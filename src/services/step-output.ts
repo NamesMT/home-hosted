@@ -1,3 +1,4 @@
+import type { TornLine } from '#src/services/log-buffer'
 import { Buffer } from 'node:buffer'
 import { plainText } from '#src/shared/plain-text'
 
@@ -19,30 +20,50 @@ function maskable(secrets: readonly string[]): string[] {
   return [...new Set(parts)].filter(value => value.length >= MIN_SECRET_CHARS).sort((a, b) => b.length - a.length)
 }
 
+export function maskSecrets(text: string, secrets: readonly string[]): string {
+  return maskable(secrets).reduce((masked, secret) => masked.replaceAll(secret, '***'), text)
+}
+
+/** Drops what a torn end can hold of a secret: that part no longer matches the whole value. */
+function withoutTornSecret(text: string, torn: TornLine, secrets: readonly string[]): string {
+  let start = 0
+  let end = 0
+  for (const secret of maskable(secrets)) {
+    for (let size = 1; size < secret.length; size++) {
+      if (torn.start && text.startsWith(secret.slice(-size)))
+        start = Math.max(start, size)
+      if (torn.end && text.endsWith(secret.slice(0, size)))
+        end = Math.max(end, size)
+    }
+  }
+  return `${torn.start ? '…' : ''}${text.slice(start, Math.max(start, text.length - end))}`
+}
+
 /** Cleaned, masked, then cut: cutting first could leave part of a secret that no longer matches. */
 export function safeLine(line: string, secrets: readonly string[]): string {
-  let text = shown(line)
-  for (const secret of maskable(secrets))
-    text = text.replaceAll(secret, '***')
+  return cut(maskSecrets(shown(line), secrets))
+}
+
+function cut(text: string): string {
   // The cut may fall inside a surrogate pair.
   return text.length <= MAX_LINE_CHARS ? text : `${text.slice(0, MAX_LINE_CHARS).replace(/[\uD800-\uDBFF]$/, '')}…`
 }
 
 /** The last lines one deploy step printed, kept apart from the server's log, where other lines mix in. */
 export class StepOutput {
-  private lines: string[] = []
+  private lines: Array<{ text: string, torn: TornLine }> = []
 
-  push(line: string): void {
+  push(text: string, torn: TornLine): void {
     // A colour reset or cursor move alone must not push a line out that a person can read.
-    if (shown(line).length === 0)
+    if (shown(text).length === 0)
       return
-    this.lines.push(line)
+    this.lines.push({ text, torn })
     if (this.lines.length > MAX_LINES)
       this.lines.shift()
   }
 
   tail(secrets: readonly string[]): string[] {
-    const lines = this.lines.map(line => safeLine(line, secrets))
+    const lines = this.lines.map(({ text, torn }) => cut(maskSecrets(withoutTornSecret(shown(text), torn, secrets), secrets)))
     let bytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0)
     while (bytes > MAX_BYTES)
       bytes -= Buffer.byteLength(lines.shift()!) + 1

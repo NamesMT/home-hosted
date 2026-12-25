@@ -118,16 +118,14 @@ function data(structured: Record<string, unknown>): ToolResult {
   return { text: JSON.stringify(structured), structured }
 }
 
-/** Adds a failed step's command and last lines to the refusal; the API left the lines out if the caller may not read logs. */
+/** Adds a failed step's command and last lines to the refusal. */
 function explainDeploy(error: unknown, args: Record<string, unknown>): unknown {
   const failure = error instanceof McpApiError ? deployFailureOf(error.detail) : null
   if (failure === null)
     return error
-  const output = failure.outputHidden === true
-    ? ['its output is not shown: this credential may not read the server\'s logs']
-    : failure.output === undefined || failure.output.length === 0
-      ? ['it printed nothing']
-      : untrustedLines(`a deploy step of ${sourceOf('server', String(args.id), args.workspace as string | undefined)}`, failure.output)
+  const output = failure.output === undefined || failure.output.length === 0
+    ? ['it printed nothing']
+    : untrustedLines(`a deploy step of ${sourceOf('server', String(args.id), args.workspace as string | undefined)}`, failure.output)
   ;(error as McpApiError).after = [`step ${failure.step} of ${failure.steps}: ${failure.command}`, ...output].join('\n')
   return error
 }

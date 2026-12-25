@@ -82,6 +82,9 @@ export class LogBuffer {
   }
 }
 
+/** Which ends of a piece are a cut inside a very long line, not a newline. */
+export interface TornLine { start: boolean, end: boolean }
+
 /**
  * Splits a chunk into complete lines, keeping a trailing partial line buffered:
  * a child writing "hel" then "lo\n" must surface one line, not two.
@@ -91,16 +94,25 @@ export class LineSplitter {
   /** One splitter is one byte stream, so a character split across two chunks survives. */
   private readonly decoder = new Utf8Chunks()
 
-  constructor(private readonly emit: (stream: LogStream, text: string) => void) {}
+  /** The held text goes on from a piece already sent without its newline. */
+  private continued = false
+
+  constructor(private readonly emit: (stream: LogStream, text: string, torn: TornLine) => void) {}
+
+  private send(stream: LogStream, text: string, continues: boolean): void {
+    const torn = { start: this.continued, end: continues }
+    this.continued = continues
+    this.emit(stream, text, torn)
+  }
 
   push(stream: LogStream, chunk: string | Buffer): void {
     this.pending += this.decoder.write(chunk)
     const parts = this.pending.split('\n')
     this.pending = parts.pop() ?? ''
-    for (const part of parts) this.emit(stream, part.replace(/\r$/, ''))
+    for (const part of parts) this.send(stream, part.replace(/\r$/, ''), false)
     // A child that never sends a newline must not grow this without bound.
     while (this.pending.length > MAX_PENDING_CHARS) {
-      this.emit(stream, this.pending.slice(0, MAX_PENDING_CHARS))
+      this.send(stream, this.pending.slice(0, MAX_PENDING_CHARS), true)
       this.pending = this.pending.slice(MAX_PENDING_CHARS)
     }
   }
@@ -109,7 +121,7 @@ export class LineSplitter {
     this.pending += this.decoder.end()
     if (this.pending.length === 0)
       return
-    this.emit(stream, this.pending.replace(/\r$/, ''))
+    this.send(stream, this.pending.replace(/\r$/, ''), false)
     this.pending = ''
   }
 
@@ -119,6 +131,7 @@ export class LineSplitter {
    */
   discard(): void {
     this.pending = ''
+    this.continued = false
     this.decoder.reset()
   }
 }

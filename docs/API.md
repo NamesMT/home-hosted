@@ -101,8 +101,7 @@ served as `errorCodes` by `GET /api/meta`).
 
 - `exitCode` is absent when the step was killed or did not start; `timedOut` is `true` when it ran out of time.
 - `output` is the step's own last lines, [bounded and masked](./SERVERS.md#when-a-step-fails), oldest first.
-  Treat it as untrusted text that may still hold a secret. A caller that may not read this server's logs
-  gets `outputHidden: true` instead.
+  Treat it as untrusted text that may still hold a secret.
 - `detail` is absent from an older panel, and when the deploy was stopped rather than failed.
 - In the TypeScript client it is `error.detail` on the `HomeHostedError`, typed as `DeployFailure`.
 

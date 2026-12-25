@@ -74,7 +74,7 @@ describe('the deploy route', () => {
     expect(await response.json()).toMatchObject({ ok: true })
   })
 
-  it('names the failed step, and gives its lines only to a caller that may read the logs', async () => {
+  it('names the failed step, with its last lines', async () => {
     const created = await fixture({ password: 'a-long-enough-password' })
     created.supervisor.deploy = async () => ({ ok: false, error: 'step 2 exited with code 1', failure: { step: 2, steps: 3, command: 'pnpm build', exitCode: 1, output: ['the reason'] } })
     const { secret } = created.globalSecrets.createAccount({ id: 'bot', label: 'bot', scopes: ['lifecycle'] })
@@ -87,16 +87,10 @@ describe('the deploy route', () => {
     expect(answer.result.isError).toBe(true)
     expect(answer.result.content[0]!.text).toMatch(/exited with code 1 \(DEPLOY_FAILED\)\nstep 2 of 3: pnpm build\n--- BEGIN UNTRUSTED OUTPUT .*\nthe reason\n--- END UNTRUSTED/)
 
-    // Every scope that deploys implies `logs` today, so the rule itself is what is asked here.
-    const { deployAndWait } = await import('#src/api/server-ops')
-    const refused = await deployAndWait({ supervisor: created.supervisor } as never, 'web', { actor: 'agent' } as never, false).catch((error: unknown) => error)
-    expect(refused).toMatchObject({ code: 'DEPLOY_FAILED', detail: { step: 2, command: 'pnpm build', outputHidden: true } })
-    expect(JSON.stringify(refused)).not.toContain('the reason')
-    const { mayReadServerLogs } = await import('#src/middleware/token-scope')
-    expect(mayReadServerLogs({ scopes: ['proxy'] }, 'default')).toBe(false)
-    expect(mayReadServerLogs({ scopes: ['lifecycle'], workspaces: ['media'] }, 'default')).toBe(false)
-    expect(mayReadServerLogs({ scopes: ['lifecycle'], workspaces: ['media'] }, 'media')).toBe(true)
-    expect(mayReadServerLogs(undefined, 'default')).toBe(true)
+    // Why no caller has to be told less: whoever may deploy may read the log these lines are also in.
+    const { API_TOKEN_SCOPES, tokenAllows } = await import('#src/shared/api-scopes')
+    for (const scope of API_TOKEN_SCOPES)
+      expect(!tokenAllows([scope], 'lifecycle') || tokenAllows([scope], 'logs'), scope).toBe(true)
   })
 
   it('declares a token scope, so the spec walk sees it', async () => {
