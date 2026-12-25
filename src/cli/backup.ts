@@ -413,7 +413,10 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     }
     const { service } = await offlineBackup()
     await service.warm()
+    const release = exitOnSignals()
     const result = await service.create({ password: options.password, include, exclude })
+    // An off-site copy is stopped its own way.
+    release()
     if (!result.ok)
       fail(result.error ?? 'the backup failed')
     // No panel is up to finish an off-site copy, so this process does.

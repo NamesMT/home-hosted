@@ -193,6 +193,31 @@ describe('access alerts', () => {
     expect(events[0]!.detail).toContain('and 3 more')
   })
 
+  it('still tells where an account was used from once that account is gone', async () => {
+    const alerts = start()
+    await pass(alerts)
+    accounts = [...accounts, account('brief')]
+    await alerts.tick(now += 5000)
+    alerts.used('brief', '198.51.100.66')
+    accounts = [account('owner', { scopes: ['admin'] })]
+    await pass(alerts)
+    expect(events[0]!.detail).toContain('account "brief" was used from 198.51.100.66')
+    expect(events[0]!.detail).toContain('account "brief" was removed')
+  })
+
+  it('tries again at once for an account it had nothing to tell about', async () => {
+    const alerts = start()
+    await pass(alerts)
+    outcome = 'failed'
+    accounts = [...accounts, account('other')]
+    await pass(alerts, 3600)
+    const tried = events.length
+    outcome = 'sent'
+    alerts.used('owner', '203.0.113.7')
+    await pass(alerts)
+    expect(events).toHaveLength(tried + 1)
+  })
+
   it('says how many lines it could not keep', async () => {
     const alerts = start()
     await pass(alerts)

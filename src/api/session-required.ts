@@ -19,7 +19,9 @@ import { tokenAllows } from '#src/shared/api-scopes'
  * `hint` is the CLI command that does the same from the machine.
  */
 export function requireSession(c: Context, deps: Pick<AppDeps, 'auth'>, what: string, hint = `${invocation()} account`): AuthIdentity {
-  const identity = guardIdentity(c) ?? requestIdentity(c, deps.auth)
+  const guarded = guardIdentity(c)
+  // A session is looked up again: it may have ended while the request's body was still on its way.
+  const identity = guarded === undefined || guarded.method === 'cookie' ? requestIdentity(c, deps.auth, { slide: false }) : guarded
   if (identity.method === 'token')
     throw new DetailedError(`${what} needs a signed-in session, not a bearer credential — sign in at the panel, or run \`${hint}\` on the machine`, { statusCode: 403, code: 'SESSION_REQUIRED' })
   if (!identity.authenticated) {

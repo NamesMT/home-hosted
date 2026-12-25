@@ -146,6 +146,10 @@ function differences(before: Snapshot, after: Snapshot, now: number): string[] {
   return lines.map(reasonLine)
 }
 
+function usedFrom(id: string, { ips, count }: { ips: string[], count: number }): string {
+  return `account "${id}" was used from ${count === 1 ? `${ips[0]}, a network it was not used from before` : `${count} networks it was not used from before, among them ${ips.join(', ')}`}`
+}
+
 function requestedBy({ account, client, via }: AuditRecord): string {
   const who = account ?? client
   return who === undefined ? via ?? 'unknown' : `${who} (${via})`
@@ -186,6 +190,9 @@ export class AccessAlerts {
     this.record.networks[accountId] = [...known, network].slice(-NETWORKS_MAX)
     const arrival = Object.hasOwn(this.record.arrivals, accountId) ? this.record.arrivals[accountId]! : { ips: [], count: 0, notBefore: 0, pause: 0 }
     this.record.arrivals[accountId] = { ...arrival, ips: [...arrival.ips.slice(0, 2), ip!], count: arrival.count + 1 }
+    // News of another kind may find a destination that works again; more of the same waits.
+    if (arrival.count === 0)
+      this.retryNow()
     this.settling = true
     this.save()
   }
@@ -239,6 +246,9 @@ export class AccessAlerts {
     const accounts = new Set(current.accounts.map(account => account.id))
     for (const id of Object.keys(this.record.networks)) {
       if (!accounts.has(id)) {
+        const arrival = this.record.arrivals[id]
+        if (arrival !== undefined && arrival.count > 0)
+          this.add([usedFrom(id, arrival)])
         delete this.record.networks[id]
         delete this.record.arrivals[id]
       }
@@ -251,6 +261,10 @@ export class AccessAlerts {
     this.record.pending = all.slice(0, this.inFlight + PENDING_MAX)
     this.record.dropped += all.length - this.record.pending.length
     this.settling = true
+    this.retryNow()
+  }
+
+  private retryNow(): void {
     this.attempts = 0
     this.retryAt = 0
   }
@@ -266,11 +280,10 @@ export class AccessAlerts {
   private async send(now: number, arrived: string[]): Promise<void> {
     const { pending, dropped, pendingSince } = this.record
     const told = new Map(arrived.map(id => [id, this.record.arrivals[id]!]))
-    const networks = [...told].map(([id, { ips, count }]) =>
-      `account "${id}" was used from ${count === 1 ? `${ips[0]}, a network it was not used from before` : `${count} networks it was not used from before, among them ${ips.join(', ')}`}`)
+    const networks = [...told].map(([id, arrival]) => usedFrom(id, arrival))
     // Neither kind may push the other out of the part that is shown.
     const lines = [...networks.slice(0, 3), ...pending, ...networks.slice(3)]
-    const more = lines.length + dropped - LISTED
+    const more = dropped + Math.max(0, lines.length - LISTED)
     this.sending = true
     this.inFlight = pending.length
     let outcome: AnnounceOutcome = 'failed'

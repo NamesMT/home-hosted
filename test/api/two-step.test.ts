@@ -145,6 +145,33 @@ describe('two-step sign-in', () => {
     }
   })
 
+  it('refuses a request whose session ended while its body was on the way', async () => {
+    const { cookie } = await signIn()
+    const setup = await send('POST', '/api/auth/accounts/me/two-step', { currentSecret: SECRET }, { cookie })
+    const slow = async (url: string, body: unknown) => {
+      let release = (): void => {}
+      const stream = new ReadableStream({
+        start(controller) {
+          release = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(body)))
+            controller.close()
+          }
+        },
+      })
+      const answer = panel.app.request(url, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: stream, duplex: 'half' } as RequestInit)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return { release, answer }
+    }
+    const held = [await slow('/api/auth/accounts/me/two-step/confirm', { code: totpCode(setup.body.secret) }), await slow('/api/auth/accounts', { id: 'keeps-access', scopes: ['admin'] })]
+    panel.auth.setAccountSecret('default', 'rotated-secret')
+    for (const { release, answer } of held) {
+      release()
+      expect((await answer).status).toBe(401)
+    }
+    expect(panel.globalSecrets.account('default')?.twoStep).toBeUndefined()
+    expect(panel.globalSecrets.account('keeps-access')).toBeNull()
+  })
+
   it('is refused for the account programs share', async () => {
     panel.globalSecrets.createAccount({ id: 'agents', scopes: ['read'], secret: SECRET })
     const { cookie } = await send('POST', '/api/auth/login', { id: 'agents', secret: SECRET })

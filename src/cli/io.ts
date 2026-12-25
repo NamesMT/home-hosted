@@ -95,10 +95,14 @@ export function refusal(message: string): void {
   process.stderr.write(`${paint('31', 'error')} ${message}\n`)
 }
 
-/** For a command that leaves temporary files behind when it is killed: `exit` handlers run only on a real exit. */
-export function exitOnSignals(): void {
-  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const)
-    process.once(signal, () => process.exit(code))
+/** For a command that leaves temporary files behind when it is killed: `exit` handlers run only on a real exit. Answers how to stop. */
+export function exitOnSignals(): () => void {
+  const handlers = ([['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const).map(([signal, code]) => {
+    const handler = (): never => process.exit(code)
+    process.once(signal, handler)
+    return () => void process.removeListener(signal, handler)
+  })
+  return () => handlers.forEach(remove => remove())
 }
 
 /** A `--json` answer: one pretty-printed document on stdout. */

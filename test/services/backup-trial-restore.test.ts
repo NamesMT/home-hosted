@@ -158,20 +158,22 @@ describe('a trial restore', () => {
     expect(fs.existsSync(path.join(fixture.data, 'rows.txt'))).toBe(true)
   })
 
-  it.runIf(process.platform !== 'win32')('leaves nothing unpacked when it is interrupted, and lets nobody else read it meanwhile', async () => {
+  it.runIf(process.platform !== 'win32')('leaves nothing unpacked when a test or a backup is interrupted, and lets nobody else read it meanwhile', async () => {
     const fixture = makeHome()
     for (let index = 0; index < 60; index++) fs.writeFileSync(path.join(fixture.data, `blob-${index}`), randomBytes(1024 * 1024))
     const archive = await take(fixture)
     const dir = path.dirname(archive)
-    const unpacked = () => fs.readdirSync(dir).filter(name => name.startsWith('.test-'))
-    const [executable, ...argv] = cliArgv(['backup', 'test', path.basename(archive)], fixture.home)
-    const child = spawn(executable, argv, { stdio: 'ignore' })
-    const ended = once(child, 'exit')
-    await vi.waitFor(() => expect(unpacked()).toHaveLength(1), { timeout: 20_000, interval: 5 })
-    expect(fs.statSync(path.join(dir, unpacked()[0]!)).mode & 0o777).toBe(0o700)
-    child.kill('SIGINT')
-    expect((await ended)[0]).toBe(130)
-    expect(unpacked()).toEqual([])
+    const unpacked = () => fs.readdirSync(dir).filter(name => /^\.(?:test|staging)-/.test(name))
+    for (const command of [['test', path.basename(archive)], ['create', '--confirm']]) {
+      const [executable, ...argv] = cliArgv(['backup', ...command], fixture.home)
+      const child = spawn(executable, argv, { stdio: 'ignore' })
+      const ended = once(child, 'exit')
+      await vi.waitFor(() => expect(unpacked()).toHaveLength(1), { timeout: 20_000, interval: 5 })
+      expect(fs.statSync(path.join(dir, unpacked()[0]!)).mode & 0o777).toBe(0o700)
+      child.kill('SIGINT')
+      expect((await ended)[0]).toBe(130)
+      expect(unpacked()).toEqual([])
+    }
   }, 30_000)
 
   it('asks for the password of an encrypted archive', async () => {

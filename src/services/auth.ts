@@ -110,7 +110,7 @@ export class AuthService {
   onNotice: ((line: string) => void) | null = null
   /** Wrong codes in a row with one secret (`hash`), the pause they caused, and the last code accepted, per account. */
   private readonly codes = new Map<string, { hash: string, failures: number, blocks: number, blockedUntil: number, lastStep: number }>()
-  private readonly setups = new Map<string, { secret: string, until: number, failures: number }>()
+  private readonly setups = new Map<string, { secret: string, hash: string, until: number, failures: number }>()
   private globalFailures = { count: 0, windowStart: 0 }
 
   constructor(
@@ -480,14 +480,14 @@ export class AuthService {
   /** A new secret for the account's app. Nothing changes until `confirmTwoStep` gets a code made with it. */
   startTwoStep(id: string): string {
     const secret = newTotpSecret()
-    this.setups.set(id, { secret, until: Date.now() + SETUP_TTL_MS, failures: 0 })
+    this.setups.set(id, { secret, hash: this.secrets.account(id)?.hash ?? '', until: Date.now() + SETUP_TTL_MS, failures: 0 })
     return secret
   }
 
   /** Switches two-step sign-in on and answers the recovery codes, or `null` when the code does not match a set-up in progress. */
   confirmTwoStep(id: string, code: string, keepToken: string | null, now = Date.now()): string[] | null {
     const setup = this.setups.get(id)
-    const step = setup === undefined || setup.until <= now ? null : totpStep(setup.secret, code.replace(/\s/g, ''), now)
+    const step = setup === undefined || setup.until <= now || setup.hash !== this.secrets.account(id)?.hash ? null : totpStep(setup.secret, code.replace(/\s/g, ''), now)
     if (setup === undefined || step === null) {
       if (setup !== undefined && ++setup.failures >= MAX_CODE_FAILURES)
         this.setups.delete(id)
