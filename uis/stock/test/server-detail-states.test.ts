@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { serverSchema } from '@shared/contracts'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, ref } from 'vue'
@@ -90,6 +91,7 @@ vi.mock('@/composables/useControlPlane', () => ({
     workspaces: computed(() => []),
     host: computed(() => null),
     now: ref(1),
+    refresh: async () => {},
   }),
   useServerLogs: () => ({ lines: () => [], version: ref(0) }),
 }))
@@ -103,7 +105,7 @@ const DirtyEditor = defineComponent({
   },
 })
 
-async function mountDetail() {
+async function mountDetail(stubs: Record<string, unknown> = { ServerConfigEditor: DirtyEditor }) {
   const View = (await import('../src/views/ServerDetailView.vue')).default
   const router = createRouter({
     history: createMemoryHistory(),
@@ -119,7 +121,7 @@ async function mountDetail() {
     global: {
       plugins: [router],
       stubs: {
-        ServerConfigEditor: DirtyEditor,
+        ...stubs,
         RouterLink: { template: '<a><slot /></a>' },
         Tip: { template: '<span><slot /></span>' },
       },
@@ -267,6 +269,30 @@ describe('unsaved edits in the config editor', () => {
     await flushPromises()
     expect(router.currentRoute.value.path, 'navigating away dropped the edits silently').toBe('/w/default/servers/api')
     expect(document.body.textContent).toContain('Discard unsaved changes?')
+    wrapper.unmount()
+  })
+})
+
+describe('a secret stored while the config form is open', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps the form with its other edits, and says a restart is needed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    fixture.server = baseServer({ status: 'running', pid: 4242, config: serverSchema({ id: 'api', label: 'API', command: 'node', secretEnv: ['API_KEY'] }) })
+    // The real editor: only the page decides whether it stays open.
+    const { wrapper } = await mountDetail({})
+    await wrapper.findAll('button').find(node => node.text() === 'Edit')!.trigger('click')
+    const command = () => wrapper.findAll('input').find(node => node.element.value.startsWith('node'))
+    await command()!.setValue('node-edited')
+
+    const box = wrapper.get('input[aria-label="API_KEY"]')
+    await box.setValue('v')
+    await box.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('API_KEY was stored')
+    expect(wrapper.text()).toContain('until you restart')
+    expect(command()?.element.value).toBe('node-edited')
     wrapper.unmount()
   })
 })

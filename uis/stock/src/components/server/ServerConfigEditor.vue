@@ -263,7 +263,7 @@ async function save(): Promise<void> {
           :set-names="props.secretEnvSet ?? []"
           :pid="props.pid"
           :workspace-id="props.workspaceId"
-          @changed="emit('saved')"
+          @changed="control.refresh()"
         />
         <TextAreaField
           v-model="form.backupPaths"
