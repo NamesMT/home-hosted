@@ -18,13 +18,15 @@ export interface ResolvedRoute {
   /** Its certificate is not verified — the panel's own listener, or the route's opt-in. */
   skipVerify?: boolean
   message: string | null
+  /** Its server has `onDemand`: visits are counted, and `asleep` says the next one has to start it. */
+  onDemand?: { asleep: boolean }
 }
 
 /** What a route is resolved against, read live. */
 export interface RouteSources {
   control: () => ControlEndpoint
   /** `null`: the pair is unknown; a null `url`: it exists but is not up. */
-  resolveServer: (workspaceId: string, serverId: string) => { url: string | null, message: string | null } | null
+  resolveServer: (workspaceId: string, serverId: string) => { url: string | null, message: string | null, onDemand?: { asleep: boolean } } | null
   /** Whether a usable uploaded pair covers the name. */
   hasUploadedPair: (host: string) => boolean
   certificateFor: (route: ProxyRoute) => { state: ProxyCertificateState, message: string | null }
@@ -79,27 +81,28 @@ export function resolveRoutes(table: readonly ProxyRoute[], sources: RouteSource
     if (resolved === null)
       return { route, status: 'error', upstream: null, upstreamTls: false, message: `"${route.id}" points at ${route.workspace}/${route.server}, which does not exist` }
     if (resolved.url === null)
-      return { route, status: 'no-upstream', upstream: null, upstreamTls: false, message: resolved.message ?? `${route.workspace}/${route.server} is not running` }
-    return { route, status: 'ok', upstream: resolved.url.replace(/^https?:\/\//, ''), upstreamTls: resolved.url.startsWith('https://'), skipVerify: route.upstreamSkipVerify, message: null }
+      return { route, status: 'no-upstream', upstream: null, upstreamTls: false, message: resolved.message ?? `${route.workspace}/${route.server} is not running`, ...(resolved.onDemand !== undefined && sources.control().port ? { onDemand: resolved.onDemand } : {}) }
+    return { route, status: 'ok', upstream: resolved.url.replace(/^https?:\/\//, ''), upstreamTls: resolved.url.startsWith('https://'), skipVerify: route.upstreamSkipVerify, message: null, ...(resolved.onDemand === undefined ? {} : { onDemand: resolved.onDemand }) }
   })
 }
 
 export function engineRoutes(resolved: readonly ResolvedRoute[], certificateFor: RouteSources['certificateFor']): ProxyUpstreamRoute[] {
   return resolved
-    .filter(entry => entry.status === 'ok' && entry.upstream !== null)
+    .filter(entry => (entry.status === 'ok' && entry.upstream !== null) || entry.onDemand?.asleep === true)
     .map((entry) => {
       const certificate = certificateFor(entry.route)
       return {
         id: entry.route.id,
         host: routeHostKey(entry.route.host),
         path: canonicalRoutePath(entry.route.path),
-        dial: entry.upstream!,
+        dial: entry.upstream ?? '',
         upstreamTls: entry.upstreamTls,
         upstreamSkipVerify: entry.skipVerify === true,
         tls: entry.route.tls,
         // A name whose certificate is not there yet gets a rendered page on the
         // cleartext side instead of a redirect into a handshake that cannot finish.
         certificateReady: certificate.state === 'issued' || certificate.state === 'local' || certificate.state === 'uploaded',
+        ...(entry.onDemand === undefined ? {} : { onDemand: entry.onDemand }),
         ...(entry.route.access === undefined ? {} : { access: entry.route.access }),
       }
     })

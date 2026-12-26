@@ -293,11 +293,6 @@ export function routeTlsSource(route: Pick<ProxyRoute, 'tls' | 'host'>): 'plain'
   return isPublicHost(route.host) ? 'public' : 'local'
 }
 
-/** Who a route opens for, in one line; `null` for everyone. */
-export function accessSummary(access: ProxyRoute['access'], signedIn = 'signed-in accounts'): string | null {
-  return access === undefined ? null : [...access.signIn === true ? [signedIn] : [], ...access.networks ?? []].join(', ')
-}
-
 /** Where a route answers: TLS off means the plain port, and a standard port stays out of the URL. */
 export function routeUrl(route: Pick<ProxyRoute, 'host' | 'path' | 'tls'>, httpPort: number, httpsPort: number): string | null {
   const host = route.host.trim()

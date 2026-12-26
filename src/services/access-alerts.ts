@@ -11,7 +11,7 @@ import { networkOf } from '#src/helpers/network-of'
 import { isOwnAddress } from '#src/middleware/loopback'
 import { reasonLine } from '#src/services/standing-alerts'
 import { errorMessage } from '#src/shared/error-message'
-import { accessSummary } from '#src/shared/proxy-form'
+import { accessSummary } from '#src/shared/proxy-access'
 
 const CHECK_MS = 5000
 const RETRY_MS = 5 * 60_000

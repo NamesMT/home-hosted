@@ -83,5 +83,32 @@ export function signInRoutes(routes: readonly ProxyUpstreamRoute[], gate: GateEn
   })))
 }
 
+/** A sleeping app's visitor gets the page that starts it. */
+export function wakeHandlers({ id }: Pick<ProxyUpstreamRoute, 'id'>, gate: GateEndpoint | undefined): Array<Record<string, unknown>> {
+  return gate === undefined ? [{ handler: 'static_response', status_code: 503 }] : [panelHandler(gate, id, 'wake', 'GET')]
+}
+
+/**
+ * Visits are counted by an access log per hostname, which holds a time and a status and nothing about the
+ * visitor. Nothing counts until the app itself is reached: a visitor the guard refuses keeps nothing awake.
+ */
+export const COUNT_NOTHING = { handle: [{ handler: 'vars', log_skip: true }] }
+
+export function countVisit({ onDemand }: Pick<ProxyUpstreamRoute, 'onDemand'>): Array<Record<string, unknown>> {
+  return onDemand === undefined ? [] : [{ handler: 'vars', log_skip: false }]
+}
+
+export function visitLoggers(hosts: readonly string[]): Record<string, unknown> {
+  return { logs: { skip_unmapped_hosts: true, logger_names: Object.fromEntries(hosts.map((host, index) => [host, [`visits${index}`]])) } }
+}
+
+export function visitLogs(hosts: readonly string[], fileOf: (host: string) => string): Record<string, unknown> {
+  return Object.fromEntries(hosts.map((host, index) => [`visits${index}`, {
+    writer: { output: 'file', filename: fileOf(host), roll_size_mb: 1, roll_keep: 1, roll_gzip: false },
+    encoder: { format: 'filter', wrap: { format: 'json' }, fields: Object.fromEntries(['request', 'resp_headers', 'user_id'].map(field => [field, { filter: 'delete' }])) },
+    include: [`http.log.access.visits${index}`],
+  }]))
+}
+
 /** Keeps the visitor's sign-in from the app: it has no use for it, and may log it. */
 export const WITHOUT_GATE_COOKIE = { headers: { request: { replace: { Cookie: [{ search_regexp: `(^|;\\s*)${GATE_COOKIE}=[^;]*`, replace: '' }] } } } }

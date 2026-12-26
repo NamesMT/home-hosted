@@ -110,6 +110,26 @@ export function createGateRoute(deps: AppDeps) {
       },
     )
 
+    .get(
+      '/wake',
+      describeRoute({
+        tags: ['proxy'],
+        summary: 'Start the sleeping server a visitor asked for (the proxy engine only)',
+        responses: { 503: { description: 'On its way: a page that opens the app when it is up, or `Retry-After` for a program' } },
+      }),
+      (c) => {
+        const { route, host } = visitOf(c)
+        const isComing = route.target === 'server' && deps.panel.wake(route.workspace, route.server) === 'starting'
+        c.header('Retry-After', isComing ? '2' : '30')
+        if (!(c.req.header('accept') ?? '').includes('text/html'))
+          throw new DetailedError(isComing ? `${host} is starting` : `${host} did not start`, { statusCode: 503, code: 'SERVER_ASLEEP' })
+        const name = escapeHtml(host)
+        return c.html(isComing
+          ? visitorPage(`Starting — ${name}`, `Starting ${name}`, '  <p>It was asleep. This page opens it as soon as it answers.</p>', '<meta http-equiv="refresh" content="2">')
+          : visitorPage(`Not running — ${name}`, `${name} did not start`, '  <p>This page tries again in half a minute. Its owner can see why in home-hosted.</p>', '<meta http-equiv="refresh" content="30">'), 503)
+      },
+    )
+
     .post(
       '/sign-in',
       describeRoute({

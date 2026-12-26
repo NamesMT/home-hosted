@@ -1291,6 +1291,8 @@ describe('openapi document', () => {
       'GET /api/logs/{id}/download', // a log file
       'GET /api/backups/{name}/download', // a zip
       'POST /_acme/{action}', // the engine's challenge channel
+      'GET /_gate/check', // no body: the engine lets the visitor through
+      'GET /_gate/sign-out', // a page
       'POST /api/settings/tls', // moves the listener; answers the new TLS status with no body contract
     ])
 

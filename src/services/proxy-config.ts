@@ -1,7 +1,7 @@
 import type { ProxyAdminTransport } from '#src/providers/proxy'
 import type { GateEndpoint } from '#src/services/proxy-gate'
 import type { ProxyConfig, ProxyRouteAccess, ProxyTlsMode } from '#src/shared/contracts'
-import { guardHandlers, signInRoutes, WITHOUT_GATE_COOKIE } from '#src/services/proxy-gate'
+import { COUNT_NOTHING, countVisit, guardHandlers, signInRoutes, visitLoggers, visitLogs, wakeHandlers, WITHOUT_GATE_COOKIE } from '#src/services/proxy-gate'
 import { escapeHtml, visitorPage } from '#src/services/visitor-page'
 import { canonicalRoutePath, isPublicHost, routeHostKey } from '#src/shared/proxy-form'
 
@@ -20,6 +20,8 @@ export interface ProxyUpstreamRoute {
   certificateReady: boolean
   /** Who may open it; absent is everyone. */
   access?: ProxyRouteAccess
+  /** Its visits are counted, and while `asleep` a visit starts it instead of reaching it. */
+  onDemand?: { asleep: boolean }
 }
 
 export interface ProxyConfigInput {
@@ -28,8 +30,10 @@ export interface ProxyConfigInput {
   /** Where certificates and other engine state live; never a home directory. */
   engineDir: string
   routes: ProxyUpstreamRoute[]
-  /** Where the engine asks about a visitor; absent only when no route asks for a sign-in. */
+  /** Where the engine asks about a visitor or wakes a server; absent only when no route needs it. */
   gate?: GateEndpoint
+  /** Where the visits of `onDemand` routes are counted, one file per hostname. */
+  visitsFile: (host: string) => string
   /** PEM pairs `tls: "manual"` may serve; `tags` carry a content fingerprint, so a pair replaced in place changes the config. */
   manual: Array<{ certificate: string, key: string, tags?: string[] }>
   /** Without it the engine registers an account with no contact address and cannot use staging. */
@@ -163,6 +167,8 @@ function proxyHandler(route: ProxyUpstreamRoute): Record<string, unknown> {
   return {
     handler: 'reverse_proxy',
     upstreams: [{ dial: route.dial }],
+    // A new configuration would end every open socket at once, and waking one app is one.
+    stream_close_delay: '1h',
     ...(route.access?.signIn === true ? WITHOUT_GATE_COOKIE : {}),
     // Caddy decides https from the port alone, so a TLS upstream is said explicitly. Its certificate
     // is verified unless the route opted out (or it is the panel's own self-signed listener).
@@ -208,7 +214,8 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   const suffix = config.httpsPort === 443 ? '' : `:${config.httpsPort}`
 
   /** The app, behind whatever guards it. */
-  const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), proxyHandler(route)], terminal: true })
+  const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), ...(route.onDemand?.asleep === true ? wakeHandlers(route, input.gate) : [...countVisit(route), proxyHandler(route)])], terminal: true })
+  const counted = [...new Set(input.routes.filter(route => route.onDemand !== undefined).map(route => route.host))]
 
   const servers: Record<string, unknown> = {}
   if (managed.length > 0) {
@@ -262,6 +269,11 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
     }
   }
 
+  if (counted.length > 0) {
+    for (const server of Object.values(servers) as Array<{ routes: unknown[] }>)
+      Object.assign(server, visitLoggers(counted), { routes: [COUNT_NOTHING, ...server.routes] })
+  }
+
   const tlsApp: Record<string, unknown> = {}
   if (input.manual.length > 0)
     tlsApp.certificates = { load_files: input.manual }
@@ -298,7 +310,7 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   return {
     admin: adminBlock(admin),
     storage: { module: 'file_system', root: `${engineDir}/data` },
-    logging: { logs: { default: { level: 'INFO' } } },
+    logging: { logs: { default: { level: 'INFO', ...(counted.length === 0 ? {} : { exclude: ['http.log.access'] }) }, ...visitLogs(counted, input.visitsFile) } },
     apps: {
       ...(Object.keys(tlsApp).length === 0 ? {} : { tls: tlsApp }),
       ...pki,

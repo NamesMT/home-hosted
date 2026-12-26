@@ -22,6 +22,7 @@ import type {
 } from '#src/shared/contracts'
 import type { DnsAccountCheck } from '#src/shared/proxy-validate'
 import fs from 'node:fs'
+import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { dialHost } from '#src/helpers/bind'
@@ -45,6 +46,7 @@ import { EngineProcess, PROXY_ID, READY_TIMEOUT_MS } from '#src/services/proxy-e
 import { appliedRecordPath, assertPortsFree, recordApplied } from '#src/services/proxy-ports'
 import { documentUpstreams, engineRoutes, panelServingRouteIds, resolveRoutes } from '#src/services/proxy-routes'
 import { EngineFactsCache, engineStatus, proxyStatus } from '#src/services/proxy-status'
+import { visitsFile } from '#src/services/visits'
 import { errorMessage } from '#src/shared/error-message'
 import { isPublicHost, routeHostKey } from '#src/shared/proxy-form'
 
@@ -77,7 +79,7 @@ export interface ProxyServiceOptions {
   /** The live control listener, read lazily — it is created after this service. */
   control: () => ControlEndpoint
   /** `null`: the pair is unknown; a null `url`: it exists but is not up. */
-  resolveServer: (workspaceId: string, serverId: string) => { url: string | null, message: string | null } | null
+  resolveServer: (workspaceId: string, serverId: string) => { url: string | null, message: string | null, onDemand?: { asleep: boolean } } | null
   /** Test seams: the lifecycle steps that wait on a real engine. */
   waitReady?: () => Promise<boolean>
   chooseAdmin?: () => Promise<ProxyAdminTransport>
@@ -204,9 +206,30 @@ export class ProxyService {
     return this.gate ??= gateSecrets(this.options.gateSecretsPath ?? proxyGateSecretsPath)
   }
 
+  get visitsDir(): string {
+    return path.join(this.options.stateDir, 'visits')
+  }
+
+  /** The routes a running engine serves. */
+  servedRoutes(): readonly ProxyRoute[] {
+    return this.config.enabled && this.status().state === 'running' ? this.config.routes : []
+  }
+
+  /** Requests in progress by upstream address; `null` when the engine does not answer. */
+  async inProgress(): Promise<Map<string, number> | null> {
+    try {
+      const { status, body } = await this.request('GET', '/reverse_proxy/upstreams')
+      const upstreams: unknown = status === 200 ? JSON.parse(body) : null
+      return Array.isArray(upstreams) ? new Map(upstreams.map(({ address, num_requests: count }) => [String(address), Number(count)])) : null
+    }
+    catch {
+      return null
+    }
+  }
+
   /** Where the engine asks who a visitor is, once a route needs it. */
-  private gateInput(routes: readonly Pick<ProxyUpstreamRoute, 'access'>[]): GateEndpoint | undefined {
-    if (!routes.some(route => route.access?.signIn === true))
+  private gateInput(routes: readonly Pick<ProxyUpstreamRoute, 'access' | 'onDemand'>[]): GateEndpoint | undefined {
+    if (!routes.some(route => route.access?.signIn === true || route.onDemand?.asleep === true))
       return undefined
     const { bindHost, port, protocol } = this.options.control()
     return { dial: `${dialHost(bindHost)}:${port}`, tls: protocol === 'https', secret: this.gateSecrets().engine }
@@ -614,9 +637,10 @@ export class ProxyService {
   private syncSignature(): string {
     // The exposure verdict is part of it: a password that goes away (a restore of the secrets) must
     // take the panel's routes off a running engine without waiting for a route change.
-    return this.resolveRoutes()
-      .map(({ route, status, upstream, upstreamTls, skipVerify }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}`)
-      .concat(Object.values(this.gateInput(this.config.routes) ?? {}).slice(0, 2).join(':'))
+    const resolved = this.resolveRoutes()
+    return resolved
+      .map(({ route, status, upstream, upstreamTls, skipVerify, onDemand }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}:${onDemand?.asleep ?? ''}`)
+      .concat(Object.values(this.gateInput([...this.config.routes, ...resolved]) ?? {}).slice(0, 2).join(':'))
       .concat(this.withheld().blocked === null ? [] : ['exposure-blocked'])
       .concat(this.servesUnguardedPanel() ? [SERVES_UNGUARDED_PANEL] : [])
       .join('|')
@@ -757,6 +781,7 @@ export class ProxyService {
       acme: this.acmeAccount(routes),
       dns01: this.dns01Input(routes),
       gate: this.gateInput(routes),
+      visitsFile: host => visitsFile(this.visitsDir, host),
       routes,
     })
   }

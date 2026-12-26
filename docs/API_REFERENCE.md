@@ -184,6 +184,7 @@ The reverse proxy: engine, routes and certificates.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /_gate/check` | Whether this visitor may open a guarded route (the proxy engine only). | — |  |
+| `GET /_gate/wake` | Start the sleeping server a visitor asked for (the proxy engine only). | — |  |
 | `POST /_gate/sign-in` | Sign a visitor in to a guarded hostname (the proxy engine only). | — |  |
 | `GET /_gate/sign-out` | Sign a visitor out of a guarded hostname (the proxy engine only). | — |  |
 | `GET /api/proxy` | Reverse proxy policy, engine and resolved routes. An account with a `workspaces` limit sees only its own workspaces' routes and DNS accounts. | `read` |  |
@@ -284,6 +285,7 @@ The panel certificate.
 | `CURSOR_OUT_OF_RANGE` | 400 | an `?after=`/`?before=` log cursor is older than the lines this route reads; download the log file for the full history |
 | `INVALID_PROXY` | 400 | the proxy configuration failed validation; `detail` lists the problems |
 | `PROXY_DISABLED` | 400 | the reverse proxy is switched off |
+| `SERVER_ASLEEP` | 503 | the app behind this hostname was asleep and is starting; `Retry-After` says when to ask again |
 | `PROXY_ROUTE_EXISTS` | 409 | a proxy route with that id exists already |
 | `PROXY_ROUTE_UNKNOWN` | 404 | no proxy route has that id |
 | `PROXY_CERT_NOT_MANAGED` | 400 | that host is not one a CA issues for, so there is no certificate to retry |

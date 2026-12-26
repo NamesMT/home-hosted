@@ -64,6 +64,7 @@ import { TlsStore } from '#src/services/tls'
 import { UiService } from '#src/services/ui'
 import { autoUpdateOfficialUi } from '#src/services/ui-update'
 import { UpdateCheckService } from '#src/services/update-check'
+import { Visits, waitsForVisit } from '#src/services/visits'
 import { parseBind } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 
@@ -289,9 +290,13 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
       const port = view?.config.port ?? null
       if (port === null)
         return { url: null, message: `"${serverId}" has no port to forward to` }
+      const isOnDemand = view !== undefined && waitsForVisit(view.config)
+      // Not before it answers: its visitors wait on a page that says so.
+      if (isOnDemand && view.status !== 'running')
+        return { url: null, message: view.status === 'starting' ? `"${workspaceId}/${serverId}" is starting` : `"${workspaceId}/${serverId}" is asleep: the next visit starts it`, onDemand: { asleep: true } }
       if (view?.status !== 'running' && view?.status !== 'starting')
         return { url: null, message: `"${workspaceId}/${serverId}" is ${view?.status ?? 'not running'}` }
-      return { url: `${dialHost(view.bindHost)}:${port}`, message: null }
+      return { url: `${dialHost(view.bindHost)}:${port}`, message: null, ...(isOnDemand ? { onDemand: { asleep: false } } : {}) }
     },
     // DNS-01 writes through the workspace account the route names; credentials stay in that workspace.
     resolveDnsAccount: (workspaceId, accountId) => {
@@ -346,6 +351,8 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     onLoadPending: (workspaceId, serverId, dumpDir) => panel?.stagePendingLoad(workspaceId, serverId, dumpDir),
   })
 
+  const visits = new Visits({ workspaces: () => panel?.workspaces() ?? [], routes: () => proxy.servedRoutes(), inProgress: () => proxy.inProgress(), dir: proxy.visitsDir })
+
   panel = new PanelService({
     registry,
     settings,
@@ -356,6 +363,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     ui,
     hostMonitor,
     alerts: [backupAlerts, certificateAlerts, accessAlerts],
+    visits,
     hub,
     updates: new UpdateCheckService({ enabled: () => settings.control.updateCheck, file: updateCheckPath, running: appVersion() }),
     control: () => controlServer.endpoint,

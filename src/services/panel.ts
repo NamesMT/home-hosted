@@ -11,6 +11,7 @@ import type { ProxyService } from '#src/services/proxy'
 import type { TlsStore } from '#src/services/tls'
 import type { UiService } from '#src/services/ui'
 import type { UpdateCheckService } from '#src/services/update-check'
+import type { Visits } from '#src/services/visits'
 import type { AppState, DdnsAccount, ProxyDnsAccountView, ServerConfig, ServerView, Workspace, WorkspaceView } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -87,6 +88,8 @@ export interface PanelServiceOptions {
   hostMonitor: HostMonitor
   /** Panel-wide alerts with a durable record (backups, certificates, access). */
   alerts?: Array<{ tick: (now: number) => unknown }>
+  /** Wakes `onDemand` servers and stops idle ones. */
+  visits?: Visits
   hub: EventHub
   updates: UpdateCheckService
   /** Read lazily: the listener is created after this service. */
@@ -724,6 +727,7 @@ export class PanelService {
     void this.options.updates.tick(now)
     // Not awaited either: a send waits on a chat or webhook API.
     for (const alerts of this.options.alerts ?? []) alerts.tick(now)
+    void this.options.visits?.tick(now)
     for (const runtime of this.workspaces()) {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)
@@ -743,6 +747,11 @@ export class PanelService {
       })
     }
     this.scheduleState()
+  }
+
+  /** A visitor waits for this server; see `Visits.wake`. */
+  wake(workspaceId: string, serverId: string): ReturnType<Visits['wake']> {
+    return this.options.visits?.wake(workspaceId, serverId) ?? 'unknown'
   }
 
   notifyStateChange(): void {

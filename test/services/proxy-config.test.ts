@@ -32,9 +32,10 @@ function policiesOf(rendered: Record<string, unknown>): any[] {
 
 type RouteInput = Omit<ProxyUpstreamRoute, 'certificateReady' | 'id'> & { certificateReady?: boolean, id?: string }
 
-function render(input: Omit<ProxyConfigInput, 'acme' | 'routes'> & { acme?: ProxyConfigInput['acme'], routes: RouteInput[] }) {
+function render(input: Omit<ProxyConfigInput, 'acme' | 'routes' | 'visitsFile'> & { acme?: ProxyConfigInput['acme'], routes: RouteInput[] }) {
   return renderCaddyConfig({
     acme: { email: '', staging: false, subjects: [] },
+    visitsFile: host => `/tmp/hh/visits/${host}.log`,
     ...input,
     routes: input.routes.map(route => ({ id: 'app', certificateReady: route.certificateReady ?? true, ...route })),
   })
@@ -138,7 +139,7 @@ describe('renderCaddyConfig', () => {
     expect(http.https_port).toBe(4443)
     expect(http.servers.https.listen).toEqual([':4443'])
     expect(http.servers.https.routes[0].match[0]).toEqual({ host: ['git.example.com'] })
-    expect(http.servers.https.routes[0].handle[0]).toEqual({ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:3000' }] })
+    expect(http.servers.https.routes[0].handle[0]).toEqual({ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:3000' }], stream_close_delay: '1h' })
 
     expect(http.servers.http.listen).toEqual([':4480'])
     expect(http.servers.http.automatic_https).toEqual({ disable_redirects: true, skip: [] })
@@ -636,5 +637,38 @@ describe('boundPorts', () => {
 
   it('reports nothing when there is nothing to serve', () => {
     expect(boundPorts(rendered([]))).toEqual([])
+  })
+})
+
+describe('a server that starts on the first visit', () => {
+  const rendered = (asleep: boolean) => render({
+    config: config({}),
+    admin: unixAdmin,
+    engineDir: '/tmp/hh/engine',
+    manual: [],
+    gate: { dial: '127.0.0.1:3999', tls: false, secret: 's' },
+    routes: [
+      { host: 'wiki.lan', path: '', dial: '127.0.0.1:4100', upstreamTls: false, tls: 'off', access: { signIn: true }, onDemand: { asleep } },
+      { host: 'app.lan', path: '', dial: '127.0.0.1:4200', upstreamTls: false, tls: 'off' },
+    ],
+  })
+
+  it('asks who the visitor is before it wakes anything', () => {
+    const { handle } = routesOf(rendered(true), 'http').find(route => route.match?.[0].host?.includes('wiki.lan') && JSON.stringify(route).includes('/_gate/wake'))
+    const text = JSON.stringify(handle)
+    expect(text.indexOf('/_gate/check')).toBeGreaterThan(-1)
+    expect(text.indexOf('/_gate/check')).toBeLessThan(text.indexOf('/_gate/wake'))
+    expect(text).not.toContain('127.0.0.1:4100')
+  })
+
+  it('counts only what reached the app, and nothing about the visitor', () => {
+    const awake = rendered(false)
+    const [first, ...routes] = routesOf(awake, 'http')
+    expect(first).toEqual({ handle: [{ handler: 'vars', log_skip: true }] })
+    const handlers = routes.find(route => JSON.stringify(route).includes('127.0.0.1:4100')).handle
+    expect(handlers.slice(-2)).toMatchObject([{ handler: 'vars', log_skip: false }, { handler: 'reverse_proxy' }])
+    expect(JSON.stringify(routes.find(route => JSON.stringify(route).includes('127.0.0.1:4200')))).not.toContain('log_skip')
+    expect((awake.apps as any).http.servers.http.logs).toEqual({ skip_unmapped_hosts: true, logger_names: { 'wiki.lan': ['visits0'] } })
+    expect((awake.logging as any).logs.visits0).toMatchObject({ writer: { filename: '/tmp/hh/visits/wiki.lan.log' }, encoder: { fields: { request: { filter: 'delete' } } } })
   })
 })

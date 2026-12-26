@@ -176,6 +176,12 @@ export function deploySecretProblem(config: { secretEnv?: readonly string[], dep
   return unknown.length === 0 ? null : `deploy.secretEnv names ${unknown.map(name => `"${name}"`).join(', ')}, which the server's secretEnv does not declare`
 }
 
+const onDemandSchema = lazy(() => type({
+  /** Minutes without a visit before it is stopped; `0` leaves it running. */
+  idleMinutes: '0 <= number.integer <= 10080 = 15',
+}).onUndeclaredKey('reject'))
+export const onDemandOrNullSchema = lazy(() => onDemandSchema.or(type('null')))
+
 export const serverSchema = lazy(() => type({
   id: '/^[a-z0-9][a-z0-9_-]*$/',
   label: labelOrNullSchema.optional(),
@@ -197,6 +203,8 @@ export const serverSchema = lazy(() => type({
   /** Run after a restore, reading from `{dumpDir}`, once the started entry answers on its port (or after `waitMs` without one). */
   load: backupHookOrNullSchema.optional(),
   port: portSchema.optional(),
+  /** Start it when someone opens its address through the reverse proxy, and stop it when nobody does. Absent: only a person or `autostart` starts it. */
+  onDemand: onDemandOrNullSchema.optional(),
   bind: bindSchema.default(() => 'local' as const),
   // The stored forms carry the default; a patch must not (see the patch schemas below).
   onPortConflict: onPortConflictSchema.default('block'),
@@ -239,6 +247,7 @@ function editableFields() {
     'dump?': backupHookPatchOrNullSchema,
     'load?': backupHookPatchOrNullSchema,
     'port?': portSchema,
+    'onDemand?': onDemandOrNullSchema,
     'bind?': bindSchema,
     'onPortConflict?': onPortConflictSchema,
     'restart?': restartPatchSchema,

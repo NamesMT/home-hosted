@@ -118,6 +118,12 @@ home-hosted proxy edit jellyfin --open                           # everyone agai
 - With `tls: "off"` the secret crosses the network unencrypted, unless something in front adds HTTPS.
 - A route to the panel takes `networks` only: it has its own sign-in.
 
+## Apps that sleep
+
+A server with [`onDemand`](./SERVERS.md#starting-on-the-first-visit) is started by the first visitor of its route and
+stopped when nobody comes. Its route reads "asleep" meanwhile. Visits are counted from a log per hostname under
+`.hh/.proxy/state/visits/` that holds times and status codes, not addresses or pages.
+
 ## HTTPS
 
 | `tls` | What it means |

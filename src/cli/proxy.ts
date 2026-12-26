@@ -13,7 +13,7 @@ import { answered, panelApi, requirePanelApi } from '#src/cli/panel-api'
 import { commaList, decimalPort } from '#src/cli/values'
 import { routesTag } from '#src/helpers/routes-tag'
 import { shellQuote } from '#src/helpers/shell'
-import { accessSummary } from '#src/shared/proxy-form'
+import { accessSummary } from '#src/shared/proxy-access'
 
 const WHY = 'the panel owns the routes and the engine'
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const

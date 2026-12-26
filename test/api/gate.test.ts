@@ -1,5 +1,5 @@
 import type { Fixture } from './fixture'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeFixture } from './fixture'
 
 const fixtures: Fixture[] = []
@@ -90,5 +90,24 @@ describe('the access rule of a route', () => {
     const { created } = await setup()
     for (const change of [{ access: {} }, { access: { networks: ['lan'] } }, { access: { signIn: true }, target: 'panel' }])
       expect((await patch(created, '/api/proxy/routes/app', change)).status, JSON.stringify(change)).toBe(400)
+  })
+})
+
+describe('the page in front of a sleeping app', () => {
+  it('wakes the server its route names, for the engine alone', async () => {
+    const { created, engine } = await setup()
+    created.proxy.update({ routes: [{ id: 'app', host: 'app.lan', target: 'server', workspace: 'default', server: 'a' }] })
+    const wake = vi.fn(() => 'starting' as 'starting' | 'failed')
+    Object.assign(created.panel, { wake })
+    expect((await created.app.request('/_gate/wake', { headers: { ...engine, 'x-hh-gate': 'guess' } })).status).toBe(404)
+    expect(wake).not.toHaveBeenCalled()
+    const page = await created.app.request('/_gate/wake', { headers: { ...engine, accept: 'text/html' } })
+    expect(wake).toHaveBeenCalledExactlyOnceWith('default', 'a')
+    expect([page.status, page.headers.get('retry-after')]).toEqual([503, '2'])
+    expect(await page.text()).toContain('Starting app.lan')
+    wake.mockReturnValue('failed')
+    const refused = await created.app.request('/_gate/wake', { headers: engine })
+    expect([refused.status, refused.headers.get('retry-after')]).toEqual([503, '30'])
+    expect(await refused.json()).toMatchObject({ code: 'SERVER_ASLEEP' })
   })
 })

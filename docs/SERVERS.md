@@ -40,6 +40,7 @@ cluster mode) is reported by name, and a compose stack becomes one entry.
 | `command`, `args`, `cwd` | what to run. **`command` is a program, not a command line** — it is spawned with no shell, so write `"command": "node", "args": ["server.js"]`, not `"node server.js"`. `cwd` defaults to `.`. [Placeholders](#placeholders) expand in `args`, `env`, `dataEnvs`, `backupPaths` and the hook args; `command`, `cwd` and `envFile` are literal, so `cwd: "~/app"` is not your home directory |
 | `enabled` | `true` (default). `false` keeps the entry but refuses to start it, stops it if running, and leaves a disabled `persistent` entry unattached at boot |
 | `autostart` | `false` (default). `true` starts it when the panel comes `up` |
+| `onDemand` | `{ "idleMinutes": 15 }`: started by the first visit through the reverse proxy, stopped after that long without one — see [Starting on the first visit](#starting-on-the-first-visit) |
 | `env`, `envFile`, `dataEnvs` | environment. `envFile` is a `KEY=value` file (relative to `cwd`) that keeps secrets out of the config; a BOM or UTF-16 from a Windows editor is fine. `dataEnvs` is `NAME: path` — exported to the process **and** backed up, so a data directory is declared once. Precedence, lowest first: `env` < `envFile` < `dataEnvs` < `secretEnv` |
 | `secretEnv` | the **names** of secret variables; the values live in the workspace's `.secrets.json` (0600) — see [Secret environment](#secret-environment) |
 | `port`, `bind` | `port` enables the readiness wait, health checks and the conflict preflight. With no port the entry reads `running` once its process exists, and a command that cannot start shows `crashed` with the reason. `bind` is `local` (`127.0.0.1`, default), `lan` (`0.0.0.0`) or one IPv4 address of this machine, exposed to the program as `{host}`. In the form, **Custom** suggests the machine's first non-internal IPv4; check it if you use a VPN |
@@ -482,6 +483,27 @@ mistake a quiet nanny for a stopped one.
 
 `down` forces the panel only after the slowest configured stop has had its time (between 20 s and 10
 minutes), and even then ends only the panel's own pid — so a persistent entry survives that too.
+
+## Starting on the first visit
+
+An app you open now and then need not run all day. With `onDemand` and a [proxy route](./REVERSE_PROXY.md) to it, the
+first visit starts it, and it stops after `idleMinutes` without another (default 15, up to a week; `0` never stops it):
+
+```bash
+home-hosted edit wiki --set 'onDemand={"idleMinutes":30}'
+home-hosted edit wiki --set onDemand=null                  # only a person starts it again
+```
+
+The visitor sees a "Starting" page that opens the app once it answers. A program gets `503` with `Retry-After`.
+
+- **Only visits through the proxy count.** Someone using the app's own port neither wakes it nor keeps it running. An
+  open connection (a WebSocket, a long download) does keep it running.
+- **Work it does with nobody visiting ends with it**: a feed reader that fetches at night belongs on `autostart`.
+- **Search engines and scanners visit public names too.** Ask for a [sign-in](./REVERSE_PROXY.md#who-may-open-an-app)
+  and only people who passed it wake the app.
+- **Stopping it by hand lasts until the next visit.** Set `enabled` to `false` to keep it off.
+- It is not stopped during a deploy, while a running server lists it in `dependsOn`, or while the proxy is off.
+- The panel has to be up to start it. While the panel is down, a sleeping app answers `502`.
 
 ## Orphaned processes
 
