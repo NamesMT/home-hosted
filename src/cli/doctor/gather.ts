@@ -51,7 +51,7 @@ import { engineStatePath, PROXY_ID } from '#src/services/proxy-engine-process'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { isPublicHost } from '#src/shared/proxy-form'
 
-interface Workspace {
+interface LoadedWorkspace {
   id: string
   label: string
   store: WorkspaceStore
@@ -80,7 +80,7 @@ export function doctorChecks(): Check[] {
     found.load({ write: false })
     return found
   })
-  const workspaces = once((): Workspace[] => {
+  const workspaces = once((): LoadedWorkspace[] => {
     if (registry().configError !== null)
       throw new Error(`${paths.workspacesPath} cannot be used`)
     return registry().all().map(({ id, label }) => {
@@ -89,7 +89,7 @@ export function doctorChecks(): Check[] {
       return { id, label, store }
     })
   })
-  const usable = (): Workspace[] => workspaces().filter(workspace => workspace.store.configError === null)
+  const usable = (): LoadedWorkspace[] => workspaces().filter(workspace => workspace.store.configError === null)
   const globalSecrets = once(() => new SecretsStore(paths.globalSecretsPath, undefined, 'global'))
   const workspaceSecrets = (id: string): SecretsStore => new SecretsStore(paths.workspaceSecretsPath(id), undefined, 'workspace')
   const panel = once(() => readPanel(paths.workspacesPath))
