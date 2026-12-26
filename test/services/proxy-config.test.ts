@@ -139,7 +139,7 @@ describe('renderCaddyConfig', () => {
     expect(http.https_port).toBe(4443)
     expect(http.servers.https.listen).toEqual([':4443'])
     expect(http.servers.https.routes[0].match[0]).toEqual({ host: ['git.example.com'] })
-    expect(http.servers.https.routes[0].handle[0]).toEqual({ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:3000' }], stream_close_delay: '1h' })
+    expect(http.servers.https.routes[0].handle[0]).toEqual({ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:3000' }], headers: expect.anything() })
 
     expect(http.servers.http.listen).toEqual([':4480'])
     expect(http.servers.http.automatic_https).toEqual({ disable_redirects: true, skip: [] })
@@ -640,6 +640,21 @@ describe('boundPorts', () => {
   })
 })
 
+it('hides the sign-in cookie from an open route beside a guarded one', () => {
+  const base = { host: 'app.lan', upstreamTls: false, tls: 'off' } as const
+  const rendered = render({
+    config: config({}),
+    admin: unixAdmin,
+    engineDir: '/tmp/hh/engine',
+    manual: [],
+    gate: { dial: '127.0.0.1:3999', tls: false, secret: 's' },
+    routes: [{ ...base, path: '', dial: '127.0.0.1:4100', access: { signIn: true } }, { ...base, path: '/open', dial: '127.0.0.1:4200' }],
+  })
+  const { handle } = routesOf(rendered, 'http').find(route => JSON.stringify(route).includes('127.0.0.1:4200'))
+  const { search_regexp: pattern, replace } = handle.at(-1).headers.request.replace.Cookie[0]
+  expect('a=1; hh_gate=x.y; b=2'.replace(new RegExp(pattern), replace)).toBe('a=1; b=2')
+})
+
 describe('a server that starts on the first visit', () => {
   const rendered = (asleep: boolean) => render({
     config: config({}),
@@ -666,7 +681,7 @@ describe('a server that starts on the first visit', () => {
     const [first, ...routes] = routesOf(awake, 'http')
     expect(first).toEqual({ handle: [{ handler: 'vars', log_skip: true }] })
     const handlers = routes.find(route => JSON.stringify(route).includes('127.0.0.1:4100')).handle
-    expect(handlers.slice(-2)).toMatchObject([{ handler: 'vars', log_skip: false }, { handler: 'reverse_proxy' }])
+    expect(handlers.slice(-2)).toMatchObject([{ handler: 'vars', log_skip: false }, { handler: 'reverse_proxy', stream_close_delay: '5m' }])
     expect(JSON.stringify(routes.find(route => JSON.stringify(route).includes('127.0.0.1:4200')))).not.toContain('log_skip')
     expect((awake.apps as any).http.servers.http.logs).toEqual({ skip_unmapped_hosts: true, logger_names: { 'wiki.lan': ['visits0'] } })
     expect((awake.logging as any).logs.visits0).toMatchObject({ writer: { filename: '/tmp/hh/visits/wiki.lan.log' }, encoder: { fields: { request: { filter: 'delete' } } } })

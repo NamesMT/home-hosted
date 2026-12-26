@@ -17,7 +17,7 @@ import { logger } from '#src/helpers/logger'
 import { urlAfterMove } from '#src/helpers/moved-url'
 import { ERROR_RESPONSES, jsonBody, multipartFileBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { isLimited, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { guardIdentity } from '#src/middleware/auth'
 import { createBodyCeiling } from '#src/middleware/body-limit'
 import { isPortFree } from '#src/providers/port'
@@ -91,7 +91,7 @@ export function createSettingsRoute(deps: AppDeps) {
       c => c.json({
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
-        backups: narrowBackupsFor(deps.backups.view(), workspaceLimit(c)),
+        backups: narrowBackupsFor(deps.backups.view(), isLimited(c)),
         ui: deps.ui.status(),
       }),
     )
@@ -216,7 +216,7 @@ export function createSettingsRoute(deps: AppDeps) {
         // `control` is the listener live now; `targetUrl` is where it is about to be.
         control: buildControlView(settings, deps.auth, deps.controlServer.endpoint, deps.tls),
         host: settings.host,
-        backups: narrowBackupsFor(deps.backups.view(), workspaceLimit(c)),
+        backups: narrowBackupsFor(deps.backups.view(), isLimited(c)),
         ui: deps.ui.status(),
         rebinding: endpointChanged || proxyChanged || tlsChanged,
         targetUrl,

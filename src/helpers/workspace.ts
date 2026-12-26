@@ -62,6 +62,11 @@ export function mayReadJobLogs(c: Context): boolean {
   return guardIdentity(c)?.account?.servers === undefined
 }
 
+/** Whether the account is limited at all, to workspaces or to servers: what the whole panel printed is not for it. */
+export function isLimited(c: Context): boolean {
+  return workspaceLimit(c) !== null || !mayReadJobLogs(c)
+}
+
 export function limitAllows(limit: readonly string[] | null, workspaceId: string): boolean {
   return limit === null || limit.includes(workspaceId)
 }

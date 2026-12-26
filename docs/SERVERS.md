@@ -501,6 +501,7 @@ The visitor sees a "Starting" page that opens the app once it answers. A program
 - **Work it does with nobody visiting ends with it**: a feed reader that fetches at night belongs on `autostart`.
 - **Search engines and scanners visit public names too.** Ask for a [sign-in](./REVERSE_PROXY.md#who-may-open-an-app)
   and only people who passed it wake the app.
+- **Visits are counted per hostname**: two such servers at different paths of one hostname keep each other awake.
 - **Stopping it by hand lasts until the next visit.** Set `enabled` to `false` to keep it off.
 - It is not stopped during a deploy, while a running server lists it in `dependsOn`, or while the proxy is off.
 - The panel has to be up to start it. While the panel is down, a sleeping app answers `502`.

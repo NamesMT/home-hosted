@@ -43,7 +43,9 @@ export function createHealthRoute(deps: AppDeps) {
         // Detail is for a signed-in browser, a bearer credential, or the local channel's token (what `status`
         // holds); the status line stays public.
         const local = localControlRefusal(c, deps.runtimeToken) === null
-        const authenticated = local || requestIdentity(c, deps.auth).authenticated
+        const { authenticated: isKnown, account } = requestIdentity(c, deps.auth)
+        // An account that only opens apps learns nothing about the panel.
+        const authenticated = local || (isKnown && account?.scopes.every(scope => scope === 'apps') !== true)
 
         return c.json({
           status: broken.length > 0 ? 'degraded' : 'ok',

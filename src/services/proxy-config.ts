@@ -163,13 +163,13 @@ function matchFor(route: ProxyUpstreamRoute): Record<string, unknown> {
   return match
 }
 
-function proxyHandler(route: ProxyUpstreamRoute): Record<string, unknown> {
+function proxyHandler(route: ProxyUpstreamRoute, isAnyOnDemand: boolean): Record<string, unknown> {
   return {
     handler: 'reverse_proxy',
     upstreams: [{ dial: route.dial }],
-    // A new configuration would end every open socket at once, and waking one app is one.
-    stream_close_delay: '1h',
-    ...(route.access?.signIn === true ? WITHOUT_GATE_COOKIE : {}),
+    // Each sleep and wake is a new configuration, which would end every app's open sockets at once.
+    ...(isAnyOnDemand ? { stream_close_delay: '5m' } : {}),
+    ...WITHOUT_GATE_COOKIE,
     // Caddy decides https from the port alone, so a TLS upstream is said explicitly. Its certificate
     // is verified unless the route opted out (or it is the panel's own self-signed listener).
     ...(route.upstreamTls
@@ -213,9 +213,10 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   const plain = routes.filter(route => route.tls === 'off')
   const suffix = config.httpsPort === 443 ? '' : `:${config.httpsPort}`
 
-  /** The app, behind whatever guards it. */
-  const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), ...(route.onDemand?.asleep === true ? wakeHandlers(route, input.gate) : [...countVisit(route), proxyHandler(route)])], terminal: true })
   const counted = [...new Set(input.routes.filter(route => route.onDemand !== undefined).map(route => route.host))]
+
+  /** The app, behind whatever guards it. */
+  const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), ...(route.onDemand?.asleep === true ? wakeHandlers(route, input.gate) : [...countVisit(route), proxyHandler(route, counted.length > 0)])], terminal: true })
 
   const servers: Record<string, unknown> = {}
   if (managed.length > 0) {

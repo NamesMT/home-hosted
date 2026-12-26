@@ -110,5 +110,5 @@ export function visitLogs(hosts: readonly string[], fileOf: (host: string) => st
   }]))
 }
 
-/** Keeps the visitor's sign-in from the app: it has no use for it, and may log it. */
+/** Keeps the visitor's sign-in from every app: an open route on the same hostname gets the cookie too, and could use it. */
 export const WITHOUT_GATE_COOKIE = { headers: { request: { replace: { Cookie: [{ search_regexp: `(^|;\\s*)${GATE_COOKIE}=[^;]*`, replace: '' }] } } } }

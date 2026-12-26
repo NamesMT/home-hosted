@@ -51,6 +51,32 @@ describe('the sign-in in front of an app', () => {
     expect((await signIn({ id: 'guest', secret }, { 'x-hh-client': '198.51.100.7' })).status).toBe(200)
   })
 
+  it('signs in an account limited to one of two apps on a hostname', async () => {
+    const { created, engine, signIn } = await setup()
+    const server = { host: 'app.lan', target: 'server', workspace: 'default', access: { signIn: true } } as const
+    created.proxy.update({ routes: [{ ...server, id: 'app', server: 'a' }, { ...server, id: 'wiki', path: '/wiki', server: 'b' }] })
+    const { secret } = created.globalSecrets.createAccount({ id: 'sam', scopes: ['apps'], servers: ['b'] })
+    const answer = await signIn({ id: 'sam', secret })
+    expect(answer.status).toBe(200)
+    const check = async (route: string) => (await created.app.request('/_gate/check', { headers: { ...engine, 'x-hh-route': route, 'cookie': answer.headers.get('set-cookie')!.split(';')[0]! } })).status
+    expect([await check('wiki'), await check('app')]).toEqual([204, 403])
+  })
+
+  it('opens nothing while the panel has its first-run secret, and says so only to an account', async () => {
+    const { created, secret, signIn } = await setup()
+    vi.spyOn(created.auth, 'usingDefaultPassword', 'get').mockReturnValue(true)
+    expect(await (await signIn({ id: 'guest', secret })).text()).toContain('first-run secret')
+    expect(await (await signIn({ id: 'guest', secret: 'wrong' })).text()).not.toContain('first-run secret')
+  })
+
+  it('tells an account that only opens apps nothing about the panel\'s servers', async () => {
+    const { created, secret } = await setup()
+    const reader = created.globalSecrets.createAccount({ id: 'reader', scopes: ['read'] })
+    const health = async (credential: string) => await (await created.app.request('/healthz', { headers: { authorization: `Bearer ${credential}` } })).json()
+    expect(await health(`guest:${secret}`)).not.toHaveProperty('servers')
+    expect(await health(`reader:${reader.secret}`)).toHaveProperty('servers')
+  })
+
   it('refuses another site\'s form, and an account without `apps`', async () => {
     const { created, secret, signIn } = await setup()
     expect((await signIn({ id: 'guest', secret }, { origin: 'https://evil.example' })).status).toBe(403)

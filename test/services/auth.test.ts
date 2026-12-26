@@ -201,6 +201,30 @@ describe('auth service', () => {
     expect(auth.login('default', 'a-good-password', '10.0.0.2').ok).toBe(true)
   })
 
+  it('locks nobody out of the panel over guesses at an app', async () => {
+    const { auth, secrets } = await makeAuth({ maxLoginAttempts: 1000 })
+    seedAccount(auth, secrets, 'a-good-password')
+    let status = 0
+    for (let index = 0; index < 200 && status !== 429; index++) {
+      const guess = auth.verifyCredentials('default', 'bad', '127.0.0.1', '', 'app')
+      status = guess.ok ? 200 : guess.status
+    }
+    expect(status, 'the apps have a budget too').toBe(429)
+    expect(auth.login('default', 'a-good-password', '127.0.0.1').ok).toBe(true)
+  })
+
+  it('counts an IPv6 network as one guesser', async () => {
+    const { auth, secrets } = await makeAuth({ maxLoginAttempts: 2, lockoutMs: 60000 })
+    seedAccount(auth, secrets, 'a-good-password')
+    auth.login('default', 'bad', '2001:db8:0:1::1')
+    auth.login('default', 'bad', '2001:DB8::1:aaaa:0:0:2')
+    expect(auth.login('default', 'a-good-password', '2001:db8:0:1:ffff::3')).toMatchObject({ status: 429 })
+    expect(auth.login('default', 'a-good-password', '2001:db8:0:2::1').ok).toBe(true)
+    for (const address of ['::ffff:10.0.0.1', '::ffff:10.0.0.1', '::ffff:10.0.0.2'])
+      auth.login('default', 'bad', address)
+    expect(auth.login('default', 'a-good-password', '::ffff:10.0.0.2').ok, 'IPv4 written as IPv6 is one address').toBe(true)
+  })
+
   it('invalidates the sessions of the account whose secret changed, and no others', async () => {
     const { auth, secrets } = await makeAuth()
     seedAccount(auth, secrets, 'a-good-password')

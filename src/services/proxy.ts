@@ -43,6 +43,7 @@ import { adminBlock, boundPorts, renderCaddyConfig } from '#src/services/proxy-c
 import { challengeAuth, DnsAccounts, groupDns01Policies } from '#src/services/proxy-dns01'
 import { EngineBinary } from '#src/services/proxy-engine-binary'
 import { EngineProcess, PROXY_ID, READY_TIMEOUT_MS } from '#src/services/proxy-engine-process'
+import { guardHandlers } from '#src/services/proxy-gate'
 import { appliedRecordPath, assertPortsFree, recordApplied } from '#src/services/proxy-ports'
 import { documentUpstreams, engineRoutes, panelServingRouteIds, resolveRoutes } from '#src/services/proxy-routes'
 import { EngineFactsCache, engineStatus, proxyStatus } from '#src/services/proxy-status'
@@ -101,6 +102,8 @@ export interface ProxyServiceOptions {
  * The panel-wide reverse proxy, run under a nanny so a panel restart never drops the public socket.
  * Configuration goes through the atomic `POST /load`, so one that fails leaves the running one.
  */
+const configText = (rendered: Record<string, unknown>): string => `${JSON.stringify(rendered, null, 2)}\n`
+
 export class ProxyService {
   private admin: ProxyAdminTransport | null = null
   private lastError: string | null = null
@@ -206,13 +209,18 @@ export class ProxyService {
     return this.gate ??= gateSecrets(this.options.gateSecretsPath ?? proxyGateSecretsPath)
   }
 
+  /** The settings of the last accepted configuration; `null` until this process applied one. */
+  private appliedSettings: string | null = null
+
   get visitsDir(): string {
     return path.join(this.options.stateDir, 'visits')
   }
 
-  /** The routes a running engine serves. */
+  /** The routes, while the engine runs exactly the configuration they make: only then does it count their visits. */
   servedRoutes(): readonly ProxyRoute[] {
-    return this.config.enabled && this.status().state === 'running' ? this.config.routes : []
+    if (!this.config.enabled || this.engineDiffers || this.status().state !== 'running' || !fs.existsSync(this.options.configPath))
+      return []
+    return fs.readFileSync(this.options.configPath, 'utf8') === configText(this.render(this.withheld().routes)) ? this.config.routes : []
   }
 
   /** Requests in progress by upstream address; `null` when the engine does not answer. */
@@ -452,11 +460,11 @@ export class ProxyService {
   }
 
   /** Renders the current route table and applies it; the engine keeps serving on failure. */
-  apply(options: { force?: boolean } = {}): Promise<void> {
+  apply(options: { force?: boolean, isSync?: boolean } = {}): Promise<void> {
     return this.exclusive(() => this.applyNow(options))
   }
 
-  private async applyNow(options: { force?: boolean } = {}): Promise<void> {
+  private async applyNow(options: { force?: boolean, isSync?: boolean } = {}): Promise<void> {
     if (!this.config.enabled || !this.installed())
       return
     // Resolve first: publishing a route on a guess about where it dials is what the exposure rule prevents.
@@ -473,7 +481,7 @@ export class ProxyService {
     const signature = this.syncSignature()
     const { blocked, routes } = this.withheld()
     const rendered = this.render(routes)
-    const text = `${JSON.stringify(rendered, null, 2)}\n`
+    const text = configText(rendered)
     if (options.force !== true && !this.engineDiffers && fs.existsSync(this.options.configPath) && fs.readFileSync(this.options.configPath, 'utf8') === text) {
       this.certificateSignature = signature
       this.lastError = blocked
@@ -489,7 +497,7 @@ export class ProxyService {
     await this.load(rendered, options.force === true)
 
     // Only now is this the configuration: the boot file never holds a revision the engine refused.
-    this.rememberConfig(text)
+    this.rememberConfig(text, options.isSync === true)
     this.engineMatchesFile()
     this.recordApplied(rendered)
     this.certificateSignature = signature
@@ -618,12 +626,16 @@ export class ProxyService {
   }
 
   /** Advances `previous.json` only for a configuration the engine accepted. */
-  private rememberConfig(text: string): void {
+  private rememberConfig(text: string, isSync: boolean): void {
+    const settings = JSON.stringify(this.config)
+    // A server that went to sleep or a new certificate is no change of the owner's to go back on.
+    const isOwnersChange = !isSync || (this.appliedSettings ?? settings) !== settings
+    this.appliedSettings = settings
     // 0600: the generated configuration carries the DNS-01 challenge password in
     // cleartext, because the engine has to read it. The engine runs as this user.
     const current = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
     // The same revision applied again must not push out the one a revert goes back to.
-    if (current !== null && current !== text)
+    if (isOwnersChange && current !== null && current !== text)
       writeFileAtomic(this.options.previousConfigPath, current, { mode: 0o600 })
     writeFileAtomic(this.options.configPath, text, { mode: 0o600 })
   }
@@ -696,7 +708,7 @@ export class ProxyService {
     if (Date.now() < this.nextSyncAttemptAt)
       return
     try {
-      await this.apply()
+      await this.apply({ isSync: true })
       if (this.servesUnguardedPanel())
         throw new Error('the engine still serves the control panel, which nothing guards — stop the reverse proxy')
       this.certificateSignature = signature
@@ -752,6 +764,7 @@ export class ProxyService {
     await this.primeDocument(restored)
     await this.assertPortsFree(...boundPorts(restored))
     this.assertExposable(this.withheld().blocked)
+    this.assertGuarded(restored)
 
     await this.load(restored)
 
@@ -765,6 +778,17 @@ export class ProxyService {
     else writeFileAtomic(this.options.previousConfigPath, current, { mode: 0o600 })
     this.lastError = null
     this.options.onStateChange()
+  }
+
+  /** An earlier configuration may be from before a route asked for a sign-in: nobody would see it open again. */
+  private assertGuarded(document: unknown): void {
+    const text = JSON.stringify(document)
+    const served = new Set(documentUpstreams(document).flatMap(({ hosts }) => hosts.map(routeHostKey)))
+    const routes = this.engineRoutes()
+    const gate = this.gateInput(routes)
+    const open = routes.filter(route => served.has(routeHostKey(route.host)) && guardHandlers(route, gate).some(handler => !text.includes(JSON.stringify(handler))))
+    if (open.length > 0)
+      throw new DetailedError(`the earlier configuration does not guard ${[...new Set(open.map(({ host }) => host))].join(', ')} as its route now asks — change the routes instead`, { statusCode: 409, code: 'PROXY_EXPOSURE_BLOCKED' })
   }
 
   /**
@@ -926,7 +950,7 @@ export class ProxyService {
     ensureStateDir(this.options.engineDir, 0o700)
     // The engine boots from this file; `previous.json` advances only once it is accepted, and a failed
     // start puts back what was there.
-    const text = `${JSON.stringify(rendered, null, 2)}\n`
+    const text = configText(rendered)
     const servedBefore = fs.existsSync(this.options.configPath) ? fs.readFileSync(this.options.configPath, 'utf8') : null
     writeFileAtomic(this.options.configPath, text, { mode: 0o600 })
     writeFileAtomic(this.options.adminPath, `${JSON.stringify(admin)}\n`, { mode: 0o600 })
@@ -965,6 +989,7 @@ export class ProxyService {
     this.engineMatchesFile()
     this.recordApplied(rendered)
     this.certificateSignature = signature
+    this.appliedSettings = JSON.stringify(this.config)
     this.lastError = null
     this.forgetEngineFacts()
     logger.info(`proxy:    ${this.engine.info.label} serving on :${this.config.httpPort} and :${this.config.httpsPort}`)

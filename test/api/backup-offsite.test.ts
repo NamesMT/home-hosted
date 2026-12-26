@@ -26,6 +26,16 @@ async function save(created: Fixture, offsite: Record<string, unknown>, headers:
 const GOOD = { enabled: true, command: 'rclone', args: ['copy', '{archive}', 'remote:backups'] }
 
 describe('the off-site copy setting', () => {
+  it('stays with the whole panel: an account limited to servers does not see it', async () => {
+    const created = await app('admin-password')
+    const owner = created.globalSecrets.createAccount({ id: 'owner', scopes: ['admin', 'config', 'read'] })
+    expect((await save(created, GOOD, { authorization: `Bearer owner:${owner.secret}` })).status).toBe(200)
+    const { secret } = created.globalSecrets.createAccount({ id: 'sam', scopes: ['read'], servers: ['a'] })
+    const headers = { authorization: `Bearer sam:${secret}` }
+    for (const path of ['/api/settings', '/api/state'])
+      expect(JSON.stringify(await (await created.app.request(path, { headers })).json()), path).not.toContain('rclone')
+  })
+
   it('merges key by key, and answers with every field', async () => {
     const created = await app()
     expect((await save(created, GOOD)).status).toBe(200)

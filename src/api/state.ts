@@ -7,7 +7,7 @@ import { appFactory } from '#src/helpers/factory'
 import { jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
 import { appVersion } from '#src/helpers/version'
-import { workspaceLimit } from '#src/helpers/workspace'
+import { isLimited, workspaceLimit } from '#src/helpers/workspace'
 import { requestIdentity } from '#src/middleware/auth'
 import { narrowStateFor } from '#src/services/state'
 import { appStateSchema, metaViewSchema, SSE_EVENT_NAMES } from '#src/shared/contracts'
@@ -60,7 +60,7 @@ export function createStateRoute(deps: AppDeps) {
       validate('query', stateQuery),
       (c) => {
         // A workspace-limited credential gets only its own workspaces (`narrowStateFor`).
-        return c.json(narrowStateFor(deps.panel.getState(), workspaceLimit(c)))
+        return c.json(narrowStateFor(deps.panel.getState(), workspaceLimit(c), isLimited(c)))
       },
     )
 

@@ -77,6 +77,6 @@ describe('what the engine runs before an app', () => {
 it('tells an address or a range from anything else', () => {
   for (const network of ['10.0.0.1', '192.168.1.0/24', '0.0.0.0/0', '::1', 'fd00::/8', '2001:db8::1'])
     expect(isNetwork(network), network).toBe(true)
-  for (const network of ['', 'lan', '10.0.0', '10.0.0.0/33', '10.0.0.256', '10.0.0.0/8/8', '10.0.0.0.', 'fd00::/129', 'fe80::1%eth0', '1.2.3.4/', ':::'])
+  for (const network of ['', 'lan', '10.0.0', '10.0.0.0/33', '10.0.0.256', '192.168.01.0/24', '10.0.0.0/08', 'fe80::1/064', '10.0.0.0/8/8', '10.0.0.0.', 'fd00::/129', 'fe80::1%eth0', '1.2.3.4/', ':::'])
     expect(isNetwork(network), network).toBe(false)
 })

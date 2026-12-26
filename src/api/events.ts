@@ -8,7 +8,7 @@ import { resumePoint, serveEventStream } from '#src/helpers/event-stream'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, sseResponse } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { mayReadLog, requireWorkspace, workspaceLimit } from '#src/helpers/workspace'
+import { isLimited, mayReadLog, requireWorkspace, workspaceLimit } from '#src/helpers/workspace'
 import { serverKey } from '#src/services/events'
 import { narrowStateFor } from '#src/services/state'
 import { lazy } from '#src/shared/lazy'
@@ -91,7 +91,7 @@ export function createEventsRoute(deps: AppDeps) {
             if (!includeLogs && message.type === 'log')
               return null
             if (message.type === 'hello' || message.type === 'state')
-              return { ...message, state: narrowStateFor(message.state, limit) }
+              return { ...message, state: narrowStateFor(message.state, limit, isLimited(c)) }
             // A limited credential sees server and log frames only for the workspaces it names.
             if (limit !== null && 'workspaceId' in message && message.workspaceId !== undefined && !limit.includes(message.workspaceId))
               return null
@@ -102,7 +102,7 @@ export function createEventsRoute(deps: AppDeps) {
               return null
             return message
           }
-          const hello: SseMessage = { type: 'hello', ts: Date.now(), state: narrowStateFor(deps.panel.getState(), limit) }
+          const hello: SseMessage = { type: 'hello', ts: Date.now(), state: narrowStateFor(deps.panel.getState(), limit, isLimited(c)) }
 
           // Synchronous from the first send to the subscription, so `hello` is always first. A fresh stream
           // subscribes first so a frame published as it opens is queued, not dropped.

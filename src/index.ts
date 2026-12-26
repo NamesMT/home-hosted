@@ -351,7 +351,7 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     onLoadPending: (workspaceId, serverId, dumpDir) => panel?.stagePendingLoad(workspaceId, serverId, dumpDir),
   })
 
-  const visits = new Visits({ workspaces: () => panel?.workspaces() ?? [], routes: () => proxy.servedRoutes(), inProgress: () => proxy.inProgress(), dir: proxy.visitsDir })
+  const visits = new Visits({ workspaces: () => panel?.workspaces() ?? [], routes: () => proxy.servedRoutes(), inProgress: () => proxy.inProgress(), applyRoutes: () => void proxy.apply().catch((error: unknown) => logger.warn(`proxy:    could not apply the routes for a visitor: ${errorMessage(error)}`)), dir: proxy.visitsDir })
 
   panel = new PanelService({
     registry,

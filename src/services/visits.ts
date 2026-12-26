@@ -36,8 +36,10 @@ interface VisitedWorkspace {
 
 export interface VisitsOptions {
   workspaces: () => readonly VisitedWorkspace[]
-  /** The routes the engine serves now; empty while it does not run. */
+  /** The routes the engine serves now; empty while it does not run them as they are set. */
   routes: () => readonly ProxyRoute[]
+  /** The engine still sends visitors of a running server here, as after a revert. */
+  applyRoutes: () => void
   /** Requests in progress by upstream address; `null` when the engine does not say. */
   inProgress: () => Promise<Map<string, number> | null>
   dir: string
@@ -57,13 +59,19 @@ export class Visits {
     const view = supervisor?.views().find(({ id }) => id === serverId)
     if (supervisor === undefined || view === undefined || !waitsForVisit(view.config))
       return 'unknown'
-    if (view.status !== 'stopped' && view.status !== 'crashed')
+    const hasFailed = view.status === 'crashed' || view.status === 'conflict'
+    const isUp = view.status === 'running'
+    if ((view.status !== 'stopped' && !hasFailed && !isUp) || view.deploy?.running === true)
       return 'starting'
     const key = serverKey(workspaceId, serverId)
     const last = this.tried.get(key)
     if (last !== undefined && now - last < RETRY_MS)
-      return view.status === 'crashed' ? 'failed' : 'starting'
+      return hasFailed ? 'failed' : 'starting'
     this.tried.set(key, now)
+    if (isUp) {
+      this.options.applyRoutes()
+      return 'starting'
+    }
     void supervisor.start(serverId, { actor: 'policy' }).then((result) => {
       if (!result.ok)
         logger.warn(`${key} did not start for a visit: ${result.error ?? 'unknown'}`)
@@ -89,6 +97,8 @@ export class Visits {
   }
 
   private async stopIdle(now: number): Promise<void> {
+    if (!this.options.workspaces().some(({ supervisor }) => supervisor.views().some(view => view.config.onDemand != null && view.status === 'running')))
+      return
     const routes = this.options.routes().filter(route => route.enabled && route.target === 'server')
     const due = this.options.workspaces().flatMap(({ id: workspaceId, supervisor }) => {
       const views = supervisor.views()

@@ -469,7 +469,7 @@ const routeFields = {
   get 'path?'() { return type('string').describe('only this path prefix of the host; empty is the whole host') },
   get 'tls?'() { return type('"auto" | "off" | "manual"').describe('auto gets a certificate, off serves plain HTTP, manual uses an uploaded pair') },
   get 'enabled?'() { return type('boolean').describe('false keeps the route without serving it') },
-  get 'access?'() { return proxyRouteAccessSchema.describe('who may open it, instead of everyone: `signIn` asks for a panel account with the `apps` scope, `networks` (addresses, CIDR ranges) get in without. Replaces the rule as a whole; only the user can take it away, in the panel') },
+  get 'access?'() { return proxyRouteAccessSchema.describe('who may open it, instead of everyone: `signIn` asks for a panel account with the `apps` scope, `networks` (addresses, CIDR ranges) get in without. Replaces the rule as a whole. Never loosen one, or remove its route, unless the user asked') },
 } as const
 
 /** The API's fields for a tool's: which target it is follows from `server` or `url`. */

@@ -21,15 +21,17 @@ function setup(overrides: { status?: string, onDemand?: object | null, enabled?:
   }
   const start = vi.fn(async () => ({ ok: true }))
   const stop = vi.fn(async () => ({ ok: true }))
+  const applyRoutes = vi.fn()
   const inProgress = vi.fn(async (): Promise<Map<string, number> | null> => new Map())
   const visits = new Visits({
     workspaces: () => [{ id: 'default', supervisor: { views: () => [view, ...(overrides.others ?? [])] as unknown as ServerView[], start: start as never, stop: stop as never } }],
     routes: () => (overrides.routes ?? [{ enabled: true, target: 'server', workspace: 'default', server: 'wiki', host: 'wiki.lan' }]) as ProxyRoute[],
     inProgress,
+    applyRoutes,
     dir,
   })
   const visit = () => fs.appendFileSync(visitsFile(dir, 'wiki.lan'), '{"status":200}\n')
-  return { view, start, stop, inProgress, visits, visit }
+  return { view, start, stop, applyRoutes, inProgress, visits, visit }
 }
 
 describe('a server started by its visitors', () => {
@@ -42,6 +44,25 @@ describe('a server started by its visitors', () => {
     expect(visits.wake('default', 'wiki', 2000)).toBe('failed')
     expect(visits.wake('default', 'wiki', 31_000)).toBe('starting')
     expect(start).toHaveBeenCalledTimes(2)
+  })
+
+  it('is tried again after its port was taken, and waits for a deploy', () => {
+    const { visits, start, view } = setup({ status: 'conflict' })
+    expect(visits.wake('default', 'wiki', 0)).toBe('starting')
+    expect(visits.wake('default', 'wiki', 1000)).toBe('failed')
+    visits.wake('default', 'wiki', 31_000)
+    expect(start).toHaveBeenCalledTimes(2)
+    view.deploy = { running: true }
+    visits.wake('default', 'wiki', 62_000)
+    expect(start).toHaveBeenCalledTimes(2)
+  })
+
+  it('brings the engine in line when it still sends visitors of a running server here', () => {
+    const { visits, start, applyRoutes } = setup()
+    visits.wake('default', 'wiki', 0)
+    visits.wake('default', 'wiki', 1000)
+    expect(applyRoutes).toHaveBeenCalledOnce()
+    expect(start).not.toHaveBeenCalled()
   })
 
   it.each([{ onDemand: null }, { enabled: false }])('is not started with %o', (overrides) => {

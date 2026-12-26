@@ -1,6 +1,7 @@
 import type { AccountRecord, ApiTokenScope, SecretsStore, TemporaryAccess } from '#src/config/secrets'
 import type { AccountView, AuthConfig, SessionView } from '#src/shared/contracts'
 import crypto from 'node:crypto'
+import { isIP } from 'node:net'
 import { invocation } from '#src/cli/io'
 import { accountIdProblem, API_TOKEN_SCOPES } from '#src/config/secrets'
 import { parseCookies } from '#src/helpers/cookies'
@@ -94,13 +95,33 @@ export function bearerToken(header: string | null | undefined): string | null {
   return token.length > 0 ? token : null
 }
 
+interface Guesses {
+  attempts: Map<string, AttemptRecord>
+  /** Everyone's together, in the current window. */
+  failures: { count: number, windowStart: number }
+}
+const newGuesses = (): Guesses => ({ attempts: new Map(), failures: { count: 0, windowStart: 0 } })
+
+/** Who is guessing. An IPv6 network is one guesser: its owner has every address in it. */
+function guesserKey(ip: string | null): string {
+  if (ip === null || isIP(ip) !== 6 || ip.includes('%'))
+    return ip ?? 'unknown'
+  const [head, tail] = new URL(`http://[${ip}]/`).hostname.slice(1, -1).split('::')
+  const start = head!.split(':').filter(Boolean)
+  const end = tail?.split(':').filter(Boolean) ?? []
+  const network = [...start, ...Array.from({ length: 8 - start.length - end.length }).fill('0'), ...end].slice(0, 4)
+  // Loopback, and an IPv4 address written as IPv6.
+  return network.every(group => group === '0') ? ip : `${network.join(':')}::/64`
+}
+
 /**
  * Authentication for the control panel: a session cookie or an account bearer credential, with the
  * same authority. Sessions live only in memory, so restarting `up` signs everyone out.
  */
 export class AuthService {
   private readonly sessions = new Map<string, SessionRecord>()
-  private readonly attempts = new Map<string, AttemptRecord>()
+  /** Apart, so guessing at an app that anyone can reach locks nobody out of the panel. */
+  private readonly guesses: Record<'panel' | 'app', Guesses> = { panel: newGuesses(), app: newGuesses() }
   private readonly listeners = new Set<() => void>()
   private readonly timer: NodeJS.Timeout
   private readonly limits: Required<AuthLimits>
@@ -111,7 +132,6 @@ export class AuthService {
   /** Wrong codes in a row with one secret (`hash`), the pause they caused, and the last code accepted, per account. */
   private readonly codes = new Map<string, { hash: string, failures: number, blocks: number, blockedUntil: number, lastStep: number }>()
   private readonly setups = new Map<string, { secret: string, hash: string, until: number, failures: number }>()
-  private globalFailures = { count: 0, windowStart: 0 }
 
   constructor(
     private readonly secrets: SecretsStore,
@@ -209,14 +229,15 @@ export class AuthService {
       return null
 
     // Locked out: refuse without hashing — the hashing is the cost being protected.
-    const key = ip ?? 'unknown'
+    const key = guesserKey(ip)
     const now = Date.now()
-    const attempt = this.attempts.get(key)
+    const { panel } = this.guesses
+    const attempt = panel.attempts.get(key)
     if (ip !== null && attempt !== undefined && attempt.blockedUntil > now)
       return null
 
     if (!this.secrets.verifyAccountSecret(id, secret)) {
-      this.recordFailure(key, attempt)
+      this.recordFailure(panel, key, attempt)
       return null
     }
 
@@ -226,7 +247,7 @@ export class AuthService {
       return null
 
     if (ip !== null && attempt !== undefined)
-      this.attempts.delete(key)
+      panel.attempts.delete(key)
 
     return account !== null && account.enabled ? account : null
   }
@@ -377,10 +398,11 @@ export class AuthService {
   }
 
   /** The account these credentials sign in, or why not, with every limit on guessing. Starts no session. */
-  verifyCredentials(id: string, secret: string, ip: string | null, code = ''): { ok: true, account: AccountRecord } | SignInRefusal {
-    const key = ip ?? 'unknown'
+  verifyCredentials(id: string, secret: string, ip: string | null, code = '', door: 'panel' | 'app' = 'panel'): { ok: true, account: AccountRecord } | SignInRefusal {
+    const key = guesserKey(ip)
     const now = Date.now()
-    const attempt = this.attempts.get(key)
+    const guesses = this.guesses[door]
+    const attempt = guesses.attempts.get(key)
 
     if (attempt && attempt.blockedUntil > now) {
       const retryAfterMs = attempt.blockedUntil - now
@@ -393,16 +415,16 @@ export class AuthService {
       }
     }
 
-    // Once the panel-wide budget is spent nobody is checked, a correct guess included, or it bounds nothing.
-    if (now - this.globalFailures.windowStart >= this.limits.globalFailureWindowMs)
-      this.globalFailures = { count: 0, windowStart: now }
-    if (this.globalFailures.count >= this.limits.globalFailureBudget) {
-      const retryAfterMs = this.globalFailures.windowStart + this.limits.globalFailureWindowMs - now
+    // Once the budget for everyone is spent nobody is checked, a correct guess included, or it bounds nothing.
+    if (now - guesses.failures.windowStart >= this.limits.globalFailureWindowMs)
+      guesses.failures = { count: 0, windowStart: now }
+    if (guesses.failures.count >= this.limits.globalFailureBudget) {
+      const retryAfterMs = guesses.failures.windowStart + this.limits.globalFailureWindowMs - now
       return {
         ok: false,
         status: 429,
         code: 'LOGIN_THROTTLED',
-        error: `too many failed sign-ins on this panel, retry in ${Math.ceil(retryAfterMs / 1000)}s (or run \`${invocation()} account reset\` on the machine)`,
+        error: `too many failed sign-ins ${door === 'app' ? 'to the apps of' : 'on'} this panel, retry in ${Math.ceil(retryAfterMs / 1000)}s${door === 'app' ? '' : ` (or run \`${invocation()} account reset\` on the machine)`}`,
         retryAfterMs,
       }
     }
@@ -415,8 +437,8 @@ export class AuthService {
     const account = this.secrets.account(id)
     const verified = this.secrets.verifyAccountSecret(id, secret)
     if (account === null || !verified) {
-      this.globalFailures.count += 1
-      this.recordFailure(key, attempt)
+      guesses.failures.count += 1
+      this.recordFailure(guesses, key, attempt)
       return { ok: false, status: 401, code: 'LOGIN_FAILED', error: 'invalid account id or secret' }
     }
 
@@ -427,14 +449,14 @@ export class AuthService {
       if (refused !== null) {
         // A refusal by the pause says nothing about the code.
         if (refused.status === 401) {
-          this.globalFailures.count += 1
-          this.recordFailure(key, attempt)
+          guesses.failures.count += 1
+          this.recordFailure(guesses, key, attempt)
         }
         return { ok: false, ...refused }
       }
     }
 
-    this.attempts.delete(key)
+    guesses.attempts.delete(key)
     // A sign-in is a use; best-effort, as for a bearer request.
     try {
       this.secrets.markAccountUsed(account.id, now)
@@ -528,12 +550,12 @@ export class AuthService {
   }
 
   /** Counts one failed guess; at the limit the address is locked out, twice as long each time. */
-  private recordFailure(key: string, attempt: AttemptRecord | undefined): void {
+  private recordFailure(guesses: Guesses, key: string, attempt: AttemptRecord | undefined): void {
     const { maxLoginAttempts, lockoutMs } = this.getConfig()
     const failures = (attempt?.failures ?? 0) + 1
     const blocks = attempt?.blocks ?? 0
     const now = Date.now()
-    this.recordAttempt(key, failures >= maxLoginAttempts
+    this.recordAttempt(guesses.attempts, key, failures >= maxLoginAttempts
       ? { failures: 0, blockedUntil: now + Math.min(lockoutMs * 2 ** blocks, MAX_LOCKOUT_MS), blocks: blocks + 1, lastAttemptAt: now }
       : { failures, blockedUntil: 0, blocks, lastAttemptAt: now })
   }
@@ -542,19 +564,19 @@ export class AuthService {
    * Bounded on insert, since a client-chosen key could grow the map between sweeps. Re-inserting
    * keeps last-attempt order, so the first key is always the stalest.
    */
-  private recordAttempt(key: string, record: AttemptRecord): void {
-    this.attempts.delete(key)
-    while (this.attempts.size >= this.limits.maxAttemptRecords) {
-      const oldest = this.attempts.keys().next()
+  private recordAttempt(attempts: Guesses['attempts'], key: string, record: AttemptRecord): void {
+    attempts.delete(key)
+    while (attempts.size >= this.limits.maxAttemptRecords) {
+      const oldest = attempts.keys().next()
       if (oldest.done === true)
         break
-      this.attempts.delete(oldest.value)
+      attempts.delete(oldest.value)
     }
-    this.attempts.set(key, record)
+    attempts.set(key, record)
   }
 
   attemptRecords(): number {
-    return this.attempts.size
+    return this.guesses.panel.attempts.size
   }
 
   logout(token: string | null): void {
@@ -622,16 +644,11 @@ export class AuthService {
       if (session.expiresAt <= now)
         this.sessions.delete(token)
     }
-    for (const [key, attempt] of this.attempts) {
-      if (now - attempt.lastAttemptAt >= ATTEMPT_RECORD_TTL_MS)
-        this.attempts.delete(key)
-    }
-
-    if (this.attempts.size > this.limits.maxAttemptRecords) {
-      const oldest = [...this.attempts.entries()]
-        .sort((a, b) => a[1].lastAttemptAt - b[1].lastAttemptAt)
-        .slice(0, this.attempts.size - this.limits.maxAttemptRecords)
-      for (const [key] of oldest) this.attempts.delete(key)
+    for (const { attempts } of Object.values(this.guesses)) {
+      for (const [key, attempt] of attempts) {
+        if (now - attempt.lastAttemptAt >= ATTEMPT_RECORD_TTL_MS)
+          attempts.delete(key)
+      }
     }
   }
 }

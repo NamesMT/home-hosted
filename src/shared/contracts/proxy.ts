@@ -13,7 +13,6 @@ export type ProxyTarget = typeof proxyTargetSchema.infer
 const proxyTlsModeSchema = lazy(() => type.enumerated('auto', 'off', 'manual'))
 export type ProxyTlsMode = typeof proxyTlsModeSchema.infer
 
-/** One public hostname and where it goes; routes are panel-wide, so a server target names its workspace too. */
 /**
  * Who may open a route: whoever comes from one of `networks`, and with `signIn` whoever signs in with a
  * panel account that holds `apps`. At least one of the two.
@@ -25,6 +24,7 @@ export const proxyRouteAccessSchema = lazy(() => type({
 }).onUndeclaredKey('reject'))
 export type ProxyRouteAccess = typeof proxyRouteAccessSchema.infer
 
+/** One public hostname and where it goes; routes are panel-wide, so a server target names its workspace too. */
 export const proxyRouteSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'host': '/^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/',

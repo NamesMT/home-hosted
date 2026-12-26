@@ -10,12 +10,12 @@ export interface DnsAccountCheck {
   hasCredentials: boolean
 }
 
-/** An IPv4 or IPv6 address, or a CIDR range. */
+/** An IPv4 or IPv6 address, or a CIDR range. The engine refuses its whole configuration over a leading zero. */
 export function isNetwork(value: string): boolean {
   const [address, bits, ...rest] = value.split('/')
-  const v4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/.test(address!)
+  const v4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/.test(address!)
   const v6 = !v4 && address!.includes(':') && /^[\da-f:.]+$/i.test(address!) && URL.canParse(`http://[${address}]/`)
-  return (v4 || v6) && rest.length === 0 && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (v4 ? 32 : 128)))
+  return (v4 || v6) && rest.length === 0 && (bits === undefined || (/^(?:0|[1-9]\d{0,2})$/.test(bits) && Number(bits) <= (v4 ? 32 : 128)))
 }
 
 /** Cross-field problems ArkType cannot see, reported by the API before a save. */

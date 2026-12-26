@@ -109,7 +109,7 @@ home-hosted proxy edit jellyfin --open                           # everyone agai
 - **`networks`** lets addresses and ranges in with no sign-in. Without `signIn`, everyone else is refused. Behind a CDN or
   a tunnel every visitor has *its* address, so do not list that one.
 - A sign-in lasts 7 days, for that hostname, through panel restarts. Any change to the account ends it, and
-  `/.home-hosted/sign-out` on the app's hostname signs out.
+  `/.home-hosted/sign-out` on the app's hostname signs out. An open WebSocket stays until it closes.
 - **While the panel is down, a route with `signIn` answers `502`**: nobody could check the visitor. Open routes and
   `networks` keep working.
 - **A program cannot sign in** (a phone app, a Git client, a webhook). Let its network in, or give the path it
@@ -123,6 +123,9 @@ home-hosted proxy edit jellyfin --open                           # everyone agai
 A server with [`onDemand`](./SERVERS.md#starting-on-the-first-visit) is started by the first visitor of its route and
 stopped when nobody comes. Its route reads "asleep" meanwhile. Visits are counted from a log per hostname under
 `.hh/.proxy/state/visits/` that holds times and status codes, not addresses or pages.
+
+Each start and stop loads a new engine configuration. So that this does not cut every app's open connections at once,
+they get 5 minutes to end while any route leads to such a server; that includes those of a route you just closed off.
 
 ## HTTPS
 

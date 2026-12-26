@@ -140,16 +140,20 @@ export function createGateRoute(deps: AppDeps) {
       createBodyCeiling(4096, 'the login request is too large', 'PAYLOAD_TOO_LARGE'),
       validate('json', loginSchema),
       (c) => {
-        const { route, host, client, isTls, secrets } = visitOf(c)
+        const { host, client, isTls, secrets } = visitOf(c)
         const origin = c.req.header('origin')
         if (origin !== undefined && (!URL.canParse(origin) || routeHostKey(new URL(origin).hostname) !== host))
           throw new DetailedError('cross-origin request rejected', { statusCode: 403, code: 'CROSS_ORIGIN' })
         const { id, secret, code } = c.req.valid('json')
-        const outcome = deps.auth.verifyCredentials(id, secret, client, code)
+        const outcome = deps.auth.verifyCredentials(id, secret, client, code, 'app')
         if (!outcome.ok)
           throw refusedSignIn(c, outcome)
-        if (!mayOpenApp(outcome.account, route))
-          throw new DetailedError(`the account "${outcome.account.id}" may not open this app`, { statusCode: 403, code: 'TOKEN_SCOPE' })
+        // Said only to someone with an account: a stranger must not learn it.
+        if (deps.auth.usingDefaultPassword)
+          throw new DetailedError('this panel still has its first-run secret, so it opens no app: its owner has to change that first', { statusCode: 403, code: 'TOKEN_SCOPE' })
+        // The engine names one route of the hostname; `/check` then asks about the one being opened.
+        if (!deps.proxy.config.routes.some(route => route.access?.signIn === true && routeHostKey(route.host) === host && mayOpenApp(outcome.account, route)))
+          throw new DetailedError(`the account "${outcome.account.id}" opens no app at this address`, { statusCode: 403, code: 'TOKEN_SCOPE' })
         const { value, maxAgeMs } = gateCookie(secrets.cookie, outcome.account, host)
         setCookie(c, value, maxAgeMs, isTls)
         return c.json({ ok: true })

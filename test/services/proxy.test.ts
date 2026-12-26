@@ -2601,6 +2601,28 @@ describe('reverting follows the engine', () => {
     expect(ported.posted).toEqual([])
   })
 
+  it('refuses a revision from before a route asked for a sign-in, and forgets nothing for a server that slept', async () => {
+    let asleep = false
+    const wiki = { id: 'wiki', host: 'wiki.lan', tls: 'off', target: 'server', workspace: 'default', server: 'wiki', enabled: true } as const
+    let current = config({ enabled: true, httpPort: 18080, httpsPort: 18443, routes: [wiki] })
+    const { service, options } = await harness({ resolveServer: () => asleep ? { url: null, message: 'asleep', onDemand: { asleep } } : { url: '127.0.0.1:4100', message: null, onDemand: { asleep } } })
+    vi.spyOn(service, 'installed').mockReturnValue(true)
+    vi.spyOn(service, 'config', 'get').mockImplementation(() => current)
+    vi.spyOn(service as unknown as { postConfiguration: () => Promise<void> }, 'postConfiguration').mockResolvedValue(undefined)
+    stubPortPreflight()
+    ;(service as unknown as { admin: unknown }).admin = { kind: 'unix', path: '/nonexistent/admin.sock' }
+    fs.mkdirSync(path.dirname(options.configPath), { recursive: true })
+    await service.apply()
+    const open = fs.readFileSync(options.configPath, 'utf8')
+    current = config({ enabled: true, httpPort: 18080, httpsPort: 18443, routes: [{ ...wiki, access: { signIn: true } }] })
+    await service.apply()
+    asleep = true
+    await service.apply({ isSync: true })
+    expect(fs.readFileSync(options.configPath, 'utf8')).toContain('/_gate/wake')
+    expect(fs.readFileSync(options.previousConfigPath, 'utf8')).toBe(open)
+    await expect(service.revert()).rejects.toThrow(/does not guard wiki\.lan/)
+  })
+
   it('records the ports of the revision it reverted to', async () => {
     const { service, options } = await harness()
     vi.spyOn(service, 'installed').mockReturnValue(true)

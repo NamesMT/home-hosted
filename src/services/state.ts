@@ -99,14 +99,14 @@ export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
  * The whole-panel snapshot, cut down to the workspaces a credential may read. The scope guard only
  * checks routes that name a workspace, and this one names none. `limit === null` returns it untouched.
  */
-export function narrowStateFor(state: AppState, limit: string[] | null): AppState {
-  if (limit === null)
+export function narrowStateFor(state: AppState, limit: string[] | null, isLimited = limit !== null): AppState {
+  if (!isLimited)
     return state
   const workspaces = state.workspaces.filter(workspace => limitAllows(limit, workspace.id))
   return {
     ...state,
     workspaces,
-    backups: narrowBackupsFor(state.backups, limit),
+    backups: narrowBackupsFor(state.backups, isLimited),
     ...(state.proxy === undefined ? {} : { proxy: narrowProxyFor(state.proxy, limit) }),
   }
 }
@@ -115,8 +115,8 @@ export function narrowStateFor(state: AppState, limit: string[] | null): AppStat
  * Archives span every workspace, so a limited account learns whether backups work, not how: the off-site
  * command, what it printed and what a dump hook printed belong to the whole panel.
  */
-export function narrowBackupsFor(backups: BackupsView, limit: string[] | null): BackupsView {
-  if (limit === null)
+export function narrowBackupsFor(backups: BackupsView, isLimited: boolean): BackupsView {
+  if (!isLimited)
     return backups
   const { offsite: _offsite, copies, scheduleError, ...rest } = backups
   const { reason: _reason, ...last } = copies?.last ?? {}
