@@ -28,35 +28,36 @@ function unitDir(name: string, contents: string | null): string {
   return dir
 }
 
-function read(dir: string, run: ServiceRunner): BootEntry[] {
+function read(dir: string, run: ServiceRunner): Promise<BootEntry[]> {
   return readBootEntries({
     platform: 'linux',
     name: 'hh-x',
     home: '/srv/panel',
     dir: scope => scope === 'user' ? dir : path.join(scratch, 'none'),
     run,
+    search: run,
   })
 }
 
 describe('the boot service check', () => {
-  it('asks the manager nothing when there is no unit', () => {
+  it('asks the manager nothing when there is no unit', async () => {
     const { run, asked } = systemd('enabled')
-    expect(read(unitDir('empty', null), run)).toEqual([])
+    expect(await read(unitDir('empty', null), run)).toEqual([])
     expect(asked).toEqual([])
   })
 
-  it('reads whether an installed unit is enabled, with queries only', () => {
+  it('reads whether an installed unit is enabled, with queries only', async () => {
     const dir = unitDir('ours', `# ${SERVICE_MARKER}\n`)
     const enabled = systemd('enabled')
-    expect(read(dir, enabled.run)).toMatchObject([{ scope: 'user', state: 'enabled' }])
-    expect(read(dir, systemd('disabled').run)).toMatchObject([{ state: 'disabled' }])
-    expect(read(dir, systemd('').run)).toMatchObject([{ state: 'unknown' }])
+    expect(await read(dir, enabled.run)).toMatchObject([{ scope: 'user', state: 'enabled' }])
+    expect(await read(dir, systemd('disabled').run)).toMatchObject([{ state: 'disabled' }])
+    expect(await read(dir, systemd('').run)).toMatchObject([{ state: 'unknown' }])
     expect(enabled.asked.length).toBeGreaterThan(0)
     expect(enabled.asked.filter(line => !/^systemctl (?:--user )?(?:show|is-enabled) /.test(line))).toEqual([])
   })
 
-  it('leaves a unit it did not write alone', () => {
-    expect(read(unitDir('theirs', '[Unit]\n'), systemd('enabled').run)).toMatchObject([{ state: 'foreign' }])
+  it('leaves a unit it did not write alone', async () => {
+    expect(await read(unitDir('theirs', '[Unit]\n'), systemd('enabled').run)).toMatchObject([{ state: 'foreign' }])
   })
 
   const options = { platform: 'linux' as const, name: 'hh-x', container: null, lingers: true, panelRunning: false }

@@ -12,10 +12,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { boundedRunner } from '#src/cli/boot-entries'
+import { asyncRunner } from '#src/cli/boot-entries'
 import { accessFindings } from '#src/cli/doctor/access'
 import { backupFindings } from '#src/cli/doctor/backups'
-import { bootFindings, readBootEntries } from '#src/cli/doctor/boot'
+import { bootFindings, boundedRunner, readBootEntries } from '#src/cli/doctor/boot'
 import { configFileFindings, jobFileFindings, unknownIdFindings } from '#src/cli/doctor/config'
 import { ddnsFindings } from '#src/cli/doctor/ddns'
 import { diskFindings } from '#src/cli/doctor/disk'
@@ -177,7 +177,7 @@ export function doctorChecks(): Check[] {
       return [unchecked('boot.service', 'starting at boot', { detail: `no service manager is known on ${platform}` })]
     const name = serviceName(paths.dataRoot, paths.homeFingerprint)
     const context = { homedir: os.homedir(), env: process.env, hhDir: paths.hhDir }
-    const entries = readBootEntries({ platform: platform as ServicePlatform, name, home: paths.dataRoot, dir: scope => serviceDir(platform, scope, context), run: boundedRunner })
+    const entries = await readBootEntries({ platform: platform as ServicePlatform, name, home: paths.dataRoot, dir: scope => serviceDir(platform, scope, context), run: boundedRunner, search: asyncRunner })
     return bootFindings(entries, { platform, name, container: detectContainer(), lingers: platform !== 'linux' || fs.existsSync(path.join('/var/lib/systemd/linger', os.userInfo().username)), panelRunning: (await panel()).running })
   }
 

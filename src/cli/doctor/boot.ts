@@ -1,26 +1,36 @@
 /** Whether the panel comes back after a reboot, read with the queries `service status` uses. Never changes anything. */
-import type { BootEntry } from '#src/cli/boot-entries'
+import type { AsyncRunner, BootEntry } from '#src/cli/boot-entries'
 import type { Finding } from '#src/cli/doctor/finding'
 import type { ServicePlatform, ServiceRunner, ServiceScope } from '#src/cli/service'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { findBootEntries, launchdState, systemdState } from '#src/cli/boot-entries'
+import { findBootEntries, launchdState, systemdQuery, systemdState } from '#src/cli/boot-entries'
 import { passed, unchecked, warning } from '#src/cli/doctor/finding'
 import { invocation } from '#src/cli/io'
 import { CONTAINER_RESTART_HINT, launchdLabel, managerCommands, ownsFile, serviceFileName } from '#src/cli/service'
+
+/** A manager that hangs (a user bus that is not there) must not hang `doctor`. */
+export const boundedRunner: ServiceRunner = (command, args) => {
+  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 2000 })
+  return { status: result.error === undefined ? result.status : 127, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+}
 
 export function bootScopes(platform: ServicePlatform): ServiceScope[] {
   return platform === 'win32' ? ['user', 'system', 'startup'] : ['user', 'system']
 }
 
-export function readBootEntries(options: {
+export async function readBootEntries(options: {
   platform: ServicePlatform
   name: string
   home: string
   dir: (scope: ServiceScope) => string
+  /** Asks about the one file of our own name. */
   run: ServiceRunner
-}): BootEntry[] {
-  const { platform, name, home, dir, run } = options
+  /** Asks about everything else, without blocking. */
+  search: AsyncRunner
+}): Promise<BootEntry[]> {
+  const { platform, name, home, dir, run, search } = options
   const own = bootScopes(platform).flatMap((scope): BootEntry[] => {
     const file = path.join(dir(scope), serviceFileName(platform, scope, name))
     // Windows keeps one scheduled task per name, whichever scope registered it.
@@ -32,7 +42,7 @@ export function readBootEntries(options: {
   })
   if (own.some(entry => entry.state === 'enabled'))
     return own
-  const others = findBootEntries({ platform, home, dir, run }).filter(other => !own.some(entry => entry.state !== 'foreign' && (entry.file === other.file || (platform === 'win32' && other.name === name))))
+  const others = (await findBootEntries({ platform, home, dir, run: search })).filter(other => !own.some(entry => entry.state !== 'foreign' && (entry.file === other.file || (platform === 'win32' && other.name === name))))
   // A file of this name that something else wrote is no obstacle when it starts this very panel.
   return [...own.filter(entry => entry.state !== 'foreign' || !others.some(other => other.file === entry.file)), ...others]
 }
@@ -51,9 +61,9 @@ function bootState({ platform, scope, file, name, run }: { platform: ServicePlat
   if (!ownsFile(file, platform, run, name, scope))
     return { state: 'foreign' }
   if (platform === 'linux')
-    return systemdState(scope, `${name}.service`, run)
+    return systemdState(run(...systemdQuery(scope, `${name}.service`)))
   if (platform === 'darwin')
-    return launchdState(scope, launchdLabel(name), run)
+    return scope === 'system' ? { state: 'enabled' } : launchdState(run('launchctl', ['list', launchdLabel(name)]))
   return { state: 'enabled' }
 }
 

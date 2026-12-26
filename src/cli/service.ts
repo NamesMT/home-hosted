@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { boundedRunner, findBootEntries } from '#src/cli/boot-entries'
+import { asyncRunner, findBootEntries } from '#src/cli/boot-entries'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
 
 /**
@@ -574,7 +574,7 @@ export async function runService(options: ServiceOptions, entry: string): Promis
 
   if (options.action === 'status') {
     const owned = fs.existsSync(file) && ownsFile(file, platform, run, spec.name, options.scope)
-    const other = owned ? undefined : findBootEntries({ platform, home: spec.home, dir: scopeDir, run: options.run ?? boundedRunner }).find(entry => entry.state === 'enabled' && !isServiceOurs(readMaybe(entry.file) ?? '', platform))
+    const other = owned ? undefined : (await findBootEntries({ platform, home: spec.home, dir: scopeDir, run: options.run ?? asyncRunner }).catch(() => [])).find(entry => entry.state === 'enabled' && !isServiceOurs(readMaybe(entry.file) ?? '', platform))
     if (other !== undefined) {
       out(`${green('covered')} ${other.file} ${dim('— another boot entry already starts this panel, so there is nothing to install')}\n`)
       return
