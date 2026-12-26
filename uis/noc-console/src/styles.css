@@ -1412,6 +1412,91 @@ input[type='file'] {
   flex-wrap: wrap;
 }
 
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  font-size: var(--fs-xs);
+}
+
+.usage p {
+  margin: 0;
+}
+
+/* Holds two lines on a phone, so reading a value does not move the charts. */
+.usage__readout {
+  min-height: 2.8em;
+  line-height: 1.4;
+}
+
+@media (min-width: 640px) {
+  .usage__readout {
+    min-height: 1.4em;
+  }
+}
+
+.usage__plots {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.usage__plots:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.usage__axis,
+.usage__ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.usage__plot {
+  position: relative;
+  height: 72px;
+  margin-top: 0.15rem;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line);
+  /* A sideways drag reads values; an up or down one still scrolls. */
+  touch-action: pan-y;
+}
+
+.usage__plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.usage__dot,
+.usage__crash {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.usage__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.usage__crash {
+  top: 0;
+  line-height: 1;
+  color: var(--danger);
+}
+
+.usage__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+}
+
 .history {
   display: flex;
   flex-direction: column;

@@ -76,6 +76,7 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 | Feature | Start at | Also |
 | --- | --- | --- |
 | process lifecycle | `src/services/supervisor.ts` (start, spawn, adopt, the tick), one concern per module in `src/services/supervisor/`: `stop.ts`, `exit.ts` (record, retry or crash), `start-dependencies.ts`, `deploy.ts`, `health.ts`… | `src/providers/process.ts`, `port.ts`, `proc.ts`, `identity.ts`; persistent entries in `src/services/nanny.ts` and `src/providers/nanny.ts` |
+| CPU and memory history | `src/services/usage.ts` (recorder, retention, reads), fed by `sampleResources` | `GET /api/servers/:id/usage`, `src/shared/usage-history.ts`, `src/shared/usage-chart.ts`, `uis/shared/useUsageHistory.ts` |
 | jobs | `src/services/jobs.ts` (the run), `src/services/scheduler.ts` (the tick), `src/config/jobs.ts` | `src/shared/cron.ts`, `src/api/jobs.ts`, `src/cli/job.ts`, the Jobs page in both UIs |
 | deploy | `src/services/deploy.ts` (the steps), `step-output.ts` (a failed step's last lines: bounded, masked, for the caller alone), `src/services/supervisor/deploy.ts` (the entry's side, the restart) | `deploy` on `serverSchema`, `src/cli/run-deploy.ts` (the wait: `awaitDeployed` in `server.ts`; the request limit: `deploy-limit.ts`), both UIs' server forms |
 | secret environment | `src/config/secrets.ts`, `secretEnv` on `serverSchema` and `jobSchema` | `src/cli/secret.ts`, the secret block in both UIs |

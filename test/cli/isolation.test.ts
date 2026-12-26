@@ -35,7 +35,7 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'mcp': new Set(['runBridge', 'mcpLaunch', 'mcpScopes', 'BridgeDeps', 'mcpArgs', 'mcpClient', 'mcpClientConfig', 'MCP_CLIENTS', 'McpClient']),
   'add': new Set(['buildServerEntry', 'commandAfterDashes', 'declarationAfterDashes', 'secretEnvFlags']),
   'ls': new Set(['lsLines', 'rowFromView', 'otherWorkspacesLine', 'portLine']),
-  'usage': new Set(['usageLines']),
+  'usage': new Set(['usageLines', 'historyLines', 'sparkline', 'sinceWindow']),
   'server-ref': new Set(['readRef', 'plainId']),
   'entry-ref': new Set(['parseEntryRef', 'workspaceFlag', 'EntryRef']),
   'snooze': new Set(['snoozeMinutes']),

@@ -66,3 +66,38 @@ describe('container readings for stacks due on different seconds', () => {
     expect(asked).toEqual([['project:a', 'project:b']])
   })
 })
+
+describe('what a usage history hears', () => {
+  const heard = async (entries: Entry[], containers: Map<string, ComposeReading> = new Map(), sample = reading): Promise<Array<[string, number | null]>> => {
+    const seen: Array<[string, number | null]> = []
+    await sampleResources(
+      entries,
+      sampler(async pids => new Map(pids.map(pid => [pid, sample(pid)]))),
+      { readings: () => containers } as unknown as DockerMetrics,
+      10_000,
+      (entry, resources) => seen.push([entry.config.id, resources.rssBytes]),
+    )
+    return seen
+  }
+  const stack: ComposeTarget = { key: 'project:stack', project: 'stack', configFiles: [] }
+
+  it('hears each new sample once, and nothing on a tick that took none', async () => {
+    const entry = liveEntry('web', 100)
+    expect(await heard([entry])).toEqual([['web', 100]])
+    // The next tick is inside the sampling interval.
+    expect(await heard([entry])).toEqual([])
+  })
+
+  it('does not hear an entry that was removed while the scan was out', async () => {
+    const entry = liveEntry('web', 100)
+    // Its process is still running: the stop that ends the run has not landed yet.
+    entry.removed = true
+    expect(await heard([entry])).toEqual([])
+  })
+
+  it('does not hear a compose entry\'s wrapper tree, only its containers', async () => {
+    expect(await heard([liveEntry('stack', 7, stack)])).toEqual([])
+    const containers = new Map<string, ComposeReading>([['project:stack', { cpuPercent: 40, rssBytes: 1024, processes: 2, containers: 1 }]])
+    expect(await heard([liveEntry('stack', 7, stack)], containers)).toEqual([['stack', 1024]])
+  })
+})

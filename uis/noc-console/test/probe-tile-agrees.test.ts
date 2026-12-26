@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /**
  * One probe latency, one verdict in the tile's number, its sparkline and the list row.
  * Drives the real components: a helper test cannot see a component restating the rule.

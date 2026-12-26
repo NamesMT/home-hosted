@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import type { AppDeps } from '#src/app'
 import type { StreamFrame } from '#src/helpers/event-stream'
 import type { WorkspaceRuntime } from '#src/services/panel'
-import type { ServerConfig } from '#src/shared/contracts'
+import type { ServerConfig, UsageEvent } from '#src/shared/contracts'
 import { randomBytes } from 'node:crypto'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
@@ -20,9 +20,10 @@ import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
-import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema } from '#src/shared/contracts'
+import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverUsageSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema, usageQuerySchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
+import { USAGE_MAX_POINTS } from '#src/shared/usage-history'
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const serverResponse = lazy(() => type({ server: serverViewSchema }))
@@ -30,6 +31,9 @@ const snoozedResponse = lazy(() => type({ ok: 'boolean', until: 'number' }))
 const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
 /** `?wait=false` answers at once; omitted means wait for the outcome, which is what a script wants. */
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
+const usageHistoryQuery = lazy(() => usageQuerySchema.merge(workspaceQuerySchema))
+/** What a usage chart marks: the runs that ended or began, and the changes of version. */
+const USAGE_EVENTS = new Set(['start', 'exit', 'crash', 'forced-restart', 'deploy'])
 const bufferedLogsQuery = lazy(() => logQuerySchema.merge(workspaceQuerySchema))
 /** The stream route's query: the workspace, plus `?since=<seq>` for a `fetch`-based reader. */
 const streamQuery = lazy(() => type({
@@ -200,6 +204,31 @@ export function createServersRoute(deps: AppDeps) {
         if (!server)
           throw unknownHere(c, id)
         return c.json({ server })
+      },
+    )
+
+    .get(
+      '/:id/usage',
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Recorded CPU and memory, with the restarts and crashes in the same window',
+        description: '`hours` is 1 to 168 (default 24). Readings are kept for 7 days in 5-minute buckets; a longer window merges buckets to about 400 points, and `bucketMs` says how wide each is. A span with no reading has no point, and a member that was never measured is absent. `events` are this server\'s `start`, `exit`, `crash`, `forced-restart` and `deploy` history events, the newest 400.',
+        responses: { 200: { description: 'The history', content: jsonBody(serverUsageSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', usageHistoryQuery),
+      validate('param', idParam),
+      async (c) => {
+        const runtime = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        if (!runtime.store.getServer(id))
+          throw unknownHere(c, id)
+
+        const history = await runtime.usage.history(id, c.req.valid('query').hours ?? 24)
+        const events: UsageEvent[] = runtime.history.all()
+          .filter(event => event.serverId === id && event.ts >= history.from && USAGE_EVENTS.has(event.type))
+          .slice(-USAGE_MAX_POINTS)
+          .map(({ ts, type }) => ({ ts, type }))
+        return c.json({ ...history, events })
       },
     )
 

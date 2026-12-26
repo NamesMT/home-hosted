@@ -15,6 +15,7 @@ import ActivityFeed from '@/components/server/ActivityFeed.vue'
 import KillPortButton from '@/components/server/KillPortButton.vue'
 import ServerConfigEditor from '@/components/server/ServerConfigEditor.vue'
 import MetricSpark from '@/components/telemetry/MetricSpark.vue'
+import UsageHistory from '@/components/telemetry/UsageHistory.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import CopyButton from '@/components/ui/CopyButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -584,6 +585,8 @@ const SECTIONS = [
         />
       </div>
     </Panel>
+
+    <UsageHistory :server="server" :workspace-id="workspace.activeId.value" />
 
     <div ref="outputPanel" class="flex scroll-mt-4 items-center justify-between gap-3">
       <SegmentedControl v-model="sectionModel" :options="SECTIONS" size="md" tabs="server-section" class="shrink-0" />

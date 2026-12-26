@@ -115,6 +115,7 @@ Start at the top and stop when you know the cause.
 | an error anywhere, in any server or job | \`{{hh}} logs --all --search <text> --since 1h\` |
 | what the panel noted: exits, retries | \`{{hh}} logs <id> --stream system --timestamps\` |
 | live CPU and memory | \`{{hh}} usage\` |
+| CPU and memory over time: a leak, or before a crash | \`{{hh}} usage <id> --since 24h\` |
 
 A filter reads the whole log and then keeps the last \`--lines\`, so search before raising \`--lines\`.
 

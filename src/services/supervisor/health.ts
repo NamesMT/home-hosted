@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { DockerMetrics } from '#src/providers/docker'
 import type { ProcessSampler } from '#src/providers/proc'
 import type { Entry, StartResult, SupervisorContext } from '#src/services/supervisor/entry'
-import type { HealthState } from '#src/shared/contracts'
+import type { HealthState, ProcessResources } from '#src/shared/contracts'
 import { displayHost } from '#src/helpers/bind'
 import { probeHealth } from '#src/providers/health-check'
 import { delay } from '#src/services/supervisor/entry'
@@ -234,8 +234,11 @@ export async function probeEntry(ctx: SupervisorContext, entry: Entry, now: numb
   }
 }
 
-/** Samples every live server; a docker-backed entry is measured through its containers, falling back to the tree. */
-export async function sampleResources(entries: Iterable<Entry>, sampler: ProcessSampler, docker: DockerMetrics, now: number): Promise<void> {
+/**
+ * Samples every live server; a docker-backed entry is measured through its containers, falling back to the tree.
+ * `onSample` hears each new reading of what the entry really runs, once.
+ */
+export async function sampleResources(entries: Iterable<Entry>, sampler: ProcessSampler, docker: DockerMetrics, now: number, onSample?: (entry: Entry, resources: ProcessResources) => void): Promise<void> {
   const live = [...entries].filter(entry => entry.pid !== null && (entry.child !== null || entry.adopted))
   const due = live.filter(entry => now - entry.resourcesSampledAt >= RESOURCE_SAMPLE_INTERVAL_MS)
   if (due.length === 0)
@@ -262,6 +265,10 @@ export async function sampleResources(entries: Iterable<Entry>, sampler: Process
         ? samples.get(run.pid!) ?? null
         : { cpuPercent: summed.cpuPercent, rssBytes: summed.rssBytes, processes: summed.processes, sampledAt: now }
       entry.resourcesFromContainers = summed !== undefined
+      // Until `docker stats` answers, a compose entry's reading is its wrapper's tree, not the stack. An
+      // entry removed during the scan is not heard: its history has just been ended.
+      if (entry.resources !== null && !entry.removed && (entry.compose === null || summed !== undefined))
+        onSample?.(entry, entry.resources)
     }
   }
   catch {

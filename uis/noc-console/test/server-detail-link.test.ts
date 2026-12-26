@@ -5,6 +5,9 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /**
  * A `lan` address is unreachable from a public hostname; mounted because the defect was the wiring.
  * happy-dom serves from `localhost`, so each case sets the page URL explicitly.

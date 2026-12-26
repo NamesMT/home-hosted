@@ -317,6 +317,9 @@ export type {
   NannyState,
 } from './contracts/state-files'
 
+export { serverUsageSchema, usageQuerySchema } from './contracts/usage'
+export type { ServerUsage, UsageEvent, UsagePoint } from './contracts/usage'
+
 export {
   appStateSchema,
   credentialKindSchema,

@@ -5,6 +5,9 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /** The states the detail pane and the row must read right: running, crashed, disabled, portless, blocked. */
 class FakeEventSource {
   addEventListener(): void {}

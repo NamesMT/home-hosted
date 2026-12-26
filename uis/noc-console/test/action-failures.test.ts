@@ -7,6 +7,9 @@ import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { runKeyHandlers } from '../src/composables/useKeymap'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /** Every action resolves to its own outcome; shortcuts neither repeat on a held key nor stack on a running action. */
 
 const failure = { ok: false as const, error: 'the panel refused' }

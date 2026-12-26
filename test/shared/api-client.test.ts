@@ -12,6 +12,7 @@ import {
   failureMessage,
   fetchJobLog,
   fetchProxy,
+  fetchServerUsage,
   fetchSession,
   fetchSettings,
   fetchWslTemperature,
@@ -383,5 +384,27 @@ describe('the WSL temperature bridge', () => {
     const [url, init] = lastCall(mock)
     expect(url).toBe('/api/host/temperature')
     expect(init?.method).toBe('DELETE')
+  })
+})
+
+describe('fetchServerUsage', () => {
+  const answer = (status: number, body: unknown): void => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })))
+  }
+
+  it('asks for the window in the workspace named, and takes a newer panel\'s extra fields', async () => {
+    const body = { bucketMs: 300_000, from: 0, to: 1, points: [], events: [{ ts: 1, type: 'something-new' }], extra: true }
+    answer(200, body)
+    await expect(fetchServerUsage('web', 168, 'media')).resolves.toMatchObject({ events: [{ type: 'something-new' }] })
+    expect(vi.mocked(fetch).mock.calls[0]![0]).toBe('/api/servers/web/usage?hours=168&workspace=media')
+  })
+
+  it('answers null from a panel without the route, and still says when a server is unknown', async () => {
+    answer(404, { code: 'NOT_FOUND', message: 'no route' })
+    await expect(fetchServerUsage('web', 24)).resolves.toBeNull()
+    answer(404, { code: 'UNKNOWN_SERVER', message: 'unknown server "web"' })
+    await expect(fetchServerUsage('web', 24)).rejects.toThrow('unknown server')
+    answer(500, { message: 'broken' })
+    await expect(fetchServerUsage('web', 24)).rejects.toThrow('broken')
   })
 })

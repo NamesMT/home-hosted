@@ -26,6 +26,7 @@ import { LogFiles } from '#src/services/log-files'
 import { NotificationService } from '#src/services/notifications'
 import { Supervisor } from '#src/services/supervisor'
 import { TlsStore } from '#src/services/tls'
+import { UsageRecorder } from '#src/services/usage'
 import { testPort } from './ports'
 
 type Cleanup = () => Promise<void> | void
@@ -116,6 +117,7 @@ export interface SupervisorHarness {
   logDir: string
   logFiles: LogFiles
   history: HistoryStore
+  usage: UsageRecorder
   secrets: SecretsStore
   /** How many times the supervisor has told the panel that something may have moved. */
   stateChanges: () => number
@@ -151,6 +153,7 @@ export async function makeSupervisor(
   const nannyDir = path.join(dir, 'state')
   const notifications = new NotificationService(secrets, () => store.notifications)
   const history = new HistoryStore(path.join(dir, 'history.json'))
+  const usage = new UsageRecorder(path.join(nannyDir, 'usage'))
   const ddns = new DdnsService({
     getConfig: () => store.ddns,
     getCredentials: (accountId, provider) => secrets.getDdnsCredentials(accountId, provider)?.values ?? null,
@@ -165,6 +168,7 @@ export async function makeSupervisor(
     configPath: file,
     control,
     history,
+    usage,
     logFiles,
     notifications,
     onStateChange: () => {
@@ -195,6 +199,7 @@ export async function makeSupervisor(
     logDir: logFiles.directory,
     logFiles,
     history,
+    usage,
     secrets,
     stateChanges: () => stateChanges,
   }

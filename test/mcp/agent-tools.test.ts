@@ -222,3 +222,42 @@ describe('server_logs', () => {
     expect(await plain([])).toBe('(no output buffered)')
   })
 })
+
+describe('server_usage', () => {
+  const MB = 1024 * 1024
+  const START = Date.UTC(2026, 0, 10)
+  /** A day of 5-minute points whose memory climbs steadily, with a spike of CPU in the middle. */
+  const points = Array.from({ length: 288 }, (_, index) => ({ at: START + index * 300_000, cpuAvg: 2, cpuMax: index === 100 ? 90 : 3, rssMax: (100 + index) * MB }))
+  const events = Array.from({ length: 25 }, (_, index) => ({ ts: START + index * 1000, type: 'start' }))
+
+  it('asks the API for the window and answers the range, the drift and a short series', async () => {
+    const asked: unknown[] = []
+    const result = await tool('server_usage', { id: 'web', workspace: 'media' }, async (...request) => {
+      asked.push(request)
+      return { bucketMs: 300_000, from: START, to: START + 86_400_000, points, events }
+    })
+
+    expect(asked).toEqual([['GET', '/api/servers/web/usage', { query: { workspace: 'media', hours: 24 } }]])
+    const answer = result.structuredContent
+    expect(answer.cpuPercent).toEqual({ min: 2, avg: 2, max: 90, firstQuarter: 2, lastQuarter: 2 })
+    expect(answer.memoryMB).toEqual({ min: 100, avg: 243.5, max: 387, firstQuarter: 135.5, lastQuarter: 351.5 })
+    expect(answer.points.length).toBeLessThanOrEqual(24)
+    expect(Math.max(...answer.points.map((point: { cpuMax: number }) => point.cpuMax)), 'merging lost the spike').toBe(90)
+    expect(answer.points.length * answer.pointMinutes).toBeGreaterThanOrEqual(1440)
+    expect(answer.events).toHaveLength(20)
+    expect(answer.earlierEvents).toBe(5)
+    expect(result.content[0].text.length).toBeLessThan(3500)
+  })
+
+  it('leaves out what was not measured rather than calling it zero', async () => {
+    const result = await tool('server_usage', { id: 'web', hours: 1 }, async () => ({ bucketMs: 300_000, from: START, to: START + 3_600_000, points: [], events: [] }))
+    expect(result.structuredContent).toEqual({ id: 'web', hours: 1, pointMinutes: 5, points: [], events: [] })
+  })
+
+  it('refuses a window the panel does not keep, without asking it', async () => {
+    const request = vi.fn(async () => ({}))
+    for (const hours of [0, 169, 1.5])
+      expect((await tool('server_usage', { id: 'web', hours }, request)).isError).toBe(true)
+    expect(request).not.toHaveBeenCalled()
+  })
+})

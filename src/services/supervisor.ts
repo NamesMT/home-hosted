@@ -512,6 +512,7 @@ export class Supervisor {
         this.options.history.forget(id)
         this.options.forgetServerSecrets?.(id)
         this.options.notifications.forget(id)
+        this.options.usage?.forget(id)
         clearEntryState(entryStatePath(this.options.nannyDir, id))
         // Flagged so the stop below cannot write them back; clearing *after* it would race a re-add.
         entry.removed = true
@@ -719,7 +720,7 @@ export class Supervisor {
       return
     const now = Date.now()
 
-    await sampleResources(this.entries.values(), this.sampler, this.docker, now)
+    await sampleResources(this.entries.values(), this.sampler, this.docker, now, (entry, resources) => this.options.usage?.record(entry.config.id, resources, now))
     // A readdir and a signal-0 per orphan record; birth checks are cached (see `scanOrphans`).
     await this.refreshOrphans().catch((error: unknown) => {
       logger.warn('could not refresh the orphaned-process list', error)

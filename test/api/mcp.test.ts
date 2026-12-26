@@ -34,6 +34,17 @@ async function rpc(created: Fixture, headers: Record<string, string>, method: st
 }
 
 describe('the remote endpoint, POST /api/mcp', () => {
+  it('reads a server\'s usage history under the route\'s own scope and workspace limit', async () => {
+    const created = await fixture()
+    created.workspaces.get('staging')!.runtime.usage.record('stg', { cpuPercent: 7, rssBytes: 1024 * 1024 })
+    const limited = bearer(created, ['read'], ['staging'])
+
+    const read = await rpc(created, limited, 'tools/call', { name: 'server_usage', arguments: { id: 'stg', workspace: 'staging' } })
+    expect(read.body.result.structuredContent).toMatchObject({ cpuPercent: { max: 7 }, memoryMB: { max: 1 } })
+    const refused = await rpc(created, limited, 'tools/call', { name: 'server_usage', arguments: { id: 'web', workspace: 'default' } })
+    expect(refused.body.result.isError).toBe(true)
+  })
+
   it('refuses a caller without a credential, like any /api route', async () => {
     const created = await fixture()
     expect((await rpc(created, { 'content-type': 'application/json' }, 'tools/list')).status).toBe(401)

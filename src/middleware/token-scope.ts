@@ -34,6 +34,7 @@ const RULES: Record<string, TokenScopeRule> = {
   'GET /api/logs/:id/download': { scope: 'logs', workspaceScoped: true },
   'GET /api/servers': { scope: 'read', workspaceScoped: true },
   'GET /api/servers/:id': { scope: 'read', workspaceScoped: true },
+  'GET /api/servers/:id/usage': { scope: 'read', workspaceScoped: true },
   'GET /api/servers/:id/logs': { scope: 'logs', workspaceScoped: true },
   'GET /api/servers/:id/stream': { scope: 'read', workspaceScoped: true },
   'GET /api/workspaces': { scope: 'read', workspaceScoped: false },

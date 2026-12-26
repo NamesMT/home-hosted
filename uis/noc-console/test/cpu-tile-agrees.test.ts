@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /**
  * The number and the sparkline in one tile must agree: `cpuPercent` counts cores, so both scale with `cpus x 100`.
  * Drives the real component: a helper test cannot see the component restating the rule.

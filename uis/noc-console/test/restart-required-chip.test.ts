@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+// The usage pane reads the panel as it mounts; there is none here.
+vi.mock('@/lib/api', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/api')>(), fetchServerUsage: async () => null }))
+
 /** Mounted, not scanned: a scan finds the badge's string even when it never renders. */
 
 vi.mock('@/composables/useControlPlane', () => ({

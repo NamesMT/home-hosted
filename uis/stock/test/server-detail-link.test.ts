@@ -51,7 +51,7 @@ const fixture = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/lib/api', () => ({ logDownloadUrl: () => '/api/x' }))
+vi.mock('@/lib/api', () => ({ logDownloadUrl: () => '/api/x', fetchServerUsage: async () => null }))
 vi.mock('@/composables/useWorkspaces', () => ({
   useWorkspaces: () => ({
     activeId: computed(() => 'default'),

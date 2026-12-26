@@ -7,13 +7,14 @@
  * No Node imports: the stdio bridge loads this to answer `tools/list` while the panel is down.
  */
 import type { ApiTokenScope } from '#src/shared/api-scopes'
-import type { ActionResultBody, BackupFile, BackupTest, ConfigChange, ConfigUndone, LogSearchView, ProxyView, ServerHistory, ServerView } from '#src/shared/contracts'
+import type { ActionResultBody, BackupFile, BackupTest, ConfigChange, ConfigUndone, LogSearchView, ProxyView, ServerHistory, ServerUsage, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { untrustedLines } from '#src/mcp/output'
 import { deployFailureOf } from '#src/shared/deploy-failure'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 import { lazy } from '#src/shared/lazy'
 import { plainText } from '#src/shared/plain-text'
+import { coarsenUsage, summarizeUsage, USAGE_MAX_HOURS, usageTrend } from '#src/shared/usage-history'
 
 /** One call on the API. A non-2xx answer is thrown as an `McpApiError` by the caller's `api`. */
 export interface McpApi {
@@ -399,6 +400,42 @@ function historyAnswer(id: string, workspaceId: string, history: ServerHistory):
   })
 }
 
+/** Enough to see a shape; more points cost tokens without saying more. */
+const USAGE_ANSWER_POINTS = 24
+const USAGE_ANSWER_EVENTS = 20
+
+const percentOf = (value: number): number => Math.round(value * 10) / 10
+const megabytes = (bytes: number): number => Math.round(bytes / 1024 / 1024 * 10) / 10
+
+/** A history reduced to what a model reasons over: the range, the drift, and a short series. */
+function usageAnswer(id: string, workspaceId: string | undefined, hours: number, usage: ServerUsage): ToolResult {
+  const { cpu, rss } = summarizeUsage(usage.points)
+  const cpuTrend = usageTrend(usage.points, 'cpuAvg')
+  const rssTrend = usageTrend(usage.points, 'rssMax')
+  const series = coarsenUsage(usage.points, usage.bucketMs, USAGE_ANSWER_POINTS)
+  const iso = (at: number): string => new Date(at).toISOString()
+  return data({
+    id,
+    ...(workspaceId === undefined ? {} : { workspace: workspaceId }),
+    hours,
+    // A key is absent when nothing was measured; a gap in `points` is a time with no reading.
+    ...(cpu === null
+      ? {}
+      : { cpuPercent: { min: percentOf(cpu.min), avg: percentOf(cpu.avg), max: percentOf(cpu.max), ...(cpuTrend === null ? {} : { firstQuarter: percentOf(cpuTrend.first), lastQuarter: percentOf(cpuTrend.last) }) } }),
+    ...(rss === null
+      ? {}
+      : { memoryMB: { min: megabytes(rss.min), avg: megabytes(rss.avg), max: megabytes(rss.max), ...(rssTrend === null ? {} : { firstQuarter: megabytes(rssTrend.first), lastQuarter: megabytes(rssTrend.last) }) } }),
+    pointMinutes: series.widthMs / 60_000,
+    points: series.points.map(point => ({
+      at: iso(point.at),
+      ...(point.cpuAvg === undefined ? {} : { cpu: percentOf(point.cpuAvg), cpuMax: percentOf(point.cpuMax ?? point.cpuAvg) }),
+      ...(point.rssMax === undefined ? {} : { memoryMB: megabytes(point.rssMax) }),
+    })),
+    events: usage.events.slice(-USAGE_ANSWER_EVENTS).map(event => ({ at: iso(event.ts), type: event.type })),
+    ...(usage.events.length > USAGE_ANSWER_EVENTS ? { earlierEvents: usage.events.length - USAGE_ANSWER_EVENTS } : {}),
+  })
+}
+
 /**
  * A config change's answer. The point is `restartRequired`: the panel compares the fields a running
  * process reads at spawn, so a model is told whether to bounce it instead of bouncing it every time.
@@ -523,6 +560,24 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const { query } = inWorkspaceOf(args)
       const { server } = await api.request('GET', serverPath(args), { query }) as { server: { id: string, workspaceId: string, history: ServerHistory } }
       return historyAnswer(server.id, server.workspaceId, server.history)
+    },
+  },
+  {
+    name: 'server_usage',
+    title: 'Read a server\'s CPU and memory history',
+    description: 'What a server\'s CPU and memory did over the last hours (default 24, up to 168, recorded for 7 days): lowest, average and peak, the first quarter against the last (a memory leak climbs), a short series, and the starts, exits and crashes in the window. CPU is percent of one core; memory is the peak resident size in each span.',
+    scope: 'read',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    input: lazy(() => type({
+      'id': serverId,
+      'workspace?': workspace,
+      'hours?': type(`1 <= number.integer <= ${USAGE_MAX_HOURS}` as '1 <= number.integer <= 168').describe('how far back; 24 when omitted'),
+    }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      const hours = (args.hours as number | undefined) ?? 24
+      const { query } = inWorkspaceOf(args)
+      const usage = await api.request('GET', serverPath(args, '/usage'), { query: { ...query, hours } }) as ServerUsage
+      return usageAnswer(args.id as string, query.workspace, hours, usage)
     },
   },
   {

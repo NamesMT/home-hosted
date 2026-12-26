@@ -513,6 +513,20 @@ backlog the oldest unread whole lines are dropped, with a line in the entry's lo
 `the server wrote faster than the panel could read it — N KiB of its output was dropped`. A home
 service seeing that is usually stuck in a log loop.
 
+## CPU and memory history
+
+The panel keeps **7 days** of each server's CPU and memory, so a slow leak, or what happened before a
+crash, can be read afterwards: the chart on a server's page, [`usage <id>`](./CLI.md#logs-and-usage),
+`GET /api/servers/:id/usage`, or the MCP tool `server_usage`.
+
+- One entry per 5 minutes: average and peak CPU, peak memory. CPU is percent of one core, summed over
+  the server's processes (containers, for Compose).
+- A time with no reading (stopped, or the panel down) is a gap, never zero.
+- Files are `.hh/<workspace>/.state/usage/<UTC date>.jsonl`, about 20 KB per server per day. Backups
+  do not include them.
+- Removing a server ends its history: a new one with the same id starts empty. A server removed while
+  the panel was down keeps it.
+
 ## Editing fields
 
 A save from the panel is validated, atomic, and sends only the fields you changed. A cleared number box

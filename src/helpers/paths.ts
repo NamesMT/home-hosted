@@ -149,6 +149,11 @@ export function workspaceStateDir(id: string): string {
   return path.join(workspaceDir(id), '.state')
 }
 
+/** CPU and memory history, one JSON Lines file per UTC day. */
+export function workspaceUsageDir(id: string): string {
+  return path.join(workspaceStateDir(id), 'usage')
+}
+
 /** The last address each DDNS target was confirmed to serve; the name no server id can produce (ids carry no `.`). */
 export function workspaceDdnsStatePath(id: string): string {
   return path.join(workspaceStateDir(id), 'ddns.cache.json')

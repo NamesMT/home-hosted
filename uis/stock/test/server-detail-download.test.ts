@@ -16,6 +16,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
+    // The usage panel reads the panel as it mounts; there is none here.
+    fetchServerUsage: async () => null,
     fetchLogServers: async (workspace: string) => {
       fixture.fetchCalls.push(workspace)
       return [{

@@ -29,7 +29,7 @@ const SYNOPSIS: Record<string, string> = {
   'status': 'home-hosted status [--json]',
   'doctor': 'home-hosted doctor [--all] [--json]',
   'logs': 'home-hosted logs [<id>|--all] [--lines <n>] [--search <text>] [--stream <name>] [--since <when>] [--timestamps] [--follow] [--json] [--workspace <id>]',
-  'usage': 'home-hosted usage [--json]',
+  'usage': 'home-hosted usage [<id>] [--since <when>] [--workspace <id>] [--json]',
   'backup': 'home-hosted backup [list|create|restore|test|copy|password] [options]',
   'start': 'home-hosted start <id> [--workspace <id>] [--free-port] [--json]',
   'stop': 'home-hosted stop <id> [--workspace <id>] [--json]',
@@ -67,7 +67,7 @@ const SUMMARIES: Record<string, string> = {
   'status': 'is it running, where, and which servers or jobs need attention, with the reason',
   'logs': 'show the panel\'s console, one server\'s own log with an id, or every log with --all',
   'doctor': 'check for problems and say how to fix each; changes nothing',
-  'usage': 'live CPU and memory per server, loudest first',
+  'usage': 'live CPU and memory per server, loudest first — or one server\'s recorded history, given an id',
   'backup': 'list, create, restore, test or copy a backup archive',
   'start': 'start one server, leaving the panel up',
   'stop': 'stop one server, leaving the panel up',
@@ -153,6 +153,9 @@ const LOGS_SECTION: OptionSection = {
 const USAGE_SECTION: OptionSection = {
   heading: 'Options for usage',
   lines: [
+    ['<id>', 'that server\'s recorded CPU and memory, with its crashes and restarts, instead of the live list'],
+    ['--since <when>', 'how far back: an age (30m, 24h, 7d) or an ISO date, 7 days at most (default 24h); needs an id'],
+    ['-w, --workspace <id>', 'the workspace the server is in (default: the panel\'s default); needs an id'],
     ['--json', 'print machine-readable JSON'],
   ],
 }

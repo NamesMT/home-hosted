@@ -34,6 +34,7 @@ import { ProxyService } from '#src/services/proxy'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
 import { TlsStore } from '#src/services/tls'
 import { UiService } from '#src/services/ui'
+import { UsageRecorder } from '#src/services/usage'
 import { serverViewSchema } from '#src/shared/contracts'
 
 /**
@@ -288,6 +289,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
       secrets,
       logFiles,
       history: new HistoryStore(path.join(workspaceDir(declaration.id), '.logs', 'history.json')),
+      usage: new UsageRecorder(path.join(workspaceDir(declaration.id), '.state', 'usage')),
       notifications,
       ddns,
       supervisor: supervisor as unknown as WorkspaceRuntime['supervisor'],

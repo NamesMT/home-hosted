@@ -18,6 +18,7 @@ import HistoryList from '@/components/HistoryList.vue'
 import LogPane from '@/components/LogPane.vue'
 import Sparkline from '@/components/Sparkline.vue'
 import StatusChip from '@/components/StatusChip.vue'
+import UsageHistory from '@/components/UsageHistory.vue'
 import { unwatchLogs, useControlPlane, watchLogs } from '@/composables/useControlPlane'
 import { flash, useUi } from '@/composables/useUi'
 import { RequestError } from '@/lib/api'
@@ -622,6 +623,8 @@ async function clearBuffer(): Promise<void> {
         <span class="detailbox__v">{{ config.logBufferLines }} lines · on conflict: {{ config.onPortConflict }}</span>
       </div>
     </div>
+
+    <UsageHistory :server="server" :workspace-id="workspaceId" />
 
     <div class="pane">
       <div class="pane__head">

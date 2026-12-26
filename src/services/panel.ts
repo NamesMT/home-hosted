@@ -36,6 +36,7 @@ import {
   workspaceServersPath,
   workspaceSettingsPath,
   workspaceStateDir,
+  workspaceUsageDir,
 } from '#src/helpers/paths'
 import { appVersion } from '#src/helpers/version'
 import { ddnsProvider } from '#src/providers/ddns'
@@ -51,6 +52,7 @@ import { LogFiles } from '#src/services/log-files'
 import { NotificationService } from '#src/services/notifications'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
 import { Supervisor } from '#src/services/supervisor'
+import { UsageRecorder } from '#src/services/usage'
 import { errorMessage } from '#src/shared/error-message'
 import { needsAttention } from '#src/shared/server-attention'
 
@@ -62,6 +64,7 @@ export interface WorkspaceRuntime {
   secrets: SecretsStore
   logFiles: LogFiles
   history: HistoryStore
+  usage: UsageRecorder
   notifications: NotificationService
   ddns: DdnsService
   supervisor: Supervisor
@@ -490,6 +493,7 @@ export class PanelService {
     const secrets = new SecretsStore(workspaceSecretsPath(id), undefined, 'workspace')
     const logFiles = new LogFiles(workspaceLogsDir(id), () => store.logs)
     const history = new HistoryStore(workspaceHistoryPath(id))
+    const usage = new UsageRecorder(workspaceUsageDir(id))
     const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1, {
       file: workspaceAlertHoldPath(id),
       needsAttention: serverId => this.runtimes.get(id)?.supervisor.views().some(server => server.id === serverId && needsAttention(server)) ?? true,
@@ -508,6 +512,7 @@ export class PanelService {
       configPath: store.path,
       control: this.options.control(),
       history,
+      usage,
       logFiles,
       notifications,
       onStateChange: () => this.scheduleState(),
@@ -557,6 +562,7 @@ export class PanelService {
       secrets,
       logFiles,
       history,
+      usage,
       notifications,
       ddns,
       supervisor,
@@ -593,6 +599,7 @@ export class PanelService {
     for (const watch of runtime.watches) watch.dispose()
     runtime.logFiles.dispose()
     runtime.history.dispose()
+    runtime.usage.dispose()
     runtime.ddns.dispose()
     runtime.jobs.dispose()
     runtime.notifications.dispose()
@@ -717,6 +724,7 @@ export class PanelService {
     for (const runtime of this.workspaces()) {
       runtime.ddns.tick(now)
       runtime.jobs.tick(now)
+      runtime.usage.tick(now)
     }
     // `up` rotates only at start, which a long-running panel never reaches again.
     if (now - this.lastLogRotateAt >= LOG_ROTATE_INTERVAL_MS) {

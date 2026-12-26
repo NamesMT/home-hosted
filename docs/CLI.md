@@ -505,6 +505,7 @@ home-hosted logs web --search "connection refused" --since 2h   # why it failed,
 home-hosted logs web --stream stderr --timestamps               # when each error was written
 home-hosted logs --all --search error --since 1h                # every server and job at once
 home-hosted usage                # CPU and memory per server, loudest first
+home-hosted usage web --since 24h   # one server's history: a leak, or what led to a crash
 ```
 
 `logs` reads files directly, so it works when the panel is wedged. An id the workspace does not
@@ -525,6 +526,11 @@ declare is refused with a suggestion, and an empty or malformed one is refused o
 
 In `usage`, a stopped server shows a dash, never `0`, and `STARTS` counts start events over the
 history window — a flapping server climbs even while its CPU looks idle.
+
+`usage <id>` prints that server's [recorded history](./SERVERS.md#cpu-and-memory-history): a sparkline
+each for CPU and memory (`·` is a time with no reading) and at most about 24 rows with their starts,
+exits and crashes. `--since` takes an age or an ISO date, 7 days back at most (default `24h`); `-w` or
+`<workspace>/<id>` picks the workspace, and `--json` prints every recorded point. It needs a running panel.
 
 ## Backups, UIs and temperature
 
@@ -603,7 +609,7 @@ expect.
 - **Discovery** recommends tools in the current scope. Start with `list_workspaces` and pass the
   chosen workspace explicitly. Call `list_servers` once per workspace; rows include the resolved
   `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
-- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`, `search_logs`,
+- **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_usage`, `server_logs`, `search_logs`,
   `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `snooze_server`,
   `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `config_history`, `undo_config_change`, `list_jobs`, `add_job`,
   `update_job`, `remove_job`, `run_job`, `job_log`, `list_proxy_routes`, `add_proxy_route`, `update_proxy_route`,
@@ -640,6 +646,8 @@ expect.
 - `server_history` is what happened to a server in the panel's rolling window — uptime, restarts,
   crashes, and the last events with who caused each. It leaves out the event's `detail`, because a
   `start` event records the command line; `server_logs` answers *what it printed*.
+- `server_usage` is [its CPU and memory history](./SERVERS.md#cpu-and-memory-history): the range, the
+  first quarter against the last, and at most 24 points.
 - **Best-effort call log.** The panel appends one line per dispatched `tools/call` to
   `.hh/.logs/mcp-calls.ndjson` (0600, rotated at 5 MiB): when, which channel (`token`, `cookie`, `local`, or
   `unarmed` when authentication is off), the account id, the tool, the workspace and id it named, how it

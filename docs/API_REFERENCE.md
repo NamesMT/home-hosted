@@ -50,6 +50,7 @@ The processes being supervised.
 | `POST /api/servers/orphans/:id/stop` | Stop an orphaned process this panel started. | `lifecycle` | ✅ |
 | `POST /api/servers/start-all` | Start every enabled server in a workspace. | `lifecycle` | ✅ |
 | `POST /api/servers/stop-all` | Stop every server in a workspace, persistent entries included if asked. Query: `withPersistent`. | `lifecycle` | ✅ |
+| `GET /api/servers/:id/usage` | Recorded CPU and memory, with the restarts and crashes in the same window. `hours` is 1 to 168 (default 24). Readings are kept for 7 days in 5-minute buckets; a longer window merges buckets to about 400 points, and `bucketMs` says how wide each is. A span with no reading has no point, and a member that was never measured is absent. `events` are this server's `start`, `exit`, `crash`, `forced-restart` and `deploy` history events, the newest 400. Query: `hours`. | `read` | ✅ |
 | `GET /api/servers/:id/logs` | Buffered log lines from memory. `limit` is 1 to 100000. Query: `limit`. | `logs` | ✅ |
 | `GET /api/servers/:id/stream` | Server state and logs as server-sent events. Every frame carries an `id:` sequence. Reconnect with `Last-Event-ID` (or `?since=<seq>`) to replay buffered `log` frames after one current `server` snapshot. Query: `since`. | `read` | ✅ |
 | `POST /api/servers/:id/start` | Start a server. | `lifecycle` | ✅ |

@@ -6,6 +6,7 @@ import type { ControlEndpoint } from '#src/services/control-server'
 import type { HistoryStore } from '#src/services/history'
 import type { LogFiles } from '#src/services/log-files'
 import type { NotificationReason, NotificationService } from '#src/services/notifications'
+import type { UsageRecorder } from '#src/services/usage'
 import type { ActionOrigin, HealthState, LogStream, NannyExit, PortState, ProcessResources, ServerConfig, ServerStatus, ServerView } from '#src/shared/contracts'
 import { entryStatePath, readEntryState } from '#src/providers/entry-state'
 import { LogBuffer } from '#src/services/log-buffer'
@@ -16,6 +17,8 @@ export interface SupervisorOptions {
   /** Live listener info, mutated by the control server when it rebinds. */
   control: ControlEndpoint
   history: HistoryStore
+  /** CPU and memory history; fed by the samples this supervisor already takes. */
+  usage?: UsageRecorder
   logFiles: LogFiles
   notifications: NotificationService
   /** Signals a state change; the panel owns and publishes the aggregate frame. */

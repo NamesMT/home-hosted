@@ -293,7 +293,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | ♻️ **Auto-restart** | Exponential backoff on crash, with a retry budget that survives a panel restart |
 | 🩺 **Health that acts** | TCP or HTTP probes; a card warns after `unhealthyThreshold` failures (default 3). A forced restart is opt-in (`forceRestartAfterMs`). Ports are checked before starting |
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
-| 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with an optional memory ceiling |
+| 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with [7 days of history](./docs/SERVERS.md#cpu-and-memory-history) and an optional memory ceiling |
 | 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with alert thresholds |
 | 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups, expiring certificates and access changes, with quiet hours and a snooze per server ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
 | 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
@@ -327,7 +327,7 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 | | |
 | --- | --- |
 | panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `.alerts/` (which panel alerts are standing, and the last seen access settings), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer) |
-| per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.logs/jobs/<id>.log`, `.state/` |
+| per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.logs/jobs/<id>.log`, `.state/` (`.state/usage/<date>.jsonl`: 7 days of CPU and memory) |
 
 </details>
 
@@ -382,7 +382,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted deploy <id>` / `deploy-hook <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; run them on every push; list, run or read scheduled jobs |
 | `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |
 | `home-hosted history ls\|undo` | what changed in the config and by whom; take one change back ([more](./docs/CLI.md#undoing-a-config-change)) |
-| `home-hosted logs [<id>]` / `usage` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server |
+| `home-hosted logs [<id>]` / `usage [<id>]` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server, or one server's history |
 | `home-hosted backup` | `list`, `create`, `restore`, `test` (would an archive restore?) — works with the panel stopped |
 | `home-hosted account` | accounts for people and scripts, without a browser |
 | `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |

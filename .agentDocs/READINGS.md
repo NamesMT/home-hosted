@@ -38,6 +38,13 @@ component default.
 `sumReadings` answers `null` when any member has no reading (never `?? 0`); an empty list is a genuine
 `0`.
 
+## A recorded history has gaps
+
+`src/services/usage.ts` folds the supervisor's samples into buckets. A server with no reading in a
+bucket has no entry, and a member never measured is left out of its point; `chartShape`
+(`src/shared/usage-chart.ts`) breaks the line there. A compose wrapper's tree is not a reading of the
+stack, so it is not recorded.
+
 ## The scans that enforce this
 
 - `test/shared/host-readings.test.ts`, `test/shared/ui-readings.test.ts` (through

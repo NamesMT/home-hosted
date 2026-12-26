@@ -1,7 +1,7 @@
 /** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
-import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployHook, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, TwoStepSetup, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
+import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployHook, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerUsage, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, TwoStepSetup, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
-import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
+import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, serverUsageSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
 import { parseState } from './live-frames'
 import { isRecord } from './shape'
 
@@ -39,7 +39,7 @@ export interface RestoreOptions {
 export class RequestError extends Error {
   override name = 'RequestError'
 
-  constructor(message: string, readonly detail: unknown, readonly code?: string) {
+  constructor(message: string, readonly detail: unknown, readonly code?: string, readonly status?: number) {
     super(message)
   }
 }
@@ -59,7 +59,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw new AuthRequiredError()
     if (response.status === 401 && isRecord(payload) && typeof payload.code === 'string' && LOCAL_ONLY_CODES.has(payload.code))
       throw new LocalOnlyError(failureMessage(payload, response.status), payload.code)
-    throw new RequestError(failureMessage(payload, response.status), isRecord(payload) ? payload.detail : undefined, isRecord(payload) && typeof payload.code === 'string' ? payload.code : undefined)
+    throw new RequestError(failureMessage(payload, response.status), isRecord(payload) ? payload.detail : undefined, isRecord(payload) && typeof payload.code === 'string' ? payload.code : undefined, response.status)
   }
 
   return payload as T
@@ -134,6 +134,21 @@ export function proxyAction(action: 'start' | 'stop' | 'apply' | 'revert'): Prom
 
 export function applyProxy(): Promise<ProxyView> {
   return proxyAction('apply')
+}
+
+/** A server's recorded CPU and memory, or `null` from a panel that predates the route. */
+export async function fetchServerUsage(id: string, hours: number, workspace?: string | null): Promise<ServerUsage | null> {
+  let payload: unknown
+  try {
+    payload = await request<unknown>(scoped(`/api/servers/${encodeURIComponent(id)}/usage`, workspace, new URLSearchParams({ hours: String(hours) })))
+  }
+  catch (error) {
+    // An unknown server or workspace is a 404 too, and is worth saying.
+    if (error instanceof RequestError && error.status === 404 && error.code?.startsWith('UNKNOWN_') !== true)
+      return null
+    throw error
+  }
+  return boundary(serverUsageSchema, payload, 'usage') as ServerUsage
 }
 
 export function backupDownloadUrl(name: string): string {
