@@ -35,7 +35,8 @@ async function makeZip(file: string, entries: Record<string, string>): Promise<v
 const dirs: string[] = []
 
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map(dir => fs.promises.rm(dir, { recursive: true, force: true })))
+  // A pass may still be removing its staging folder, which Windows refuses to delete twice at once.
+  await Promise.all(dirs.splice(0).map(dir => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })))
 })
 
 function serverConfig(overrides: Record<string, unknown>) {
