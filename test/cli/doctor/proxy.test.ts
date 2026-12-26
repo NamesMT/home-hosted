@@ -14,6 +14,7 @@ describe('the proxy engine check', () => {
     expect(engineFindings({ installed: false, panelRunning: false })[0]!.fix).toMatch(/ up, then .* proxy install$/)
     expect(engineFindings({ installed: true, panelRunning: true, status: status('error', 'port 443 is taken') })).toMatchObject([{ status: 'problem', detail: 'port 443 is taken' }])
     expect(engineFindings({ installed: true, panelRunning: true, status: status('running') })).toMatchObject([{ status: 'ok' }])
+    expect(engineFindings({ installed: true, panelRunning: true, status: status('running', 'unknown module') })).toMatchObject([{ status: 'problem', detail: 'unknown module' }])
   })
 
   it('reads the engine\'s own supervisor with no panel', () => {

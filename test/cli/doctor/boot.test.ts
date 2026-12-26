@@ -71,7 +71,8 @@ describe('the boot service check', () => {
     const [found] = bootFindings([], options)
     expect(found).toMatchObject({ status: 'warning' })
     expect(found!.fix).not.toContain(' down')
-    expect(bootFindings([], { ...options, panelRunning: true })[0]!.fix).toMatch(/ down, then .* service install$/)
+    expect(bootFindings([], { ...options, panelRunning: true })[0]!.fix).toMatch(/ down, then .* service install .* up brings/)
+    expect(bootFindings([], { ...options, platform: 'win32', panelRunning: true })[0]!.fix).toMatch(/service install --startup$/)
     expect(bootFindings([], { ...options, container: 'Docker' })).toMatchObject([{ status: 'unchecked' }])
   })
 

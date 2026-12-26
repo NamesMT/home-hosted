@@ -75,6 +75,17 @@ function bootState({ platform, scope, file, name, run }: { platform: ServicePlat
   return { state: 'enabled' }
 }
 
+/** `install` refuses while a panel started with `up` runs, and may fail once that one is down. */
+function installFix(platform: ServicePlatform, panelRunning: boolean): string {
+  const install = `${invocation()} service install`
+  if (!panelRunning)
+    return install
+  // Needs no administrator, and leaves the running panel alone.
+  if (platform === 'win32')
+    return `${install} --startup`
+  return `${invocation()} down, then ${install}${platform === 'linux' ? ' (it needs systemd)' : ''}; if that fails, ${invocation()} up brings the panel back`
+}
+
 export function bootFindings(entries: readonly BootEntry[], options: { platform: ServicePlatform, name: string, container: string | null, lingers: boolean, panelRunning: boolean }): Finding[] {
   const enabled = entries.find(entry => entry.state === 'enabled')
   // A user unit waits for a login, which a headless machine never has.
@@ -86,8 +97,7 @@ export function bootFindings(entries: readonly BootEntry[], options: { platform:
     if (options.container !== null)
       return [unchecked('boot.service', 'restart after a reboot is the container\'s job', { detail: `this runs inside ${options.container}`, fix: CONTAINER_RESTART_HINT })]
     return [warning('boot.service', 'no boot service: the panel will not come back after a reboot', {
-      // `install` refuses while a panel started with `up` runs.
-      fix: options.panelRunning ? `${invocation()} down, then ${invocation()} service install` : `${invocation()} service install`,
+      fix: installFix(options.platform, options.panelRunning),
     })]
   }
   return entries.map((entry) => {

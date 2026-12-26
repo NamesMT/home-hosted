@@ -17,6 +17,11 @@ The first use of each account from another machine's network after the upgrade i
 **Before going back to an older release, know that it ignores two-step sign-in: the secret alone then signs in.**
 It can also drop the setting from the file, so check it in Global settings → Authentication after upgrading again.
 
+**When you restore a backup on a machine with other paths, read the plan for folders it leaves out.**
+A folder is now matched by its name, no longer by its place in the list, and one that fits nowhere is reported as not restored.
+
+**Use an account with `admin` to install a UI from the panel.** `config` is no longer enough, since a UI runs with the rights of whoever opens it.
+
 ## 0.28.0
 
 **If a deploy step needs a secret that its server declares in `secretEnv`, add the name to `deploy.secretEnv`.**

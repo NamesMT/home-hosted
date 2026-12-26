@@ -38,6 +38,10 @@ export async function liveControl(method: ControlMethod, path: string, options: 
   return { runtime: { url: runtime.url, version: runtime.version }, answer }
 }
 
+export function outdatedPanel(runtime: { url: string, version: string }): string {
+  return `the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`
+}
+
 /** The live panel's answer, or `null` when no panel is running (the caller decides what that means). */
 export async function panelApi(method: ControlMethod, path: string, options: ControlOptions = {}): Promise<PanelAnswer | null> {
   const live = await liveControl(method, `/_hh${path}`, { ...options, timeoutMs: options.timeoutMs ?? 150_000 })
@@ -45,13 +49,12 @@ export async function panelApi(method: ControlMethod, path: string, options: Con
     return null
   const { runtime, answer } = live
   const body = (answer.body ?? {}) as Record<string, unknown>
-  // A panel from before `/_hh/api` has no route for the channel itself; a current one forwarding to a
-  // missing `/api` route names that route instead.
-  if (answer.status === 404 && body.code === 'NOT_FOUND' && String(body.message ?? '').includes(' /_hh/api/'))
-    fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`)
+  // No such route: it still runs the version from before an upgrade.
+  if (answer.status === 404 && body.code === 'NOT_FOUND' && String(body.message ?? '').startsWith('no route for '))
+    fail(outdatedPanel(runtime))
   // A panel from before 0.13 answers an unknown GET with its HTML shell: no JSON body at all.
   if (answer.status < 300 && (answer.body === null || typeof answer.body !== 'object'))
-    fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which predates this command — \`${invocation()} restart\` it on this release`)
+    fail(outdatedPanel(runtime))
   return { status: answer.status, body }
 }
 

@@ -185,9 +185,10 @@ describe('a workspace\'s config history', () => {
     expect(text).toContain('dev')
     expect(text).not.toContain('hunter2')
 
-    await ok(await send('PATCH', '/api/settings/workspace', { notifications: { destinations: [{ id: 'hook', kind: 'webhook', url: 'https://example.com/hook', headers: 'Authorization: Bearer hunter2' }] } }))
+    await ok(await send('PATCH', '/api/settings/workspace', { notifications: { destinations: [{ id: 'hook', kind: 'webhook', url: 'https://example.com/hunter2', headers: 'Authorization: Bearer hunter2' }] } }))
+    await ok(await send('PATCH', '/api/settings/workspace', { notifications: { destinations: [] } }))
     const hooked = JSON.stringify(await changes(send))
-    expect(hooked).toContain('example.com/hook')
+    expect(hooked).toContain('https://example.com/')
     expect(hooked).not.toContain('hunter2')
   })
 

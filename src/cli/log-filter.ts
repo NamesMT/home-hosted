@@ -1,6 +1,6 @@
 import type { LogFilter } from '#src/services/log-search'
 
-/** Which lines `logs` and `job log` print: the flags, checked. `matchesLog` is the test each line has to pass. */
+/** Which lines `logs` and `job log` print: the flags, checked. */
 
 const STREAMS = ['stdout', 'stderr', 'system']
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const

@@ -95,7 +95,7 @@ describe('usage <id>', () => {
 
     const refused = await runCli(['usage', 'web'])
     expect(refused.status).toBe(1)
-    expect(refused.stderr).toContain('predates usage history')
+    expect(refused.stderr).toContain('predates this command')
   })
 
   it('reads the workspace named, and refuses what it cannot honour', async () => {

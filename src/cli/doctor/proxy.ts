@@ -23,6 +23,8 @@ export function engineFindings({ installed, panelRunning, status, nanny }: Engin
   }
   const restart = `${invocation()} proxy off, then ${invocation()} proxy on`
   if (status !== undefined) {
+    if (status.state === 'running' && status.lastError !== null)
+      return [problem('proxy.engine', 'the reverse proxy runs, but not with the saved settings', { detail: safeText(status.lastError), fix: 'correct what the error names on the Reverse Proxy page' })]
     if (status.state === 'running')
       return [passed('proxy.engine', 'the reverse proxy engine is running')]
     if (status.state === 'starting')

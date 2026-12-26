@@ -28,7 +28,6 @@ export interface SupervisorOptions {
   serverEnv?: (serverId: string) => Record<string, string>
   /** The stored secret names alone, for the per-frame view: no values copied. */
   serverEnvNames?: (serverId: string) => string[]
-  /** Drops that id's stored secret values when the entry goes, so a re-created id inherits none. */
   /** Drops every secret kept for a removed server. */
   forgetServerSecrets?: (serverId: string) => void
   /** Whether a push webhook is set up for it. */

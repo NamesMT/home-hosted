@@ -61,6 +61,24 @@ describe('isQuiet', () => {
 describe('quiet hours', () => {
   const quietHours = { from: '22:00', to: '07:00' }
 
+  it.each([
+    ['during a snooze', '03:00', '02:30'],
+    ['before the summary goes out', '07:00', undefined],
+  ])('do not call a server failing that recovered %s', async (_when, recovery, snoozed) => {
+    const { service } = makeService({ quietHours })
+    vi.setSystemTime(at('02:00'))
+    await service.dispatch(event('unhealthy'))
+    if (snoozed !== undefined) {
+      vi.setSystemTime(at(snoozed))
+      service.snooze('web', at('06:00'))
+    }
+    vi.setSystemTime(at(recovery))
+    await service.dispatch(event('recovered'))
+    vi.setSystemTime(at('07:01'))
+    await service.tick()
+    expect(sent.at(-1)).toMatchObject({ reason: 'quiet-summary', message: expect.stringContaining('recovered since') })
+  })
+
   it('hold what can wait and send it as one message, once', async () => {
     const { service, hook } = makeService({ quietHours, destinations: [{ kind: 'webhook', id: 'a', url: 'https://x.example/a', useOwnSettings: false }, { kind: 'webhook', id: 'b', url: 'https://x.example/b', useOwnSettings: true, cooldownMs: 0, onUnhealthy: false }] })
     expect(hook).toBeDefined()

@@ -48,30 +48,35 @@ export const isSharedOrigin = (origin: unknown): boolean => origin === 'global' 
  */
 function matchTargets(archived: ArchivedData[], archiveTargets: DataTarget[], instanceTargets: DataTarget[]): Map<ArchivedData, DataTarget> {
   const matched = new Map<ArchivedData, DataTarget>()
-  const used = new Set<DataTarget>()
+  // By place: the archive and this host may each declare the same folder.
+  const used = new Set<string>()
+  const placeOf = (target: DataTarget): string => `${target.workspace}\n${target.path}`
+  const free = (target: DataTarget): boolean => !used.has(placeOf(target))
   const claim = (data: ArchivedData, target: DataTarget | undefined): void => {
-    if (target === undefined || matched.has(data) || used.has(target))
+    if (target === undefined || matched.has(data) || !free(target))
       return
     matched.set(data, target)
-    used.add(target)
+    used.add(placeOf(target))
   }
   const inScope = (data: ArchivedData, target: DataTarget): boolean => data.workspace === undefined || target.workspace === data.workspace
 
   for (const targets of [archiveTargets, instanceTargets]) {
     for (const data of archived) {
       if (data.origin !== undefined && !isSharedOrigin(data.origin))
-        claim(data, targets.find(target => !used.has(target) && inScope(data, target) && target.origin === data.origin))
+        claim(data, targets.find(target => free(target) && inScope(data, target) && target.origin === data.origin))
     }
+    for (const data of archived.filter(({ origin }) => isSharedOrigin(origin)))
+      claim(data, targets.find(target => free(target) && inScope(data, target) && target.path === data.path))
     const groups = new Set(archived.filter(data => isSharedOrigin(data.origin)).map(data => `${data.workspace ?? ''}\n${data.origin}`))
     for (const group of groups) {
       const members = archived.filter(data => !matched.has(data) && `${data.workspace ?? ''}\n${data.origin}` === group)
-      const open = targets.filter(target => members.length > 0 && !used.has(target) && target.origin === members[0]!.origin && inScope(members[0]!, target))
+      const open = targets.filter(target => members.length > 0 && free(target) && target.origin === members[0]!.origin && inScope(members[0]!, target))
       for (const [data, target] of pairByTail(members, open)) claim(data, target)
     }
   }
   for (const targets of [archiveTargets, instanceTargets]) {
     for (const data of archived)
-      claim(data, targets.find(target => !used.has(target) && inScope(data, target) && target.path === data.path))
+      claim(data, targets.find(target => free(target) && inScope(data, target) && target.path === data.path))
   }
   return matched
 }

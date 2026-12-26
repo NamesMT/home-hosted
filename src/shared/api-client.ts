@@ -749,7 +749,6 @@ export function clearLogs(id: string, workspace?: string | null): Promise<unknow
 
 export type ServerPatchPayload = Partial<ServerPatch> & Record<string, unknown>
 
-/** Write-only: a route that echoed a value would publish what the 0600 secrets file protects. */
 /** `null` lets the alerts through again. */
 export function snoozeServer(id: string, minutes: number | null, workspace?: string | null): Promise<{ ok: boolean, until?: number }> {
   return request(scoped(`/api/servers/${encodeURIComponent(id)}/snooze`, workspace), minutes === null ? { method: 'DELETE' } : { method: 'POST', body: JSON.stringify({ minutes }) })
@@ -763,6 +762,7 @@ export function endDeployHook(id: string, workspace?: string | null): Promise<{ 
   return request<{ ok: boolean }>(scoped(`/api/servers/${encodeURIComponent(id)}/deploy-hook`, workspace), { method: 'DELETE' })
 }
 
+/** Write-only: a route that echoed a value would publish what the 0600 secrets file protects. */
 export function setServerSecrets(
   id: string,
   body: { set?: Record<string, string>, unset?: string[] },

@@ -170,8 +170,6 @@ async function runHistory(input: { id: string, since?: string, workspace?: strin
   const answer = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}/usage`, { query: { workspace, hours: String(window.hours) }, timeoutMs: 30_000 })
   if (answer === null)
     fail(`home-hosted is not running — the history is the panel's, so start it with \`${invocation()} up\``)
-  if (answer.status === 404 && answer.body.code === 'NOT_FOUND')
-    fail(`the panel predates usage history — \`${invocation()} restart\` it on this release`)
   const body = await answeredAbout(answer, { kind: 'server', id, command: 'usage' }) as unknown as ServerUsage
 
   // The route answers whole hours; `--since` may ask for less.

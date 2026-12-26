@@ -41,6 +41,21 @@ describe('a deploy through the supervisor', () => {
     expect(harness.history.all().some(event => event.serverId === 'app' && event.type === 'deploy' && event.outcome === 'ok')).toBe(true)
   }, 45_000)
 
+  it('is not left deploying when an upgrade took its code away', async () => {
+    const harness = await makeSupervisor([])
+    harness.store.addServer(deployable(harness.dir, [{ command: process.execPath, args: ['-e', ''] }]) as never)
+    vi.doMock('#src/services/deploy', () => {
+      throw new Error('gone')
+    })
+    try {
+      await expect(harness.supervisor.deploy('app')).rejects.toThrow()
+    }
+    finally {
+      vi.doUnmock('#src/services/deploy')
+    }
+    expect((await harness.supervisor.deploy('app')).code).not.toBe('DEPLOY_RUNNING')
+  })
+
   it('keeps the old process running when a step fails, and notifies', async () => {
     const harness = await makeSupervisor([])
     harness.store.addServer(deployable(harness.dir, [

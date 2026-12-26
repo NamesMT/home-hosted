@@ -37,7 +37,11 @@ export async function deployEntry(ctx: DeployContext, entry: Entry, options: Par
   const cancelled = (): boolean => ctx.isDisposed() || entry.stopCount !== stops
   const startedAt = Date.now()
 
-  const { previousCommit, runDeploy } = await import('#src/services/deploy')
+  const { previousCommit, runDeploy } = await import('#src/services/deploy').catch((error: unknown) => {
+    // An upgrade under a running panel can take the file away.
+    entry.deploying = false
+    throw error
+  })
   const steps = async (config: ServerConfig, kind: 'deploy' | 'undo', commit: string | null): Promise<DeployOutcome> => {
     try {
       return await runDeploy(config, {

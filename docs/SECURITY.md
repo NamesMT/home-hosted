@@ -50,7 +50,8 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
   (`home-hosted account create <id>` without `HHOSTED_SECRET`) is checked with a fast hash. Keep a
   chosen secret for the human login.
 - **Sessions** live in memory only, with an *idle* timeout that each request slides. Rotating an
-  account's secret signs out that account's other sessions; revoking or disabling it ends them all.
+  account's secret signs out that account's other sessions; any other change to it, revoking and
+  disabling included, ends them all.
 - **Global settings → Authentication → Accounts → Edit** changes an account's label, scopes and workspace limit
   (`PATCH /api/auth/accounts/{id}`); a refusal (such as the last admin dropping `admin`) shows beside
   the form.

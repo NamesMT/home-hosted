@@ -135,7 +135,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 | watch it | \`{{hh}} logs <id> --follow\` |
 | supervise a new service | \`{{hh}} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`{{hh}} start <id>\` |
 | change fields | \`{{hh}} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
-| see what changed in the config, and take one change back | \`{{hh}} history ls\`, \`{{hh}} history undo <id> --yes\` (\`--panel\` for the panel and proxy settings) |
+| see what changed in the config, and take one change back | \`{{hh}} history ls\`, \`{{hh}} history undo <id> --yes\` (\`--panel\` for the panel and proxy settings); undoing an added server or job removes it, so ask first |
 | remove one | \`{{hh}} rm <id> --yes\` (stops it first; ask the user before you do) |
 | run declared deploy steps, wait until healthy | \`{{hh}} deploy <id>\` |
 | short-lived jobs | \`{{hh}} job ls\`, \`{{hh}} job run <id>\`, \`{{hh}} job runs <id>\`, \`{{hh}} job log <id>\` |

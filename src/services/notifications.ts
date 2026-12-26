@@ -236,6 +236,8 @@ export class NotificationService {
   /** Whether this event is not for now: swallowed by a snooze, or kept for the end of quiet hours. */
   private withhold(event: NotificationEvent, now: number): boolean {
     const isTrouble = SNOOZED[event.reason]
+    if (isTrouble === false)
+      this.alerts.markOver(event.serverId)
     if (isTrouble !== undefined && event.workspaceId !== undefined && this.alerts.snoozedUntil(event.serverId, now) !== undefined) {
       this.alerts.miss(event.serverId, isTrouble ? event : null)
       // Whoever was told of the trouble before the snooze is told that it is over.
@@ -244,8 +246,6 @@ export class NotificationService {
     }
     if (URGENT.has(event.reason) || !isQuiet(this.getConfig().quietHours, now))
       return false
-    if (isTrouble === false)
-      this.alerts.markOver(event.serverId)
     if (this.wanting(event).length === 0)
       return false
     this.alerts.hold(event, now, EACH.has(event.reason))

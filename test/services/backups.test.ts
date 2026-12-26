@@ -775,6 +775,33 @@ describe('backup service', () => {
     expect(fs.existsSync(path.join(firstDir, 'second.txt'))).toBe(false)
   })
 
+  it.each([
+    ['is no longer backed up', ['b/data'], undefined, ['global:settings']],
+    ['is now declared by a server', ['b/data', 'c/data'], 'a/data', ['global:settings', 'workspace:default:servers']],
+  ])('never puts a folder in another of the same name when it %s', async (_when, listed, declared, exclude) => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'hh-restore-same-name-'))
+    dirs.push(root)
+    const at = (name: string): string => path.join(root, name)
+    const file = (name: string): string => path.join(at(name), 'rows')
+    for (const name of ['a/data', 'b/data', 'c/data']) {
+      fs.mkdirSync(at(name), { recursive: true })
+      fs.writeFileSync(file(name), `${name} archived`)
+    }
+    const fixture = await makeFixture({ dataPaths: [], includePaths: [at('b/data'), at('a/data')] })
+    const created = await fixture.service.create()
+
+    fixture.sources.includePaths.splice(0, 2, ...listed.map(at))
+    if (declared !== undefined)
+      fixture.sources.workspaces[0]!.servers[0]!.backupPaths = [at(declared)]
+    for (const name of ['a/data', 'b/data', 'c/data']) fs.writeFileSync(file(name), `${name} live`)
+    const plan = await fixture.service.restore(path.join(fixture.service.directory, created.file!.name), { confirm: true, exclude })
+
+    expect(plan.error).toBeUndefined()
+    expect(fs.readFileSync(file('a/data'), 'utf8')).toBe(declared === undefined ? 'a/data live' : 'a/data archived')
+    expect(fs.readFileSync(file('b/data'), 'utf8')).toBe('b/data archived')
+    expect(fs.readFileSync(file('c/data'), 'utf8')).toBe('c/data live')
+  })
+
   it('restores only the items that were selected', async () => {
     const fixture = await makeFixture()
     const created = await fixture.service.create()

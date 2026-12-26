@@ -39,10 +39,13 @@ function masked(value: unknown, path: readonly string[] = []): unknown {
     return SECRET_MASK
   if (typeof value === 'string' && name !== undefined && ['env', 'dataEnvs'].includes(path.at(-2)!) && secretLookingEnv({ [name]: value }).length > 0)
     return SECRET_MASK
+  // A chat webhook's address is its credential.
+  if (typeof value === 'string' && name === 'url' && path.includes('destinations'))
+    return value === '' ? value : `${URL.canParse(value) ? `${new URL(value).origin}/` : ''}${SECRET_MASK}`
   if (typeof value === 'string')
     return maskSecretText(value)
   if (Array.isArray(value))
-    return value.every(entry => typeof entry === 'string') ? maskSecretArgs(value) : value.map(entry => masked(entry, []))
+    return value.every(entry => typeof entry === 'string') ? maskSecretArgs(value) : value.map(entry => masked(entry, name === 'destinations' ? path : []))
   return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, masked(inner, [...path, key])])) : value
 }
 

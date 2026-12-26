@@ -8,9 +8,11 @@ import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { runBackupTest } from '#src/cli/backup-test'
 import { agreed, bold, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { outdatedPanel } from '#src/cli/panel-api'
 import { plainId } from '#src/cli/server-ref'
 import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
+import { appVersion } from '#src/helpers/version'
 import { unknownBackupIds } from '#src/shared/backup-scope'
 import { errorMessage } from '#src/shared/error-message'
 import { formatDateTimeIso } from '#src/shared/ui-format'
@@ -518,6 +520,8 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
     const answer = await runtime.request(runtime, `/_hh/backups/restore${suffixOf(base)}`, 120000, 'POST', undefined, passwordHeader(options.password))
     if (answer === null)
       fail(`the control panel is not answering at ${runtime.probeUrl}`)
+    if (answer.status === 400 && options.server !== undefined && runtime.version !== appVersion())
+      fail(outdatedPanel(runtime))
     if (answer.status !== 200)
       failWithAnswer(answer)
     return answer.body as RestoreOutcome | null
