@@ -8,6 +8,7 @@ import { countLeaves, describeChanges } from '@shared/patch-diff'
 import { fillSnapshot, liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload, unclosedStepQuote } from '@shared/server-form'
 import { type } from 'arktype'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
+import DeployHookBlock from '@/components/server/DeployHookBlock.vue'
 import EnvSecretWarning from '@/components/server/EnvSecretWarning.vue'
 import LifecycleFields from '@/components/server/LifecycleFields.vue'
 import SecretEnvBlock from '@/components/server/SecretEnvBlock.vue'
@@ -33,6 +34,8 @@ const props = defineProps<{
   config: ServerConfig
   /** The names whose values are stored, from the server view. Optional: a panel may predate it. */
   secretEnvSet?: string[]
+  /** A push webhook is set up for it. */
+  deployHook?: boolean
   /** The running process, if any: it keeps the values it was started with. */
   pid?: number | null
 }>()
@@ -453,8 +456,23 @@ async function save(): Promise<void> {
           class="font-mono text-xs"
           :rows="3"
         />
+        <TextField
+          v-model="form.deployHookBranch"
+          :label="t('deployHook.branch')"
+          :placeholder="t('deployHook.branchPlaceholder')"
+          :hint="t('deployHook.branchHint')"
+          class="font-mono text-xs"
+        />
         <ToggleSwitch v-model="form.deployRestart" :label="t('serverDeploy.restart')" />
       </FieldGroup>
+
+      <DeployHookBlock
+        :server-id="props.serverId"
+        :workspace-id="props.workspaceId"
+        :active="props.deployHook === true"
+        :deployable="props.config.deploy != null"
+        @changed="control.refresh()"
+      />
     </div>
 
     <p v-if="error" class="mt-3 rounded-control border border-danger/40 bg-danger-soft px-2.5 py-1.5 font-mono text-2xs leading-4 text-danger">

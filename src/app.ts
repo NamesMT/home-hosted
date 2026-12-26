@@ -19,6 +19,7 @@ import { createBackupsRoute } from '#src/api/backups'
 import { createConfigHistoryRoute } from '#src/api/config-history'
 import { createControlRoute } from '#src/api/control'
 import { createDdnsRoute } from '#src/api/ddns'
+import { createDeployHookRoute } from '#src/api/deploy-hook'
 import { createEventsRoute } from '#src/api/events'
 import { createHealthRoute } from '#src/api/health'
 import { createJobsRoute } from '#src/api/jobs'
@@ -110,6 +111,9 @@ export function createRootApp(deps: AppDeps) {
 
     // The engine's DNS-01 channel: loopback-only, behind credentials the panel generates.
     .route('/_acme', createAcmeChallengeRoute(deps))
+
+    // A Git host's push webhook: no account, but a signature with that server's own secret.
+    .route('/_hook', createDeployHookRoute(deps))
 
     .use('/api/*', createAuthGuard({ auth: deps.auth }))
     // After the auth guard, so the identity is resolved.

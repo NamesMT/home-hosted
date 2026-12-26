@@ -603,6 +603,7 @@ const SECTIONS = [
         :workspace-id="workspace.activeId.value"
         :config="server.config"
         :secret-env-set="server.secretEnvSet ?? []"
+        :deploy-hook="server.deploy?.hook === true"
         :pid="server.pid"
         @saved="editing = false"
         @cancel="closeEditor"

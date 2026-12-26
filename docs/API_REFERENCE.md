@@ -40,6 +40,7 @@ The processes being supervised.
 
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
+| `POST /_hook/deploy/:workspace/:id` | Deploy a server because its repository was pushed to (signed by the Git host). For a webhook of GitHub, a host that signs as it does (`X-Hub-Signature-256`), Gogs or GitLab, signed with the secret from `PUT /api/servers/:id/deploy-hook`. Answers before the deploy ends; the server's log and history say how it went. | — |  |
 | `GET /api/servers` | Every supervised server in one workspace, with its live state. | `read` | ✅ |
 | `POST /api/servers` | Add a server to a workspace. The answer has an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line). | `config` | ✅ |
 | `PUT /api/servers/:id` | Create or replace one entry (idempotent). The body is the whole entry and must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `201` when it created, `200` when it replaced. | `config` | ✅ |
@@ -58,6 +59,8 @@ The processes being supervised.
 | `POST /api/servers/:id/free-port` | Ask whatever holds this server's port to stop. A holder this panel supervises is refused. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. With `deploy.undo` steps the answer also waits until the new process is up; if it is not, the undo steps run, it is restarted and the answer is `409 DEPLOY_UNHEALTHY`. Query: `wait`. | `lifecycle` | ✅ |
 | `PUT /api/servers/:id/secrets` | Set or clear a server's secret environment values (write-only). The values go to the workspace secrets file (0600); nothing is echoed back. A name the entry's `secretEnv` does not declare is refused; `declare: true` adds it in the same step. The view reports `secretEnvSet` (names only). | `config` | ✅ |
+| `PUT /api/servers/:id/deploy-hook` | Set up a push webhook that deploys this server, or replace its secret. Paste `path`, behind an address the Git host can reach, and `secret` into the repository's webhook settings. The secret is in this answer only; asking again replaces it, and the old one stops working. | `config` | ✅ |
+| `DELETE /api/servers/:id/deploy-hook` | End this server's push webhook. | `config` | ✅ |
 
 ### jobs
 
@@ -245,6 +248,7 @@ The panel certificate.
 | `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |
 | `WORKSPACE_EXISTS` | 409 | a workspace with that id already exists |
 | `INVALID_WORKSPACE` | 400 | the workspace registry refused the change (a bad id or label, or removing the only workspace) |
+| `HOOK_REFUSED` | 401 | a push webhook's signature is wrong, or the server has no webhook. Paste the secret again, or replace it |
 | `NO_DEPLOY` | 400 | this server has no deploy steps — nothing to run. Add a `deploy` block to its entry |
 | `DEPLOY_RUNNING` | 409 | a deploy is already running for this server; wait for it, or stop the server to cancel it |
 | `DEPLOY_UNHEALTHY` | 409 | the deploy steps succeeded but the restarted server did not come up, so its `deploy.undo` steps ran; the message says how that went |

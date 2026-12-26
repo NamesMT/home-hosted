@@ -33,16 +33,17 @@ export function applyPatch(target: Record<string, unknown>, patch: Record<string
 }
 
 /**
- * `deploy` is replaced whole, but a client older than `deploy.secretEnv` or `deploy.undo` sends it without
- * them on any save: then the stored ones stay, except secrets the entry no longer declares. An empty list clears one.
+ * `deploy` is replaced whole, but a client older than `deploy.secretEnv`, `deploy.undo` or `deploy.hookBranch` sends it without
+ * them on any save: then the stored ones stay, except secrets the entry no longer declares. An empty one clears it.
  */
 export function keepDeployExtras(before: Record<string, unknown>, after: Record<string, unknown>): void {
   if (!isRecord(before.deploy) || !isRecord(after.deploy))
     return
-  const { secretEnv, undo } = before.deploy
+  const { secretEnv, undo, hookBranch } = before.deploy
   const declared: unknown[] = Array.isArray(after.secretEnv) ? after.secretEnv : []
   after.deploy = {
     ...(Array.isArray(undo) ? { undo } : {}),
+    ...(typeof hookBranch === 'string' ? { hookBranch } : {}),
     ...(Array.isArray(secretEnv) ? { secretEnv: secretEnv.filter(name => declared.includes(name)) } : {}),
     ...after.deploy,
   }

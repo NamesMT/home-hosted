@@ -156,6 +156,14 @@ secrets and the panel's own `.control-secrets.json` in the clear, so downloading
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
 
+### What answers without an account
+
+- `GET /healthz`: whether everything is up, and nothing else.
+- `POST /_hook/deploy/<workspace>/<id>`: a [push webhook](./SERVERS.md#deploying-on-a-push), only for a server you
+  set one up for. Each delivery must be signed with that server's own secret (HMAC-SHA256; GitLab sends the secret
+  itself, so use https). It can start that server's declared deploy steps and nothing else. A captured delivery can
+  be sent again, which deploys the same branch once more.
+
 ### Who changed what
 
 `.hh/.logs/audit.ndjson` (0600, rotated at 5 MiB) has one line for each change asked for over the panel,

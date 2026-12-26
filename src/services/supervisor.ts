@@ -400,6 +400,19 @@ export class Supervisor {
     })
   }
 
+  isDeploying(id: string): boolean {
+    return this.entries.get(id)?.deploying === true
+  }
+
+  /** A line in the server's log about its push webhook, at most one in ten minutes: a stranger can cause it. */
+  noteHook(id: string, text: string, now = Date.now()): void {
+    const entry = this.entries.get(id)
+    if (entry === undefined || now - entry.hookNotedAt < 600_000)
+      return
+    entry.hookNotedAt = now
+    this.log(entry, 'system', text)
+  }
+
   /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */
   async deploy(id: string, options: Partial<ActionOrigin> = {}): Promise<DeployResult> {
     const entry = this.entries.get(id)
@@ -490,7 +503,7 @@ export class Supervisor {
         this.options.logFiles.clear(id)
         removeOutputFiles(outputFiles(this.options.nannyDir, id))
         this.options.history.forget(id)
-        this.options.forgetServerEnv?.(id)
+        this.options.forgetServerSecrets?.(id)
         clearEntryState(entryStatePath(this.options.nannyDir, id))
         // Flagged so the stop below cannot write them back; clearing *after* it would race a re-add.
         entry.removed = true
@@ -747,6 +760,7 @@ export class Supervisor {
       this.options.workspaceId,
       this.options.history,
       this.storedSecretNames(entry),
+      entry.config.deploy != null && this.options.hasDeployHook?.(entry.config.id) === true,
     )
   }
 

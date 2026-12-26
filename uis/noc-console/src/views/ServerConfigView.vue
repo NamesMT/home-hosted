@@ -9,6 +9,7 @@ import { type } from 'arktype'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
+import DeployHookBlock from '@/components/DeployHookBlock.vue'
 import EnvSecretWarning from '@/components/EnvSecretWarning.vue'
 import SecretEnvBlock from '@/components/SecretEnvBlock.vue'
 import ServerFormFields from '@/components/ServerFormFields.vue'
@@ -461,6 +462,18 @@ async function remove(): Promise<void> {
         <!-- The values go through their own write-only route; the panel never sends one back. -->
         <template #env-warning>
           <EnvSecretWarning :env="form.env" movable @move="moveToSecrets" />
+        </template>
+
+        <template #deploy-hook>
+          <DeployHookBlock
+            v-if="server && config"
+            class="grid__full"
+            :server-id="server.id"
+            :workspace-id="workspace.activeId.value"
+            :active="server.deploy?.hook === true"
+            :deployable="config.deploy != null"
+            @changed="workspace.refresh()"
+          />
         </template>
 
         <template #secret-values>

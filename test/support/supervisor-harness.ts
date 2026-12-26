@@ -173,7 +173,7 @@ export async function makeSupervisor(
     nannyDir,
     serverEnv: serverId => secrets.serverEnv(serverId),
     // Wired as `PanelService` wires it, so the removal branch's reclaim is exercised.
-    forgetServerEnv: serverId => secrets.forgetServerEnv(serverId),
+    forgetServerSecrets: serverId => secrets.forgetServerEnv(serverId),
   })
 
   onCleanup(() => history.dispose())

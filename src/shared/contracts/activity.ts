@@ -11,8 +11,8 @@ const historyActorSchema = lazy(() => type.enumerated('policy', 'user', 'agent',
 
 export type HistoryActor = typeof historyActorSchema.infer
 
-/** How a request arrived. `open`: `/api` with authentication off, so nothing identified the caller. `file`: no request, the file was edited. */
-const actionChannelSchema = lazy(() => type.enumerated('ui', 'api', 'cli', 'mcp', 'open', 'file'))
+/** How a request arrived. `open`: `/api` with authentication off, so nothing identified the caller. `file`: no request, the file was edited. `hook`: a Git host's push. */
+const actionChannelSchema = lazy(() => type.enumerated('ui', 'api', 'cli', 'mcp', 'open', 'file', 'hook'))
 
 export type ActionChannel = typeof actionChannelSchema.infer
 

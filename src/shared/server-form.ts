@@ -68,6 +68,8 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   /** The steps that bring the old version back, as `deploySteps`. */
   deployUndo: string
   deployRestart: boolean
+  /** The branch whose push deploys; blank for the repository's default one. */
+  deployHookBranch: string
   /** Secret **names** the steps may read, one per line. */
   deploySecretEnv: string
   /** MiB; blank is "no guard". */
@@ -114,6 +116,7 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     deploySteps: stepLines(config.deploy?.steps),
     deployUndo: stepLines(config.deploy?.undo),
     deployRestart: config.deploy?.restart !== false,
+    deployHookBranch: config.deploy?.hookBranch ?? '',
     deploySecretEnv: (config.deploy?.secretEnv ?? []).join('\n'),
     maxRssMb: config.resources.maxRssBytes > 0 ? Math.round(config.resources.maxRssBytes / 1024 / 1024) : null,
     port: config.port ?? null,
@@ -222,6 +225,7 @@ function deployPayload(form: ServerEditForm, filled: ServerConfig) {
     restart: form.deployRestart,
     // Left out rather than sent empty, so an entry that never had it is unchanged by a save.
     ...(secretEnv.length === 0 && filled.deploy?.secretEnv === undefined ? {} : { secretEnv }),
+    ...(form.deployHookBranch.trim() === '' && filled.deploy?.hookBranch === undefined ? {} : { hookBranch: form.deployHookBranch.trim() }),
   }
 }
 

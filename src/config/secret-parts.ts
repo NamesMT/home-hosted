@@ -47,7 +47,7 @@ export function secretParts(scope: SecretScope, present: string[]): SecretPart[]
 }
 
 /** Collections a fresh secrets file carries empty; empty, they hold nothing to back up or restore. */
-const COLLECTION_KEYS = new Set(['accounts', 'apiTokens', 'serverEnv', 'jobEnv'])
+const COLLECTION_KEYS = new Set(['accounts', 'apiTokens', 'serverEnv', 'jobEnv', 'deployHooks'])
 
 export function presentSecretKeys(source: Record<string, unknown>): string[] {
   return Object.entries(source)

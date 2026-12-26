@@ -26,7 +26,10 @@ export interface SupervisorOptions {
   /** The stored secret names alone, for the per-frame view: no values copied. */
   serverEnvNames?: (serverId: string) => string[]
   /** Drops that id's stored secret values when the entry goes, so a re-created id inherits none. */
-  forgetServerEnv?: (serverId: string) => void
+  /** Drops every secret kept for a removed server. */
+  forgetServerSecrets?: (serverId: string) => void
+  /** Whether a push webhook is set up for it. */
+  hasDeployHook?: (serverId: string) => boolean
   /** The other workspaces' running servers, so a port they hold is recognised as the panel's own. */
   siblingServers?: () => Promise<SiblingServer[]>
 }
@@ -117,6 +120,8 @@ export interface Entry {
   stopOrigin: ActionOrigin | null
   /** The config dropped this entry: the stop that follows must not recreate its reclaimed logs or history. */
   removed: boolean
+  /** When a line about its push webhook was last logged. */
+  hookNotedAt: number
   bootstrapDone: boolean
   /** A staged dump this entry still has to load, run once its process is answering. */
   pendingLoad: string | null
@@ -193,6 +198,7 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     deployLastError: null,
     startedFrom: null,
     removed: false,
+    hookNotedAt: 0,
     bootstrapDone: persisted?.bootstrapDone ?? !config.bootstrap,
     pendingLoad: persisted?.pendingLoad ?? null,
     loadingPending: false,

@@ -225,6 +225,7 @@ server crashes, is stopped or does not get healthy in time.
 home-hosted deploy web              # every step, a restart, then healthy
 home-hosted deploy web --no-wait    # return once the restart was started
 home-hosted deploy web --json       # { server, ok, deployed, restart, status?, health?, error? }
+home-hosted deploy-hook web --create  # deploy whenever its repository is pushed to
 ```
 
 - **Healthy** is the entry's own health check. With the check off, its port must answer; with no port, it

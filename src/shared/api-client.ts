@@ -1,5 +1,5 @@
 /** The panel API calls both UIs make, with the helpers they build on. Imports nothing upward (no Vue). */
-import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, TwoStepSetup, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
+import type { AppState, AuditEntry, BackupSelection, ConfigChange, ConfigUndone, DdnsConfig, DdnsView, DeployHook, DeployResponse, FreePortResult, JobCreate, JobEntryView, JobLogView, JobPatch, JobRun, JobRunDetail, JobRunStarted, JobsList, LogHistoryView, LogServerView, ProxyPatch, ProxyView, RestorePlan, ServerCreate, ServerPatch, ServerView, SessionView, SettingsPatch, SettingsSaved, SettingsView, TwoStepSetup, UiStatus, WorkspaceCreate, WorkspaceSettingsPatch, WorkspaceSettingsView, WorkspaceView, WslTemperatureStatus } from './contracts'
 import { type } from 'arktype'
 import { accountCreateSchema, accountPatchSchema, accountSecretSchema, backupSelectionSchema, ddnsViewSchema, freePortResultSchema, logHistoryViewSchema, loginSchema, logServersViewSchema, proxyCertificateUploadSchema, proxyPatchSchema, proxyViewSchema, settingsPatchSchema, settingsSavedSchema, tlsReviewResponseSchema, tlsUploadSchema, workspaceCreateSchema, workspaceRenameSchema, workspaceSettingsPatchSchema, workspaceSettingsViewSchema, workspaceViewSchema } from './contracts'
 import { parseState } from './live-frames'
@@ -735,6 +735,14 @@ export function clearLogs(id: string, workspace?: string | null): Promise<unknow
 export type ServerPatchPayload = Partial<ServerPatch> & Record<string, unknown>
 
 /** Write-only: a route that echoed a value would publish what the 0600 secrets file protects. */
+export function createDeployHook(id: string, workspace?: string | null): Promise<DeployHook> {
+  return request<DeployHook>(scoped(`/api/servers/${encodeURIComponent(id)}/deploy-hook`, workspace), { method: 'PUT' })
+}
+
+export function endDeployHook(id: string, workspace?: string | null): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(scoped(`/api/servers/${encodeURIComponent(id)}/deploy-hook`, workspace), { method: 'DELETE' })
+}
+
 export function setServerSecrets(
   id: string,
   body: { set?: Record<string, string>, unset?: string[] },

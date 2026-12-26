@@ -53,6 +53,8 @@ export interface FakeSupervisor {
   logLines: (id: string, limit?: number) => LogLine[]
   freePort: (id: string) => Promise<FreePortResult>
   deploy: (id: string) => Promise<{ ok: boolean, restart?: { outcome: 'started' | 'refused' | 'skipped', error?: string }, error?: string, failure?: DeployFailure, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
+  isDeploying: (id: string) => boolean
+  noteHook: (id: string, text: string) => void
   orphans?: () => Array<{ serverId: string, pid: number, startedAt: number | null }>
   stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string, reason?: 'gone' | 'survivor' }>
   dispose: () => Promise<void>
@@ -182,6 +184,8 @@ function emptySupervisor(
         return { ok: false, error: `server "${id}" has no deploy steps`, code: 'NO_DEPLOY' as const }
       return { ok: true, restart: { outcome: 'refused' as const, error: 'port 8080 is taken' } }
     },
+    isDeploying: () => false,
+    noteHook: () => {},
     orphans: () => [],
     stopOrphan: async () => ({ ok: true }),
     dispose: async () => {},

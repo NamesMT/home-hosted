@@ -59,7 +59,7 @@ export type FieldKey
   = | 'id' | 'label' | 'command' | 'args' | 'cwd' | 'port' | 'bind' | 'customBind'
     | 'enabled' | 'autostart' | 'persistent' | 'onPortConflict' | 'logBufferLines'
     | 'liveBind' | 'dependsOn' | 'maxRssMb' | 'envFile' | 'secretEnv'
-    | 'deploySteps' | 'deployUndo' | 'deployRestart' | 'deploySecretEnv'
+    | 'deploySteps' | 'deployUndo' | 'deployRestart' | 'deploySecretEnv' | 'deployHookBranch'
     | 'env' | 'dataEnvs' | 'backupPaths' | 'backupIgnoreGenerated'
     | 'bootstrapEnabled' | 'bootstrapCommand' | 'bootstrapTimeoutSeconds' | 'bootstrapRunOnce'
     | 'bootstrapArgs' | 'bootstrapEnv'
@@ -100,6 +100,7 @@ export function blankSharedForm(variant: FormVariant, defaults?: ServerDefaults 
     deployUndo: '',
     deployRestart: true,
     deploySecretEnv: '',
+    deployHookBranch: '',
     maxRssMb: '',
     onPortConflict: defaults?.onPortConflict ?? 'block',
     logBufferLines: sheet ? '' : '500',
@@ -139,6 +140,7 @@ interface ServerFormShape {
   deployRestart: boolean
   /** Secret names the steps may read, one per line. */
   deploySecretEnv: string
+  deployHookBranch: string
   maxRssMb: string
   onPortConflict: OnPortConflict
   logBufferLines: string
@@ -231,6 +233,7 @@ const COMMON = {
   deployUndo: { label: 'undo steps', control: 'textarea', rows: 2, placeholder: 'e.g. git reset --hard {previousCommit}', hint: 'run when a step fails, or when the restarted server does not come up, which is then restarted again. {previousCommit} is the commit from before the deploy', full: true },
   deployRestart: { label: 'restart after a successful deploy', control: 'check' },
   deploySecretEnv: { label: 'secrets the steps may read', control: 'textarea', rows: 2, placeholder: 'e.g. REGISTRY_TOKEN', hint: 'one name per line, from secret env names. Steps get no other secret; the deploy log names the ones left out', full: true },
+  deployHookBranch: { label: 'branch whose push deploys', control: 'text', placeholder: 'the default branch', hint: 'for the push webhook below' },
 } satisfies Partial<Record<FieldKey, FieldSpec>>
 /**
  * What the sheet words differently, and the fields only it places. A key here **replaces** its
@@ -376,7 +379,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
       toggle: 'loadEnabled',
       fields: ['loadCommand', 'loadTimeoutSeconds', 'loadArgs', 'loadEnv'],
     },
-    { container: 'pane', title: 'deploy', fields: ['deploySteps', 'deployUndo', 'deploySecretEnv', 'deployRestart'] },
+    { container: 'pane', title: 'deploy', fields: ['deploySteps', 'deployUndo', 'deploySecretEnv', 'deployRestart', 'deployHookBranch'], slots: [{ after: 'deployHookBranch', name: 'deploy-hook' }] },
   ],
 }
 
@@ -470,6 +473,7 @@ export function pageFormFrom(config: ServerConfig): PageForm {
     deployUndo: edit.deployUndo,
     deployRestart: edit.deployRestart,
     deploySecretEnv: edit.deploySecretEnv,
+    deployHookBranch: edit.deployHookBranch,
     maxRssMb: text(edit.maxRssMb),
     port: text(edit.port),
     bind: standard ? edit.bind : 'custom',
@@ -529,6 +533,7 @@ export function editFormFromPage(form: PageForm): ServerEditForm {
     deployUndo: form.deployUndo,
     deployRestart: form.deployRestart,
     deploySecretEnv: form.deploySecretEnv,
+    deployHookBranch: form.deployHookBranch,
     maxRssMb: form.maxRssMb,
     port: form.port,
     bind: form.bind === 'custom' ? form.customBind : form.bind,

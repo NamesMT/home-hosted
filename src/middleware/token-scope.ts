@@ -82,6 +82,9 @@ const RULES: Record<string, TokenScopeRule> = {
   'PUT /api/servers/:id': { scope: 'config', workspaceScoped: true },
   'PATCH /api/servers/:id': { scope: 'config', workspaceScoped: true },
   'DELETE /api/servers/:id': { scope: 'config', workspaceScoped: true },
+  // `config`: whoever holds the secret can deploy, without an account.
+  'PUT /api/servers/:id/deploy-hook': { scope: 'config', workspaceScoped: true },
+  'DELETE /api/servers/:id/deploy-hook': { scope: 'config', workspaceScoped: true },
   'PUT /api/servers/:id/secrets': { scope: 'config', workspaceScoped: true },
   'POST /api/workspaces': { scope: 'config', workspaceScoped: false },
   // The workspace is the subject, so the limit reads it from the path. Creating one stays panel-wide.

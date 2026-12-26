@@ -3,6 +3,7 @@ import type { AppDeps } from '#src/app'
 import type { StreamFrame } from '#src/helpers/event-stream'
 import type { WorkspaceRuntime } from '#src/services/panel'
 import type { ServerConfig } from '#src/shared/contracts'
+import { randomBytes } from 'node:crypto'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -19,7 +20,7 @@ import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
-import { actionResultSchema, bufferedLogsResponseSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
+import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
 
@@ -402,6 +403,49 @@ export function createServersRoute(deps: AppDeps) {
       (c) => {
         const runtime = workspaceOf(c, deps)
         writeServerSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
+        return c.json({ ok: true })
+      },
+    )
+
+    .put(
+      '/:id/deploy-hook',
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Set up a push webhook that deploys this server, or replace its secret',
+        description: 'Paste `path`, behind an address the Git host can reach, and `secret` into the repository\'s webhook settings. The secret is in this answer only; asking again replaces it, and the old one stops working.',
+        responses: { 200: { description: 'The webhook', content: jsonBody(deployHookSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        const runtime = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        const config = runtime.store.getServer(id)
+        if (!config)
+          throw unknownHere(c, id)
+        if (config.deploy == null)
+          throw new DetailedError(`server "${id}" has no deploy steps`, { statusCode: 400, code: 'NO_DEPLOY' })
+        const secret = `hhk_${randomBytes(32).toString('base64url')}`
+        runtime.secrets.setDeployHook(id, secret)
+        return c.json({ path: `/_hook/deploy/${encodeURIComponent(runtime.id)}/${encodeURIComponent(id)}`, secret })
+      },
+    )
+
+    .delete(
+      '/:id/deploy-hook',
+      describeRoute({
+        tags: ['servers'],
+        summary: 'End this server\'s push webhook',
+        responses: { 200: { description: 'Ended', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        const runtime = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        if (!runtime.store.getServer(id))
+          throw unknownHere(c, id)
+        runtime.secrets.setDeployHook(id, null)
         return c.json({ ok: true })
       },
     )

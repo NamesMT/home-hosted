@@ -299,7 +299,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
 | 🔀 **Reverse proxy** | One Caddy engine, installed and supervised by the panel, with automatic HTTPS or your own certificates: `git.example.com` → a Gitea entry, `panel.example.com` → the panel ([REVERSE_PROXY.md](./docs/REVERSE_PROXY.md)) |
 | 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. Each can be [copied off the machine](./docs/BACKUPS.md#a-copy-off-the-machine) and checked |
-| 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running**; the app's secrets are kept from the steps ([SERVERS.md](./docs/SERVERS.md#deploying)) |
+| 🚀 **Deploy** | Ordered steps (`git pull`, `pnpm build`, …); a failed step stops the sequence and **leaves the old process running**; the app's secrets are kept from the steps. By hand or on every push ([SERVERS.md](./docs/SERVERS.md#deploying)) |
 | 🗓 **Jobs** | Run reusable commands on demand or on a 5-field cron schedule. Get notified when a run fails ([JOBS.md](./docs/JOBS.md)) |
 | 🔐 **Per-server secrets** | Names in the entry, values in the workspace secrets file (0600) — never in the config, and a backup carries them |
 | 🌍 **Translated** | English, Vietnamese, Chinese, Japanese, Spanish, Korean, Russian, French, German |
@@ -377,7 +377,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
 | `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value (`set --declare` adds a new name) |
 | `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
-| `home-hosted deploy <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; list, run or read scheduled jobs |
+| `home-hosted deploy <id>` / `deploy-hook <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; run them on every push; list, run or read scheduled jobs |
 | `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |
 | `home-hosted history ls\|undo` | what changed in the config and by whom; take one change back ([more](./docs/CLI.md#undoing-a-config-change)) |
 | `home-hosted logs [<id>]` / `usage` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server |

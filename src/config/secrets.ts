@@ -167,6 +167,8 @@ export interface SecretsFile {
   serverEnv: Record<string, Record<string, string>>
   /** Per-job secret env, separate from `serverEnv` because a job and a server may share an id. */
   jobEnv: Record<string, Record<string, string>>
+  /** What a Git host signs its push webhook with, by server; workspace file only. */
+  deployHooks: Record<string, string>
   /** Encrypts scheduled archives; global file only, absent while unset. Never archived (`secret-parts.ts`). */
   backupPassword?: string
   /** Top-level keys this release does not know, carried through a write so a newer release keeps them. */
@@ -174,7 +176,7 @@ export interface SecretsFile {
 }
 
 /** Owned by this release; `version` is retired and dropped on the next write. */
-const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'backupPassword', 'version'])
+const KNOWN_SECRET_KEYS = new Set(['accounts', 'password', 'apiToken', 'apiTokens', 'telegram', 'ddns', 'ddnsKdf', 'serverEnv', 'jobEnv', 'deployHooks', 'backupPassword', 'version'])
 
 function unknownTopLevel(parsed: unknown): Record<string, unknown> {
   if (!isRecord(parsed))
@@ -292,12 +294,12 @@ function readTelegramTokens(value: unknown): Record<string, string> {
     return {}
   if (typeof value.botToken === 'string')
     return value.botToken.trim().length > 0 ? { [LEGACY_TELEGRAM_ID]: value.botToken.trim() } : {}
-  const tokens: Record<string, string> = {}
-  for (const [id, token] of Object.entries(value)) {
-    if (typeof token === 'string' && token.trim().length > 0)
-      tokens[id] = token.trim()
-  }
-  return tokens
+  return readStrings(value)
+}
+
+function readStrings(value: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(isRecord(value) ? value : {})
+    .flatMap(([id, text]) => typeof text === 'string' && text.trim().length > 0 ? [[id, text.trim()]] : []))
 }
 
 /** Sealed, or `{ provider, values }` awaiting the sealing write. A bare field map no longer reads. */
@@ -839,6 +841,23 @@ export class SecretsStore {
     this.forgetEnvOf('jobEnv', jobId)
   }
 
+  /** The secret of one server's push webhook, or `null` when it has none. */
+  deployHook(serverId: string): string | null {
+    const { deployHooks } = this.load()
+    return Object.hasOwn(deployHooks, serverId) ? deployHooks[serverId]! : null
+  }
+
+  /** `null` ends the webhook. */
+  setDeployHook(serverId: string, secret: string | null): void {
+    return this.exclusive(() => {
+      const current = this.load()
+      if (this.deployHook(serverId) === secret)
+        return
+      const { [serverId]: _old, ...deployHooks } = current.deployHooks
+      this.save({ ...current, deployHooks: secret === null ? deployHooks : { ...deployHooks, [serverId]: secret } })
+    })
+  }
+
   private setEnvOf(map: 'serverEnv' | 'jobEnv', what: string, id: string, values: Record<string, string>): void {
     return this.exclusive(() => {
       // The panel-wide secrets file must never gain a workspace's values.
@@ -959,7 +978,7 @@ export class SecretsStore {
 
   private read(): SecretsFile {
     this.error = null
-    const empty: SecretsFile = { accounts: [], password: null, apiToken: null, apiTokens: [], telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {} }
+    const empty: SecretsFile = { accounts: [], password: null, apiToken: null, apiTokens: [], telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {}, deployHooks: {} }
     if (!fs.existsSync(this.file))
       return this.inScope(empty)
     let text: string
@@ -982,6 +1001,7 @@ export class SecretsStore {
         ddnsKdf: readDdnsKdf((parsed as { ddnsKdf?: unknown })?.ddnsKdf),
         serverEnv: readServerEnv(parsed?.serverEnv),
         jobEnv: readServerEnv(parsed?.jobEnv),
+        deployHooks: readStrings(parsed?.deployHooks),
         ...(typeof parsed?.backupPassword === 'string' && parsed.backupPassword.length > 0 ? { backupPassword: parsed.backupPassword } : {}),
         extra: unknownTopLevel(parsed),
       })
@@ -994,7 +1014,7 @@ export class SecretsStore {
 
   private inScope(contents: SecretsFile): SecretsFile {
     if (this.scope === 'global')
-      return { ...contents, telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {} }
+      return { ...contents, telegram: {}, ddns: {}, ddnsKdf: null, serverEnv: {}, jobEnv: {}, deployHooks: {} }
     if (this.scope === 'workspace')
       return { ...contents, accounts: [], password: null, apiToken: null, apiTokens: [], backupPassword: undefined }
     return contents

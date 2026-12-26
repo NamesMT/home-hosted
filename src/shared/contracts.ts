@@ -251,6 +251,8 @@ export type {
 export {
   bootstrapOrNullSchema,
   deployFailureSchema,
+  deployHookAnswerSchema,
+  deployHookSchema,
   deployResultSchema,
   deploySecretProblem,
   duplicateSecretEnvNames,
@@ -263,6 +265,7 @@ export {
 export type {
   BackupHookConfig,
   DeployFailure,
+  DeployHook,
   DeployResponse,
   ServerConfig,
   ServerCreate,

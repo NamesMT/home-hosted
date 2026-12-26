@@ -193,6 +193,37 @@ is [healthy](./CLI.md#deploying).
 The editor shows one step per line (`command arg "an arg with spaces"`) and keeps each line's `cwd` and
 `timeoutMs` by its position.
 
+### Deploying on a push
+
+A Git host can start the deploy: GitHub, Gitea, Forgejo, Gogs or GitLab.
+
+```bash
+home-hosted deploy-hook web --create     # prints the address and, once, the secret
+home-hosted deploy-hook web              # is it set up?
+home-hosted deploy-hook web --off
+```
+
+Paste both into the repository's webhook settings, for **push** events (GitLab calls the secret a *secret
+token*). Or use **Deploy on push** in the server's config page. The Git host must be able to reach the panel:
+through [a route of its reverse proxy](./REVERSE_PROXY.md), or directly when it runs on your network.
+
+- **Only a push to the default branch deploys.** `"hookBranch": "release"` in `deploy` names another. Tags,
+  deleted branches and other events are answered and ignored; the server's log says why.
+- **The steps decide what is fetched**, so the first one is usually `git pull`. The webhook passes nothing on.
+- **A push during a deploy gets one more deploy after it**, however many arrive.
+- The host is answered at once with `202`. How it went is in the server's activity, its log, and the usual
+  failure notification.
+- The secret can start this one deploy and nothing else. It is kept in the workspace secrets file, so a backup
+  carries it. Removing the server ends its webhook.
+
+From a script, sign the body the way GitHub does:
+
+```bash
+body='{}'
+sign=$(printf %s "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" | sed 's/.* //')
+curl -d "$body" -H 'Content-Type: application/json' -H "X-Hub-Signature-256: sha256=$sign" https://panel.example.com/_hook/deploy/default/web
+```
+
 ### Undoing a bad deploy
 
 Give the entry `undo` steps, and a deploy that goes wrong takes itself back:

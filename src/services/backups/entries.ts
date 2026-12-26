@@ -19,6 +19,7 @@ export const SECRET_LABELS: Record<string, { en: string, key?: string }> = {
   apiTokens: { en: 'API tokens (before 0.15)', key: 'settings.backup.secretApiTokens' },
   serverEnv: { en: 'Server secret environment', key: 'settings.backup.secretServerEnv' },
   jobEnv: { en: 'Job secret environment', key: 'settings.backup.secretJobEnv' },
+  deployHooks: { en: 'Push webhook secrets', key: 'settings.backup.secretDeployHooks' },
 }
 
 /** The note on a file, or a secret, this panel does not have. */

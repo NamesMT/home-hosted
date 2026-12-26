@@ -25,6 +25,8 @@ const deploySchema = lazy(() => type({
   'undo?': deployStepSchema.array(),
   /** Names from the entry's `secretEnv` its steps may read; every other declared secret is withheld. */
   'secretEnv?': secretEnvNamesSchema,
+  /** The branch whose push deploys, for a push webhook; absent or empty means the repository's default branch. */
+  'hookBranch?': 'string <= 255',
 }).onUndeclaredKey('reject'))
 
 /** Patch form of `deploy`: no defaults, because the group is replaced whole and a default would re-arm an untouched deploy. */
@@ -40,6 +42,7 @@ const deployPatchSchema = lazy(() => type({
   'restart?': 'boolean',
   'undo?': deployStepPatchSchema.array(),
   'secretEnv?': secretEnvNamesSchema,
+  'hookBranch?': 'string <= 255',
 }).onUndeclaredKey('reject'))
 
 const deployOrNullSchema = lazy(() => deploySchema.or(type('null')))
@@ -51,6 +54,25 @@ export const deployStatusSchema = lazy(() => type({
   'lastAt?': 'number',
   'lastOutcome?': '"ok" | "failed"',
   'lastError?': 'string',
+  /** A push webhook is set up for this server. */
+  'hook?': 'boolean',
+}))
+
+/** A new push webhook. The secret is in this answer only. */
+export const deployHookSchema = lazy(() => type({
+  /** On this panel; the Git host needs it behind an address it can reach. */
+  path: 'string',
+  secret: 'string',
+}))
+
+export type DeployHook = typeof deployHookSchema.infer
+
+/** What a Git host is told. */
+export const deployHookAnswerSchema = lazy(() => type({
+  'ok': 'boolean',
+  'ignored?': 'string',
+  /** A deploy was running; this one follows it. */
+  'queued?': 'boolean',
 }))
 
 /** A finished deploy. `ok` is about the steps; `restart` (absent from an older panel) is what followed them. */

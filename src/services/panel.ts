@@ -511,7 +511,12 @@ export class PanelService {
       // Read per spawn, so values written by the CLI or a restore apply without a restart.
       serverEnv: serverId => this.runtimes.get(id)?.secrets.serverEnv(serverId) ?? {},
       serverEnvNames: serverId => this.runtimes.get(id)?.secrets.serverEnvNames(serverId) ?? [],
-      forgetServerEnv: serverId => this.runtimes.get(id)?.secrets.forgetServerEnv(serverId),
+      forgetServerSecrets: (serverId) => {
+        const secrets = this.runtimes.get(id)?.secrets
+        secrets?.forgetServerEnv(serverId)
+        secrets?.setDeployHook(serverId, null)
+      },
+      hasDeployHook: serverId => this.runtimes.get(id)?.secrets.deployHook(serverId) != null,
     })
 
     const jobs = new JobsService({
