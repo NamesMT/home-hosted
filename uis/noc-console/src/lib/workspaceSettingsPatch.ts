@@ -1,7 +1,9 @@
 import type { DestinationStatusView, LogsConfig, NotificationView, ServerDefaults, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
+import type { QuietHoursForm } from '@shared/quiet-hours-form'
 import { repairNumbers } from '@shared/form-repair'
 import { diffFields, mergeReplacedList, patchSinceFilled } from '@shared/patch-diff'
+import { quietHoursPatch } from '@shared/quiet-hours-form'
 
 /**
  * The workspace-scoped settings patch. Everything here is pure, so what a save writes is testable
@@ -45,6 +47,7 @@ export interface LogsForm {
 
 export interface NotificationsForm {
   policy: PolicyDraft
+  quiet: QuietHoursForm
   destinations: DestinationDraft[]
 }
 
@@ -181,6 +184,7 @@ export function buildWorkspacePatch(input: WorkspacePatchInput): WorkspaceSettin
       { defaults: { ...form.notifications.policy } } as unknown as Patch,
       ['defaults'],
     )
+    Object.assign(notificationsPatch, quietHoursPatch(live.notifications.quietHours, form.notifications.quiet))
     // The list travels only when *this form* changed it, merged against what it was filled with, or
     // a save would delete a destination another client added while the page was open.
     const filled = filledDestinations(snapshots.notifications)

@@ -25,6 +25,7 @@ import {
   dataRoot,
   ensureStateDir,
   projectDir,
+  workspaceAlertHoldPath,
   workspaceDdnsStatePath,
   workspaceDir,
   workspaceHistoryPath,
@@ -51,6 +52,7 @@ import { NotificationService } from '#src/services/notifications'
 import { buildControlView, buildWorkspaceView } from '#src/services/state'
 import { Supervisor } from '#src/services/supervisor'
 import { errorMessage } from '#src/shared/error-message'
+import { needsAttention } from '#src/shared/server-attention'
 
 /** Everything one workspace owns at runtime, plus the objects that watch it. */
 export interface WorkspaceRuntime {
@@ -488,7 +490,11 @@ export class PanelService {
     const secrets = new SecretsStore(workspaceSecretsPath(id), undefined, 'workspace')
     const logFiles = new LogFiles(workspaceLogsDir(id), () => store.logs)
     const history = new HistoryStore(workspaceHistoryPath(id))
-    const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1)
+    const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1, {
+      file: workspaceAlertHoldPath(id),
+      needsAttention: serverId => this.runtimes.get(id)?.supervisor.views().some(server => server.id === serverId && needsAttention(server)) ?? true,
+    })
+    notifications.start()
     const ddns = new DdnsService({
       getConfig: () => store.ddns,
       getCredentials: (accountId, provider) => secrets.getDdnsCredentials(accountId, provider)?.values ?? null,

@@ -224,6 +224,7 @@ export function useControlPlane() {
       await refresh()
       return result
     },
+    snooze: (workspaceId: string, id: string, minutes: number | null) => run(() => api.snoozeServer(id, minutes, workspaceId), { title: t('snooze.failed', { id }) }),
     startAll: (workspaceId: string) => run(() => api.startAll(workspaceId), { title: t('toast.startAllFailed'), success: t('toast.startAllStarted') }),
     /** Stops a process the panel started that no entry owns any more. */
     stopOrphan: (workspaceId: string, id: string) => run(() => api.stopOrphan(workspaceId, id), { title: t('toast.stopOrphanFailed', { id }), success: t('toast.stopOrphanDone') }),

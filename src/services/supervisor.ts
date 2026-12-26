@@ -504,6 +504,7 @@ export class Supervisor {
         removeOutputFiles(outputFiles(this.options.nannyDir, id))
         this.options.history.forget(id)
         this.options.forgetServerSecrets?.(id)
+        this.options.notifications.forget(id)
         clearEntryState(entryStatePath(this.options.nannyDir, id))
         // Flagged so the stop below cannot write them back; clearing *after* it would race a re-add.
         entry.removed = true
@@ -760,7 +761,10 @@ export class Supervisor {
       this.options.workspaceId,
       this.options.history,
       this.storedSecretNames(entry),
-      entry.config.deploy != null && this.options.hasDeployHook?.(entry.config.id) === true,
+      {
+        hasDeployHook: entry.config.deploy != null && this.options.hasDeployHook?.(entry.config.id) === true,
+        snoozedUntil: this.options.notifications.snoozedUntil(entry.config.id),
+      },
     )
   }
 

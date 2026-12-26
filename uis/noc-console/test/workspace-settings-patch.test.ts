@@ -1,5 +1,6 @@
 import type { DestinationStatusView, NotificationView, ServerDefaults, WorkspaceView } from '@shared/contracts'
 import { describe, expect, it } from 'vitest'
+import { quietHoursForm } from '#src/shared/quiet-hours-form'
 import {
   buildWorkspacePatch,
   destinationConfig,
@@ -73,10 +74,17 @@ function formFrom(source = live()) {
     logs: { ...source.logs },
     notifications: {
       policy: policyConfig(source.notifications.defaults ?? policyConfig(destination() as never)),
+      quiet: quietHoursForm(),
       destinations: (source.notifications.destinations ?? []).map(destinationConfig),
     },
   }
 }
+
+it('sends quiet hours beside the policy, once they are switched on', () => {
+  const form = formFrom()
+  form.notifications.quiet.enabled = true
+  expect(buildWorkspacePatch({ form, defaults: defaults(), live: live(), snapshots: {} } as never).notifications).toMatchObject({ quietHours: { from: '22:00', to: '07:00' } })
+})
 
 describe('policyConfig', () => {
   it.each(['onBackup', 'onCertificate', 'onAccess'] as const)('reads an absent %s as on, and sends it only when off', (toggle) => {

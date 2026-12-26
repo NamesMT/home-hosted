@@ -24,6 +24,7 @@ import { RequestError } from '@/lib/api'
 import {
   briefBytes,
   formatAgo,
+  formatDateTime,
   formatDuration,
   formatMs,
   formatRatio,
@@ -209,6 +210,14 @@ async function remove(): Promise<void> {
   flash(outcome.ok ? `removed ${id}` : outcome.error, outcome.ok ? 'info' : 'error')
 }
 
+async function snooze(minutes: number | null): Promise<void> {
+  busy.value = true
+  const outcome = await control.snooze(props.workspaceId, props.server.id, minutes)
+  busy.value = false
+  if (!outcome.ok)
+    flash(outcome.error, 'error')
+}
+
 function edit(): void {
   void router.push(workspacePath(props.workspaceId, 'servers', props.server.id))
 }
@@ -310,6 +319,23 @@ async function clearBuffer(): Promise<void> {
           <span class="faint">bind</span>
           <select :value="config.bind" :disabled="busy" @change="changeBind">
             <option v-for="option in bindOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+        </label>
+        <span v-if="server.snoozedUntil !== undefined" class="row" style="gap: 0.3rem">
+          <span class="chip chip--warn" title="trouble that still stands is told when the time is up">no alerts until {{ formatDateTime(server.snoozedUntil) }}</span>
+          <button type="button" class="btn btn--sm" :disabled="busy" @click="snooze(null)">
+            resume
+          </button>
+        </span>
+        <label v-else class="row" style="gap: 0.3rem">
+          <span class="faint">snooze alerts</span>
+          <select value="" :disabled="busy" @change="snooze(Number(($event.target as HTMLSelectElement).value) * 60)">
+            <option value="" disabled>
+              for…
+            </option>
+            <option v-for="hours in [1, 8, 24]" :key="hours" :value="hours">
+              {{ hours }} h
+            </option>
           </select>
         </label>
       </div>

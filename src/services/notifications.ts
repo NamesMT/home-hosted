@@ -1,11 +1,13 @@
 import type { SecretsStore } from '#src/config/secrets'
-import type { DestinationStatusView, NotificationDefaults, NotificationsConfig, NotificationTarget, WebhookTarget } from '#src/shared/contracts'
+import type { HeldAlert } from '#src/services/alert-hold'
+import type { DestinationStatusView, NotificationDefaults, NotificationsConfig, NotificationTarget, QuietHours, WebhookTarget } from '#src/shared/contracts'
 import { logger } from '#src/helpers/logger'
 import { formatTelegramMessage, listTelegramChats, sendTelegramMessage, verifyTelegramToken } from '#src/providers/telegram'
 import { sendWebhook, targetProblem } from '#src/providers/webhook'
+import { AlertHold, isQuiet } from '#src/services/alert-hold'
 import { errorMessage } from '#src/shared/error-message'
 
-export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed' | 'access'
+export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed' | 'access' | 'quiet-summary'
 
 /** `unwanted`: no destination has this event switched on. */
 export type AnnounceOutcome = 'sent' | 'failed' | 'unwanted'
@@ -38,6 +40,7 @@ const REASON_LABEL: Record<NotificationReason, string> = {
   'certificate-expiring': 'needs attention',
   'certificate-renewed': 'is valid again',
   'access': 'changed',
+  'quiet-summary': '',
 }
 
 const TITLE: Record<NotificationReason, string> = {
@@ -58,6 +61,7 @@ const TITLE: Record<NotificationReason, string> = {
   'certificate-expiring': '🟠 certificate expiring',
   'certificate-renewed': '🟢 certificate renewed',
   'access': '🔐 panel access changed',
+  'quiet-summary': '🌙 while it was quiet',
 }
 
 /** Which toggles apply to a reason. `rss` rides the crash toggle: an out-of-memory restart is the same event to a reader. */
@@ -81,7 +85,28 @@ const COVERS: Record<NotificationReason, (policy: NotificationDefaults) => boole
   'certificate-expiring': policy => policy.onCertificate,
   'certificate-renewed': policy => policy.onCertificate,
   'access': policy => policy.onAccess,
+  // Built from alerts its destination wants.
+  'quiet-summary': () => true,
 }
+
+/** A server that is down for good, and a change of who can get in, do not wait for the morning. */
+const URGENT: ReadonlySet<NotificationReason> = new Set(['crash', 'access'])
+
+/** What a snooze covers: `true` for trouble, `false` for its end. Host, DNS and backup alerts are about no server. */
+const SNOOZED: Partial<Record<NotificationReason, boolean>> = {
+  'crash': true,
+  'rss': true,
+  'unhealthy': true,
+  'forced-restart': true,
+  'deploy': true,
+  'recovered': false,
+  'restart-ok': false,
+}
+
+const TICK_MS = 30_000
+const SUMMARY_RETRY_MS = 5 * 60_000
+/** Telegram takes 4096 characters. */
+const SUMMARY_LINES = 25
 
 /**
  * Reasons that are two halves of one state: the receiver's last message must describe the current
@@ -94,9 +119,31 @@ const STATE_PAIR: Partial<Record<NotificationReason, string>> = {
   'host-recovered': 'host',
 }
 
+export interface AlertHoldOptions {
+  /** Where snoozes and held alerts are kept; `null` keeps them in memory. */
+  file: string | null
+  /** Whether a server is still in trouble, asked when its snooze ends. */
+  needsAttention?: (serverId: string) => boolean
+}
+
 interface DeliveryResult {
   lastResult: string | null
   lastResultAt: number | null
+}
+
+/** One line per kind of alert, oldest first: `02:10 Blog (blog) health check failing ×3, recovered since: HTTP 502`. */
+function summaryOf(wanted: readonly HeldAlert[], held: readonly HeldAlert[], nameOf: (event: NotificationEvent) => string): string {
+  const time = (at: number): string => {
+    const date = new Date(at)
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  }
+  const lines = wanted.map(({ event, last, count }) => {
+    const isOver = SNOOZED[event.reason] === true && held.some(other => other.event.serverId === event.serverId && SNOOZED[other.event.reason] === false && other.last >= last)
+    const detail = event.detail.split('\n')[0]!.slice(0, 100)
+    return `${time(last)} ${nameOf(event)} ${REASON_LABEL[event.reason]}${count > 1 ? ` ×${count}` : ''}${isOver ? ', recovered since' : ''}${detail === '' ? '' : `: ${detail}`}`
+  })
+  const more = lines.length - SUMMARY_LINES
+  return [...lines.slice(0, SUMMARY_LINES), ...(more > 0 ? [`and ${more} more`] : [])].join('\n')
 }
 
 /**
@@ -113,17 +160,109 @@ export class NotificationService {
   /** The newest paired event a cooldown swallowed, waiting for that window to end. */
   private readonly trailing = new Map<string, { event: NotificationEvent, timer: ReturnType<typeof setTimeout> }>()
 
+  private readonly alerts: AlertHold
+  private timer: ReturnType<typeof setInterval> | null = null
+  private telling = false
+  private tellAfter = 0
+
   constructor(
     private readonly secrets: SecretsStore,
     private readonly getConfig: () => NotificationsConfig,
     /** Whether the text names the workspace: only when the panel has more than one. */
     private readonly showWorkspace: () => boolean = () => false,
-  ) {}
+    private readonly holding: AlertHoldOptions = { file: null },
+  ) {
+    this.alerts = new AlertHold(holding.file)
+  }
+
+  /** Watches for the end of quiet hours and snoozes. */
+  start(): void {
+    this.timer ??= setInterval(() => void this.tick(), TICK_MS)
+    this.timer.unref?.()
+  }
 
   /** Cancels the held trailing sends, so a removed workspace sends nothing later. */
   dispose(): void {
+    if (this.timer !== null)
+      clearInterval(this.timer)
     for (const held of this.trailing.values()) clearTimeout(held.timer)
     this.trailing.clear()
+  }
+
+  /** For the view: when it is quiet, and how many alerts wait for its end. */
+  quiet(): { quietHours?: QuietHours, held?: number } {
+    const { quietHours } = this.getConfig()
+    const held = this.alerts.held.length
+    return { ...(quietHours === undefined ? {} : { quietHours }), ...(held === 0 ? {} : { held }) }
+  }
+
+  snoozedUntil(serverId: string): number | undefined {
+    return this.alerts.snoozedUntil(serverId)
+  }
+
+  snooze(serverId: string, until: number): void {
+    this.alerts.snooze(serverId, until)
+  }
+
+  /** Ends a snooze now; trouble that still stands is told. */
+  resume(serverId: string): void {
+    this.tellMissed(this.alerts.endSnoozes(serverId))
+  }
+
+  /** Drops the snooze of a removed server. */
+  forget(serverId: string): void {
+    this.alerts.endSnoozes(serverId)
+  }
+
+  /** Whether this event is not for now: swallowed by a snooze, or kept for the end of quiet hours. */
+  private withhold(event: NotificationEvent, now: number): boolean {
+    const isTrouble = SNOOZED[event.reason]
+    if (isTrouble !== undefined && event.workspaceId !== undefined && this.alerts.snoozedUntil(event.serverId, now) !== undefined) {
+      this.alerts.miss(event.serverId, isTrouble ? event : null)
+      return true
+    }
+    if (URGENT.has(event.reason) || !isQuiet(this.getConfig().quietHours, now) || this.wanting(event).length === 0)
+      return false
+    this.alerts.hold(event, now)
+    return true
+  }
+
+  async tick(now = Date.now()): Promise<void> {
+    this.tellMissed(this.alerts.endSnoozes({ expiredAt: now }))
+    const { held } = this.alerts
+    if (this.telling || held.length === 0 || now < this.tellAfter || isQuiet(this.getConfig().quietHours, now))
+      return
+    this.telling = true
+    try {
+      const sent = await Promise.all(this.getConfig().destinations.filter(target => target.enabled).map((target) => {
+        const policy = this.effectivePolicy(target)
+        const wanted = held.filter(alert => COVERS[alert.event.reason](policy))
+        if (wanted.length === 0)
+          return null
+        const summary: NotificationEvent = { serverId: '', label: 'home-hosted', reason: 'quiet-summary', detail: '' }
+        return this.deliver(target, TITLE['quiet-summary'], summaryOf(wanted, held, event => this.nameOf(event)), summary, 0)
+      }))
+      // Kept only while everyone who wants it failed to get it.
+      if (sent.includes(false) && !sent.includes(true))
+        this.tellAfter = now + SUMMARY_RETRY_MS
+      else
+        this.alerts.release(held)
+    }
+    finally {
+      this.telling = false
+    }
+  }
+
+  private tellMissed(missed: NotificationEvent[]): void {
+    for (const event of missed) {
+      if (this.holding.needsAttention?.(event.serverId) !== false)
+        this.notify({ ...event, detail: `${event.detail}\nstill so, now that its snooze has ended` })
+    }
+  }
+
+  private nameOf(event: NotificationEvent): string {
+    const name = event.workspaceId !== undefined && this.showWorkspace() ? `${event.workspaceId}/${event.serverId}` : event.serverId
+    return `${event.label} (${name})`
   }
 
   defaults(): NotificationDefaults {
@@ -229,6 +368,8 @@ export class NotificationService {
 
   async dispatch(event: NotificationEvent): Promise<boolean> {
     const now = Date.now()
+    if (this.withhold(event, now))
+      return true
     if (STATE_PAIR[event.reason] !== undefined) {
       for (const target of this.wanting(event)) {
         if (this.throttled(target, event, now))
@@ -246,6 +387,9 @@ export class NotificationService {
    * does not apply, and says whether anyone got it.
    */
   async announce(event: NotificationEvent): Promise<AnnounceOutcome> {
+    // Kept on disk until the quiet hours end, so for the caller it is sent.
+    if (this.withhold(event, Date.now()))
+      return 'sent'
     const targets = this.wanting(event)
     if (targets.length === 0)
       return 'unwanted'
@@ -263,7 +407,7 @@ export class NotificationService {
       if (this.delivered.get(key) === event.reason)
         return
       const current = this.wanting(event).find(entry => entry.id === target.id)
-      if (current === undefined)
+      if (current === undefined || this.withhold(event, Date.now()))
         return
       if (this.throttled(current, event, Date.now())) {
         this.holdLatest(current, event, Date.now())
@@ -291,8 +435,7 @@ export class NotificationService {
     const armed = new Map(targets.map(target => [target.id, this.armCooldown(target, event)]))
 
     const title = TITLE[event.reason]
-    const name = event.workspaceId !== undefined && this.showWorkspace() ? `${event.workspaceId}/${event.serverId}` : event.serverId
-    const message = `${event.label} (${name}) ${REASON_LABEL[event.reason]}\n${event.detail}`
+    const message = `${this.nameOf(event)} ${REASON_LABEL[event.reason]}\n${event.detail}`
     // One destination failing must not stop the others, so each is settled on its own.
     const results = await Promise.all(targets.map(target => this.deliver(target, title, message, event, armed.get(target.id) ?? 0)))
     return results.includes(true)

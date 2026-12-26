@@ -16,6 +16,7 @@ import type {
   StopConfig,
 } from '@shared/contracts'
 import type { Patch } from '@shared/patch-diff'
+import type { QuietHoursForm } from '@shared/quiet-hours-form'
 import type { ListenerMove } from '@ui-shared/followMove'
 import type { WritableComputedRef } from 'vue'
 import { offsiteForm, offsitePatch } from '@shared/backup-offsite-form'
@@ -23,6 +24,7 @@ import { sameScope } from '@shared/backup-scope'
 import { healthSchema, restartSchema, stopSchema } from '@shared/contracts'
 import { arrayToLines, linesToArray, listToArray } from '@shared/fields'
 import { countLeaves, diffFields, isBlockEdited, mergeReplacedList, patchSinceFilled, replacedListConflicts } from '@shared/patch-diff'
+import { quietHoursForm } from '@shared/quiet-hours-form'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { followMove, moveTarget } from '@ui-shared/followMove'
 import { computed } from 'vue'
@@ -157,6 +159,7 @@ export interface WorkspaceSettingsForm {
   defaults: DefaultsForm
   logs: LogsForm
   policy: PolicyForm
+  quiet: QuietHoursForm
   destinations: DestinationForm[]
 }
 
@@ -221,6 +224,7 @@ export function createWorkspaceForm(): WorkspaceSettingsForm {
       onAccess: true,
       cooldownMs: 120_000,
     },
+    quiet: quietHoursForm(),
     // Filled from the live status on load; empty until then.
     destinations: [],
   }
@@ -610,9 +614,10 @@ export function workspaceBlockSnapshot(form: WorkspaceSettingsForm, block: Works
       stop: { ...form.defaults.stop },
     }
     case 'logs': return { ...form.logs }
-    /** The whole block: the general policy **and** the destination list. */
+    /** The whole block: the general policy, the quiet hours **and** the destination list. */
     case 'notifications': return {
       policy: { ...form.policy },
+      quiet: { ...form.quiet },
       destinations: form.destinations.map(destination => ({ ...destination, policy: { ...destination.policy } })),
     }
   }

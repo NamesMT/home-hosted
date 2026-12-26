@@ -46,7 +46,7 @@ export function buildView(
   history: HistoryStore,
   /** Which of `config.secretEnv` have a value stored. Names only — the values never leave the store. */
   secretEnvSet: readonly string[] = [],
-  hasDeployHook = false,
+  { hasDeployHook = false, snoozedUntil }: { hasDeployHook?: boolean, snoozedUntil?: number } = {},
 ): ServerView {
   const config = entry.config
   const restartRequired = needsRestart(config, entry.startedFrom)
@@ -91,5 +91,6 @@ export function buildView(
           },
         }),
     ...(secretEnvSet.length === 0 ? {} : { secretEnvSet: [...secretEnvSet] }),
+    ...(snoozedUntil === undefined ? {} : { snoozedUntil }),
   }
 }

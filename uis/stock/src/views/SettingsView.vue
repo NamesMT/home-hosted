@@ -5,6 +5,7 @@ import type { WorkspaceFormBlock, WorkspaceSettingsForm } from '@/components/set
 import { ddnsConfigPatch, toDdnsConfig } from '@shared/ddns-form'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
+import { quietHoursForm, quietHoursPatch } from '@shared/quiet-hours-form'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { computed, reactive, ref, watch } from 'vue'
 import ConfigHistorySection from '@/components/settings/ConfigHistorySection.vue'
@@ -32,6 +33,8 @@ import SettingsShell from '@/components/settings/SettingsShell.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import FieldGroup from '@/components/ui/FieldGroup.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import TextField from '@/components/ui/TextField.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { useControlPlane } from '@/composables/useControlPlane'
 import { useToasts } from '@/composables/useToasts'
 import { useWorkspaces } from '@/composables/useWorkspaces'
@@ -68,6 +71,8 @@ const ddnsSection = ref<{ reload: () => Promise<void> } | null>(null)
 const defaultsView = computed(() => workspace.defaults.value)
 const logsConfig = computed(() => workspace.logsConfig.value)
 const notificationDefaults = computed(() => workspace.notifications.value?.defaults ?? null)
+const quietHours = computed(() => workspace.notifications.value?.quietHours)
+const held = computed(() => workspace.notifications.value?.held ?? 0)
 const destinationStatuses = computed(() => workspace.notifications.value?.destinations ?? [])
 const logsDir = computed(() => workspace.logsDir.value)
 
@@ -96,6 +101,7 @@ const { snapshots, refill, syncFromLive, forget: forgetSnapshots } = useFormBloc
     if (notificationDefaults.value === null)
       return false
     Object.assign(form.policy, policyBaseline(notificationDefaults.value))
+    Object.assign(form.quiet, quietHoursForm(quietHours.value))
     form.destinations = destinationStatuses.value.map(destinationBaseline)
     return true
   },
@@ -124,6 +130,7 @@ const patch = computed<WorkspaceSettingsPatch>(() => {
     const diff = policyPatch(policy, form.policy)
     if (diff !== null)
       Object.assign(notifications, diff)
+    Object.assign(notifications, quietHoursPatch(quietHours.value, form.quiet))
   }
   // Merged against what this block was **filled with**, never live state, which moves whenever
   // another client saves.
@@ -151,7 +158,7 @@ const currentSnapshot = computed<Record<string, unknown>>(() => {
   return {
     defaults: defaultsView.value ?? {},
     logs: logsConfig.value ?? {},
-    notifications: policy === null ? {} : { defaults: policyBaseline(policy), destinations: destinationStatuses.value.map(destinationBaseline) },
+    notifications: policy === null ? {} : { defaults: policyBaseline(policy), quietHours: quietHours.value, destinations: destinationStatuses.value.map(destinationBaseline) },
     // Wire shape, so a row key never shows up as a change of its own.
     ddns: ddnsBaseline.value === null ? {} : toDdnsConfig(ddnsBaseline.value),
   }
@@ -163,6 +170,7 @@ const defaultsDirty = computed(() => defaultsView.value !== null && Object.keys(
 const logsDirty = computed(() => logsConfig.value !== null && Object.keys(logsPatch(logsConfig.value, form.logs, snapshots.logs)).length > 0)
 const notificationsDirty = computed(() => notificationDefaults.value !== null
   && (policyPatch(notificationDefaults.value, form.policy) !== null
+    || Object.keys(quietHoursPatch(quietHours.value, form.quiet)).length > 0
     || destinationsPatch(destinationStatuses.value, form.destinations, filledDestinations(snapshots.notifications)) !== null))
 
 watch([defaultsView, logsConfig, notificationDefaults], () => {
@@ -299,6 +307,16 @@ watch(() => workspace.activeId.value, () => {
           </AppButton>
         </template>
         <NotificationPolicyFields v-model="form.policy" />
+      </FieldGroup>
+      <FieldGroup :title="t('quietHours.title')" :description="t('quietHours.description')" :columns="2">
+        <ToggleSwitch v-model="form.quiet.enabled" :label="t('quietHours.enabled')" wide />
+        <template v-if="form.quiet.enabled">
+          <TextField v-model="form.quiet.from" type="time" required :label="t('quietHours.from')" />
+          <TextField v-model="form.quiet.to" type="time" required :label="t('quietHours.to')" />
+        </template>
+        <p v-if="held > 0" class="text-2xs leading-4 text-muted sm:col-span-2">
+          {{ t('quietHours.held', { count: held }) }}
+        </p>
       </FieldGroup>
       <DestinationsSection
         v-model:destinations="form.destinations"

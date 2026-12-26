@@ -58,6 +58,8 @@ const RULES: Record<string, TokenScopeRule> = {
   'POST /api/servers/:id/start': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/:id/stop': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/:id/restart': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
+  'POST /api/servers/:id/snooze': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
+  'DELETE /api/servers/:id/snooze': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/:id/free-port': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/servers/:id/deploy': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'GET /api/jobs': { scope: 'read', workspaceScoped: true },

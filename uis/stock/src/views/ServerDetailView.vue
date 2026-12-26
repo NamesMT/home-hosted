@@ -33,6 +33,7 @@ import {
   formatAgo,
   formatBytesShort,
   formatCpuPercent,
+  formatDateTime,
   formatDuration,
   formatRatio,
   relativeFrom,
@@ -424,6 +425,15 @@ const SECTIONS = [
                 {{ config?.autostart ? t('views.serverDetail.removeAutostart') : t('views.serverDetail.autostart') }}
               </DropdownMenuItem>
               <DropdownMenuSeparator class="my-1 h-px bg-line" />
+              <DropdownMenuItem
+                v-for="hours in [1, 8, 24]"
+                :key="hours"
+                class="flex cursor-pointer items-center gap-2 rounded-control px-2 py-1.5 text-xs text-muted outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink"
+                @select="workspace.snooze(server.id, hours * 60)"
+              >
+                {{ t('snooze.for', { hours }) }}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator class="my-1 h-px bg-line" />
               <div class="px-2 py-1.5">
                 <p class="mb-1 text-2xs text-faint">
                   {{ t('views.serverDetail.bind') }}
@@ -467,6 +477,15 @@ const SECTIONS = [
         <span class="min-w-0 flex-1">{{ t('views.serverDetail.disabledNote') }}</span>
         <AppButton size="sm" variant="primary" @click="workspace.setEnabled(server.id, true)">
           <Power class="size-3.5" />{{ t('views.serverDetail.enableServer') }}
+        </AppButton>
+      </div>
+      <div
+        v-if="server.snoozedUntil !== undefined"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-control border border-line bg-hover px-3 py-2 text-2xs leading-4 text-muted"
+      >
+        <span class="min-w-0 flex-1">{{ t('snooze.note', { time: formatDateTime(server.snoozedUntil) }) }}</span>
+        <AppButton size="sm" @click="workspace.snooze(server.id, null)">
+          {{ t('snooze.end') }}
         </AppButton>
       </div>
       <div

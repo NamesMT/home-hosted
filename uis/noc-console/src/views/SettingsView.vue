@@ -6,6 +6,7 @@ import type { DestinationDraft, PolicyDraft } from '@/lib/workspaceSettingsPatch
 import { ddnsConfigPatch, toDdnsConfig } from '@shared/ddns-form'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges, replacedListConflicts } from '@shared/patch-diff'
+import { quietHoursForm } from '@shared/quiet-hours-form'
 import { msToSeconds, secondsToMs } from '@shared/ui-format'
 import { useFormBlocks } from '@ui-shared/useFormBlocks'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
@@ -80,6 +81,7 @@ const form = reactive({
       onAccess: true,
       cooldownMs: 120000,
     } as PolicyDraft,
+    quiet: quietHoursForm(),
     /** One list, whatever the kind, because a panel alerts more than one place. */
     destinations: [] as DestinationDraft[],
   },
@@ -238,6 +240,7 @@ function fillNotifications(): boolean {
   if (!configured?.defaults)
     return false
   Object.assign(form.notifications.policy, policyConfig(configured.defaults))
+  Object.assign(form.notifications.quiet, quietHoursForm(configured.quietHours))
   form.notifications.destinations = (configured.destinations ?? []).map(destinationConfig)
   return true
 }
@@ -255,6 +258,7 @@ function blockSnapshot(block: FormBlock): unknown {
     // re-fills the other over an edit.
     case 'notifications': return {
       policy: { ...form.notifications.policy },
+      quiet: { ...form.notifications.quiet },
       destinations: form.notifications.destinations.map(entry => ({ ...entry })),
     }
   }
@@ -306,7 +310,7 @@ const currentSnapshot = computed<Patch>(() => {
     logs: configured?.logs ?? {},
     notifications: configured === null
       ? {}
-      : { defaults: configured.notifications.defaults ?? {}, destinations: (configured.notifications.destinations ?? []).map(destinationConfig) },
+      : { defaults: configured.notifications.defaults ?? {}, quietHours: configured.notifications.quietHours, destinations: (configured.notifications.destinations ?? []).map(destinationConfig) },
     // Wire shape, so a row key never shows up as a change of its own.
     ddns: ddnsBaseline.value === null ? {} : toDdnsConfig(ddnsBaseline.value),
   }
@@ -611,6 +615,35 @@ async function sendTest(): Promise<void> {
                 <span class="field__hint">per destination, server and reason</span>
               </label>
             </div>
+          </div>
+
+          <div class="group">
+            <div class="group__title">
+              quiet hours
+            </div>
+            <p class="note">
+              Alerts wait and arrive as one message when the hours end. A server that gave up restarting, and a change of
+              who can reach the panel, are still sent at once.
+            </p>
+            <div class="grid">
+              <ToggleSwitch v-model="form.notifications.quiet.enabled">
+                quiet hours
+              </ToggleSwitch>
+              <template v-if="form.notifications.quiet.enabled">
+                <label class="field">
+                  <span class="field__label">from</span>
+                  <input v-model="form.notifications.quiet.from" type="time" required>
+                </label>
+                <label class="field">
+                  <span class="field__label">to</span>
+                  <input v-model="form.notifications.quiet.to" type="time" required>
+                  <span class="field__hint">the clock of the panel's machine; past midnight is fine</span>
+                </label>
+              </template>
+            </div>
+            <p v-if="selected?.notifications.held" class="note">
+              {{ selected.notifications.held }} waiting
+            </p>
           </div>
 
           <div class="group">

@@ -67,6 +67,9 @@ export const deployHookSchema = lazy(() => type({
 
 export type DeployHook = typeof deployHookSchema.infer
 
+/** How long a server's alerts stay silent; a week at most, so nothing is muted and forgotten. */
+export const snoozeSchema = lazy(() => type({ minutes: '1 <= number.integer <= 10080' }).onUndeclaredKey('reject'))
+
 /** What a Git host is told. */
 export const deployHookAnswerSchema = lazy(() => type({
   'ok': 'boolean',

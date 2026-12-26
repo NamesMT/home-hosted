@@ -170,6 +170,7 @@ export function useControlPlane() {
       store.forget(workspaceId, id)
       delete logLines[serverKey(workspaceId, id)]
     }),
+    snooze: (workspaceId: string, id: string, minutes: number | null) => run(() => api.snoozeServer(id, minutes, workspaceId)),
     /** Runs a lifecycle action and flashes its own outcome. */
     async act(workspaceId: string, id: string, action: 'start' | 'stop' | 'restart'): Promise<Outcome<ActionResult>> {
       const key = serverKey(workspaceId, id)

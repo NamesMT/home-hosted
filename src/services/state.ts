@@ -2,7 +2,7 @@ import type { GlobalSettingsStore } from '#src/config/settings'
 import type { AuthService } from '#src/services/auth'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { TlsStore } from '#src/services/tls'
-import type { AppState, BackupCopy, BackupsView, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
+import type { AppState, BackupCopy, BackupsView, ControlConfig, ControlView, DdnsStatus, DestinationStatusView, JobEntryView, LogsConfig, NotificationDefaults, NotificationView, ProxyView, ServerDefaults, ServerOrphan, ServerView, WorkspaceView } from '#src/shared/contracts'
 import { lanAddress } from '#src/helpers/bind'
 import { limitAllows } from '#src/helpers/workspace'
 import { checkExposure } from '#src/services/exposure'
@@ -19,7 +19,7 @@ export interface WorkspaceViewSource {
     logs: LogsConfig
   }
   logsDir: string
-  notifications: { defaults: () => NotificationDefaults, destinations: () => DestinationStatusView[] }
+  notifications: { defaults: () => NotificationDefaults, destinations: () => DestinationStatusView[], quiet: () => Pick<NotificationView, 'quietHours' | 'held'> }
   ddns: { view: DdnsStatus }
   supervisor: { views: () => ServerView[], orphans?: () => ServerOrphan[] }
   /** Built from memory: the frame is assembled every second. */
@@ -82,6 +82,7 @@ export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
     notifications: {
       defaults: source.notifications.defaults(),
       destinations: source.notifications.destinations(),
+      ...source.notifications.quiet(),
     },
     ddns: source.ddns.view,
     serverCount: servers.length,

@@ -295,7 +295,7 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 | 📜 **Logs** | Live stream, rotated files, search, download, clear |
 | 📈 **Resources** | CPU and memory per process tree (summed containers for compose), with an optional memory ceiling |
 | 🌡️ **Host vitals** | CPU, memory, swap, disk, temperature and load, with alert thresholds |
-| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups, expiring certificates and access changes ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
+| 🔔 **Notifications** | Telegram and webhooks (ntfy, Discord, Slack, …) on crash, unhealthy, recovery, host thresholds, DNS changes, failed backups, expiring certificates and access changes, with quiet hours and a snooze per server ([NOTIFICATIONS.md](./docs/NOTIFICATIONS.md)) |
 | 🌐 **Dynamic DNS** | Cloudflare, Namecheap, Porkbun, GoDaddy, Gandi, deSEC, DuckDNS, No-IP and more; called only when your address changed ([DDNS.md](./docs/DDNS.md)) |
 | 🔀 **Reverse proxy** | One Caddy engine, installed and supervised by the panel, with automatic HTTPS or your own certificates: `git.example.com` → a Gitea entry, `panel.example.com` → the panel ([REVERSE_PROXY.md](./docs/REVERSE_PROXY.md)) |
 | 💾 **Backups** | Config, secrets and data in one zip — plain or AES-256, scheduled or manual, restorable on a blank host. Each can be [copied off the machine](./docs/BACKUPS.md#a-copy-off-the-machine) and checked |
@@ -375,6 +375,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | `home-hosted show <id> [--events <n>]` / `edit <id> --set key=value` / `rm <id>` | read (with its health and past events), change any field of, or remove a server — with the panel up or down |
 | `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |
 | `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
+| `home-hosted snooze <id> 2h\|off` | silence one server's alerts for a while |
 | `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value (`set --declare` adds a new name) |
 | `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
 | `home-hosted deploy <id>` / `deploy-hook <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; run them on every push; list, run or read scheduled jobs |

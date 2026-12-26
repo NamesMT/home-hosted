@@ -91,10 +91,19 @@ export type NotificationTarget = typeof notificationTargetSchema.infer
 /** `id` must be unique across kinds (it keys cooldowns, results and tokens); `duplicateWebhookIds` enforces it at write. */
 const destinationListSchema = lazy(() => notificationTargetSchema.array())
 
+/** `HH:MM`, local to the panel's machine. A range past midnight wraps. */
+const clockTime: RegExp = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+export const quietHoursSchema = lazy(() => type({ from: type(clockTime), to: type(clockTime) }).onUndeclaredKey('reject'))
+
+export type QuietHours = typeof quietHoursSchema.infer
+
 export const notificationsSchema = lazy(() => type({
-  defaults: notificationDefaultsSchema.default(() => ({})),
+  'defaults': notificationDefaultsSchema.default(() => ({})),
   /** Replaced by a patch, the same way `ddns.accounts` is: a merge cannot express removing one. */
-  destinations: destinationListSchema.default(() => []),
+  'destinations': destinationListSchema.default(() => []),
+  /** Alerts that can wait are kept until these hours end, then sent as one message. */
+  'quietHours?': quietHoursSchema,
 }).onUndeclaredKey('reject'))
 
 /** Ids that appear more than once, so a write can refuse them (a schema narrow would break JSON Schema). */
@@ -227,6 +236,8 @@ const notificationsPatchSchema = lazy(() => type({
   defaults: type({ ...notificationPolicyPatchShape }).onUndeclaredKey('reject').optional(),
   /** Replaced whole, so a removed destination stays removed. */
   destinations: destinationPatchSchema.array().optional(),
+  /** `null` switches them off. */
+  quietHours: quietHoursSchema.or(type('null')).optional(),
 }).onUndeclaredKey('reject'))
 
 const hostPatchSchema = lazy(() => type({

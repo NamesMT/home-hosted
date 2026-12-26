@@ -372,6 +372,9 @@ export class WorkspaceStore {
     if (duplicates.length > 0)
       throw new ConfigError(`notifications: duplicate webhook id ${duplicates.map(id => `"${id}"`).join(', ')}`)
 
+    if (notifications.quietHours !== undefined && notifications.quietHours.from === notifications.quietHours.to)
+      throw new ConfigError('notifications: quietHours.from and quietHours.to are the same time — leave the hours out to switch them off')
+
     // The API is a second door to the list the page already guards.
     for (const target of notifications.destinations) {
       // A Telegram destination's token may arrive later, so only a webhook URL is refused here.

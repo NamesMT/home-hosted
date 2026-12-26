@@ -8,7 +8,7 @@ import { ddnsStatusSchema } from './ddns'
 import { jobEntryViewSchema } from './jobs'
 import { proxyViewSchema } from './proxy'
 import { deployStatusSchema, serverSchema } from './servers'
-import { defaultsSchema, logsSchema, notificationDefaultsViewSchema } from './settings'
+import { defaultsSchema, logsSchema, notificationDefaultsViewSchema, quietHoursSchema } from './settings'
 
 /** What the panel shows: the state frame and everything in it. */
 
@@ -94,7 +94,10 @@ export const telegramChatsSchema = lazy(() => type({
 export const notificationViewSchema = lazy(() => type({
   'defaults?': notificationDefaultsViewSchema,
   'destinations?': destinationStatusSchema.array(),
-}))
+  'quietHours?': quietHoursSchema,
+  /** Alerts waiting for the quiet hours to end. */
+  'held?': 'number',
+}).onDeepUndeclaredKey('ignore'))
 
 export type NotificationView = typeof notificationViewSchema.infer
 
@@ -270,6 +273,8 @@ export const serverViewSchema = lazy(() => type({
   'deploy?': deployStatusSchema,
   /** The running process was started from a config that differs in a field a restart re-reads. */
   'restartRequired?': 'boolean',
+  /** Its alerts are silenced until then. */
+  'snoozedUntil?': 'number',
 }).onDeepUndeclaredKey('ignore'))
 
 // `config` is emitted normalized (port is always `number | null`); the schema accepts both forms.

@@ -52,6 +52,7 @@ const SYNOPSIS: Record<string, string> = {
   'secret': 'home-hosted secret set|unset|ls <id> [NAME] [--declare] [--stdin] [--workspace <id>] [--json]',
   'import': 'home-hosted import pm2|compose <file> [--confirm] [--dry-run] [--allow-js] [--env <name>] [--id <id>] [--workspace <id>] [--json]',
   'deploy': 'home-hosted deploy <id> [--no-wait] [--workspace <id>] [--json]',
+  'snooze': 'home-hosted snooze <id> [30m|2h|3d|off] [--workspace <id>] [--json]',
   'deploy-hook': 'home-hosted deploy-hook <id> [--create | --off] [--yes] [--workspace <id>] [--json]',
   'job': 'home-hosted job ls|add|edit|rm|run|stop|enable|disable|runs|log [<id>] [--schedule <cron>] [--set <key=value>]… [--detach] [--run <runId>] [--lines <n>] [--search <text>] [--follow] [--workspace <id>] [--json]',
   'proxy': 'home-hosted proxy ls|add|edit|rm|enable|disable|on|off|status|install [<id>] [--host <name>] [--server <id> [--workspace <id>]|--url <url>|--panel] [--path <prefix>] [--tls auto|off|manual] [--json]',
@@ -87,6 +88,7 @@ const SUMMARIES: Record<string, string> = {
   'secret': 'a server\'s secret environment — the names are listed, the values never printed',
   'import': 'bring a pm2 ecosystem or a compose stack in as server entries',
   'deploy': 'run an entry\'s deploy steps, then wait until it is up and healthy again',
+  'snooze': 'silence one server\'s alerts for a while',
   'deploy-hook': 'deploy an entry when its repository is pushed to',
   'job': 'a workspace\'s jobs: `ls` what is scheduled, `run` or `stop` one now, read its `runs` and `log`',
   'proxy': 'the HTTPS reverse proxy: list, add, change or remove a route, switch it on or off',
@@ -416,6 +418,16 @@ const DEPLOY_HOOK_SECTION: OptionSection = {
   ],
 }
 
+const SNOOZE_SECTION: OptionSection = {
+  heading: 'Options for snooze',
+  lines: [
+    ['<id>', 'the server; alone, says whether its alerts are silenced'],
+    ['<time>', 'how long: 30m, 2h, 3d (a week at most), or off to hear them again'],
+    ['-w, --workspace <id>', 'the workspace that owns it (default: the default workspace)'],
+    ['--json', 'print one document on stdout'],
+  ],
+}
+
 const JOB_SECTION: OptionSection = {
   heading: 'Options for job',
   lines: [
@@ -558,6 +570,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'import': IMPORT_SECTION,
   'deploy': DEPLOY_SECTION,
   'deploy-hook': DEPLOY_HOOK_SECTION,
+  'snooze': SNOOZE_SECTION,
   'job': JOB_SECTION,
   'proxy': PROXY_SECTION,
   'history': HISTORY_SECTION,
@@ -628,6 +641,7 @@ const COMMANDS = {
   'secret': () => import('#src/cli/secret').then(module => module.secretCommand),
   'import': () => import('#src/cli/import').then(module => module.importCommand),
   'deploy': () => import('#src/cli/run-deploy').then(module => module.deployCommand),
+  'snooze': () => import('#src/cli/snooze').then(module => module.snoozeCommand),
   'deploy-hook': () => import('#src/cli/deploy-hook').then(module => module.deployHookCommand),
   'job': () => import('#src/cli/job').then(module => module.jobCommand),
   'proxy': () => import('#src/cli/proxy').then(module => module.proxyCommand),

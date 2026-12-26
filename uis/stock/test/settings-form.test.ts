@@ -380,7 +380,7 @@ describe('every block snapshots every field it owns', () => {
     const parts: Record<'defaults' | 'logs' | 'notifications', Record<string, unknown>> = {
       defaults: { ...form.defaults, restart: form.defaults.restart, health: form.defaults.health, stop: form.defaults.stop },
       logs: { ...form.logs },
-      notifications: { policy: form.policy, destinations: form.destinations },
+      notifications: { policy: form.policy, quiet: form.quiet, destinations: form.destinations },
     }
 
     for (const [block, owned] of Object.entries(parts)) {

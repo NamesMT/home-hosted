@@ -571,7 +571,7 @@ expect.
   chosen workspace explicitly. Call `list_servers` once per workspace; rows include the resolved
   `workspaceId` when available. With `logs` alone, supply the workspace and id yourself.
 - **Tools:** `list_workspaces`, `list_servers`, `get_server`, `server_history`, `server_logs`, `search_logs`,
-  `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`,
+  `start_server` (optional `freePort` after start authorization), `stop_server`, `restart_server`, `snooze_server`,
   `free_port`, `deploy_server`, `add_server`, `update_server`, `remove_server`, `config_history`, `undo_config_change`, `list_jobs`, `add_job`,
   `update_job`, `remove_job`, `run_job`, `job_log`, `list_proxy_routes`, `add_proxy_route`, `update_proxy_route`,
   `remove_proxy_route`, `list_backups`, `create_backup`, `test_backup`. Each one runs the matching `/api` route, so its validation, refusals and

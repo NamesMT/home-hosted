@@ -605,6 +605,22 @@ export const MCP_TOOLS: readonly McpTool[] = [
     },
   },
   {
+    name: 'snooze_server',
+    title: 'Silence a server\'s alerts',
+    description: 'Stop messages to the owner about one server while you work on it, for example before stops and restarts that would alert them. Trouble that still stands when the time is up is told then. `minutes: 0` ends it: do that when you are done.',
+    scope: 'lifecycle',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    input: lazy(() => type({ 'id': serverId, 'workspace?': workspace, 'minutes': type('0 <= number.integer <= 10080').describe('how long, a week at most; 0 lets alerts through again') }).onUndeclaredKey('reject')),
+    run: async (args, api) => {
+      if (args.minutes === 0) {
+        await api.request('DELETE', serverPath(args, '/snooze'), inWorkspaceOf(args))
+        return data({ id: args.id, snoozedUntil: null })
+      }
+      const { until } = await api.request('POST', serverPath(args, '/snooze'), { ...inWorkspaceOf(args), body: { minutes: args.minutes } }) as { until: number }
+      return data({ id: args.id, snoozedUntil: new Date(until).toISOString() })
+    },
+  },
+  {
     name: 'free_port',
     title: 'Free a server\'s port',
     description: 'Release the port. This can kill an unrelated process or stop a Docker container. Verify ownership and ask first. Supervised processes are refused.',

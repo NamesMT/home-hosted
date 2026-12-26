@@ -68,6 +68,7 @@ export function useWorkspaces() {
     start: (id: string) => control.start(activeId.value, id),
     stop: (id: string) => control.stop(activeId.value, id),
     restart: (id: string) => control.restart(activeId.value, id),
+    snooze: (id: string, minutes: number | null) => control.snooze(activeId.value, id, minutes),
     startAll: () => control.startAll(activeId.value),
     stopAll: (options: { withPersistent?: boolean } = {}) => control.stopAll(activeId.value, options),
     setEnabled: (id: string, enabled: boolean) => control.setEnabled(activeId.value, id, enabled),

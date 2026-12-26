@@ -154,6 +154,11 @@ export function workspaceDdnsStatePath(id: string): string {
   return path.join(workspaceStateDir(id), 'ddns.cache.json')
 }
 
+/** Snoozed servers and the alerts waiting for the end of quiet hours; no server id has a `.` either. */
+export function workspaceAlertHoldPath(id: string): string {
+  return path.join(workspaceStateDir(id), 'held.alerts.json')
+}
+
 /** Where releases before `ddns.cache.json` kept that cache, read once and then removed. */
 export function workspaceLegacyDdnsStatePath(id: string): string {
   return path.join(workspaceStateDir(id), 'ddns.json')

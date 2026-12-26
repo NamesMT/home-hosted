@@ -69,6 +69,34 @@ A job that succeeded or that a person stopped sends nothing. A **forced restart*
 restart, then its outcome (serving again, or a crash). Host thresholds — disk, memory, swap, load,
 temperature — are set in **Global settings → Host vitals**.
 
+### Quiet hours
+
+**Workspace Settings → Notifications → Quiet hours** (`notifications.quietHours: { "from": "22:00", "to": "07:00" }`,
+by the clock of the panel's machine) holds alerts and sends them as **one message** when the hours end:
+
+```text
+🌙 while it was quiet
+02:10 Blog (blog) health check failing ×3, recovered since: HTTP 502
+03:00 Backup (backup) failed: no space left
+```
+
+Two kinds are still sent at once: a server that **gave up restarting**, and a **change of who can reach the
+panel**. Held alerts survive a restart of the panel. The webhook `reason` is `quiet-summary`. The hours belong to
+one workspace, so set them in each that should be quiet; panel-wide alerts follow each workspace's own.
+
+### Snoozing one server
+
+```bash
+home-hosted snooze web 2h     # 30m, 2h, 3d; a week at most
+home-hosted snooze web        # until when?
+home-hosted snooze web off
+```
+
+Also in the server's **⋯** menu, as `POST /api/servers/:id/snooze` with `{ "minutes": 120 }`, and for agents as
+`snooze_server`. Nothing about that server is sent meanwhile. When the time is up, or you end it, you are told only
+if something went wrong **and the server is still in trouble**. Host, DNS, backup and job alerts are not about a
+server, so they are not silenced.
+
 ### Panel-wide alerts
 
 Host vitals, scheduled backups, certificates and panel access belong to the panel, not to one workspace, so **every

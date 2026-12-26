@@ -20,12 +20,13 @@ import { validate } from '#src/helpers/validator'
 import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
-import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema } from '#src/shared/contracts'
+import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const serverResponse = lazy(() => type({ server: serverViewSchema }))
+const snoozedResponse = lazy(() => type({ ok: 'boolean', until: 'number' }))
 const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
 /** `?wait=false` answers at once; omitted means wait for the outcome, which is what a script wants. */
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
@@ -403,6 +404,47 @@ export function createServersRoute(deps: AppDeps) {
       (c) => {
         const runtime = workspaceOf(c, deps)
         writeServerSecrets(runtime, c.req.valid('param').id, c.req.valid('json'))
+        return c.json({ ok: true })
+      },
+    )
+
+    .post(
+      '/:id/snooze',
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Silence a server\'s alerts for a while',
+        description: 'Trouble that still stands when the snooze ends is told then. Asking again sets a new end.',
+        responses: { 200: { description: 'Silenced', content: jsonBody(snoozedResponse) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      validate('json', snoozeSchema),
+      (c) => {
+        const runtime = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        if (!runtime.store.getServer(id))
+          throw unknownHere(c, id)
+        const until = Date.now() + c.req.valid('json').minutes * 60_000
+        runtime.notifications.snooze(id, until)
+        return c.json({ ok: true, until })
+      },
+    )
+
+    .delete(
+      '/:id/snooze',
+      describeRoute({
+        tags: ['servers'],
+        summary: 'Let a server\'s alerts through again',
+        responses: { 200: { description: 'Heard again', content: jsonBody(okResponseSchema) }, 404: ERROR_RESPONSES[404] },
+      }),
+      validate('query', workspaceQuerySchema),
+      validate('param', idParam),
+      (c) => {
+        const runtime = workspaceOf(c, deps)
+        const { id } = c.req.valid('param')
+        if (!runtime.store.getServer(id))
+          throw unknownHere(c, id)
+        runtime.notifications.resume(id)
         return c.json({ ok: true })
       },
     )
