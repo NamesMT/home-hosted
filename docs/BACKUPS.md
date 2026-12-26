@@ -278,7 +278,9 @@ home-hosted backup restore <name> --server gitea -w media    # when two workspac
 Brings back that server's entry, its secret values and its data (and stages its database dump). Every other
 server's entry and secrets, the settings and the accounts stay as they are. A folder it shares with another
 server is replaced for both, and the plan names the others. A server you removed is added again, with its
-[push webhook](./SERVERS.md#deploying-on-a-push); a workspace that is gone is created with only this server. To keep one part as it is now, take its id from the plan:
+[push webhook](./SERVERS.md#deploying-on-a-push); a workspace that is gone is created with only this server.
+On a machine with other paths, `backupPaths` are matched by the end of their path; one that fits nothing for
+certain is listed as not restored. To keep one part as it is now, take its id from the plan:
 `--exclude workspace:default:server:gitea` restores the data under today's config.
 
 Stop the server first, as the plan says when it is running. In the UI: **Restore → What to restore**. Over HTTP:

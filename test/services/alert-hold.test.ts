@@ -118,6 +118,39 @@ describe('quiet hours', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('say that trouble is over though nobody asks for recoveries, and count as told', async () => {
+    const { service } = makeService({ quietHours, defaults: { cooldownMs: 0, onRecovered: false, onForcedRestart: true } })
+    vi.setSystemTime(at('23:00'))
+    await service.dispatch(event('unhealthy'))
+    await service.dispatch(event('unhealthy', 'api'))
+    await service.dispatch(event('recovered'))
+    vi.setSystemTime(at('07:00', 11))
+    await service.tick()
+    expect(sent[0]!.message.split('\n')).toEqual(['23:00 web (web) health check failing, recovered since: HTTP 502', '23:00 api (api) health check failing: HTTP 502'])
+    for (const id of ['web', 'api']) {
+      service.snooze(id, at('09:00', 11))
+      await service.dispatch(event('restart-ok', id))
+    }
+    expect(sent.slice(1).map(message => message.message.split('\n')[0]), 'only the one still thought ill').toEqual(['api (api) restarted and healthy again'])
+  })
+
+  it('give a destination that fails once all of them, and one that never answers three tries', async () => {
+    const { service } = makeService({ quietHours, destinations: ['a', 'b'].map(id => ({ kind: 'webhook', id, url: `https://x.example/${id}`, useOwnSettings: false })) })
+    vi.setSystemTime(at('23:00'))
+    for (let i = 0; i < 20; i++) await service.dispatch(event('unhealthy', `web-${i}`, 'x'.repeat(100)))
+    const post = globalThis.fetch
+    let calls = 0
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => url.endsWith('/a') && ++calls === 2 ? Promise.resolve(new Response('no', { status: 500 })) : post(url, init))
+    for (let minute = 0; minute < 20; minute++) await service.tick(at(`07:${10 + minute}`, 11))
+    for (const to of ['a', 'b']) expect(sent.filter(message => message.to === to).flatMap(message => message.message.split('\n')), to).toHaveLength(20)
+
+    vi.setSystemTime(at('23:00', 11))
+    await service.dispatch(event('unhealthy'))
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => url.endsWith('/a') ? Promise.resolve(new Response('no', { status: 500 })) : post(url, init))
+    for (let minute = 0; minute < 20; minute++) await service.tick(at(`07:${10 + minute}`, 12))
+    expect(service.quiet().held).toBeUndefined()
+  })
+
   it('do not report trouble a cooldown still held after its recovery', async () => {
     vi.useFakeTimers()
     const { service } = makeService({ quietHours, defaults: { cooldownMs: 120_000, onRecovered: true } })
@@ -206,11 +239,25 @@ describe('a snoozed server', () => {
     expect(sent).toHaveLength(1)
     await service.dispatch(event('recovered'))
     expect(sent.map(message => message.reason)).toEqual(['unhealthy', 'recovered'])
-    await service.dispatch(event('deploy', 'web', 'step 1 failed'))
-    await service.dispatch(event('recovered'))
     service.resume('web')
     await vi.waitFor(() => expect(sent).toHaveLength(3))
     expect(sent[2]!.message).toBe('web (web) deploy failed\nstep 1 failed\nwhile it was snoozed')
+  })
+
+  it('tells a crash and a failed deploy both, and lets a forced restart close the trouble', async () => {
+    const { service, troubled } = makeService()
+    vi.setSystemTime(at('10:00'))
+    await service.dispatch(event('unhealthy'))
+    service.snooze('web', at('11:00'))
+    await service.dispatch(event('restart-ok'))
+    await service.dispatch(event('restart-ok'))
+    expect(sent.map(message => message.reason), 'once').toEqual(['unhealthy', 'restart-ok'])
+    await service.dispatch(event('crash'))
+    await service.dispatch(event('deploy'))
+    troubled.add('web')
+    service.resume('web')
+    await vi.waitFor(() => expect(sent).toHaveLength(4))
+    expect(sent.slice(2).map(message => message.reason).sort()).toEqual(['crash', 'deploy'])
   })
 
   it('stays snoozed after a restart', () => {

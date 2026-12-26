@@ -9,10 +9,11 @@ describe('the config checks', () => {
   it('reports an unusable file, pending migrations and each warning', () => {
     const found = configFileFindings([
       file({ error: 'control.port must be a number (was "s3cr3t")' }),
-      file({ label: 'workspaces.json', error: 'needs a migration', pendingMigrations: 2 }),
+      file({ label: 'workspaces.json', error: 'config schema 1 needs 2 migrations before this release can use it', pendingMigrations: 2 }),
       file({ label: 'workspace media', workspace: 'media', warnings: ['carries 1 unrecognized key(s)'] }),
     ])
     expect(found.map(entry => entry.status)).toEqual(['problem', 'problem', 'warning'])
+    expect(configFileFindings([file({ error: 'config schema 1 needs 1 migration before this release can use it; servers must be an array', pendingMigrations: 1 })])).toHaveLength(2)
     expect(found[0]!.detail).not.toContain('s3cr3t')
     expect(found[1]!.fix).toContain('migrate')
     expect(found[2]).toMatchObject({ workspace: 'media', detail: 'carries 1 unrecognized key(s)' })

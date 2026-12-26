@@ -8,8 +8,9 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { isInside } from '#src/helpers/path-inside'
 import { ensureStateDir } from '#src/helpers/paths'
 import { liftArchived, readableServersFile } from '#src/services/backups/archived-config'
+import { pairByTail } from '#src/services/backups/pair-paths'
 import { declaredData } from '#src/services/backups/paths'
-import { dataItemWriter, manifestData, planDumpItems, serversUsing, stagedData } from '#src/services/backups/restore-data'
+import { dataItemWriter, isSharedOrigin, manifestData, planDumpItems, serversUsing, stagedData } from '#src/services/backups/restore-data'
 import { itemWriters, restorableWorkspace, updateSecretsFile } from '#src/services/backups/restore-plan'
 import { readText } from '#src/services/backups/sources'
 import { isRecord } from '#src/shared/shape'
@@ -74,10 +75,10 @@ async function planServerData(ctx: RestoreContext, { workspaceId, archived, live
   const declaredBy = (server: ServerConfig): BackupPath[] => declaredData([server], [], ctx.place).filter(declared => declared.included)
   const wanted = declaredBy(archived)
 
-  const held = manifestData(ctx).flatMap(entry => typeof entry.path === 'string' && path.isAbsolute(entry.path)
+  const held = manifestData(ctx).flatMap(entry => typeof entry.path === 'string'
     ? [{ path: entry.path, origin: entry.workspace === undefined || entry.workspace === workspaceId ? entry.origin : undefined, from: stagedData(ctx.staging, entry) }]
     : [])
-  const sources = pairPaths(wanted, held, (want, entry) => isInside(entry.path, want.path))
+  const sources = pairPaths(wanted, held, (want, entry) => path.isAbsolute(entry.path) && isInside(entry.path, want.path))
   const places = takesEntry ? new Map(wanted.map(want => [want, want])) : pairPaths(wanted, live === undefined ? [] : declaredBy(live), (want, now) => now.path === want.path)
 
   for (const want of wanted) {
@@ -92,21 +93,19 @@ async function planServerData(ctx: RestoreContext, { workspaceId, archived, live
       addItem({ ...base, note: 'declared by the backup\'s config, which is not being restored', noteKey: 'settings.backup.noteDeclaredByBackup' }, null)
       continue
     }
-    const inside = isInside(source.path, want.path) ? path.relative(source.path, want.path) : ''
+    const inside = path.isAbsolute(source.path) && isInside(source.path, want.path) ? path.relative(source.path, want.path) : ''
     const others = serversUsing(ctx, place.path).filter(entry => entry.workspaceId !== workspaceId || entry.serverId !== archived.id).map(entry => entry.serverId).join(', ')
     addData({
       from: path.join(source.from, inside),
-      archivedPath: path.join(source.path, inside),
+      archivedPath: inside === '' ? source.path : path.join(source.path, inside),
+      alias: want.path,
+      others,
       target: { workspace: workspaceId, path: place.path, origin: want.origin },
-      ...(others === '' ? {} : { note: { note: `also replaces data of ${others}`, noteKey: 'settings.backup.noteSharedData', noteParams: { servers: others } } }),
     })
   }
 }
 
-/**
- * Pairs by path, then what is left by the declaration's name, as when the home folder has another path.
- * Several paths of one name pair in order, and only when none of them is missing on either side.
- */
+/** Pairs by path, then what is left by the declaration's name, as when the home folder has another path. */
 function pairPaths<T extends { path: string, origin?: unknown }>(wanted: BackupPath[], held: T[], samePlace: (want: BackupPath, entry: T) => boolean): Map<BackupPath, T> {
   const pairs = new Map<BackupPath, T>()
   for (const want of wanted) {
@@ -115,12 +114,13 @@ function pairPaths<T extends { path: string, origin?: unknown }>(wanted: BackupP
       pairs.set(want, entry)
   }
   const used = new Set(pairs.values())
-  const rest = held.filter(entry => !used.has(entry))
   for (const origin of new Set(wanted.map(want => want.origin))) {
     const left = wanted.filter(want => want.origin === origin && !pairs.has(want))
-    const entries = rest.filter(entry => entry.origin === origin)
-    if (left.length === entries.length)
-      left.forEach((want, index) => pairs.set(want, entries[index]!))
+    const open = held.filter(entry => entry.origin === origin && !used.has(entry))
+    if (isSharedOrigin(origin))
+      pairByTail(left, open).forEach((entry, want) => pairs.set(want, entry))
+    else if (left.length > 0 && open.length > 0)
+      pairs.set(left[0]!, open[0]!)
   }
   return pairs
 }

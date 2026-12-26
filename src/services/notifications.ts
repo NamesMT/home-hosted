@@ -108,6 +108,8 @@ const EACH: ReadonlySet<NotificationReason> = new Set(['backup-failed', 'backup-
 
 const TICK_MS = 30_000
 const SUMMARY_RETRY_MS = 5 * 60_000
+/** After this many failures in a row a destination no longer holds back what others got. */
+const SUMMARY_TRIES = 3
 /** Discord takes 2000 characters, title included. */
 const SUMMARY_CHARS = 1800
 
@@ -129,23 +131,25 @@ export interface AlertHoldOptions {
   needsAttention?: (serverId: string) => boolean
 }
 
+/** Where a destination's belief about a server's health is kept. */
+const healthKey = (target: Pick<NotificationTarget, 'id'>, event: NotificationEvent): string => `${target.id}:${event.serverId}:health`
+
 interface DeliveryResult {
   lastResult: string | null
   lastResultAt: number | null
 }
 
 /** One line per alert, oldest first: `02:10 Blog (blog) health check failing ×3, recovered since: HTTP 502`. As many as fit in one message. */
-function summaryOf(wanted: readonly HeldAlert[], held: readonly HeldAlert[], nameOf: (event: NotificationEvent) => string): { text: string, alerts: HeldAlert[] } {
+function summaryOf(wanted: readonly HeldAlert[], nameOf: (event: NotificationEvent) => string): { text: string, alerts: HeldAlert[] } {
   const time = (at: number): string => {
     const date = new Date(at)
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
   }
-  const lineOf = ({ event, last, count }: HeldAlert): string => {
-    const isOver = SNOOZED[event.reason] === true && held.some(other => other.event.serverId === event.serverId && SNOOZED[other.event.reason] === false && other.last >= last)
+  const lineOf = ({ event, last, count, over }: HeldAlert): string => {
     const detail = EACH.has(event.reason)
       ? event.detail.split('\n').map(line => line.trim()).filter(line => line !== '').join('; ').slice(0, 600)
       : event.detail.split('\n')[0]!.slice(0, 100)
-    return `${time(last)} ${nameOf(event)} ${REASON_LABEL[event.reason]}${count > 1 ? ` ×${count}` : ''}${isOver ? ', recovered since' : ''}${detail === '' ? '' : `: ${detail}`}`
+    return `${time(last)} ${nameOf(event)} ${REASON_LABEL[event.reason]}${count > 1 ? ` ×${count}` : ''}${over === true ? ', recovered since' : ''}${detail === '' ? '' : `: ${detail}`}`
   }
   let text = ''
   const alerts: HeldAlert[] = []
@@ -177,6 +181,8 @@ export class NotificationService {
   private timer: ReturnType<typeof setInterval> | null = null
   private telling = false
   private tellAfter = 0
+  /** Summaries in a row a destination did not take. */
+  private readonly refusals = new Map<string, number>()
 
   constructor(
     private readonly secrets: SecretsStore,
@@ -233,10 +239,14 @@ export class NotificationService {
     if (isTrouble !== undefined && event.workspaceId !== undefined && this.alerts.snoozedUntil(event.serverId, now) !== undefined) {
       this.alerts.miss(event.serverId, isTrouble ? event : null)
       // Whoever was told of the trouble before the snooze is told that it is over.
-      if (isTrouble || !this.getConfig().destinations.some(target => this.delivered.get(this.stateKey(target, event)) === 'unhealthy'))
+      if (isTrouble || !this.wanting(event).some(target => this.delivered.get(healthKey(target, event)) === 'unhealthy'))
         return true
     }
-    if (URGENT.has(event.reason) || !isQuiet(this.getConfig().quietHours, now) || this.wanting(event).length === 0)
+    if (URGENT.has(event.reason) || !isQuiet(this.getConfig().quietHours, now))
+      return false
+    if (isTrouble === false)
+      this.alerts.markOver(event.serverId)
+    if (this.wanting(event).length === 0)
       return false
     this.alerts.hold(event, now, EACH.has(event.reason))
     return true
@@ -249,28 +259,33 @@ export class NotificationService {
       return
     this.telling = true
     try {
-      const failed = new Set<string>()
+      let failed = 0
       let sent = 0
       await Promise.all(this.getConfig().destinations.filter(target => target.enabled).map(async (target) => {
         const policy = this.effectivePolicy(target)
         const wanted = held.filter(alert => COVERS[alert.event.reason](policy) && alert.told?.includes(target.id) !== true)
         if (wanted.length === 0)
           return
-        const { text, alerts } = summaryOf(wanted, held, event => this.nameOf(event))
+        const { text, alerts } = summaryOf(wanted, event => this.nameOf(event))
         if (!await this.deliver(target, TITLE['quiet-summary'], text, { serverId: '', label: 'home-hosted', reason: 'quiet-summary', detail: '' }, 0)) {
-          failed.add(target.id)
+          failed += 1
+          this.refusals.set(target.id, (this.refusals.get(target.id) ?? 0) + 1)
           return
         }
         sent += 1
-        for (const alert of alerts)
+        this.refusals.delete(target.id)
+        for (const alert of alerts) {
           alert.told = [...alert.told ?? [], target.id]
+          if (STATE_PAIR[alert.event.reason] !== undefined)
+            this.delivered.set(this.stateKey(target, alert.event), alert.over === true ? 'recovered' : alert.event.reason)
+        }
       }))
-      // Kept for a destination whose message had no room for it, and while everyone who wants it failed to get it.
+      // Kept until each destination that wants it has it, or keeps refusing what another one got.
       this.alerts.release(held.filter((alert) => {
         const waiting = this.wanting(alert.event).filter(target => alert.told?.includes(target.id) !== true)
-        return waiting.length === 0 || (alert.told !== undefined && waiting.every(target => failed.has(target.id)))
+        return waiting.length === 0 || (alert.told !== undefined && waiting.every(target => (this.refusals.get(target.id) ?? 0) >= SUMMARY_TRIES))
       }))
-      if (failed.size > 0 && sent === 0)
+      if (failed > 0 && sent === 0)
         this.tellAfter = now + SUMMARY_RETRY_MS
     }
     finally {
@@ -484,6 +499,8 @@ export class NotificationService {
         this.releaseCooldown(target, event, armed)
       else if (STATE_PAIR[event.reason] !== undefined)
         this.delivered.set(this.stateKey(target, event), event.reason)
+      else if (event.reason === 'restart-ok')
+        this.delivered.set(healthKey(target, event), 'recovered')
       return result.ok
     }
     catch (error) {

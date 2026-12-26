@@ -21,8 +21,8 @@ const scoped = (workspace: string | undefined): { workspace?: string } => worksp
 export function configFileFindings(files: readonly ConfigFile[]): Finding[] {
   const findings = files.flatMap((file): Finding[] => {
     const found: Finding[] = []
-    // An old file "cannot be used" only until it is migrated.
-    if (file.error !== null && file.pendingMigrations === 0)
+    // What only waits for a migration is said once, below.
+    if (file.error !== null && !(file.pendingMigrations > 0 && file.error.split('; ').every(part => /needs \d+ migration/.test(part))))
       found.push(problem('config.files', `${file.label} cannot be used`, { detail: `${file.path}: ${safeText(file.error)}`, fix: `fix ${file.path}`, ...scoped(file.workspace) }))
     if (file.pendingMigrations > 0)
       found.push(problem('config.files', `${file.label} needs ${file.pendingMigrations} migration(s), and the panel will not start before them`, { detail: file.path, fix: `${invocation()} migrate`, ...scoped(file.workspace) }))

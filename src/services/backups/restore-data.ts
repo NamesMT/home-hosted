@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isInside } from '#src/helpers/path-inside'
 import { isInsideResolved, isSecretDocument, resolveExisting } from '#src/services/backups/archive-safety'
+import { pairByTail } from '#src/services/backups/pair-paths'
 import { declaredData, legacySlug, resolveBackupPaths } from '#src/services/backups/paths'
 import { itemWriters } from '#src/services/backups/restore-plan'
 import { selectedBy } from '#src/shared/backup-scope'
@@ -30,43 +31,49 @@ interface PlacedData {
   from: string
   archivedPath: string
   target: DataTarget
-  note?: Pick<RestoreItem, 'note' | 'noteKey' | 'noteParams'>
+  /** Another path a selection may name it by. */
+  alias?: string
+  /** Other servers that keep data there, for a restore that is about one server. */
+  others?: string
 }
 
+type ArchivedData = Partial<Pick<DataTarget, 'origin' | 'workspace'>> & { path: string, entry: Record<string, unknown> }
+
+/** Whether several paths can carry this origin, so it does not say which one. */
+export const isSharedOrigin = (origin: unknown): boolean => origin === 'global' || (typeof origin === 'string' && origin.endsWith(':backupPaths'))
+
 /**
- * Pairs each archived data path with the declaration that will receive it. Stateful: one target is
- * claimed by one entry, so same-origin declarations pair in resolve order. Never crosses a
- * workspace boundary.
+ * Pairs each archived data path with the declaration that will receive it: what is being restored
+ * first, then this host. One target is claimed by one entry. Never crosses a workspace boundary.
  */
-function dataTargetMatcher(archiveTargets: DataTarget[], instanceTargets: DataTarget[]): (
-  origin: string | undefined,
-  workspace: string | undefined,
-  archivedPath: string,
-) => DataTarget | undefined {
-  const usedArchive = new Set<DataTarget>()
-  const usedInstance = new Set<DataTarget>()
-
-  const take = (list: DataTarget[], used: Set<DataTarget>, test: (target: DataTarget) => boolean): DataTarget | undefined => {
-    const found = list.find(target => !used.has(target) && test(target))
-    if (found === undefined)
-      return undefined
-    used.add(found)
-    return found
+function matchTargets(archived: ArchivedData[], archiveTargets: DataTarget[], instanceTargets: DataTarget[]): Map<ArchivedData, DataTarget> {
+  const matched = new Map<ArchivedData, DataTarget>()
+  const used = new Set<DataTarget>()
+  const claim = (data: ArchivedData, target: DataTarget | undefined): void => {
+    if (target === undefined || matched.has(data) || used.has(target))
+      return
+    matched.set(data, target)
+    used.add(target)
   }
+  const inScope = (data: ArchivedData, target: DataTarget): boolean => data.workspace === undefined || target.workspace === data.workspace
 
-  return (origin, workspace, archivedPath) => {
-    const inScope = (target: DataTarget): boolean => workspace === undefined || target.workspace === workspace
-    const archive = archiveTargets.filter(inScope)
-    const instance = instanceTargets.filter(inScope)
-    if (origin !== undefined) {
-      return take(archive, usedArchive, target => target.origin === origin)
-        ?? take(instance, usedInstance, target => target.origin === origin)
-        ?? take(archive, usedArchive, target => target.path === archivedPath)
-        ?? take(instance, usedInstance, target => target.path === archivedPath)
+  for (const targets of [archiveTargets, instanceTargets]) {
+    for (const data of archived) {
+      if (data.origin !== undefined && !isSharedOrigin(data.origin))
+        claim(data, targets.find(target => !used.has(target) && inScope(data, target) && target.origin === data.origin))
     }
-    return take(archive, usedArchive, target => target.path === archivedPath)
-      ?? take(instance, usedInstance, target => target.path === archivedPath)
+    const groups = new Set(archived.filter(data => isSharedOrigin(data.origin)).map(data => `${data.workspace ?? ''}\n${data.origin}`))
+    for (const group of groups) {
+      const members = archived.filter(data => !matched.has(data) && `${data.workspace ?? ''}\n${data.origin}` === group)
+      const open = targets.filter(target => members.length > 0 && !used.has(target) && target.origin === members[0]!.origin && inScope(members[0]!, target))
+      for (const [data, target] of pairByTail(members, open)) claim(data, target)
+    }
   }
+  for (const targets of [archiveTargets, instanceTargets]) {
+    for (const data of archived)
+      claim(data, targets.find(target => !used.has(target) && inScope(data, target) && target.path === data.path))
+  }
+  return matched
 }
 
 /**
@@ -104,10 +111,20 @@ export function manifestData({ manifest }: RestoreContext): Record<string, unkno
   return Array.isArray(manifest.data) ? manifest.data.filter(isRecord) : []
 }
 
-/** The servers of now that keep data in `target` or in a folder around it. */
+/** Where the data came from, when that is another path, and whose else it is. */
+function placementNote(movedFrom: string, servers: string): Pick<RestoreItem, 'note' | 'noteKey' | 'noteParams'> {
+  if (movedFrom === '')
+    return servers === '' ? { note: null } : { note: `also replaces data of ${servers}`, noteKey: 'settings.backup.noteSharedData', noteParams: { servers } }
+  return servers === ''
+    ? { note: `restored from ${movedFrom}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: movedFrom } }
+    : { note: `restored from ${movedFrom}; also replaces data of ${servers}`, noteKey: 'settings.backup.noteRestoredFromShared', noteParams: { path: movedFrom, servers } }
+}
+
+/** The servers of now that keep data in `target` or in a folder around it, links followed. */
 export function serversUsing(ctx: RestoreContext, target: string): Array<{ workspaceId: string, serverId: string }> {
+  const place = resolveExisting(target)
   return ctx.sources.workspaces.flatMap(({ id: workspaceId, servers }) => servers
-    .filter(server => resolveBackupPaths([server]).some(own => isInside(target, own.path) || isInside(own.path, target)))
+    .filter(server => resolveBackupPaths([server]).map(own => resolveExisting(own.path)).some(own => isInside(place, own) || isInside(own, place)))
     .map(server => ({ workspaceId, serverId: server.id })))
 }
 
@@ -119,7 +136,7 @@ export async function dataItemWriter(ctx: RestoreContext): Promise<(data: Placed
   // Read at plan time, so a dry run names the same paths the apply replaces.
   const running = await sources.runningServers?.() ?? []
 
-  return ({ from, archivedPath, target, note }) => {
+  return ({ from, archivedPath, target, alias = archivedPath, others = '' }) => {
     const base: Omit<RestoreItem, 'selected'> = {
       id: `workspace:${target.workspace}:data:${target.path}`,
       label: target.path,
@@ -128,7 +145,7 @@ export async function dataItemWriter(ctx: RestoreContext): Promise<(data: Placed
       note: null,
       workspaceId: target.workspace,
     }
-    const aliases = [`data:${archivedPath}`]
+    const aliases = [...new Set([archivedPath, alias])].flatMap(named => [`data:${named}`, `workspace:${target.workspace}:data:${named}`])
     if (!fs.existsSync(from)) {
       addItem({ ...base, note: 'missing from the archive', noteKey: 'settings.backup.noteMissingFromArchive' }, null, aliases)
       return
@@ -147,9 +164,8 @@ export async function dataItemWriter(ctx: RestoreContext): Promise<(data: Placed
         .map(({ workspaceId, serverId }) => ({ workspaceId, serverId, path: target.path })))
     }
 
-    const moved = target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }
     addItem(
-      { ...base, restorable: true, ...(note ?? moved) },
+      { ...base, restorable: true, ...placementNote(target.path === archivedPath ? '' : archivedPath, others) },
       // `cpSync` follows symlinks already in the destination, so each destination is checked where the
       // link resolves; links themselves are never recreated.
       () => ctx.copyData(from, target.path, (_source, destination) => isInsideResolved(target.path, destination) && !isPanelFile(destination)),
@@ -164,15 +180,19 @@ export async function dataItemWriter(ctx: RestoreContext): Promise<(data: Placed
  */
 export async function planDataItems(ctx: RestoreContext, { archiveAll, archiveTargets, instanceTargets }: DataTargets): Promise<void> {
   const addData = await dataItemWriter(ctx)
-  const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
+  const archived = manifestData(ctx).map((entry): ArchivedData => ({
+    entry,
+    path: typeof entry.path === 'string' ? entry.path : '',
+    ...(typeof entry.origin === 'string' ? { origin: entry.origin } : {}),
+    ...(typeof entry.workspace === 'string' ? { workspace: entry.workspace } : {}),
+  }))
+  const matched = matchTargets(archived, archiveTargets, instanceTargets)
 
   planDumpItems(ctx)
 
-  for (const entry of manifestData(ctx)) {
-    const archivedPath = typeof entry.path === 'string' ? entry.path : ''
-    const origin = typeof entry.origin === 'string' ? entry.origin : undefined
-    const workspace = typeof entry.workspace === 'string' ? entry.workspace : undefined
-    const target = matchTarget(origin, workspace, archivedPath)
+  for (const data of archived) {
+    const { entry, path: archivedPath, origin, workspace } = data
+    const target = matched.get(data)
     if (target !== undefined) {
       addData({ from: stagedData(ctx.staging, entry), archivedPath, target })
       continue

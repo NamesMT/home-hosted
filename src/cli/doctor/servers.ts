@@ -78,8 +78,9 @@ export function probeEntry(
   const fileEnv = config.envFile.length > 0 ? loadEnvFile(resolveEnvFilePath(config.envFile, cwd)).env : {}
   const ownPath = [config.env, fileEnv].some(env => Object.keys(env).some(name => name.toUpperCase() === 'PATH'))
   const command = probeCommand(config.command, cwd, options.projectDir, ownPath)
-  if (command.state === 'missing' && !path.isAbsolute(config.cwd) && !options.projectKnown)
-    return { ...probe, command: { state: 'unknown', why: 'its folder is relative, and no run.json names the project; pass --project <dir>' } }
+  // A bare name is also looked up in the project's `node_modules/.bin`.
+  if (command.state === 'missing' && !options.projectKnown && (!path.isAbsolute(config.cwd) || !/[\\/]/.test(config.command)))
+    return { ...probe, command: { state: 'unknown', why: 'it may be in the project, which no run.json names; pass --project <dir>' } }
   if (command.state === 'missing' && config.bootstrap != null)
     return { ...probe, command: { state: 'unknown', why: `not there yet, and its bootstrap step may install it` } }
   return { ...probe, command }

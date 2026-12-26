@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CONFIG_SCHEMA } from '#src/config/migrations'
+import { stampConfig } from '#src/config/parse'
 import { archivableSecrets, parseSecrets, pickSecrets, presentSecretKeys, secretParts } from '#src/config/secret-parts'
 import { copyTree } from '#src/helpers/copy-tree'
 import { isInside } from '#src/helpers/path-inside'
@@ -18,6 +19,7 @@ import { declaredData, slugifyPath } from '#src/services/backups/paths'
 import { readText } from '#src/services/backups/sources'
 import { selectionOf } from '#src/shared/backup-scope'
 import { isGeneratedPath } from '#src/shared/generated'
+import { isRecord } from '#src/shared/shape'
 
 /** Copies what a backup asked for into a staging tree, ending with the manifest. Nothing here writes an archive. */
 
@@ -132,8 +134,21 @@ export async function captureSelection(
     || (wanted !== null && [...wanted].some(id => id.startsWith(`${entryId}:`)))
     || (workspaceId !== undefined && selects(`workspace:${workspaceId}:secrets`))
 
+  /** A config written by hand has no stamp, and a restore reads one without it as damaged. */
+  const copyConfig = async (relative: string, source: string): Promise<void> => {
+    await copy(relative, source)
+    const text = readText(source)
+    try {
+      const raw: unknown = text === null ? null : JSON.parse(text)
+      if (isRecord(raw) && !(isRecord(raw.meta) && typeof raw.meta.schema === 'number'))
+        fs.writeFileSync(path.join(staging, relative), `${JSON.stringify(stampConfig(raw as { $schema?: string }), null, 2)}\n`)
+    }
+    catch {
+      // Captured as it is.
+    }
+  }
   if (selects('global:settings'))
-    await copy('global/settings.json', sources.globalSettingsPath)
+    await copyConfig('global/settings.json', sources.globalSettingsPath)
   if (touchesSecrets('global:secrets'))
     await copySecrets('global/secrets.json', sources.globalSecretsPath, 'global:secrets', 'global')
   if (selects('global:tls'))
@@ -173,12 +188,12 @@ export async function captureSelection(
   for (const workspace of sources.workspaces) {
     const root = `workspaces/${workspace.id}`
     if (capturesWorkspace(workspace.id, 'settings'))
-      await copy(`${root}/settings.json`, workspace.settingsPath)
+      await copyConfig(`${root}/settings.json`, workspace.settingsPath)
     if (capturesWorkspace(workspace.id, 'servers'))
-      await copy(`${root}/servers.config.json`, workspace.serversPath)
+      await copyConfig(`${root}/servers.config.json`, workspace.serversPath)
     // Skipped when absent, so a workspace with no jobs gains no empty `jobs.config.json` on restore.
     if (capturesWorkspace(workspace.id, 'jobs'))
-      await copy(`${root}/jobs.config.json`, workspace.jobsPath)
+      await copyConfig(`${root}/jobs.config.json`, workspace.jobsPath)
     if (touchesSecrets(`workspace:${workspace.id}:secrets`, workspace.id))
       await copySecrets(`${root}/secrets.json`, workspace.secretsPath, `workspace:${workspace.id}:secrets`, 'workspace', workspace.id)
 

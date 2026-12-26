@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOfflineBackup } from '#src/cli/backup-offline'
+import { makeZip } from '../support/backup-outcome'
 import { runCli } from '../support/run-cli'
 
 const dirs: string[] = []
@@ -129,6 +130,60 @@ describe('restoring one server', () => {
     expect(result.error).toBeUndefined()
     expect(read()).toEqual({ shared: 'shared then', own: 'own then', extra: 'extra then', beside: 'beside now' })
     expect(now().servers).toEqual(['other x', 'web then'])
+  })
+
+  it('takes an archive from another machine: by name, never by guess', async () => {
+    const { home, open, hh, write, now } = await changedSince()
+    const at = (...parts: string[]): string => path.join(home, ...parts)
+    const archive = path.join(home, 'moved.zip')
+    const server = { id: 'web', command: 'then', dataEnvs: { DATA: at('data') }, backupPaths: [at('deep', 'er', 'media'), at('up'), at('renamed')] }
+    await makeZip(archive, {
+      'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), hostname: 'h', data: [
+        { slug: 'data', path: 'C:\\Users\\al\\web', origin: 'web:DATA', workspace: 'default' },
+        { slug: 'up', path: 'C:\\Users\\al\\x\\y\\up', origin: 'web:backupPaths', workspace: 'default' },
+        { slug: 'media', path: 'D:\\media', origin: 'web:backupPaths', workspace: 'default' },
+        { slug: 'old', path: 'D:\\old', origin: 'web:backupPaths', workspace: 'default' },
+      ] }),
+      'workspaces/default/servers.config.json': stamped({ servers: [server] }),
+      ...Object.fromEntries(['data', 'up', 'media', 'old'].map(slug => [`data/${slug}/rows`, slug])),
+    })
+    expect(fs.existsSync(hh)).toBe(true)
+    write([], {})
+    const result = await open().restore(archive, { confirm: true, server: { id: 'web' } })
+    expect(result.error).toBeUndefined()
+    expect(['data', 'up'].map(name => fs.readFileSync(at(name, 'rows'), 'utf8'))).toEqual(['data', 'up'])
+    expect(fs.readFileSync(at('deep', 'er', 'media', 'rows'), 'utf8')).toBe('media')
+    expect(fs.existsSync(at('renamed'))).toBe(false)
+    expect(result.skippedItems).toEqual([expect.objectContaining({ label: at('renamed') })])
+    expect(now().servers).toEqual(['web then'])
+  })
+
+  it('leaves the entry out by the id the plan gave its data, and puts nothing in a folder of another name', async () => {
+    const { home, open, write, entry, data, archive } = await changedSince()
+    const moved = path.join(home, 'moved')
+    write([{ ...entry('wiki', 'now'), dataEnvs: { DATA: moved } }], {})
+    await open().restore(archive, { confirm: true, server: { id: 'wiki' }, include: [`workspace:default:data:${data('wiki')}`] })
+    expect(fs.readFileSync(path.join(moved, 'rows'), 'utf8')).toBe('then')
+
+    write([{ id: 'wiki', command: 'x', backupPaths: [data('wiki'), data('shop')] }], {})
+    const service = open()
+    const both = service.resolve((await service.create({})).file!.name)!
+    const other = path.join(home, 'other')
+    write([{ id: 'wiki', command: 'x', backupPaths: [data('wiki'), other] }], {})
+    const plan = await open().restore(both, { confirm: true, server: { id: 'wiki' }, exclude: ['workspace:default:server:wiki'] })
+    expect(plan.applied).toEqual([data('wiki')])
+    expect(fs.existsSync(other)).toBe(false)
+  })
+
+  it('restores a servers file that was written by hand when it was archived', async () => {
+    const { open, file, now } = await changedSince()
+    fs.writeFileSync(file('servers.config.json'), JSON.stringify({ servers: [{ id: 'web', command: 'then' }] }))
+    const service = open()
+    const archive = service.resolve((await service.create({})).file!.name)!
+    expect(fs.readFileSync(file('servers.config.json'), 'utf8'), 'the live file stays as it is').not.toContain('meta')
+    fs.writeFileSync(file('servers.config.json'), stamped({ servers: [] }))
+    expect((await open().restore(archive, { confirm: true, server: { id: 'web' } })).error).toBeUndefined()
+    expect(now().servers).toEqual(['web then'])
   })
 
   it('names a running server whose folder it replaces', async () => {

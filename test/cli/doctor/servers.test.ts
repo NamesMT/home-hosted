@@ -53,6 +53,7 @@ describe('probing an entry', () => {
     const lost = { command: './no-such.sh', cwd: '.' }
     expect(probeEntry('default', server('web', lost), { ...options, projectKnown: false }).command).toMatchObject({ state: 'unknown' })
     expect(probeEntry('default', server('web', { ...lost, cwd: scratch }), { ...options, projectKnown: false }).command).toMatchObject({ state: 'missing' })
+    expect(probeEntry('default', server('web', { command: 'no-such-tool', cwd: scratch }), { ...options, projectKnown: false }).command).toMatchObject({ state: 'unknown' })
   })
 
   it('never prints a value set in front of the command', () => {

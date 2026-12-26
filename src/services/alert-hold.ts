@@ -11,6 +11,8 @@ export interface HeldAlert {
   event: NotificationEvent
   last: number
   count: number
+  /** The server recovered since. */
+  over?: boolean
   /** The destinations that got it. */
   told?: string[]
 }
@@ -19,6 +21,8 @@ interface Snooze {
   until: number
   /** The newest problem swallowed, said when the snooze ends if the server is still in trouble. */
   missed?: NotificationEvent
+  /** The newest deploy that failed, said whatever the server does now: the old version may run well. */
+  deploy?: NotificationEvent
 }
 
 const MAX_HELD = 500
@@ -65,17 +69,25 @@ export class AlertHold {
       return []
     for (const [id] of ended) this.snoozes.delete(id)
     this.save()
-    return ended.flatMap(([, { missed }]) => missed === undefined ? [] : [missed])
+    return ended.flatMap(([, { deploy, missed }]) => [deploy, missed].filter(event => event !== undefined))
   }
 
   /** `null`: the trouble ended by itself. */
   miss(serverId: string, event: NotificationEvent | null): void {
     const snooze = this.snoozes.get(serverId)
-    // A server that runs well again says nothing about a deploy that failed.
-    if (snooze === undefined || (event === null && (snooze.missed === undefined || snooze.missed.reason === 'deploy')))
+    if (snooze === undefined || (event === null && snooze.missed === undefined))
       return
-    this.snoozes.set(serverId, { until: snooze.until, ...(event === null ? {} : { missed: event }) })
+    const { missed: _ended, ...rest } = snooze
+    this.snoozes.set(serverId, event === null ? rest : event.reason === 'deploy' ? { ...snooze, deploy: event } : { ...snooze, missed: event })
     this.save()
+  }
+
+  /** The server recovered: what is held about it is news of the past, except a deploy that failed. */
+  markOver(serverId: string): void {
+    const alerts = this.held.filter(({ event, over }) => event.workspaceId !== undefined && event.serverId === serverId && event.reason !== 'deploy' && over !== true)
+    for (const alert of alerts) alert.over = true
+    if (alerts.length > 0)
+      this.save()
   }
 
   /** `each`: another detail is another alert, not a repeat. */

@@ -745,8 +745,9 @@ describe('backup service', () => {
         hostname: 'somewhere-else',
         // Two global include paths share the origin 'global'; backupPaths origins are per server and cannot collide.
         data: [
-          { slug: 'first-app', path: '/home/someone/first-app', origin: 'global', workspace: 'default' },
-          { slug: 'second-app', path: '/home/someone/second-app', origin: 'global', workspace: 'default' },
+          { slug: 'second-app', path: '/home/someone/second', origin: 'global', workspace: 'default' },
+          { slug: 'first-app', path: '/home/someone/first', origin: 'global', workspace: 'default' },
+          { slug: 'first-app', path: '/home/someone/unknown', origin: 'global', workspace: 'default' },
         ],
       }),
       'global/settings.json': JSON.stringify({ meta: { writtenBy: 'test', schema: CONFIG_SCHEMA }, backups: { includePaths: [] } }),
@@ -763,6 +764,8 @@ describe('backup service', () => {
 
     expect(plan.items.find(item => item.id === `workspace:default:data:${firstDir}`)).toMatchObject({ restorable: true })
     expect(plan.items.find(item => item.id === `workspace:default:data:${secondDir}`)).toMatchObject({ restorable: true })
+
+    expect(plan.items.find(item => item.label === '/home/someone/unknown'), 'reported, never put in a folder of another name').toMatchObject({ restorable: false })
 
     const applied = await fixture.service.restore(archive, { confirm: true })
     expect(applied.applied).toContain(firstDir)
@@ -928,7 +931,7 @@ describe('backup service', () => {
       const before = [base.globalSecretsPath, base.globalSettingsPath].map(file => fs.readFileSync(file, 'utf8'))
       const archive = path.join(base.root, 'edited.zip')
       await makeZip(archive, {
-        'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), hostname: 'h', data: [{ slug: 'x', path: '/decoy.json', origin: 'global' }] }),
+        'manifest.json': JSON.stringify({ version: 1, createdAt: Date.now(), hostname: 'h', data: [{ slug: 'x', path: `/elsewhere/${path.basename(target)}`, origin: 'global' }] }),
         ...files,
       })
       const service = new BackupService({ dataRoot: base.dataRoot, getConfig: () => ({ ...base.config, dir: path.join(base.root, 'archives') }), getSources: () => ({ ...base.sources, includePaths: [target] }) })
