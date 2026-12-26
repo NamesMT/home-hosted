@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { afterAll } from 'vitest'
+import { afterAll, inject } from 'vitest'
 
 /**
  * Every test file gets its own `$HHOSTED_HOME` via `setupFiles`, before it imports anything:
@@ -16,9 +16,9 @@ import { afterAll } from 'vitest'
 /** The default home, for the guard test to name: a run must never touch it. */
 export const DEFAULT_HOME = path.join(os.homedir(), '.home-hosted')
 
-/** A directory the run takes for its own and removes afterwards. Each worker process makes its own. */
+/** A directory of this file's own, inside the run's, which `run-directory.ts` removes with whatever is left. */
 function ownDirectory(prefix: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  return fs.mkdtempSync(path.join(inject('runDirectory'), prefix))
 }
 
 const home = ownDirectory('hh-test-home-')

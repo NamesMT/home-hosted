@@ -142,13 +142,11 @@ describe('processCarriesServerId', () => {
 })
 
 describe('processTreeOwners', () => {
-  const children: ReturnType<typeof spawn>[] = []
+  const pids: number[] = []
 
   afterEach(() => {
-    for (const child of children.splice(0)) {
-      if (child.pid !== undefined)
-        child.kill('SIGKILL')
-    }
+    for (const pid of pids.splice(0))
+      process.kill(pid, 'SIGKILL')
   })
 
   it('includes a grandchild, which is where a wrapped server actually listens', async () => {
@@ -156,15 +154,15 @@ describe('processTreeOwners', () => {
       '-e',
       'const { spawn } = require("node:child_process");const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });console.log(c.pid);setInterval(() => {}, 1000)',
     ], { stdio: ['ignore', 'pipe', 'ignore'] })
-    children.push(parent)
     if (parent.pid === undefined)
       throw new Error('no pid')
+    pids.push(parent.pid)
 
     const grandchild = await new Promise<number>((resolve, reject) => {
       parent.stdout!.once('data', (chunk: { toString: () => string }) => resolve(Number.parseInt(chunk.toString().trim(), 10)))
       parent.once('error', reject)
     })
-    children.push({ kill: () => process.kill(grandchild, 'SIGKILL') } as unknown as ReturnType<typeof spawn>)
+    pids.push(grandchild)
 
     const owners = await processTreeOwners([parent.pid])
     expect(owners.has(parent.pid)).toBe(true)
@@ -180,15 +178,15 @@ describe('processTreeOwners', () => {
       '-e',
       'const { spawn } = require("node:child_process");const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });console.log(c.pid);setInterval(() => {}, 1000)',
     ], { stdio: ['ignore', 'pipe', 'ignore'] })
-    children.push(parent)
     if (parent.pid === undefined)
       throw new Error('no pid')
+    pids.push(parent.pid)
 
     const grandchild = await new Promise<number>((resolve, reject) => {
       parent.stdout!.once('data', (chunk: { toString: () => string }) => resolve(Number.parseInt(chunk.toString().trim(), 10)))
       parent.once('error', reject)
     })
-    children.push({ kill: () => process.kill(grandchild, 'SIGKILL') } as unknown as ReturnType<typeof spawn>)
+    pids.push(grandchild)
 
     const owners = await processTreeOwners([parent.pid])
     expect(owners.get(parent.pid)).toBe(parent.pid)

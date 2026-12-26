@@ -53,7 +53,7 @@ export default defineConfig({
     // paths.ts resolves dataRoot at import, so redirect HHOSTED_HOME before test modules load.
     // The global guard fails the run if the real home changes.
     setupFiles: ['./test/support/test-home.ts'],
-    globalSetup: ['./test/support/real-home-guard.ts'],
+    globalSetup: ['./test/support/real-home-guard.ts', './test/support/run-directory.ts'],
     // Nested worktrees duplicate tests and ports; keep the default exclusions spread below.
     exclude: [
       ...configDefaults.exclude,
