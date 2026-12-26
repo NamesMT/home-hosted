@@ -38,12 +38,17 @@ const PURE_SYMBOLS: Record<string, Set<string>> = {
   'usage': new Set(['usageLines']),
   'server-ref': new Set(['readRef', 'plainId']),
   'entry-ref': new Set(['parseEntryRef', 'workspaceFlag', 'EntryRef']),
+  'snooze': new Set(['snoozeMinutes']),
+  'doctor/panel': new Set(['panelFindings', 'PanelFacts']),
   'log-filter': new Set(['parseLogFilter', 'parseSearch', 'parseSince']),
   'service': new Set(['systemdUnit', 'launchdPlist', 'scheduledTaskXml', 'renderService', 'serviceDir', 'serviceEntry', 'managerCommands', 'serviceArgv', 'launchdLabel', 'runService', 'ServiceRunner', 'ServiceSpec', 'servicePath', 'serviceUser', 'isServiceOurs', 'markerLine', 'validateServiceSpec', 'SERVICE_MARKER', 'detectContainer', 'windowsArg', 'CONTAINER_RESTART_HINT', 'startupCmd', 'startupCommandLine', 'startupFolderDir']),
 }
 
-/** `import-plan` is the pure half of `import`: no `#src` value import, only an erased `import type`. */
-const ALWAYS_PURE = new Set(['io', 'nearest', 'args', 'backup-offline', 'import-plan', 'account', 'deploy-limit', 'update-notice', 'values'])
+/**
+ * `import-plan` is the pure half of `import`: no `#src` value import, only an erased `import type`.
+ * Each `doctor/*` judges the facts it is handed; `doctor/gather` reads the home, so it is not here.
+ */
+const ALWAYS_PURE = new Set(['io', 'nearest', 'args', 'backup-offline', 'import-plan', 'account', 'deploy-limit', 'update-notice', 'values', ...['access', 'backups', 'boot', 'config', 'ddns', 'disk', 'finding', 'print', 'proxy', 'servers', 'state-folder'].map(name => `doctor/${name}`)])
 
 function cliImports(text: string): Array<{ specifier: string, symbols: string[] }> {
   const found: Array<{ specifier: string, symbols: string[] }> = []
@@ -105,6 +110,8 @@ describe('the pure-symbol table covers the files that exist', () => {
       'args',
       'audit',
       'backup-offline',
+      'deploy-hook',
+      'doctor',
       'history',
       'import',
       'import-plan',
