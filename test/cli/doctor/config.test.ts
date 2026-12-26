@@ -9,7 +9,7 @@ describe('the config checks', () => {
   it('reports an unusable file, pending migrations and each warning', () => {
     const found = configFileFindings([
       file({ error: 'control.port must be a number (was "s3cr3t")' }),
-      file({ label: 'workspaces.json', pendingMigrations: 2 }),
+      file({ label: 'workspaces.json', error: 'needs a migration', pendingMigrations: 2 }),
       file({ label: 'workspace media', workspace: 'media', warnings: ['carries 1 unrecognized key(s)'] }),
     ])
     expect(found.map(entry => entry.status)).toEqual(['problem', 'problem', 'warning'])

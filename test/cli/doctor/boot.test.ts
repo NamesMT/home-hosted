@@ -58,7 +58,14 @@ describe('the boot service check', () => {
     expect(read(unitDir('theirs', '[Unit]\n'), systemd('enabled').run)).toMatchObject([{ state: 'foreign' }])
   })
 
-  const options = { platform: 'linux' as const, name: 'hh-x', container: null, panelRunning: false }
+  const options = { platform: 'linux' as const, name: 'hh-x', container: null, lingers: true, panelRunning: false }
+
+  it('warns of a user unit that waits for a login', () => {
+    const user: BootEntry = { scope: 'user', file: '/u', state: 'enabled' }
+    expect(bootFindings([user], options)).toMatchObject([{ status: 'ok' }])
+    expect(bootFindings([user], { ...options, lingers: false })).toMatchObject([{ status: 'warning', fix: 'loginctl enable-linger' }])
+    expect(bootFindings([user, { ...user, scope: 'system' }], { ...options, lingers: false })).toMatchObject([{ status: 'ok' }])
+  })
 
   it('warns with no unit, naming `down` first while the panel runs', () => {
     const [found] = bootFindings([], options)

@@ -54,6 +54,7 @@ describe('isQuiet', () => {
     const noon = { from: '12:00', to: '13:30' }
     expect(['11:59', '12:00', '13:29', '13:30'].map(time => isQuiet(noon, at(time)))).toEqual([false, true, true, false])
     expect(isQuiet(undefined, at('00:00'))).toBe(false)
+    expect(isQuiet({ from: '08:00', to: '08:00' }, at('08:00')), 'equal ends, written by hand').toBe(false)
   })
 })
 
@@ -80,11 +81,53 @@ describe('quiet hours', () => {
     expect(sent[0]!.message.split('\n')).toEqual([
       '23:40 web (web) health check failing ×2, recovered since: HTTP 502',
       '23:50 web (web) recovered: HTTP 200',
-      '02:00 Backup (backup) failed: disk full',
+      '02:00 Backup (backup) failed: disk full; more',
     ])
-    expect(sent[1]!.message, 'only what this destination wants').toBe('02:00 Backup (backup) failed: disk full')
+    expect(sent[1]!.message, 'only what this destination wants').toBe('02:00 Backup (backup) failed: disk full; more')
     await service.tick(at('07:01', 11))
     expect(sent).toHaveLength(2)
+  })
+
+  it('tell every alert, in as many messages as they need', async () => {
+    const { service } = makeService({ quietHours })
+    for (let i = 0; i < 40; i++) {
+      vi.setSystemTime(at(`23:${String(i + 10)}`))
+      await service.dispatch(event('unhealthy', `web-${i}`, 'x'.repeat(100)))
+    }
+    for (let minute = 0; minute < 10; minute++) await service.tick(at(`07:0${minute}`, 11))
+    expect(sent.every(message => message.message.length <= 1800)).toBe(true)
+    expect(sent.flatMap(message => message.message.split('\n')).map(line => line.split(' ')[1])).toEqual(Array.from({ length: 40 }, (_, i) => `web-${i}`))
+    expect(service.quiet().held).toBeUndefined()
+  })
+
+  it('keep two certificates apart, and what only a failing destination wants', async () => {
+    const own = { kind: 'webhook', useOwnSettings: true, cooldownMs: 0 }
+    const { service } = makeService({ quietHours, destinations: [{ ...own, id: 'a', url: 'https://x.example/a', onUnhealthy: false }, { ...own, id: 'b', url: 'https://x.example/b', onCertificate: false }] })
+    vi.setSystemTime(at('23:00'))
+    for (const detail of ['a.example expires\nb.example expires', 'c.example expires'])
+      await service.announce({ serverId: 'proxy', label: 'Certificate', reason: 'certificate-expiring', detail })
+    await service.dispatch(event('unhealthy'))
+    const post = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => url.endsWith('/a') ? Promise.resolve(new Response('no', { status: 500 })) : post(url, init))
+    await service.tick(at('07:00', 11))
+    expect(sent.map(message => message.to)).toEqual(['b'])
+    expect(service.quiet().held, 'b does not want the certificates').toBe(2)
+    vi.stubGlobal('fetch', post)
+    await service.tick(at('07:01', 11))
+    expect(sent[1]!.message.split('\n').map(line => line.split(': ')[1])).toEqual(['a.example expires; b.example expires', 'c.example expires'])
+    expect(sent).toHaveLength(2)
+  })
+
+  it('do not report trouble a cooldown still held after its recovery', async () => {
+    vi.useFakeTimers()
+    const { service } = makeService({ quietHours, defaults: { cooldownMs: 120_000, onRecovered: true } })
+    vi.setSystemTime(at('21:59'))
+    for (const reason of ['unhealthy', 'recovered', 'unhealthy'] as const) await service.dispatch(event(reason))
+    vi.setSystemTime(at('22:00'))
+    await service.dispatch(event('recovered'))
+    await vi.advanceTimersByTimeAsync(300_000)
+    await service.tick(at('07:00', 11))
+    expect(sent.at(-1)!.message).toBe('22:00 web (web) recovered: HTTP 502')
   })
 
   it('send at once what cannot wait, and everything outside the hours', async () => {
@@ -151,6 +194,23 @@ describe('a snoozed server', () => {
     service.resume('web')
     await service.dispatch({ serverId: 'web', label: 'Host', reason: 'host', detail: 'disk full' })
     expect(sent.map(message => message.reason)).toEqual(['host'])
+  })
+
+  it('tells that earlier trouble is over, and of a deploy that failed though the old version runs', async () => {
+    const { service } = makeService()
+    vi.setSystemTime(at('10:00'))
+    await service.dispatch(event('unhealthy'))
+    service.snooze('web', at('11:00'))
+    await service.dispatch(event('deploy', 'web', 'step 1 failed'))
+    await service.dispatch(event('unhealthy'))
+    expect(sent).toHaveLength(1)
+    await service.dispatch(event('recovered'))
+    expect(sent.map(message => message.reason)).toEqual(['unhealthy', 'recovered'])
+    await service.dispatch(event('deploy', 'web', 'step 1 failed'))
+    await service.dispatch(event('recovered'))
+    service.resume('web')
+    await vi.waitFor(() => expect(sent).toHaveLength(3))
+    expect(sent[2]!.message).toBe('web (web) deploy failed\nstep 1 failed\nwhile it was snoozed')
   })
 
   it('stays snoozed after a restart', () => {

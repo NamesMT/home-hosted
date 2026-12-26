@@ -75,8 +75,11 @@ function bootState({ platform, scope, file, name, run }: { platform: ServicePlat
   return { state: 'enabled' }
 }
 
-export function bootFindings(entries: readonly BootEntry[], options: { platform: ServicePlatform, name: string, container: string | null, panelRunning: boolean }): Finding[] {
+export function bootFindings(entries: readonly BootEntry[], options: { platform: ServicePlatform, name: string, container: string | null, lingers: boolean, panelRunning: boolean }): Finding[] {
   const enabled = entries.find(entry => entry.state === 'enabled')
+  // A user unit waits for a login, which a headless machine never has.
+  if (enabled?.scope === 'user' && !options.lingers && !entries.some(entry => entry.state === 'enabled' && entry.scope !== 'user'))
+    return [warning('boot.service', 'the boot service waits for you to log in after a reboot', { detail: enabled.file, fix: 'loginctl enable-linger' })]
   if (enabled !== undefined)
     return [passed('boot.service', `a boot service is installed and enabled (${enabled.file})`)]
   if (entries.length === 0) {
@@ -89,7 +92,6 @@ export function bootFindings(entries: readonly BootEntry[], options: { platform:
   }
   return entries.map((entry) => {
     const system = entry.scope === 'system' ? ' --system' : ''
-    const reinstall = `${invocation()} service uninstall${system}, then ${invocation()} service install${system}`
     switch (entry.state) {
       case 'disabled':
         return warning('boot.service', 'the boot service is installed but not enabled', {
@@ -99,7 +101,7 @@ export function bootFindings(entries: readonly BootEntry[], options: { platform:
             : options.platform === 'darwin' ? `launchctl load -w ${entry.file}` : `schtasks /Change /TN ${options.name} /ENABLE`,
         })
       case 'unregistered':
-        return warning('boot.service', 'the boot service file exists but no task is registered', { detail: entry.file, fix: reinstall })
+        return warning('boot.service', 'the boot service file exists but no task is registered', { detail: entry.file, fix: `delete that file, then ${invocation()} service install${system}` })
       case 'foreign':
         return warning('boot.service', 'a boot file of this name was not written by home-hosted', { detail: entry.file, fix: 'remove or rename it, then install the service' })
       default:

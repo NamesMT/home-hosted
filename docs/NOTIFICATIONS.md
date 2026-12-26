@@ -81,7 +81,7 @@ by the clock of the panel's machine) holds alerts and sends them as **one messag
 ```
 
 Two kinds are still sent at once: a server that **gave up restarting**, and a **change of who can reach the
-panel**. Held alerts survive a restart of the panel. The webhook `reason` is `quiet-summary`. The hours belong to
+panel**. Held alerts survive a restart of the panel, and more than fit in one message come in several. The webhook `reason` is `quiet-summary`. The hours belong to
 one workspace, so set them in each that should be quiet; panel-wide alerts follow each workspace's own.
 
 ### Snoozing one server
@@ -93,8 +93,9 @@ home-hosted snooze web off
 ```
 
 Also in the server's **⋯** menu, as `POST /api/servers/:id/snooze` with `{ "minutes": 120 }`, and for agents as
-`snooze_server`. Nothing about that server is sent meanwhile. When the time is up, or you end it, you are told only
-if something went wrong **and the server is still in trouble**. Host, DNS, backup and job alerts are not about a
+`snooze_server`. Nothing about that server is sent meanwhile, except that trouble you were already told of is
+over. When the time is up, or you end it, you are told only if something went wrong **and the server is still in
+trouble**, or a deploy failed. Host, DNS, backup and job alerts are not about a
 server, so they are not silenced.
 
 ### Panel-wide alerts

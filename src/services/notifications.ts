@@ -103,10 +103,13 @@ const SNOOZED: Partial<Record<NotificationReason, boolean>> = {
   'restart-ok': false,
 }
 
+/** Told once per change, and the detail says about what: another detail is another alert. */
+const EACH: ReadonlySet<NotificationReason> = new Set(['backup-failed', 'backup-recovered', 'certificate-expiring', 'certificate-renewed', 'ddns', 'ddns-error'])
+
 const TICK_MS = 30_000
 const SUMMARY_RETRY_MS = 5 * 60_000
-/** Telegram takes 4096 characters. */
-const SUMMARY_LINES = 25
+/** Discord takes 2000 characters, title included. */
+const SUMMARY_CHARS = 1800
 
 /**
  * Reasons that are two halves of one state: the receiver's last message must describe the current
@@ -131,19 +134,29 @@ interface DeliveryResult {
   lastResultAt: number | null
 }
 
-/** One line per kind of alert, oldest first: `02:10 Blog (blog) health check failing ×3, recovered since: HTTP 502`. */
-function summaryOf(wanted: readonly HeldAlert[], held: readonly HeldAlert[], nameOf: (event: NotificationEvent) => string): string {
+/** One line per alert, oldest first: `02:10 Blog (blog) health check failing ×3, recovered since: HTTP 502`. As many as fit in one message. */
+function summaryOf(wanted: readonly HeldAlert[], held: readonly HeldAlert[], nameOf: (event: NotificationEvent) => string): { text: string, alerts: HeldAlert[] } {
   const time = (at: number): string => {
     const date = new Date(at)
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
   }
-  const lines = wanted.map(({ event, last, count }) => {
+  const lineOf = ({ event, last, count }: HeldAlert): string => {
     const isOver = SNOOZED[event.reason] === true && held.some(other => other.event.serverId === event.serverId && SNOOZED[other.event.reason] === false && other.last >= last)
-    const detail = event.detail.split('\n')[0]!.slice(0, 100)
+    const detail = EACH.has(event.reason)
+      ? event.detail.split('\n').map(line => line.trim()).filter(line => line !== '').join('; ').slice(0, 600)
+      : event.detail.split('\n')[0]!.slice(0, 100)
     return `${time(last)} ${nameOf(event)} ${REASON_LABEL[event.reason]}${count > 1 ? ` ×${count}` : ''}${isOver ? ', recovered since' : ''}${detail === '' ? '' : `: ${detail}`}`
-  })
-  const more = lines.length - SUMMARY_LINES
-  return [...lines.slice(0, SUMMARY_LINES), ...(more > 0 ? [`and ${more} more`] : [])].join('\n')
+  }
+  let text = ''
+  const alerts: HeldAlert[] = []
+  for (const alert of wanted) {
+    const line = lineOf(alert).slice(0, SUMMARY_CHARS)
+    if (alerts.length > 0 && text.length + line.length >= SUMMARY_CHARS)
+      break
+    text += `${alerts.length === 0 ? '' : '\n'}${line}`
+    alerts.push(alert)
+  }
+  return { text, alerts }
 }
 
 /**
@@ -219,11 +232,13 @@ export class NotificationService {
     const isTrouble = SNOOZED[event.reason]
     if (isTrouble !== undefined && event.workspaceId !== undefined && this.alerts.snoozedUntil(event.serverId, now) !== undefined) {
       this.alerts.miss(event.serverId, isTrouble ? event : null)
-      return true
+      // Whoever was told of the trouble before the snooze is told that it is over.
+      if (isTrouble || !this.getConfig().destinations.some(target => this.delivered.get(this.stateKey(target, event)) === 'unhealthy'))
+        return true
     }
     if (URGENT.has(event.reason) || !isQuiet(this.getConfig().quietHours, now) || this.wanting(event).length === 0)
       return false
-    this.alerts.hold(event, now)
+    this.alerts.hold(event, now, EACH.has(event.reason))
     return true
   }
 
@@ -234,19 +249,29 @@ export class NotificationService {
       return
     this.telling = true
     try {
-      const sent = await Promise.all(this.getConfig().destinations.filter(target => target.enabled).map((target) => {
+      const failed = new Set<string>()
+      let sent = 0
+      await Promise.all(this.getConfig().destinations.filter(target => target.enabled).map(async (target) => {
         const policy = this.effectivePolicy(target)
-        const wanted = held.filter(alert => COVERS[alert.event.reason](policy))
+        const wanted = held.filter(alert => COVERS[alert.event.reason](policy) && alert.told?.includes(target.id) !== true)
         if (wanted.length === 0)
-          return null
-        const summary: NotificationEvent = { serverId: '', label: 'home-hosted', reason: 'quiet-summary', detail: '' }
-        return this.deliver(target, TITLE['quiet-summary'], summaryOf(wanted, held, event => this.nameOf(event)), summary, 0)
+          return
+        const { text, alerts } = summaryOf(wanted, held, event => this.nameOf(event))
+        if (!await this.deliver(target, TITLE['quiet-summary'], text, { serverId: '', label: 'home-hosted', reason: 'quiet-summary', detail: '' }, 0)) {
+          failed.add(target.id)
+          return
+        }
+        sent += 1
+        for (const alert of alerts)
+          alert.told = [...alert.told ?? [], target.id]
       }))
-      // Kept only while everyone who wants it failed to get it.
-      if (sent.includes(false) && !sent.includes(true))
+      // Kept for a destination whose message had no room for it, and while everyone who wants it failed to get it.
+      this.alerts.release(held.filter((alert) => {
+        const waiting = this.wanting(alert.event).filter(target => alert.told?.includes(target.id) !== true)
+        return waiting.length === 0 || (alert.told !== undefined && waiting.every(target => failed.has(target.id)))
+      }))
+      if (failed.size > 0 && sent === 0)
         this.tellAfter = now + SUMMARY_RETRY_MS
-      else
-        this.alerts.release(held)
     }
     finally {
       this.telling = false
@@ -255,7 +280,10 @@ export class NotificationService {
 
   private tellMissed(missed: NotificationEvent[]): void {
     for (const event of missed) {
-      if (this.holding.needsAttention?.(event.serverId) !== false)
+      // The old version may run well after a deploy that failed.
+      if (event.reason === 'deploy')
+        this.notify({ ...event, detail: `${event.detail}\nwhile it was snoozed` })
+      else if (this.holding.needsAttention?.(event.serverId) !== false)
         this.notify({ ...event, detail: `${event.detail}\nstill so, now that its snooze has ended` })
     }
   }
@@ -368,8 +396,13 @@ export class NotificationService {
 
   async dispatch(event: NotificationEvent): Promise<boolean> {
     const now = Date.now()
-    if (this.withhold(event, now))
+    if (this.withhold(event, now)) {
+      // What a cooldown still held is older news than this.
+      if (STATE_PAIR[event.reason] !== undefined) {
+        for (const { id } of this.getConfig().destinations) this.dropTrailing(this.stateKey({ id }, event))
+      }
       return true
+    }
     if (STATE_PAIR[event.reason] !== undefined) {
       for (const target of this.wanting(event)) {
         if (this.throttled(target, event, now))
@@ -520,7 +553,7 @@ export class NotificationService {
     return `${target.id}:${event.serverId}:${event.reason}`
   }
 
-  private stateKey(target: NotificationTarget, event: NotificationEvent): string {
+  private stateKey(target: Pick<NotificationTarget, 'id'>, event: NotificationEvent): string {
     return `${target.id}:${event.serverId}:${STATE_PAIR[event.reason] ?? event.reason}`
   }
 

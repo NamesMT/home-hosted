@@ -50,8 +50,9 @@ export function probeCommand(command: string, cwd: string, projectDir: string, o
 
 /** A command line pasted into `command` can carry a token in its arguments. */
 function maskCommand(text: string, command: string): string {
-  const words = command.trim().split(/\s+/)
-  return words.length < 2 ? text : text.replaceAll(command, `${words[0]} …`)
+  const [first, ...rest] = command.trim().split(/\s+/)
+  // `KEY=value program` keeps nothing.
+  return rest.length === 0 && !first!.includes('=') ? text : text.replaceAll(command, first!.includes('=') ? '…' : `${first} …`)
 }
 
 export interface EntryProbe {
@@ -76,7 +77,12 @@ export function probeEntry(
     return probe
   const fileEnv = config.envFile.length > 0 ? loadEnvFile(resolveEnvFilePath(config.envFile, cwd)).env : {}
   const ownPath = [config.env, fileEnv].some(env => Object.keys(env).some(name => name.toUpperCase() === 'PATH'))
-  return { ...probe, command: probeCommand(config.command, cwd, options.projectDir, ownPath) }
+  const command = probeCommand(config.command, cwd, options.projectDir, ownPath)
+  if (command.state === 'missing' && !path.isAbsolute(config.cwd) && !options.projectKnown)
+    return { ...probe, command: { state: 'unknown', why: 'its folder is relative, and no run.json names the project; pass --project <dir>' } }
+  if (command.state === 'missing' && config.bootstrap != null)
+    return { ...probe, command: { state: 'unknown', why: `not there yet, and its bootstrap step may install it` } }
+  return { ...probe, command }
 }
 
 export function commandFindings(probes: readonly EntryProbe[]): Finding[] {
@@ -127,13 +133,16 @@ export function dependencyFindings(workspaces: readonly WorkspaceServers[]): Fin
   return findings.length > 0 ? findings : [passed('servers.dependencies', 'every `dependsOn` names a server that can start')]
 }
 
-export function secretFindings(workspaces: readonly WorkspaceServers[], envNames: (workspace: string, server: ServerConfig) => readonly string[]): Finding[] {
+export function secretFindings(workspaces: readonly WorkspaceServers[], envNames: (workspace: string, server: ServerConfig) => readonly string[] | null): Finding[] {
   const findings = workspaces.flatMap(workspace => workspace.servers.filter(server => server.enabled && server.secretEnv.length > 0).flatMap((server): Finding[] => {
     const name = label(workspace.id, server.id)
     if (workspace.stored === null)
       return [unchecked('servers.secrets', `${name}: its secret values`, { detail: 'the secrets file cannot be read', ...about(workspace.id, server.id) })]
     // `env` or the env file may supply a declared name.
-    const supplied = new Set([...workspace.stored.get(server.id) ?? [], ...envNames(workspace.id, server)])
+    const declared = envNames(workspace.id, server)
+    const supplied = new Set([...workspace.stored.get(server.id) ?? [], ...declared ?? []])
+    if (declared === null)
+      return server.secretEnv.every(variable => supplied.has(variable)) ? [] : [unchecked('servers.secrets', `${name}: its secret values`, { detail: 'its env file is relative, and no run.json names the project; pass --project <dir>', ...about(workspace.id, server.id) })]
     return server.secretEnv.filter(variable => !supplied.has(variable)).map(variable => warning('servers.secrets', `${name}: no stored value for ${variable}`, {
       fix: `${invocation()} secret set ${server.id} ${variable}${at(workspace.id)}`,
       ...about(workspace.id, server.id),

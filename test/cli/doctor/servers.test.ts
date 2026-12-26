@@ -49,6 +49,17 @@ describe('probing an entry', () => {
     expect(probeEntry('default', server('web', { command: 'hh-no-such-program', env: { PATH: '/x' } }), options).command).toMatchObject({ state: 'unknown' })
   })
 
+  it('does not call a command missing when it may only look in the wrong place, or too early', () => {
+    const lost = { command: './no-such.sh', cwd: '.' }
+    expect(probeEntry('default', server('web', lost), { ...options, projectKnown: false }).command).toMatchObject({ state: 'unknown' })
+    expect(probeEntry('default', server('web', { ...lost, cwd: scratch }), { ...options, projectKnown: false }).command).toMatchObject({ state: 'missing' })
+  })
+
+  it('never prints a value set in front of the command', () => {
+    const command = 'API_KEY=sk-1 node x.js'
+    expect(JSON.stringify(commandFindings([probeEntry('default', server('web', { command }), options)]))).not.toContain('sk-1')
+  })
+
   it('turns probes into findings that name the workspace', () => {
     const found = commandFindings([
       probeEntry('media', server('web', { cwd: 'gone' }), options),

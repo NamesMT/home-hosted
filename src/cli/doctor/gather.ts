@@ -177,7 +177,7 @@ export function doctorChecks(): Check[] {
     const name = serviceName(paths.dataRoot, paths.homeFingerprint)
     const context = { homedir: os.homedir(), env: process.env, hhDir: paths.hhDir }
     const entries = readBootEntries({ platform: platform as ServicePlatform, name, dir: scope => serviceDir(platform, scope, context), run: boundedRunner })
-    return bootFindings(entries, { platform, name, container: detectContainer(), panelRunning: (await panel()).running })
+    return bootFindings(entries, { platform, name, container: detectContainer(), lingers: platform !== 'linux' || fs.existsSync(path.join('/var/lib/systemd/linger', os.userInfo().username)), panelRunning: (await panel()).running })
   }
 
   const backupCheck = async (): Promise<Finding[]> => {
@@ -295,8 +295,11 @@ export function doctorChecks(): Check[] {
     }))
   }
 
-  const envNames = (projectDir: string) => (_workspace: string, server: ServerConfig): string[] => {
-    const cwd = resolveCwd(server.cwd, projectDir)
+  /** `null`: the entry has an env file, and where it is depends on a project nothing names. */
+  const envNames = ({ dir, known }: { dir: string, known: boolean }) => (_workspace: string, server: ServerConfig): string[] | null => {
+    if (!known && server.envFile.length > 0 && !path.isAbsolute(server.envFile) && !path.isAbsolute(server.cwd))
+      return null
+    const cwd = resolveCwd(server.cwd, dir)
     const file = server.envFile.length > 0 ? loadEnvFile(resolveEnvFilePath(server.envFile, cwd)).env : {}
     return [...Object.keys(server.env), ...Object.keys(file)]
   }
@@ -346,7 +349,7 @@ export function doctorChecks(): Check[] {
     },
     { id: 'servers.ports', title: 'server ports', run: () => portFindings(servers()) },
     { id: 'servers.dependencies', title: 'server dependencies', run: () => dependencyFindings(servers()) },
-    { id: 'servers.secrets', title: 'server secrets', run: async () => secretFindings(servers(), envNames((await project()).dir)) },
+    { id: 'servers.secrets', title: 'server secrets', run: async () => secretFindings(servers(), envNames(await project())) },
     {
       id: 'servers.attention',
       title: 'which servers need attention',

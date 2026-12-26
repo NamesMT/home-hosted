@@ -11,6 +11,8 @@ export interface HeldAlert {
   event: NotificationEvent
   last: number
   count: number
+  /** The destinations that got it. */
+  told?: string[]
 }
 
 interface Snooze {
@@ -29,7 +31,8 @@ export function isQuiet(hours: QuietHours | undefined, now: number): boolean {
   const [from, to] = [minutes(hours.from), minutes(hours.to)]
   const date = new Date(now)
   const at = date.getHours() * 60 + date.getMinutes()
-  return from < to ? at >= from && at < to : at >= from || at < to
+  // Equal ends, in a file edited by hand: never.
+  return from <= to ? at >= from && at < to : at >= from || at < to
 }
 
 /** What a workspace is not telling anyone yet. On disk, so a restart overnight loses nothing. */
@@ -68,14 +71,16 @@ export class AlertHold {
   /** `null`: the trouble ended by itself. */
   miss(serverId: string, event: NotificationEvent | null): void {
     const snooze = this.snoozes.get(serverId)
-    if (snooze === undefined || (event === null && snooze.missed === undefined))
+    // A server that runs well again says nothing about a deploy that failed.
+    if (snooze === undefined || (event === null && (snooze.missed === undefined || snooze.missed.reason === 'deploy')))
       return
     this.snoozes.set(serverId, { until: snooze.until, ...(event === null ? {} : { missed: event }) })
     this.save()
   }
 
-  hold(event: NotificationEvent, now: number): void {
-    const key = `${event.serverId}:${event.reason}`
+  /** `each`: another detail is another alert, not a repeat. */
+  hold(event: NotificationEvent, now: number, each = false): void {
+    const key = `${event.serverId}:${event.reason}${each ? `:${event.detail}` : ''}`
     const before = this.alerts.get(key)
     if (before === undefined && this.alerts.size >= MAX_HELD)
       return
@@ -83,7 +88,7 @@ export class AlertHold {
     this.save()
   }
 
-  /** Forgets what was told. One held again meanwhile stays. */
+  /** Forgets these. One held again meanwhile stays. */
   release(told: readonly HeldAlert[]): void {
     for (const [key, alert] of this.alerts) {
       if (told.includes(alert))
