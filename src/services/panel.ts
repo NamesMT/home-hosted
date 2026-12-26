@@ -494,6 +494,9 @@ export class PanelService {
     const logFiles = new LogFiles(workspaceLogsDir(id), () => store.logs)
     const history = new HistoryStore(workspaceHistoryPath(id))
     const usage = new UsageRecorder(workspaceUsageDir(id))
+    // A file that did not load names no servers, which is not that there are none.
+    if (store.configError === null)
+      usage.keepOnly(new Set(store.servers.map(server => server.id)))
     const notifications = new NotificationService(secrets, () => store.notifications, () => this.runtimes.size > 1, {
       file: workspaceAlertHoldPath(id),
       needsAttention: serverId => this.runtimes.get(id)?.supervisor.views().some(server => server.id === serverId && needsAttention(server)) ?? true,

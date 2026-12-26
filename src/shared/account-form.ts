@@ -3,7 +3,7 @@
  * disagree about them:
  *
  * - workspaces — which workspaces an account may use at all (absent = every one);
- * - servers — which server ids it may start, stop or restart (absent = every server, `[]` = none).
+ * - servers — which server ids it may control and read the logs of (absent = every server, `[]` = none).
  *
  * The server grant is one flat list of ids, not a choice per workspace: the guard compares the id a
  * request names against that list, so `gateway` means `gateway` in every workspace the account may

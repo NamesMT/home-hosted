@@ -2,7 +2,7 @@ import type { DestinationStatusView, LogsConfig, NotificationView, ServerDefault
 import type { Patch } from '@shared/patch-diff'
 import type { QuietHoursForm } from '@shared/quiet-hours-form'
 import { repairNumbers } from '@shared/form-repair'
-import { diffFields, mergeReplacedList, patchSinceFilled } from '@shared/patch-diff'
+import { mergeReplacedList, patchSinceFilled } from '@shared/patch-diff'
 import { quietHoursPatch } from '@shared/quiet-hours-form'
 
 /**
@@ -179,12 +179,16 @@ export function buildWorkspacePatch(input: WorkspacePatchInput): WorkspaceSettin
 
     // The general block merges; the list is **replaced**, because a merge cannot express removing
     // one. An inheriting destination sends no policy columns: they would be ignored.
-    const notificationsPatch = diffFields(
-      { defaults: policyConfig(live.notifications.defaults ?? form.notifications.policy) } as unknown as Patch,
-      { defaults: { ...form.notifications.policy } } as unknown as Patch,
-      ['defaults'],
+    const filledBlock = snapshots.notifications as Partial<NotificationsForm> | undefined
+    const policy = patchSinceFilled(
+      policyConfig(live.notifications.defaults ?? form.notifications.policy) as unknown as Patch,
+      filledBlock?.policy as Patch | undefined,
+      { ...form.notifications.policy } as unknown as Patch,
     )
-    Object.assign(notificationsPatch, quietHoursPatch(live.notifications.quietHours, form.notifications.quiet))
+    const notificationsPatch: Patch = {
+      ...(Object.keys(policy).length === 0 ? {} : { defaults: policy }),
+      ...quietHoursPatch(live.notifications.quietHours, form.notifications.quiet, filledBlock?.quiet),
+    }
     // The list travels only when *this form* changed it, merged against what it was filled with, or
     // a save would delete a destination another client added while the page was open.
     const filled = filledDestinations(snapshots.notifications)

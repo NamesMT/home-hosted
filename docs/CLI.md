@@ -45,7 +45,7 @@ home-hosted account create monitor --scope read   # a monitor that cannot start 
 home-hosted account ls                            # ids, labels, scopes — never a secret
 home-hosted account edit monitor --disable        # refuse it without deleting it (--enable undoes it)
 home-hosted account edit admin --no-two-step       # lost the phone and the recovery codes
-home-hosted account edit agent --servers gateway  # limit direct starts, stops, restarts and deploys
+home-hosted account edit agent --servers gateway  # only this server's control and logs
 home-hosted account grant agents --scope admin --for 1h  # extra scopes that end by themselves (--end: now)
 home-hosted account secret admin                  # prompts, or HHOSTED_SECRET=… for a script
 home-hosted account revoke monitor                # immediately; its sessions end too
@@ -62,7 +62,7 @@ secret as one document.
 
 `--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin`
 (default: all on creation; explicit empty values are refused). `-w/--workspace` limits the account to
-some workspaces, and `--servers` limits direct starts, stops, restarts and deploys to the ids named.
+some workspaces, and `--servers` limits direct starts, stops, restarts and deploys, and reading logs and usage history, to the ids named.
 `account edit --servers ""` lifts that limit; `--servers -` allows no server at all. What each scope and
 limit covers, and does not:
 [SECURITY.md](./SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).

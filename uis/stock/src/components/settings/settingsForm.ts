@@ -471,10 +471,10 @@ export function destinationBaseline(status: DestinationStatusView): DestinationF
   }
 }
 
-/** The general block's patch, or null when nothing changed. */
-export function policyPatch(current: NotificationDefaults, form: PolicyForm): Patch | null {
-  const diff = diffFields({ defaults: policyBaseline(current) }, { defaults: { ...form } }, ['defaults'])
-  return Object.keys(diff).length === 0 ? null : diff
+/** The general block's patch, or null when this form changed nothing since it was `filled`. */
+export function policyPatch(current: NotificationDefaults, form: PolicyForm, filled?: PolicyForm): Patch | null {
+  const diff = patchSinceFilled(policyBaseline(current) as unknown as Patch, filled as Patch | undefined, { ...form })
+  return Object.keys(diff).length === 0 ? null : { defaults: diff }
 }
 
 /**

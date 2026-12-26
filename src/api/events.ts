@@ -8,7 +8,7 @@ import { resumePoint, serveEventStream } from '#src/helpers/event-stream'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, sseResponse } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { requireWorkspace, workspaceLimit } from '#src/helpers/workspace'
+import { mayReadLog, requireWorkspace, workspaceLimit } from '#src/helpers/workspace'
 import { serverKey } from '#src/services/events'
 import { narrowStateFor } from '#src/services/state'
 import { lazy } from '#src/shared/lazy'
@@ -94,6 +94,8 @@ export function createEventsRoute(deps: AppDeps) {
               return { ...message, state: narrowStateFor(message.state, limit) }
             // A limited credential sees server and log frames only for the workspaces it names.
             if (limit !== null && 'workspaceId' in message && message.workspaceId !== undefined && !limit.includes(message.workspaceId))
+              return null
+            if (message.type === 'log' && !mayReadLog(c, message.workspaceId ?? '', message.serverId))
               return null
             // `?workspace=` alone narrows server and log frames; snapshots are panel-wide.
             if (subscription === null && workspaceId !== null && 'workspaceId' in message && message.workspaceId !== workspaceId)

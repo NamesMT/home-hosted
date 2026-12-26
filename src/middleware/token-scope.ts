@@ -4,7 +4,7 @@ import { DetailedError } from '@namesmt/utils'
 import { noRoute } from '#src/helpers/error'
 import { guardIdentity, PUBLIC_API_PATHS } from '#src/middleware/auth'
 import { tokenAllows } from '#src/shared/api-scopes'
-import { bulkGrantMessage, grantAllowsServer, serverGrantMessage } from '#src/shared/credential-grant'
+import { bulkGrantMessage, grantAllowsServer, jobLogGrantMessage, serverGrantMessage } from '#src/shared/credential-grant'
 
 /**
  * What an account needs for each route, declared once and never inside a handler. Scopes are
@@ -17,7 +17,8 @@ export interface TokenScopeRule {
    * `'all'`: the route spans every workspace, so a limited account is refused outright.
    */
   workspaceScoped: boolean | 'path' | 'all'
-  serverScoped?: true | 'all'
+  /** `true`: the `:id` must be one the account names. `'all'` and `'job-log'`: refused to any server limit. */
+  serverScoped?: true | 'all' | 'job-log'
 }
 
 /** Every `/api` route, by `"METHOD /pattern"`. A test walks the spec and fails on any missing here. */
@@ -30,13 +31,13 @@ const RULES: Record<string, TokenScopeRule> = {
   // The route narrows to the account's workspaces itself.
   'GET /api/log-search': { scope: 'logs', workspaceScoped: false },
   'GET /api/logs': { scope: 'logs', workspaceScoped: true },
-  'GET /api/logs/:id': { scope: 'logs', workspaceScoped: true },
-  'GET /api/logs/:id/download': { scope: 'logs', workspaceScoped: true },
+  'GET /api/logs/:id': { scope: 'logs', workspaceScoped: true, serverScoped: true },
+  'GET /api/logs/:id/download': { scope: 'logs', workspaceScoped: true, serverScoped: true },
   'GET /api/servers': { scope: 'read', workspaceScoped: true },
   'GET /api/servers/:id': { scope: 'read', workspaceScoped: true },
-  'GET /api/servers/:id/usage': { scope: 'read', workspaceScoped: true },
-  'GET /api/servers/:id/logs': { scope: 'logs', workspaceScoped: true },
-  'GET /api/servers/:id/stream': { scope: 'read', workspaceScoped: true },
+  'GET /api/servers/:id/usage': { scope: 'read', workspaceScoped: true, serverScoped: true },
+  'GET /api/servers/:id/logs': { scope: 'logs', workspaceScoped: true, serverScoped: true },
+  'GET /api/servers/:id/stream': { scope: 'read', workspaceScoped: true, serverScoped: true },
   'GET /api/workspaces': { scope: 'read', workspaceScoped: false },
   'GET /api/settings': { scope: 'read', workspaceScoped: false },
   'GET /api/settings/workspace': { scope: 'read', workspaceScoped: true },
@@ -71,14 +72,14 @@ const RULES: Record<string, TokenScopeRule> = {
   'PUT /api/jobs/:id/secrets': { scope: 'config', workspaceScoped: true },
   'POST /api/jobs/:id/run': { scope: 'lifecycle', workspaceScoped: true },
   'POST /api/jobs/:id/stop': { scope: 'lifecycle', workspaceScoped: true },
-  'GET /api/jobs/:id/log': { scope: 'logs', workspaceScoped: true },
+  'GET /api/jobs/:id/log': { scope: 'logs', workspaceScoped: true, serverScoped: 'job-log' },
   'GET /api/jobs/:id/runs': { scope: 'read', workspaceScoped: true },
-  'GET /api/jobs/:id/runs/:runId': { scope: 'read', workspaceScoped: true },
-  'POST /api/servers/:id/clear-logs': { scope: 'lifecycle', workspaceScoped: true },
+  'GET /api/jobs/:id/runs/:runId': { scope: 'read', workspaceScoped: true, serverScoped: 'job-log' },
+  'POST /api/servers/:id/clear-logs': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
   'POST /api/servers/start-all': { scope: 'lifecycle', workspaceScoped: true, serverScoped: 'all' },
   'POST /api/servers/stop-all': { scope: 'lifecycle', workspaceScoped: true, serverScoped: 'all' },
   'POST /api/servers/orphans/:id/stop': { scope: 'lifecycle', workspaceScoped: true },
-  'DELETE /api/logs/:id': { scope: 'lifecycle', workspaceScoped: true },
+  'DELETE /api/logs/:id': { scope: 'lifecycle', workspaceScoped: true, serverScoped: true },
 
   // ── Config: entries, workspaces, settings, backups ─────────────────────────────────────────────
   'POST /api/servers': { scope: 'config', workspaceScoped: true },
@@ -264,6 +265,8 @@ export function createTokenScopeGuard(deps: TokenScopeGuardDeps) {
     if (rule.serverScoped !== undefined && account.servers !== undefined) {
       if (rule.serverScoped === 'all')
         throw new DetailedError(bulkGrantMessage(), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers } })
+      if (rule.serverScoped === 'job-log')
+        throw new DetailedError(jobLogGrantMessage(), { statusCode: 403, code: 'TOKEN_SCOPE', detail: { servers: account.servers } })
       const workspaceId = asked ?? deps.defaultWorkspaceId()
       const serverId = match.id
       if (serverId === undefined || !grantAllowsServer(account, workspaceId, serverId)) {

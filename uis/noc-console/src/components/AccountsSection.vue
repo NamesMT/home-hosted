@@ -302,7 +302,7 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
             </th>
             <th>scopes</th>
             <th>workspaces</th>
-            <th title="which servers it may start, stop or restart">
+            <th title="which servers it may control and read the logs of">
               servers
             </th>
             <th title="the latest sign-in or API request made with this account">
@@ -429,7 +429,7 @@ const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
           </label>
         </template>
         <span v-if="serverMode === 'selected' && !serverValid" class="field__hint warn">pick at least one server, or choose every server</span>
-        <span class="field__hint">limits start, stop and restart only — reads stay open on every server, and an id applies in every workspace this account may use</span>
+        <span class="field__hint">limits start, stop, restart and deploy, and reading logs and usage history (then no job logs either) — status stays open on every server, and an id applies in every workspace this account may use</span>
       </div>
       <div v-if="editing !== null && temporaryOptions.length > 0" class="field">
         <span class="field__label">temporary access</span>

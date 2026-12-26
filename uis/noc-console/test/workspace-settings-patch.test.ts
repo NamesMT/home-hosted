@@ -148,6 +148,21 @@ describe('an untouched form', () => {
   })
 })
 
+describe('a form left open while someone else saves', () => {
+  it('sends only its own change to the alerts', () => {
+    const source = live()
+    const form = formFrom(source)
+    const filled = { policy: { ...form.notifications.policy }, quiet: { ...form.notifications.quiet }, destinations: form.notifications.destinations.map(entry => ({ ...entry })) }
+    form.notifications.policy.onHost = !form.notifications.policy.onHost
+    const now = live()
+    now.notifications.defaults!.onCrash = !now.notifications.defaults!.onCrash
+    now.notifications.quietHours = { from: '23:00', to: '06:00' }
+
+    const patch = buildWorkspacePatch({ form, defaults: defaults(), live: now, snapshots: { notifications: filled } })
+    expect(patch).toEqual({ notifications: { defaults: { onHost: form.notifications.policy.onHost } } })
+  })
+})
+
 describe('a cleared number box', () => {
   it('is repaired to the live value, so it drops out of the diff', () => {
     const source = live()

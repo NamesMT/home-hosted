@@ -2,12 +2,14 @@ import type { ServerUsage } from '#src/shared/contracts'
 import type { UsageTally } from '#src/shared/usage-history'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeFileAtomic } from '#src/helpers/atomic'
 import { ensureStateDir } from '#src/helpers/paths'
 import { isRecord } from '#src/shared/shape'
 import { addTally, emptyTally, groupTallies, roundPercent, spanWidth, USAGE_BUCKET_MS, USAGE_MAX_POINTS } from '#src/shared/usage-history'
 
 const DAY_MS = 86_400_000
 const RETENTION_MS = 7 * DAY_MS
+const SAVE_MS = 60_000
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/
 
 const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10)
@@ -19,6 +21,26 @@ function stored({ cpuSum, cpuCount, cpuMax, rssMax }: UsageTally): Record<string
     ...(cpuCount === 0 ? {} : { cpu: roundPercent(cpuSum / cpuCount), n: cpuCount, max: roundPercent(cpuMax!) }),
     ...(rssMax === undefined ? {} : { rss: rssMax }),
   }
+}
+
+const bucketRecord = (servers: Map<string, UsageTally>): { servers: Record<string, unknown> } => ({ servers: Object.fromEntries([...servers].map(([id, tally]) => [id, stored(tally)])) })
+
+/** A stored line without the servers not in `kept`, or `''` when nothing is left. */
+function withoutOthers(line: string, kept: ReadonlySet<string>): string {
+  let record: unknown
+  try {
+    record = JSON.parse(line)
+  }
+  catch {
+    return ''
+  }
+  if (!isRecord(record))
+    return ''
+  if (!isRecord(record.servers))
+    return typeof record.forget === 'string' && kept.has(record.forget) ? line : ''
+  const servers = Object.entries(record.servers)
+  const own = servers.filter(([id]) => kept.has(id))
+  return own.length === 0 ? '' : own.length === servers.length ? line : JSON.stringify({ ...record, servers: Object.fromEntries(own) })
 }
 
 function tallyOf(entry: Record<string, unknown>): UsageTally {
@@ -43,8 +65,11 @@ export class UsageRecorder {
   /** The file may end mid-line: a killed run, or a write that failed. */
   private breakLine = true
 
+  private savedAt = 0
+
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {
     this.prune(this.now())
+    this.recover()
   }
 
   /** Folds one fresh sample. A reading that was not measured is left out, never counted as zero. */
@@ -65,10 +90,15 @@ export class UsageRecorder {
     })
   }
 
-  /** Writes the open bucket once its span has passed, and drops expired files on a new day. */
+  /**
+   * Writes the open bucket once its span has passed, and drops expired files on a new day. Until then a
+   * copy is saved each minute, so a killed panel loses no more than that.
+   */
   tick(now = this.now()): void {
     if (this.open !== null && now >= this.open.at + USAGE_BUCKET_MS)
       this.close()
+    else if (this.open !== null && Math.abs(now - this.savedAt) >= SAVE_MS)
+      this.saveOpen(this.open, now)
     if (dayOf(now) !== this.prunedDay)
       this.prune(now)
   }
@@ -76,9 +106,27 @@ export class UsageRecorder {
   /** Ends a removed server's history for readers, so a re-added id starts empty. Nothing is rewritten. */
   forget(serverId: string): void {
     this.open?.servers.delete(serverId)
+    this.dropSaved()
+    this.savedAt = 0
     // Only where something was written: a removal must not create the directory.
     if (!this.disposed && fs.existsSync(this.dir))
       this.append(this.now(), { forget: serverId })
+  }
+
+  /** Drops what is stored of servers that no longer exist: one removed while the panel was down told nobody. */
+  keepOnly(serverIds: ReadonlySet<string>): void {
+    for (const name of this.dayFiles()) {
+      const file = path.join(this.dir, name)
+      try {
+        const before = fs.readFileSync(file, 'utf8')
+        const after = before.split('\n').map(line => withoutOthers(line, serverIds)).filter(line => line !== '').join('\n')
+        if (after !== before.trim())
+          writeFileAtomic(file, after === '' ? '' : `${after}\n`, { mode: 0o600 })
+      }
+      catch {
+        // Left as it is; the file ages out by itself.
+      }
+    }
   }
 
   /** The recorded window, neighbouring buckets merged when it would be too long to draw. */
@@ -139,9 +187,57 @@ export class UsageRecorder {
   private close(): void {
     const open = this.open
     this.open = null
-    if (open === null || open.servers.size === 0)
+    if (open === null)
       return
-    this.append(open.at, { servers: Object.fromEntries([...open.servers].map(([id, tally]) => [id, stored(tally)])) })
+    if (open.servers.size > 0)
+      this.append(open.at, bucketRecord(open.servers))
+    this.dropSaved()
+  }
+
+  private get openFile(): string {
+    return path.join(this.dir, 'open.json')
+  }
+
+  private dropSaved(): void {
+    try {
+      fs.rmSync(this.openFile, { force: true })
+    }
+    catch {
+      // Not a folder that can be written; nothing was saved in it.
+    }
+  }
+
+  private saveOpen(open: { at: number, servers: Map<string, UsageTally> }, now: number): void {
+    this.savedAt = now
+    try {
+      ensureStateDir(this.dir)
+      writeFileAtomic(this.openFile, JSON.stringify({ at: open.at, ...bucketRecord(open.servers) }), { mode: 0o600 })
+    }
+    catch {
+      // The next minute tries again.
+    }
+  }
+
+  /** Takes over the bucket a killed panel left open. A bucket stored twice reads the same: averages and peaks. */
+  private recover(): void {
+    try {
+      const { at, ...record } = JSON.parse(fs.readFileSync(this.openFile, 'utf8')) as { at: number, servers?: unknown }
+      if (typeof at === 'number' && isRecord(record.servers) && at >= this.now() - RETENTION_MS && at <= this.now())
+        this.append(at, record)
+    }
+    catch {
+      // None, or not readable.
+    }
+    this.dropSaved()
+  }
+
+  private dayFiles(): string[] {
+    try {
+      return fs.readdirSync(this.dir).filter(name => DAY_FILE.test(name))
+    }
+    catch {
+      return []
+    }
   }
 
   private append(at: number, record: Record<string, unknown>): void {
@@ -160,14 +256,9 @@ export class UsageRecorder {
     this.prunedDay = dayOf(now)
     // The day seven days ago still holds buckets inside the longest window.
     const oldest = dayOf(now - RETENTION_MS)
-    try {
-      for (const name of fs.readdirSync(this.dir)) {
-        if (DAY_FILE.test(name) && name.slice(0, 10) < oldest)
-          fs.rmSync(path.join(this.dir, name), { force: true })
-      }
-    }
-    catch {
-      // Nothing written yet, or a directory that cannot be listed.
+    for (const name of this.dayFiles()) {
+      if (name.slice(0, 10) < oldest)
+        fs.rmSync(path.join(this.dir, name), { force: true })
     }
   }
 }

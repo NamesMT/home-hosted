@@ -10,7 +10,7 @@ import { unknownServerError } from '#src/helpers/action-result'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { validate } from '#src/helpers/validator'
-import { limitAllows, requireWorkspace, workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
+import { limitAllows, mayReadJobLogs, mayReadLog, requireWorkspace, workspaceLimit, workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { searchLogs } from '#src/services/log-search'
 import { logHistoryViewSchema, logPageQuerySchema, logSearchQuerySchema, logSearchViewSchema, logServersViewSchema, okResponseSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
@@ -130,7 +130,7 @@ export function createLogsRoute(deps: AppDeps) {
       (c) => {
         const runtime = workspaceOf(c, deps)
         return c.json({
-          servers: runtime.supervisor.views().map(server => ({
+          servers: runtime.supervisor.views().filter(server => mayReadLog(c, runtime.id, server.id)).map(server => ({
             serverId: server.id,
             label: server.config.label ?? server.id,
             status: server.status,
@@ -158,8 +158,8 @@ export function createLogsRoute(deps: AppDeps) {
         const runtimes = workspace ? [requireWorkspace(id => deps.panel.requireWorkspace(id), workspace)] : deps.panel.workspaces()
         const searched = runtimes.filter(runtime => limitAllows(allowed, runtime.id))
         const sources = searched.flatMap(runtime => [
-          ...runtime.store.servers.map(({ id }) => ({ workspaceId: runtime.id, kind: 'server' as const, id, read: (lines: number) => runtime.logFiles.readTail(id, lines) })),
-          ...runtime.jobs.list().map(({ id }) => ({ workspaceId: runtime.id, kind: 'job' as const, id, read: (lines: number) => runtime.jobs.readLog(id, lines) })),
+          ...runtime.store.servers.filter(({ id }) => mayReadLog(c, runtime.id, id)).map(({ id }) => ({ workspaceId: runtime.id, kind: 'server' as const, id, read: (lines: number) => runtime.logFiles.readTail(id, lines) })),
+          ...(mayReadJobLogs(c) ? runtime.jobs.list() : []).map(({ id }) => ({ workspaceId: runtime.id, kind: 'job' as const, id, read: (lines: number) => runtime.jobs.readLog(id, lines) })),
         ])
         const filter = { ...(search === undefined ? {} : { search: search.trim().toLowerCase() }), ...(stream === undefined ? {} : { stream }), ...(since === undefined ? {} : { since }) }
         for (const runtime of searched)

@@ -202,7 +202,7 @@ export interface AccountRow {
   label: string
   scopes: string[]
   workspaces?: string[]
-  /** Absent: every server. Present: the only ids a start, stop or restart may name. */
+  /** Absent: every server. Present: the only ids it may start, stop, restart or deploy, or read the logs and usage of. */
   servers?: string[]
   /** Extra scopes held until `until` (ms). */
   temporary?: { scopes: string[], until: number }

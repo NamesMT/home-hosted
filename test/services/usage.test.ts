@@ -30,8 +30,38 @@ function files(dir: string): string[] {
 }
 
 function lines(dir: string): Array<Record<string, any>> {
-  return files(dir).flatMap(name => fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)))
+  return files(dir).filter(name => name.endsWith('.jsonl')).flatMap(name => fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)))
 }
+
+describe('what a panel that is gone could not tell', () => {
+  it('loses no more than a minute when it is killed', async () => {
+    const { dir, clock, make } = fixture()
+    const usage = make()
+    usage.record('web', sample(10, 100), T0)
+    usage.tick(T0 + 1000)
+    clock.now = T0 + 90_000
+    usage.record('web', sample(30, 200))
+    usage.tick()
+
+    clock.now = T0 + 120_000
+    const next = make()
+    expect((await next.history('web', 1)).points).toEqual([{ at: T0, cpuAvg: 20, cpuMax: 30, rssMax: 200 }])
+    expect(files(dir), 'taken over once').not.toContain('open.json')
+  })
+
+  it('drops the history of a server removed meanwhile, and keeps the others', async () => {
+    const { dir, make } = fixture()
+    const usage = make()
+    usage.record('web', sample(10), T0)
+    usage.record('gone', sample(20), T0)
+    usage.dispose()
+
+    const next = make()
+    next.keepOnly(new Set(['web']))
+    expect(lines(dir).map(line => Object.keys(line.servers))).toEqual([['web']])
+    expect((await next.history('web', 1)).points).toHaveLength(1)
+  })
+})
 
 describe('bucket folding', () => {
   it('keeps the average and peak CPU and the peak memory of each 5-minute bucket', async () => {

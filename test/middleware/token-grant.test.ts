@@ -20,7 +20,7 @@ afterEach(async () => {
   for (const created of fixtures.splice(0).reverse()) await created.cleanup()
 })
 
-/** The `servers` narrowing: a credential may diagnose everything and bounce only what it was given. */
+/** The `servers` narrowing: a credential sees every server's state, and controls and reads the logs of what it was given. */
 describe('a credential narrowed to named servers', () => {
   function grant(created: Fixture, servers: string[] | undefined, scopes: 'read' | 'lifecycle' = 'lifecycle'): { headers: Record<string, string>, accountId: string } {
     const id = `g-${String(servers?.join('-') ?? 'all')}-${Math.random().toString(36).slice(2, 7)}`
@@ -59,6 +59,46 @@ describe('a credential narrowed to named servers', () => {
     expect((await created.app.request('/api/servers/files', { headers })).status).toBe(200)
     // Freeing a port remains a separate lifecycle capability.
     expect((await created.app.request('/api/servers/files/free-port', { method: 'POST', headers })).status).toBe(200)
+  })
+
+  it('reads the logs and usage of the servers it names, and of no other server or job', async () => {
+    const created = await fixture()
+    const { headers } = grant(created, ['gateway'], 'read')
+    const status = async (path: string, method = 'GET'): Promise<number> => {
+      const response = await created.app.request(path, { method, headers })
+      await response.body?.cancel()
+      return response.status
+    }
+    for (const path of ['/api/logs/ID', '/api/servers/ID/logs', '/api/servers/ID/stream', '/api/servers/ID/usage']) {
+      expect(await status(path.replace('ID', 'gateway')), path).toBe(200)
+      expect(await status(path.replace('ID', 'files')), path).toBe(403)
+    }
+    expect(await status('/api/logs/files/download')).toBe(403)
+    expect(await status('/api/jobs/nightly/log')).toBe(403)
+    expect(await status('/api/jobs/nightly/runs/r1')).toBe(403)
+
+    const listed = await (await created.app.request('/api/logs', { headers })).json() as { servers: Array<{ serverId: string }> }
+    expect(listed.servers.map(server => server.serverId)).toEqual(['gateway'])
+  })
+
+  it('searches and streams only the logs of the servers it names', async () => {
+    const created = await fixture()
+    const { logFiles } = created.workspaces.get('default')!.runtime
+    for (const id of ['gateway', 'files'])
+      logFiles.append(id, { ts: Date.now(), stream: 'stdout', text: `token of ${id}` })
+    const { headers } = grant(created, ['gateway'], 'read')
+    const found = await (await created.app.request('/api/log-search?search=token', { headers })).json() as { lines: Array<{ id: string }> }
+    expect(found.lines.map(line => line.id)).toEqual(['gateway'])
+
+    const reader = (await created.app.request('/api/events', { headers })).body!.getReader()
+    const line = (id: string) => ({ type: 'log' as const, ts: Date.now(), workspaceId: 'default', serverId: id, lines: [{ ts: Date.now(), stream: 'stdout' as const, text: `live from ${id}` }] })
+    let text = new TextDecoder().decode((await reader.read()).value)
+    created.hub.publish(line('files'))
+    created.hub.publish(line('gateway'))
+    while (!text.includes('live from gateway'))
+      text += new TextDecoder().decode((await reader.read()).value)
+    await reader.cancel()
+    expect(text).not.toContain('live from files')
   })
 
   it('names none when the grant is empty, and every one when it is absent', async () => {

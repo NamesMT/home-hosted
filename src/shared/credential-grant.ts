@@ -2,8 +2,9 @@
  * What a credential may act on. Two narrowings, both optional and independent of `scopes`:
  *
  * - `workspaces` — the workspaces the credential may use at all; absent means every one.
- * - `servers` — only direct starts, stops, restarts and deploys. A list blocks bulk starts and
- *   stops; it does not restrict reads, jobs, configuration changes or standalone port releases.
+ * - `servers` — the servers it may start, stop, restart and deploy, and whose logs and recorded usage it
+ *   may read: a log can hold a login token. A list blocks bulk starts and stops, and every job's log. It
+ *   does not restrict live state, running jobs, configuration changes or standalone port releases.
  *
  * A narrowing only subtracts. HTTP MCP tools re-enter the same API guard as direct requests.
  */
@@ -39,5 +40,10 @@ export function bulkGrantMessage(): string {
 /** A refusal names the boundary, not a command to remove it on a possibly different panel. */
 export function serverGrantMessage(named: readonly string[]): string {
   const allowed = named.length === 0 ? 'no server' : `only ${nameList(named)}`
-  return `this credential may start, stop, restart or deploy ${allowed}`
+  return `this credential may start, stop, restart, deploy or read the logs of ${allowed}`
+}
+
+/** A job is no server, so a server limit names none, and a job's output is as private as a server's. */
+export function jobLogGrantMessage(): string {
+  return 'this credential has a server limit, so it may not read what a job printed'
 }

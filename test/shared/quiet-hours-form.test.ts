@@ -8,4 +8,5 @@ it('sends quiet hours only when they changed, and null to switch them off', () =
   expect(quietHoursPatch(undefined, { ...quietHoursForm(), enabled: true })).toEqual({ quietHours: night })
   expect(quietHoursPatch(night, { ...quietHoursForm(night), to: '08:00' })).toEqual({ quietHours: { from: '22:00', to: '08:00' } })
   expect(quietHoursPatch(night, { ...quietHoursForm(night), enabled: false })).toEqual({ quietHours: null })
+  expect(quietHoursPatch(night, quietHoursForm(), quietHoursForm()), 'switched on elsewhere since').toEqual({})
 })

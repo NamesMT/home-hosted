@@ -157,6 +157,12 @@ secrets and the panel's own `.control-secrets.json` in the clear, so downloading
 even though it is a `GET`. An archive spans every workspace, so every backup route answers a limited
 account `403 TOKEN_SCOPE`.
 
+**A server limit (`servers`) covers what a server prints, not only what may be done to it**, because a log can
+hold a login token. An account limited to `web` starts, stops, restarts, deploys and snoozes `web`, and reads its
+logs and usage history; every other server's are `403 TOKEN_SCOPE`, left out of `GET /api/logs` and
+`GET /api/log-search`, and never sent on `GET /api/events`. No job's output is readable either. It still sees every
+server's status, and **it does not narrow `config`**: whoever may change servers can add one that reads any file.
+
 ### What answers without an account
 
 - `GET /healthz`: whether everything is up, and nothing else.

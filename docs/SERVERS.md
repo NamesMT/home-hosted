@@ -524,8 +524,8 @@ crash, can be read afterwards: the chart on a server's page, [`usage <id>`](./CL
 - A time with no reading (stopped, or the panel down) is a gap, never zero.
 - Files are `.hh/<workspace>/.state/usage/<UTC date>.jsonl`, about 20 KB per server per day. Backups
   do not include them.
-- Removing a server ends its history: a new one with the same id starts empty. A server removed while
-  the panel was down keeps it.
+- Removing a server ends its history, while the panel is down too: a new one with the same id starts empty.
+- A panel that is killed loses at most the last minute.
 
 ## Editing fields
 

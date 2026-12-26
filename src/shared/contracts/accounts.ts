@@ -45,7 +45,7 @@ export const accountViewSchema = lazy(() => type({
   'scopes': apiTokenScopeSchema.array(),
   'workspaces?': 'string[]',
   /**
-   * The server ids a credential may start, stop or restart, inside the workspaces it may use.
+   * The server ids a credential may start, stop, restart or deploy and read the logs and usage of, inside the workspaces it may use.
    * Absent means every server; present and empty means none — a credential that may only diagnose.
    */
   'servers?': 'string[]',

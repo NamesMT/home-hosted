@@ -5,6 +5,7 @@ import { type } from 'arktype'
 import { routePath } from 'hono/route'
 import { WorkspaceError } from '#src/config/workspaces'
 import { guardIdentity } from '#src/middleware/auth'
+import { grantAllowsServer } from '#src/shared/credential-grant'
 import { lazy } from '#src/shared/lazy'
 
 /**
@@ -48,6 +49,17 @@ export function workspaceOf(c: Context, deps: { panel: { requireWorkspace: (id?:
  */
 export function workspaceLimit(c: Context): string[] | null {
   return guardIdentity(c)?.account?.workspaces ?? null
+}
+
+/** Whether this caller may read what the server printed. A route naming one server leaves it to the scope guard. */
+export function mayReadLog(c: Context, workspaceId: string, serverId: string): boolean {
+  const account = guardIdentity(c)?.account
+  return account === undefined || grantAllowsServer(account, workspaceId, serverId)
+}
+
+/** A job's log, which no server limit can name. */
+export function mayReadJobLogs(c: Context): boolean {
+  return guardIdentity(c)?.account?.servers === undefined
 }
 
 export function limitAllows(limit: readonly string[] | null, workspaceId: string): boolean {

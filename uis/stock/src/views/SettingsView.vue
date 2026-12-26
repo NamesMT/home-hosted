@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { DdnsConfig, WorkspaceSettingsPatch } from '@shared/contracts'
 import type { DraftConfig } from '@shared/ddns-form'
-import type { WorkspaceFormBlock, WorkspaceSettingsForm } from '@/components/settings/settingsForm'
+import type { QuietHoursForm } from '@shared/quiet-hours-form'
+import type { PolicyForm, WorkspaceFormBlock, WorkspaceSettingsForm } from '@/components/settings/settingsForm'
 import { ddnsConfigPatch, toDdnsConfig } from '@shared/ddns-form'
 import { errorMessage } from '@shared/error-message'
 import { countLeaves, describeChanges } from '@shared/patch-diff'
@@ -107,7 +108,9 @@ const { snapshots, refill, syncFromLive, forget: forgetSnapshots } = useFormBloc
   },
 }, block => workspaceBlockSnapshot(form, block))
 
-/** Only fields that differ from what the workspace currently holds. */
+const filledNotifications = computed(() => snapshots.notifications as { policy: PolicyForm, quiet: QuietHoursForm } | undefined)
+
+/** Only what this form changed. */
 const patch = computed<WorkspaceSettingsPatch>(() => {
   const out: WorkspaceSettingsPatch = {}
   const defaults = defaultsView.value
@@ -127,10 +130,10 @@ const patch = computed<WorkspaceSettingsPatch>(() => {
   const policy = notificationDefaults.value
   const notifications: Record<string, unknown> = {}
   if (policy !== null) {
-    const diff = policyPatch(policy, form.policy)
+    const diff = policyPatch(policy, form.policy, filledNotifications.value?.policy)
     if (diff !== null)
       Object.assign(notifications, diff)
-    Object.assign(notifications, quietHoursPatch(quietHours.value, form.quiet))
+    Object.assign(notifications, quietHoursPatch(quietHours.value, form.quiet, filledNotifications.value?.quiet))
   }
   // Merged against what this block was **filled with**, never live state, which moves whenever
   // another client saves.
@@ -169,8 +172,8 @@ const changes = computed(() => describeChanges({ ...(patch.value as Record<strin
 const defaultsDirty = computed(() => defaultsView.value !== null && Object.keys(defaultsPatch(defaultsView.value, form.defaults, snapshots.defaults)).length > 0)
 const logsDirty = computed(() => logsConfig.value !== null && Object.keys(logsPatch(logsConfig.value, form.logs, snapshots.logs)).length > 0)
 const notificationsDirty = computed(() => notificationDefaults.value !== null
-  && (policyPatch(notificationDefaults.value, form.policy) !== null
-    || Object.keys(quietHoursPatch(quietHours.value, form.quiet)).length > 0
+  && (policyPatch(notificationDefaults.value, form.policy, filledNotifications.value?.policy) !== null
+    || Object.keys(quietHoursPatch(quietHours.value, form.quiet, filledNotifications.value?.quiet)).length > 0
     || destinationsPatch(destinationStatuses.value, form.destinations, filledDestinations(snapshots.notifications)) !== null))
 
 watch([defaultsView, logsConfig, notificationDefaults], () => {
