@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { bootFindings, readBootEntries } from '#src/cli/doctor/boot'
+import { bootFindings, parentFindings, readBootEntries } from '#src/cli/doctor/boot'
 import { SERVICE_MARKER } from '#src/cli/service'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-doctor-boot-'))
@@ -67,6 +67,14 @@ describe('the boot service check', () => {
     expect(bootFindings([user], options)).toMatchObject([{ status: 'ok' }])
     expect(bootFindings([user], { ...options, lingers: false })).toMatchObject([{ status: 'warning', fix: 'loginctl enable-linger' }])
     expect(bootFindings([user, { ...user, scope: 'system' }], { ...options, lingers: false })).toMatchObject([{ status: 'ok' }])
+  })
+
+  it('passes a panel another one starts only when that one comes back', () => {
+    const parent = { home: '/main', server: 'local', autostart: true }
+    const [ok] = bootFindings([{ scope: 'system', file: 'u', state: 'enabled' }], options)
+    expect(parentFindings(parent, [ok!])).toMatchObject([{ status: 'ok' }])
+    expect(parentFindings(parent, bootFindings([], options))).toMatchObject([{ status: 'warning' }])
+    expect(parentFindings({ ...parent, autostart: false }, [ok!])).toMatchObject([{ status: 'warning' }])
   })
 
   it('warns with no unit, naming `down` first while the panel runs', () => {

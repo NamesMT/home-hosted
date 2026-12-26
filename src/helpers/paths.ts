@@ -85,6 +85,8 @@ export const mcpCallLogPath = path.join(hhDir, '.logs', 'mcp-calls.ndjson')
 /** Which panel alerts are standing, one file per kind, so a restart does not repeat them. */
 export const alertsDir = path.join(hhDir, '.alerts')
 export const runtimePath = path.join(hhDir, 'run.json')
+/** The home of the panel that last started this one as its server. */
+export const parentPanelPath = path.join(hhDir, 'parent-panel.json')
 export const uiDir = path.join(hhDir, '.ui')
 
 // ----------------------------------------------------------------- reverse proxy

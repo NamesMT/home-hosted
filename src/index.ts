@@ -13,6 +13,7 @@ import { generateInitialPassword, SecretsStore } from '#src/config/secrets'
 import { GlobalSettingsStore } from '#src/config/settings'
 import { WorkspaceStore } from '#src/config/store'
 import { WorkspaceRegistry } from '#src/config/workspaces'
+import { writeFileAtomic } from '#src/helpers/atomic'
 import { dialHost } from '#src/helpers/bind'
 import { readStateFile } from '#src/helpers/config-text'
 import { clearRuntime, newToken, readRuntime, runtimeIsAlive, runtimeIsGone, writeRuntime } from '#src/helpers/daemon'
@@ -27,6 +28,7 @@ import {
   globalSecretsPath,
   hhDir,
   mcpCallLogPath,
+  parentPanelPath,
   projectDir,
   proxyAdminPath,
   proxyBinDir,
@@ -453,6 +455,15 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     token,
   }
   writeRuntime(runtimeSchema.assert(runtime), existing)
+  const parentHome = process.env.HHOSTED_PANEL_HOME
+  if (parentHome !== undefined && parentHome.length > 0 && parentHome !== dataRoot) {
+    try {
+      writeFileAtomic(parentPanelPath, `${JSON.stringify({ home: parentHome })}\n`, { mode: 0o600 })
+    }
+    catch (error) {
+      logger.warn(`could not record the panel that started this one: ${errorMessage(error)}`)
+    }
+  }
 
   logger.box(`home-hosted ${runtime.version}\n${endpoint.url}`)
   logger.info(`state:   ${hhDir}`)

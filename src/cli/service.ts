@@ -1,3 +1,4 @@
+import type { ParentPanel } from '#src/cli/parent-panel'
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -552,6 +553,22 @@ function readMaybe(file: string): string | null {
   }
 }
 
+/** The panel that starts this one by itself, if one does. */
+async function startingPanel(): Promise<ParentPanel | null> {
+  const [{ readParentPanel }, { GlobalSettingsStore }, { globalSettingsPath, parentPanelPath }, { readRuntime }] = await Promise.all([
+    import('#src/cli/parent-panel'),
+    import('#src/config/settings'),
+    import('#src/helpers/paths'),
+    import('#src/helpers/daemon'),
+  ])
+  if (!fs.existsSync(parentPanelPath))
+    return null
+  const settings = new GlobalSettingsStore(globalSettingsPath)
+  settings.load({ write: false })
+  const parent = readParentPanel(readRuntime()?.port ?? settings.control.port)
+  return parent?.autostart === true ? parent : null
+}
+
 export async function runService(options: ServiceOptions, entry: string): Promise<void> {
   const platform = asPlatform(options.platform ?? process.platform)
   const out = options.out ?? ((text: string) => process.stdout.write(text))
@@ -577,6 +594,11 @@ export async function runService(options: ServiceOptions, entry: string): Promis
     const other = owned ? undefined : (await findBootEntries({ platform, home: spec.home, dir: scopeDir, run: options.run ?? asyncRunner }).catch(() => [])).find(entry => entry.state === 'enabled' && !isServiceOurs(readMaybe(entry.file) ?? '', platform))
     if (other !== undefined) {
       out(`${green('covered')} ${other.file} ${dim('— another boot entry already starts this panel, so there is nothing to install')}\n`)
+      return
+    }
+    const parent = owned ? null : await startingPanel()
+    if (parent !== null) {
+      out(`${green('covered')} the panel at ${parent.home} starts this one as "${parent.server}" ${dim('— it is back after a reboot when that panel is, so check the boot service there')}\n`)
       return
     }
     if (!fs.existsSync(file)) {

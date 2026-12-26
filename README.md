@@ -326,7 +326,7 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 
 | | |
 | --- | --- |
-| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `.alerts/` (which panel alerts are standing, and the last seen access settings), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer) |
+| panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `.alerts/` (which panel alerts are standing, and the last seen access settings), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer), `parent-panel.json` (the home of the panel that runs this one as a server) |
 | per workspace — `.hh/<id>/` | `settings.json` (server defaults, logs, notifications, DDNS), `servers.config.json`, `jobs.config.json`, `.secrets.json` (0600), `.logs/<id>.log`, `.logs/jobs/<id>.log`, `.state/` (`.state/usage/<date>.jsonl`: 7 days of CPU and memory) |
 
 </details>

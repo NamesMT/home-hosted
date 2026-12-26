@@ -1,6 +1,7 @@
 /** Whether the panel comes back after a reboot, read with the queries `service status` uses. Never changes anything. */
 import type { AsyncRunner, BootEntry } from '#src/cli/boot-entries'
 import type { Finding } from '#src/cli/doctor/finding'
+import type { ParentPanel } from '#src/cli/parent-panel'
 import type { ServicePlatform, ServiceRunner, ServiceScope } from '#src/cli/service'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -76,6 +77,16 @@ function installFix(platform: ServicePlatform, panelRunning: boolean): string {
   if (platform === 'win32')
     return `${install} --startup`
   return `${invocation()} down, then ${install}${platform === 'linux' ? ' (it needs systemd)' : ''}; if that fails, ${invocation()} up brings the panel back`
+}
+
+/** For a panel another one runs as its server: it comes back when that one does. */
+export function parentFindings(parent: ParentPanel, boot: readonly Finding[]): Finding[] {
+  if (!parent.autostart)
+    return [warning('boot.service', `the panel at ${parent.home} starts this one, but not by itself after a reboot`, { fix: `turn on autostart for "${parent.server}" in that panel` })]
+  const trouble = boot.find(finding => finding.status !== 'ok')
+  if (trouble !== undefined)
+    return [{ ...trouble, title: `the panel at ${parent.home} starts this one; there, ${trouble.title}`, fix: 'run `doctor` for that panel' }]
+  return [passed('boot.service', `the panel at ${parent.home} starts this one as "${parent.server}", and has a boot service`)]
 }
 
 export function bootFindings(entries: readonly BootEntry[], options: { platform: ServicePlatform, name: string, container: string | null, lingers: boolean, panelRunning: boolean }): Finding[] {

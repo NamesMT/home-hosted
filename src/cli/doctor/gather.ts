@@ -15,7 +15,7 @@ import process from 'node:process'
 import { asyncRunner } from '#src/cli/boot-entries'
 import { accessFindings } from '#src/cli/doctor/access'
 import { backupFindings } from '#src/cli/doctor/backups'
-import { bootFindings, boundedRunner, readBootEntries } from '#src/cli/doctor/boot'
+import { bootFindings, boundedRunner, parentFindings, readBootEntries } from '#src/cli/doctor/boot'
 import { configFileFindings, jobFileFindings, unknownIdFindings } from '#src/cli/doctor/config'
 import { ddnsFindings } from '#src/cli/doctor/ddns'
 import { diskFindings } from '#src/cli/doctor/disk'
@@ -24,6 +24,7 @@ import { panelFindings, readPanel } from '#src/cli/doctor/panel'
 import { certificateFindings, dnsFindings, engineFindings, resolveHostname } from '#src/cli/doctor/proxy'
 import { attentionFindings, commandFindings, dependencyFindings, portFindings, probeEntry, secretFindings } from '#src/cli/doctor/servers'
 import { readStateFolder, stateFolderFindings } from '#src/cli/doctor/state-folder'
+import { readParentPanel } from '#src/cli/parent-panel'
 import { detectContainer, serviceDir, serviceName } from '#src/cli/service'
 import { JobStore } from '#src/config/jobs'
 import { sharedPorts, sharedPortWarning, unknownDependencyWarning } from '#src/config/parse'
@@ -175,10 +176,19 @@ export function doctorChecks(): Check[] {
     const platform = process.platform
     if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32')
       return [unchecked('boot.service', 'starting at boot', { detail: `no service manager is known on ${platform}` })]
-    const name = serviceName(paths.dataRoot, paths.homeFingerprint)
-    const context = { homedir: os.homedir(), env: process.env, hhDir: paths.hhDir }
-    const entries = await readBootEntries({ platform: platform as ServicePlatform, name, home: paths.dataRoot, dir: scope => serviceDir(platform, scope, context), run: boundedRunner, search: asyncRunner })
-    return bootFindings(entries, { platform, name, container: detectContainer(), lingers: platform !== 'linux' || fs.existsSync(path.join('/var/lib/systemd/linger', os.userInfo().username)), panelRunning: (await panel()).running })
+    const facts = await panel()
+    const bootOf = async (home: string): Promise<{ findings: Finding[], enabled: boolean }> => {
+      const name = serviceName(home, paths.homeFingerprint)
+      const context = { homedir: os.homedir(), env: process.env, hhDir: path.join(home, '.hh') }
+      const entries = await readBootEntries({ platform: platform as ServicePlatform, name, home, dir: scope => serviceDir(platform, scope, context), run: boundedRunner, search: asyncRunner })
+      return {
+        findings: bootFindings(entries, { platform, name, container: detectContainer(), lingers: platform !== 'linux' || fs.existsSync(path.join('/var/lib/systemd/linger', os.userInfo().username)), panelRunning: facts.running }),
+        enabled: entries.some(entry => entry.state === 'enabled'),
+      }
+    }
+    const own = await bootOf(paths.dataRoot)
+    const parent = own.enabled ? null : readParentPanel(facts.running ? facts.runtime!.port : settings().control.port)
+    return parent === null ? own.findings : parentFindings(parent, (await bootOf(parent.home)).findings)
   }
 
   const backupCheck = async (): Promise<Finding[]> => {

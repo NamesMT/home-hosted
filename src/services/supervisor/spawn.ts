@@ -4,7 +4,7 @@ import type { LogStream } from '#src/shared/contracts'
 import path from 'node:path'
 import process from 'node:process'
 import { expandEnvList, expandEnvRecord, loadEnvFile, resolveEnvFilePath } from '#src/helpers/env-file'
-import { projectDir } from '#src/helpers/paths'
+import { dataRoot, projectDir } from '#src/helpers/paths'
 import { resolveRecord, resolveTemplates } from '#src/helpers/template'
 import { composeTarget } from '#src/providers/docker'
 import { forceKillTree, resolveCommand, resolveCwd, spawnManaged, withoutEnv } from '#src/providers/process'
@@ -55,6 +55,8 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry, withhold: rea
     ...secretEnv,
     HHOSTED_SERVER_ID: entry.config.id,
     HHOSTED_CONTROL_PORT: String(ctx.options.control.port),
+    // So a panel run as a server can tell what brings it back after a reboot.
+    HHOSTED_PANEL_HOME: dataRoot,
   }
   // One absolute native path, so Windows never hands the process a mixed `D:\…\app/data`.
   for (const key of Object.keys(dataEnvs))

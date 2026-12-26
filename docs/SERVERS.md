@@ -96,8 +96,9 @@ in the entry's config page. A name is `^[A-Za-z_][A-Za-z0-9_]*$` and may not rep
 
 An unknown placeholder stays visible rather than becoming empty, and `${VAR}` reads from the panel's
 environment (including `envFile`). The log and the event history record arguments as written here, with
-`${VAR}` unfilled. Every process also gets `HHOSTED_SERVER_ID` and
-`HHOSTED_CONTROL_PORT`, so a service knows which entry it is and how to reach the panel.
+`${VAR}` unfilled. Every process also gets `HHOSTED_SERVER_ID`,
+`HHOSTED_CONTROL_PORT` and `HHOSTED_PANEL_HOME`, so a service knows which entry it is, how to reach the
+panel, and which state directory that panel uses.
 
 ### Dumping a database for backups
 

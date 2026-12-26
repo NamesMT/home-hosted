@@ -701,7 +701,8 @@ If an older service points into a versioned `.pnpm` directory, run `service unin
 - An install over an existing unit is refused. `status` and `uninstall` act only on a file this
   command wrote; anything else is reported and left alone.
 - `status` and `doctor` also recognise an entry another tool wrote, such as the DSH plugin's, when its
-  command runs `up` with this home (`--home` or `HHOSTED_HOME`).
+  command runs `up` with this home (`--home` or `HHOSTED_HOME`), and a panel that runs as an `autostart`
+  server of another one, found by its port in that panel's config.
 - **Inside a container, `install` refuses** — a boot entry there is never seen by the host. Use the
   container's restart policy (`--restart unless-stopped`) instead; `status` says so too.
 
