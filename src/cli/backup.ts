@@ -417,7 +417,8 @@ export async function runBackupCreate(options: { password?: string, scope: Scope
     }
     const { service } = await offlineBackup()
     await service.warm()
-    const release = exitOnSignals()
+    // The off-site copy starts before `create` returns, and in its own process group.
+    const release = exitOnSignals(() => service.dispose())
     const result = await service.create({ password: options.password, include, exclude })
     // An off-site copy is stopped its own way.
     release()
