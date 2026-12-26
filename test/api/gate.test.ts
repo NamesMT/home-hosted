@@ -25,6 +25,7 @@ describe('the sign-in in front of an app', () => {
     expect((await created.app.request('/_gate/check', { headers: engine })).status).toBe(401)
     for (const headers of [{}, { ...engine, 'x-hh-gate': 'guess' }, { ...engine, 'x-hh-route': 'gone' }])
       expect((await created.app.request('/_gate/check', { headers })).status).toBe(404)
+    expect((await created.app.request('/_gate/sign-in', { method: 'POST' })).status, 'before its body is read').toBe(404)
   })
 
   it('signs a visitor in for this hostname, and lets them on', async () => {

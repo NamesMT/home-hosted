@@ -78,6 +78,9 @@ for (const route of writes) {
       fail(`${route} refused an anonymous caller, but ${exempt}`)
     continue
   }
+  // Only the proxy engine is answered here; to anyone else the path does not exist.
+  if (path.startsWith('/_gate/') && status === 404)
+    continue
   if (status !== 401 && status !== 403)
     fail(`${route} answered ${status} with no credential — expected 401/403`)
 }

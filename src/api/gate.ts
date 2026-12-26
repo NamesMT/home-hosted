@@ -83,6 +83,8 @@ export function createGateRoute(deps: AppDeps) {
 
   return appFactory.createApp()
     .use('*', async (c, next) => {
+      // Before a body is looked at: a stranger's malformed one must not tell that the path exists.
+      visitOf(c)
       await next()
       c.header('Cache-Control', 'no-store')
     })
