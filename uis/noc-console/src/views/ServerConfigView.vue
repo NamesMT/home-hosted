@@ -467,6 +467,7 @@ async function remove(): Promise<void> {
         <template #deploy-hook>
           <DeployHookBlock
             v-if="server && config"
+            :key="`${workspace.activeId.value}/${server.id}`"
             class="grid__full"
             :server-id="server.id"
             :workspace-id="workspace.activeId.value"

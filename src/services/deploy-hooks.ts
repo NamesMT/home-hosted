@@ -31,10 +31,11 @@ export class DeployHooks {
 
   private async run({ supervisor, store }: Pick<WorkspaceRuntime, 'supervisor' | 'store'>, id: string, key: string): Promise<void> {
     do {
-      this.again.set(key, false)
       // One started by hand is not this queue's: wait for it to end.
       while (supervisor.isDeploying(id))
         await delay(this.retryMs, undefined, { ref: false })
+      // After the wait: a push during it is in what this deploy fetches.
+      this.again.set(key, false)
       if (store.getServer(id) == null)
         return
       await supervisor.deploy(id, { actor: 'agent', via: 'hook' })

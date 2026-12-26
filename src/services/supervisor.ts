@@ -404,13 +404,20 @@ export class Supervisor {
     return this.entries.get(id)?.deploying === true
   }
 
-  /** A line in the server's log about its push webhook, at most one in ten minutes: a stranger can cause it. */
-  noteHook(id: string, text: string, now = Date.now()): void {
+  /** A line in the server's log about its push webhook. */
+  noteHook(id: string, text: string): void {
     const entry = this.entries.get(id)
-    if (entry === undefined || now - entry.hookNotedAt < 600_000)
+    if (entry !== undefined)
+      this.log(entry, 'system', text)
+  }
+
+  /** At most one line in ten minutes: a stranger can cause it. */
+  noteRefusedHook(id: string, now = Date.now()): void {
+    const entry = this.entries.get(id)
+    if (entry === undefined || now - entry.hookRefusedAt < 600_000)
       return
-    entry.hookNotedAt = now
-    this.log(entry, 'system', text)
+    entry.hookRefusedAt = now
+    this.noteHook(id, 'a push webhook was refused: its signature does not match this server\'s webhook secret')
   }
 
   /** Runs this entry's `deploy` steps, then restarts it unless `restart` is off. Rules: `docs/SERVERS.md` → Deploying. */

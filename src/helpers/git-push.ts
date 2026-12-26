@@ -7,15 +7,19 @@ import { isRecord } from '#src/shared/shape'
 
 type HeaderReader = (name: string) => string | undefined
 
-/** Signed with the secret over the exact bytes sent. GitLab sends the secret itself instead. */
+/**
+ * Signed with the secret over the exact bytes sent; some hosts sign the JSON inside a form instead of the form.
+ * GitLab sends the secret itself.
+ */
 export function isSignedBy(secret: string, header: HeaderReader, body: Uint8Array): boolean {
   if (secret.length === 0)
     return false
-  const digest = crypto.createHmac('sha256', secret).update(body).digest('hex')
+  const isSignatureOf = (signature: string, signed: Uint8Array | string): boolean =>
+    secretEqual(signature.toLowerCase(), crypto.createHmac('sha256', secret).update(signed).digest('hex'))
   const signature = header('x-hub-signature-256')?.replace(/^sha256=/, '')
     ?? header('x-gogs-signature')
   if (signature !== undefined)
-    return secretEqual(signature.toLowerCase(), digest)
+    return isSignatureOf(signature, body) || (isForm(header) && isSignatureOf(signature, payloadText(header, body)))
   const token = header('x-gitlab-token')
   return token !== undefined && secretEqual(token, secret)
 }
@@ -31,7 +35,7 @@ export function readDelivery(header: HeaderReader, body: Uint8Array, wanted?: st
   const event = header('x-github-event') ?? header('x-gogs-event') ?? header('x-gitlab-event')
   if (event !== undefined && !['push', 'push hook'].includes(event.toLowerCase()))
     return { push: false, ignored: event.toLowerCase() === 'ping' ? 'ping' : 'not a push' }
-  const payload = readPayload(header('content-type') ?? '', body)
+  const payload = readPayload(header, body)
   const ref = payload?.ref
   if (typeof ref !== 'string')
     return event === undefined ? { push: true } : { push: false, ignored: 'the push names no branch' }
@@ -57,11 +61,19 @@ function defaultBranch(payload: Record<string, unknown>): string | undefined {
   return undefined
 }
 
+function isForm(header: HeaderReader): boolean {
+  return header('content-type')?.toLowerCase().startsWith('application/x-www-form-urlencoded') === true
+}
+
 /** GitHub sends JSON inside a form unless told otherwise. */
-function readPayload(contentType: string, body: Uint8Array): Record<string, unknown> | null {
+function payloadText(header: HeaderReader, body: Uint8Array): string {
   const text = Buffer.from(body).toString('utf8')
+  return isForm(header) ? new URLSearchParams(text).get('payload') ?? '' : text
+}
+
+function readPayload(header: HeaderReader, body: Uint8Array): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(contentType.startsWith('application/x-www-form-urlencoded') ? new URLSearchParams(text).get('payload') ?? '' : text)
+    const parsed: unknown = JSON.parse(payloadText(header, body))
     return isRecord(parsed) ? parsed : null
   }
   catch {

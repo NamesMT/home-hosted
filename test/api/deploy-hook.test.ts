@@ -22,7 +22,7 @@ async function setup() {
     return { status: answer.status, body: await answer.json() as Record<string, string> }
   }
   const deploy = vi.spyOn(created.supervisor, 'deploy')
-  const note = vi.spyOn(created.supervisor, 'noteHook')
+  const note = vi.spyOn(created.supervisor, 'noteRefusedHook')
   /** As a Git host sends it: no account, only the signature. */
   const deliver = async (secret: string, body: unknown = push, path = '/_hook/deploy/default/web', headers: Record<string, string> = {}) => {
     const text = JSON.stringify(body)
@@ -52,10 +52,25 @@ describe('a push webhook', () => {
     await manage('PUT')
     const wrong = await deliver('guess')
     expect(wrong).toMatchObject({ status: 401, body: { code: 'HOOK_REFUSED' } })
-    expect(note).toHaveBeenCalledWith('web', expect.stringContaining('refused'))
+    expect(note).toHaveBeenCalledWith('web')
     for (const path of ['/_hook/deploy/default/plain', '/_hook/deploy/default/none', '/_hook/deploy/nowhere/web', '/_hook/deploy/default/constructor'])
       expect(await deliver('guess', push, path), path).toEqual(wrong)
     expect(deploy).not.toHaveBeenCalled()
+  })
+
+  it('reads an oversized or broken-off delivery the same whether or not a webhook exists', async () => {
+    const { created, manage } = await setup()
+    await manage('PUT')
+    const send = async (id: string, pull: (controller: ReadableStreamDefaultController<Uint8Array>) => void) => {
+      const answer = await created.app.request(new Request(`http://localhost/_hook/deploy/default/${id}`, { method: 'POST', body: new ReadableStream({ pull }), duplex: 'half' } as RequestInit))
+      return { status: answer.status, body: await answer.json() as Record<string, unknown> }
+    }
+    const oversized = (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.enqueue(new Uint8Array(1024 * 1024))
+    const broken = (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.error(new Error('gone'))
+    for (const id of ['web', 'none']) {
+      expect(await send(id, oversized), id).toMatchObject({ status: 413, body: { code: 'PAYLOAD_TOO_LARGE' } })
+      expect(await send(id, broken), id).toMatchObject({ status: 400, body: { code: 'BODY_INCOMPLETE' } })
+    }
   })
 
   it('ends the old secret when it is replaced, and every one when it is switched off', async () => {

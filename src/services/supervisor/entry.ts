@@ -121,7 +121,7 @@ export interface Entry {
   /** The config dropped this entry: the stop that follows must not recreate its reclaimed logs or history. */
   removed: boolean
   /** When a line about its push webhook was last logged. */
-  hookNotedAt: number
+  hookRefusedAt: number
   bootstrapDone: boolean
   /** A staged dump this entry still has to load, run once its process is answering. */
   pendingLoad: string | null
@@ -198,7 +198,7 @@ export function createEntry(config: ServerConfig, nannyDir: string): Entry {
     deployLastError: null,
     startedFrom: null,
     removed: false,
-    hookNotedAt: 0,
+    hookRefusedAt: 0,
     bootstrapDone: persisted?.bootstrapDone ?? !config.bootstrap,
     pendingLoad: persisted?.pendingLoad ?? null,
     loadingPending: false,

@@ -44,14 +44,20 @@ describe('push webhooks and deploys', () => {
     state.deploying = true
     expect(hooks.ask(runtime, 'web')).toEqual({ queued: true })
     await new Promise(resolve => setTimeout(resolve, 20))
+    hooks.ask(runtime, 'web')
     expect(state.started).toBe(0)
     state.deploying = false
     await vi.waitFor(() => expect(state.started).toBe(1))
+    finish()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(state.started, 'both pushes came before it began').toBe(1)
+    hooks.ask(runtime, 'web')
+    await vi.waitFor(() => expect(state.started).toBe(2))
     hooks.ask(runtime, 'web')
     state.known = false
     finish()
     await vi.waitFor(() => expect(state.deploying).toBe(false))
     await new Promise(resolve => setTimeout(resolve, 20))
-    expect(state.started).toBe(1)
+    expect(state.started).toBe(2)
   })
 })

@@ -56,6 +56,7 @@ export const ERROR_CODES = {
   INVALID_SERVER: { status: 400, meaning: 'the store refused the entry as written; the message names the field' },
   WORKSPACE_EXISTS: { status: 409, meaning: 'a workspace with that id already exists' },
   INVALID_WORKSPACE: { status: 400, meaning: 'the workspace registry refused the change (a bad id or label, or removing the only workspace)' },
+  BODY_INCOMPLETE: { status: 400, meaning: 'the connection ended before the whole request body arrived; send it again' },
   HOOK_REFUSED: { status: 401, meaning: 'a push webhook\'s signature is wrong, or the server has no webhook. Paste the secret again, or replace it' },
   NO_DEPLOY: { status: 400, meaning: 'this server has no deploy steps — nothing to run. Add a `deploy` block to its entry' },
   DEPLOY_RUNNING: { status: 409, meaning: 'a deploy is already running for this server; wait for it, or stop the server to cancel it' },

@@ -1,4 +1,5 @@
 import type { AppDeps } from '#src/app'
+import crypto from 'node:crypto'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
@@ -13,6 +14,8 @@ import { lazy } from '#src/shared/lazy'
 
 /** A push of thousands of commits is a few megabytes. */
 const MAX_DELIVERY_BYTES = 5 * 1024 * 1024
+
+const NO_SECRET = crypto.randomBytes(32).toString('hex')
 
 const hookParam = lazy(() => type({ workspace: workspaceIdSchema, id: 'string >= 1' }))
 
@@ -39,16 +42,19 @@ export function createDeployHookRoute(deps: AppDeps) {
         const refused = (): DetailedError => new DetailedError('no webhook here takes this signature', { statusCode: 401, code: 'HOOK_REFUSED' })
         const runtime = deps.panel.workspace(workspace)
         const secret = runtime?.secrets.deployHook(id) ?? null
-        // Before the body is read: a stranger's megabytes are not worth buffering.
+        // Read and checked with no webhook too: an earlier refusal would tell which servers have one.
+        const body = new Uint8Array(await c.req.arrayBuffer().catch(() => {
+          throw new DetailedError('the delivery did not arrive whole', { statusCode: 400, code: 'BODY_INCOMPLETE' })
+        }))
+        const isSigned = isSignedBy(secret ?? NO_SECRET, name => c.req.header(name), body)
         if (runtime === undefined || secret === null)
           throw refused()
-        const body = new Uint8Array(await c.req.arrayBuffer())
         // Read again: it may have been replaced while the body arrived.
-        const isGenuine = isSignedBy(secret, name => c.req.header(name), body) && runtime.secrets.deployHook(id) === secret
+        const isGenuine = isSigned && runtime.secrets.deployHook(id) === secret
         const config = runtime.store.getServer(id)
         if (config == null || !isGenuine) {
           if (config != null)
-            runtime.supervisor.noteHook(id, 'a push webhook was refused: its signature does not match this server\'s webhook secret')
+            runtime.supervisor.noteRefusedHook(id)
           throw refused()
         }
         if (config.deploy == null)

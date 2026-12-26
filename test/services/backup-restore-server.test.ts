@@ -105,6 +105,63 @@ describe('restoring one server', () => {
     expect(now().data.shop).toBe('shared')
   })
 
+  it('takes each folder from where the archive holds it: its own, another server\'s, or inside a parent', async () => {
+    const { home, hh, open, write, now } = await changedSince()
+    const at = (...parts: string[]): string => path.join(home, ...parts)
+    const folders = { shared: at('shared', 'web'), own: at('zuploads', 'web'), extra: at('srv', 'web'), beside: at('srv', 'beside') }
+    const fill = (text: string): void => Object.entries(folders).forEach(([name, dir]) => {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'rows'), `${name} ${text}`)
+    })
+    const read = () => Object.fromEntries(Object.entries(folders).map(([name, dir]) => [name, fs.readFileSync(path.join(dir, 'rows'), 'utf8')]))
+    fs.writeFileSync(path.join(hh, 'settings.json'), stamped({ control: { label: 'then' }, backups: { includePaths: [at('srv')] } }))
+    const servers = [{ id: 'other', command: 'x', backupPaths: [at('shared')] }, { id: 'web', command: 'then', backupPaths: [folders.shared, folders.own, folders.extra, at('never-there')] }]
+    write(servers, {})
+    fill('then')
+    const service = open()
+    const archive = service.resolve((await service.create({})).file!.name)!
+    fill('now')
+
+    const plan = await open().restore(archive, { confirm: false, server: { id: 'web' } })
+    expect(plan.skippedItems).toEqual([expect.objectContaining({ label: at('never-there') })])
+    expect(plan.items.find(item => item.label === folders.shared)?.note).toBe('also replaces data of other')
+    const result = await open().restore(archive, { confirm: true, server: { id: 'web' } })
+    expect(result.error).toBeUndefined()
+    expect(read()).toEqual({ shared: 'shared then', own: 'own then', extra: 'extra then', beside: 'beside now' })
+    expect(now().servers).toEqual(['other x', 'web then'])
+  })
+
+  it('names a running server whose folder it replaces', async () => {
+    const { archive, open, write, entry, data } = await changedSince()
+    write([entry('wiki', 'now'), { ...entry('later', 'now'), dataEnvs: { DATA: path.join(data('wiki'), 'inner') } }], {})
+    const service = open()
+    const options = (service as unknown as { options: { getSources: () => object } }).options
+    const { getSources } = options
+    options.getSources = () => ({ ...getSources(), runningServers: () => [{ workspaceId: 'default', serverId: 'later' }] })
+    const plan = await service.restore(archive, { confirm: false, server: { id: 'wiki' } })
+    expect(plan.replacedUnderRunning).toEqual([{ workspaceId: 'default', serverId: 'later', path: data('wiki') }])
+  })
+
+  it('brings a removed server\'s webhook back, and never one that was replaced or ended', async () => {
+    const { open, write, entry, now } = await changedSince()
+    write([entry('wiki', 'then')], { deployHooks: { wiki: 'old', shop: 'x' } })
+    const service = open()
+    const archive = service.resolve((await service.create({})).file!.name)!
+    write([entry('wiki', 'now')], { deployHooks: { shop: 'y' } })
+    await open().restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(now().secrets.deployHooks).toEqual({ shop: 'y' })
+    write([], { deployHooks: { shop: 'y' } })
+    await open().restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(now().secrets.deployHooks).toEqual({ shop: 'y', wiki: 'old' })
+  })
+
+  it('puts the entry into a servers file written by hand', async () => {
+    const { archive, open, now, file } = await changedSince()
+    fs.writeFileSync(file('servers.config.json'), JSON.stringify({ servers: [{ id: 'shop', command: 'now' }] }))
+    expect((await open().restore(archive, { confirm: true, server: { id: 'wiki' } })).error).toBeUndefined()
+    expect(now().servers).toEqual(['shop now', 'wiki then'])
+  })
+
   it('creates the workspace when this machine has lost it, with that server alone', async () => {
     const { archive, open, hh } = await changedSince()
     fs.writeFileSync(path.join(hh, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'other', label: 'other' }] }))

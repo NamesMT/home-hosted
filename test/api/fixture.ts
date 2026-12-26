@@ -55,6 +55,7 @@ export interface FakeSupervisor {
   deploy: (id: string) => Promise<{ ok: boolean, restart?: { outcome: 'started' | 'refused' | 'skipped', error?: string }, error?: string, failure?: DeployFailure, code?: 'UNKNOWN_SERVER' | 'NO_DEPLOY' | 'DEPLOY_RUNNING' }>
   isDeploying: (id: string) => boolean
   noteHook: (id: string, text: string) => void
+  noteRefusedHook: (id: string) => void
   orphans?: () => Array<{ serverId: string, pid: number, startedAt: number | null }>
   stopOrphan?: (id: string) => Promise<{ ok: boolean, error?: string, reason?: 'gone' | 'survivor' }>
   dispose: () => Promise<void>
@@ -186,6 +187,7 @@ function emptySupervisor(
     },
     isDeploying: () => false,
     noteHook: () => {},
+    noteRefusedHook: () => {},
     orphans: () => [],
     stopOrphan: async () => ({ ok: true }),
     dispose: async () => {},

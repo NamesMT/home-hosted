@@ -467,6 +467,7 @@ async function save(): Promise<void> {
       </FieldGroup>
 
       <DeployHookBlock
+        :key="`${props.workspaceId}/${props.serverId}`"
         :server-id="props.serverId"
         :workspace-id="props.workspaceId"
         :active="props.deployHook === true"

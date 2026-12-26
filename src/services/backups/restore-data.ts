@@ -2,8 +2,9 @@ import type { ArchivedGlobal, RestoreContext } from '#src/services/backups/resto
 import type { RestoreItem } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isInside } from '#src/helpers/path-inside'
 import { isInsideResolved, isSecretDocument, resolveExisting } from '#src/services/backups/archive-safety'
-import { declaredData, legacySlug } from '#src/services/backups/paths'
+import { declaredData, legacySlug, resolveBackupPaths } from '#src/services/backups/paths'
 import { itemWriters } from '#src/services/backups/restore-plan'
 import { selectedBy } from '#src/shared/backup-scope'
 import { isRecord } from '#src/shared/shape'
@@ -24,10 +25,12 @@ export interface DataTargets {
   instanceTargets: DataTarget[]
 }
 
-/** Which archived dumps and data paths to plan at all; omitted means every one. */
-interface DataFilter {
-  dump?: (dump: { workspaceId: string, serverId: string }) => boolean
-  data?: (entry: Record<string, unknown>) => boolean
+/** One archived data path, and the place it goes to. */
+interface PlacedData {
+  from: string
+  archivedPath: string
+  target: DataTarget
+  note?: Pick<RestoreItem, 'note' | 'noteKey' | 'noteParams'>
 }
 
 /**
@@ -92,65 +95,61 @@ function panelFiles(ctx: RestoreContext): (destination: string) => boolean {
   }
 }
 
-/**
- * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
- * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
- */
-export async function planDataItems(ctx: RestoreContext, { archiveAll, archiveTargets, instanceTargets }: DataTargets, only: DataFilter = {}): Promise<void> {
-  const { plan, sources, staging, manifest, selects } = ctx
+/** Where the staged archive keeps a manifest entry's files. */
+export function stagedData(staging: string, entry: Record<string, unknown>): string {
+  return path.join(staging, 'data', safeSlug(entry.slug) ?? legacySlug(typeof entry.path === 'string' ? entry.path : ''))
+}
+
+export function manifestData({ manifest }: RestoreContext): Record<string, unknown>[] {
+  return Array.isArray(manifest.data) ? manifest.data.filter(isRecord) : []
+}
+
+/** The servers of now that keep data in `target` or in a folder around it. */
+export function serversUsing(ctx: RestoreContext, target: string): Array<{ workspaceId: string, serverId: string }> {
+  return ctx.sources.workspaces.flatMap(({ id: workspaceId, servers }) => servers
+    .filter(server => resolveBackupPaths([server]).some(own => isInside(target, own.path) || isInside(own.path, target)))
+    .map(server => ({ workspaceId, serverId: server.id })))
+}
+
+/** Adds the item that writes one archived data path to its place, and names the running servers it does that under. */
+export async function dataItemWriter(ctx: RestoreContext): Promise<(data: PlacedData) => void> {
+  const { plan, sources, selects } = ctx
   const { addItem } = itemWriters(ctx)
-
   const isPanelFile = panelFiles(ctx)
-  const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
+  // Read at plan time, so a dry run names the same paths the apply replaces.
+  const running = await sources.runningServers?.() ?? []
 
-  // Running entries, read at plan time so a dry run names the same paths the apply replaces.
-  const runningOwners = new Set(
-    (await sources.runningServers?.() ?? []).map(entry => `${entry.workspaceId}:${entry.serverId}`),
-  )
-
-  planDumpItems(ctx, only.dump)
-
-  const archivedEntries = Array.isArray(manifest.data) ? manifest.data.filter(isRecord).filter(only.data ?? (() => true)) : []
-  for (const entry of archivedEntries) {
-    const archivedPath = typeof entry.path === 'string' ? entry.path : ''
-    const origin = typeof entry.origin === 'string' ? entry.origin : undefined
-    const workspace = typeof entry.workspace === 'string' ? entry.workspace : undefined
-    const from = path.join(staging, 'data', safeSlug(entry.slug) ?? legacySlug(archivedPath))
-    const target = matchTarget(origin, workspace, archivedPath)
-    const targetWorkspace = target?.workspace ?? workspace
+  return ({ from, archivedPath, target, note }) => {
     const base: Omit<RestoreItem, 'selected'> = {
-      id: target === undefined ? `data:${archivedPath}` : `workspace:${target.workspace}:data:${target.path}`,
-      label: target?.path ?? archivedPath,
+      id: `workspace:${target.workspace}:data:${target.path}`,
+      label: target.path,
       kind: 'data',
       restorable: false,
       note: null,
-      ...(targetWorkspace === undefined ? {} : { workspaceId: targetWorkspace }),
+      workspaceId: target.workspace,
     }
     const aliases = [`data:${archivedPath}`]
-
-    if (target === undefined) {
-      planUnplacedDataItem(ctx, archiveAll, { base, aliases, origin, workspace })
-      continue
-    }
     if (!fs.existsSync(from)) {
       addItem({ ...base, note: 'missing from the archive', noteKey: 'settings.backup.noteMissingFromArchive' }, null, aliases)
-      continue
+      return
     }
-
     if (isPanelFile(target.path)) {
       addItem({ ...base, note: 'the panel\'s own file, never restored as data' }, null, aliases)
-      continue
+      return
     }
 
-    // Recorded at plan time, so a dry run shows what to stop before applying.
-    const ownerId = target.origin.split(':')[0] ?? ''
     // The same rule as `addItem`, so an alias counts as covering the path.
-    const covered = selectedBy(selects, { ...base, aliases })
-    if (covered && runningOwners.has(`${target.workspace}:${ownerId}`))
-      plan.replacedUnderRunning.push({ workspaceId: target.workspace, serverId: ownerId, path: target.path })
+    if (selectedBy(selects, { ...base, aliases })) {
+      const using = serversUsing(ctx, target.path)
+      const owner = target.origin.split(':')[0]
+      plan.replacedUnderRunning.push(...running
+        .filter(({ workspaceId, serverId }) => (workspaceId === target.workspace && serverId === owner) || using.some(entry => entry.workspaceId === workspaceId && entry.serverId === serverId))
+        .map(({ workspaceId, serverId }) => ({ workspaceId, serverId, path: target.path })))
+    }
 
+    const moved = target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }
     addItem(
-      { ...base, restorable: true, ...(target.path === archivedPath ? { note: null } : { note: `restored from ${archivedPath}`, noteKey: 'settings.backup.noteRestoredFrom', noteParams: { path: archivedPath } }) },
+      { ...base, restorable: true, ...(note ?? moved) },
       // `cpSync` follows symlinks already in the destination, so each destination is checked where the
       // link resolves; links themselves are never recreated.
       () => ctx.copyData(from, target.path, (_source, destination) => isInsideResolved(target.path, destination) && !isPanelFile(destination)),
@@ -160,10 +159,45 @@ export async function planDataItems(ctx: RestoreContext, { archiveAll, archiveTa
 }
 
 /**
+ * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
+ * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
+ */
+export async function planDataItems(ctx: RestoreContext, { archiveAll, archiveTargets, instanceTargets }: DataTargets): Promise<void> {
+  const addData = await dataItemWriter(ctx)
+  const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
+
+  planDumpItems(ctx)
+
+  for (const entry of manifestData(ctx)) {
+    const archivedPath = typeof entry.path === 'string' ? entry.path : ''
+    const origin = typeof entry.origin === 'string' ? entry.origin : undefined
+    const workspace = typeof entry.workspace === 'string' ? entry.workspace : undefined
+    const target = matchTarget(origin, workspace, archivedPath)
+    if (target !== undefined) {
+      addData({ from: stagedData(ctx.staging, entry), archivedPath, target })
+      continue
+    }
+    planUnplacedDataItem(ctx, archiveAll, {
+      base: {
+        id: `data:${archivedPath}`,
+        label: archivedPath,
+        kind: 'data',
+        restorable: false,
+        note: null,
+        ...(workspace === undefined ? {} : { workspaceId: workspace }),
+      },
+      aliases: [`data:${archivedPath}`],
+      origin,
+      workspace,
+    })
+  }
+}
+
+/**
  * A dump is a restorable item so the selection can name it. Applying it writes nothing: the `load`
  * hook replays it after everything has landed.
  */
-function planDumpItems(ctx: RestoreContext, wanted: DataFilter['dump'] = () => true): void {
+export function planDumpItems(ctx: RestoreContext, wanted: (dump: { workspaceId: string, serverId: string }) => boolean = () => true): void {
   const { staging, manifest } = ctx
   const { addItem } = itemWriters(ctx)
 

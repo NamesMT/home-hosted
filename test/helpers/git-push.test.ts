@@ -19,6 +19,14 @@ describe('isSignedBy', () => {
     expect(isSignedBy('s3cret', reader({ 'x-hub-signature-256': `sha256=${sign(body)}` }), bytes('{"ref": "refs/heads/main"}'))).toBe(false)
   })
 
+  it('takes a form signed over its bytes, as GitHub does, or over the JSON in it, as Gitea does', () => {
+    const json = JSON.stringify({ ref: 'refs/heads/main', text: 'é & +' })
+    const form = bytes(new URLSearchParams({ payload: json }).toString())
+    const accepts = (signature: string, type = 'application/x-www-form-urlencoded') => isSignedBy('s3cret', reader({ 'content-type': type, 'x-hub-signature-256': `sha256=${signature}` }), form)
+    expect([accepts(sign(form)), accepts(sign(bytes(json)))]).toEqual([true, true])
+    expect([accepts(sign(bytes(json), 'other')), accepts(sign(bytes(''))), accepts(sign(bytes(json)), 'application/json')]).toEqual([false, false, false])
+  })
+
   it('refuses none, an empty one, and an empty secret', () => {
     expect(isSignedBy('s3cret', reader({}), body)).toBe(false)
     expect(isSignedBy('s3cret', reader({ 'x-hub-signature-256': '' }), body)).toBe(false)

@@ -250,6 +250,7 @@ The panel certificate.
 | `INVALID_SERVER` | 400 | the store refused the entry as written; the message names the field |
 | `WORKSPACE_EXISTS` | 409 | a workspace with that id already exists |
 | `INVALID_WORKSPACE` | 400 | the workspace registry refused the change (a bad id or label, or removing the only workspace) |
+| `BODY_INCOMPLETE` | 400 | the connection ended before the whole request body arrived; send it again |
 | `HOOK_REFUSED` | 401 | a push webhook's signature is wrong, or the server has no webhook. Paste the secret again, or replace it |
 | `NO_DEPLOY` | 400 | this server has no deploy steps — nothing to run. Add a `deploy` block to its entry |
 | `DEPLOY_RUNNING` | 409 | a deploy is already running for this server; wait for it, or stop the server to cancel it |
