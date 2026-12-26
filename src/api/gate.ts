@@ -7,7 +7,7 @@ import { DetailedError } from '@namesmt/utils'
 import { describeRoute } from 'hono-openapi'
 import { refusedSignIn } from '#src/api/auth/$.routes'
 import { parseCookies, serializeCookie } from '#src/helpers/cookies'
-import { noRoute } from '#src/helpers/error'
+import { noRoute, toErrorBody } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
 import { secretEqual } from '#src/helpers/secret-compare'
@@ -122,7 +122,8 @@ export function createGateRoute(deps: AppDeps) {
         const isComing = route.target === 'server' && deps.panel.wake(route.workspace, route.server) === 'starting'
         c.header('Retry-After', isComing ? '2' : '30')
         if (!(c.req.header('accept') ?? '').includes('text/html'))
-          throw new DetailedError(isComing ? `${host} is starting` : `${host} did not start`, { statusCode: 503, code: 'SERVER_ASLEEP' })
+          // Answered, not thrown: a program that keeps asking would fill the panel's log.
+          return c.json(toErrorBody(new DetailedError(isComing ? `${host} is starting` : `${host} did not start`, { statusCode: 503, code: 'SERVER_ASLEEP' })), 503)
         const name = escapeHtml(host)
         return c.html(isComing
           ? visitorPage(`Starting — ${name}`, `Starting ${name}`, '  <p>It was asleep. This page opens it as soon as it answers.</p>', '<meta http-equiv="refresh" content="2">')

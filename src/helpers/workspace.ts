@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import type { WorkspaceRuntime } from '#src/services/panel'
+import type { ServerView } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { routePath } from 'hono/route'
@@ -65,6 +66,32 @@ export function mayReadJobLogs(c: Context): boolean {
 /** Whether the account is limited at all, to workspaces or to servers: what the whole panel printed is not for it. */
 export function isLimited(c: Context): boolean {
   return workspaceLimit(c) !== null || !mayReadJobLogs(c)
+}
+
+/** The server as this caller may see it: what a server outside its limit printed, or ran, is left out. */
+export function readableView<T extends Omit<ServerView, 'config'>>(c: Context, workspaceId: string, view: T): T {
+  if (mayReadLog(c, workspaceId, view.id))
+    return view
+  const { lastStderr: _lastStderr, deploy, ...rest } = view
+  const { lastError: _deployError, ...lastDeploy } = deploy ?? { running: false }
+  return {
+    ...rest,
+    ...(deploy === undefined ? {} : { deploy: lastDeploy }),
+    lastError: view.lastError === null ? null : 'this account may not read what this server printed',
+    history: { ...view.history, events: view.history.events.map(event => ({ ...event, detail: '' })) },
+  } as T
+}
+
+/** How far a panel-wide answer is cut down for one caller. */
+export interface Reader {
+  /** The workspaces it may read; `null` for all. */
+  limit: string[] | null
+  isLimited: boolean
+  view: <T extends Omit<ServerView, 'config'>>(workspaceId: string, view: T) => T
+}
+
+export function readerOf(c: Context): Reader {
+  return { limit: workspaceLimit(c), isLimited: isLimited(c), view: (workspaceId, view) => readableView(c, workspaceId, view) }
 }
 
 export function limitAllows(limit: readonly string[] | null, workspaceId: string): boolean {

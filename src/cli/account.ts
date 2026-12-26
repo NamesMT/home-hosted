@@ -5,7 +5,7 @@ import { dim, fail, green, invocation, paint, printJson, promptHidden } from '#s
 import { commaList, durationMinutes, scopeList } from '#src/cli/values'
 import { accountIdProblem, API_TOKEN_SCOPES, generateAccountSecret } from '#src/config/secrets'
 import { isProgramAccount, SHARED_ACCOUNT_ID } from '#src/config/shared-account'
-import { TEMPORARY_ACCESS_MAX_MINUTES } from '#src/shared/api-scopes'
+import { opensAppsOnly, TEMPORARY_ACCESS_MAX_MINUTES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 
@@ -195,7 +195,7 @@ const accountSecretCommand = defineCommand({
 
 /** Refuses to take away the last account a person can sign in with. */
 function requireOtherSignIn(store: SecretsStore, id: string): void {
-  if (!store.listAccounts().some(account => account.id !== id && account.enabled && !isProgramAccount(account.id)))
+  if (!store.listAccounts().some(account => account.id !== id && account.enabled && !opensAppsOnly(account) && !isProgramAccount(account.id)))
     fail('that is the last account that can sign in — create another first, or the panel would have no way in')
 }
 

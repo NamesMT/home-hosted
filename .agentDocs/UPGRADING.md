@@ -8,7 +8,7 @@ update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand a
 
 ## 0.30.0
 
-**Give an account limited to certain servers their whole list if it reads logs.** The limit now covers logs and usage
+**Give an account limited to certain servers their whole list if it reads logs.** The limit now covers logs, error output and usage
 history too, and such an account reads no job logs.
 
 **Before downgrading, know that older releases open every route guarded by a sign-in or a network list.** They do not

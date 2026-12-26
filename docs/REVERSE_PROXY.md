@@ -103,7 +103,7 @@ home-hosted proxy edit jellyfin --open                           # everyone agai
 ```
 
 - **`signIn`** shows a sign-in page on the app's own hostname, with [two-step sign-in](./SECURITY.md) where the account
-  has it. The account needs the **`apps`** scope (`admin` includes it) and its workspace and server limits apply.
+  has it (an account sets that up in the panel, so one with only `apps` cannot). The account needs the **`apps`** scope (`admin` includes it) and its workspace and server limits apply.
   For someone who should open one app and nothing in the panel:
   `home-hosted account create sam --scope apps --servers jellyfin`. An account with a limit opens no `external` route.
 - **`networks`** lets addresses and ranges in with no sign-in. Without `signIn`, everyone else is refused. Behind a CDN or

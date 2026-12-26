@@ -49,7 +49,7 @@ export const errorHandler: HonoErrorHandler = (raw, c) => {
   return c.json(body, status)
 }
 
-function toErrorBody(error: unknown): ApiErrorBody {
+export function toErrorBody(error: unknown): ApiErrorBody {
   // Hono's own 400s (malformed JSON, an unparsable form) are client input.
   if (error instanceof HTTPException)
     return { message: error.message, code: error.status === 400 ? 'INVALID_INPUT' : 'HTTP_EXCEPTION' }

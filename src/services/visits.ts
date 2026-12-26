@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { logger } from '#src/helpers/logger'
 import { errorMessage } from '#src/shared/error-message'
+import { routeHostKey } from '#src/shared/proxy-form'
 import { serverKey } from '#src/shared/server-key'
 
 /**
@@ -59,6 +60,9 @@ export class Visits {
     const view = supervisor?.views().find(({ id }) => id === serverId)
     if (supervisor === undefined || view === undefined || !waitsForVisit(view.config))
       return 'unknown'
+    // The panel gave up on it: its owner has to look, not the next visitor.
+    if (view.stoppedByPanel === true)
+      return 'failed'
     const hasFailed = view.status === 'crashed' || view.status === 'conflict'
     const isUp = view.status === 'running'
     if ((view.status !== 'stopped' && !hasFailed && !isUp) || view.deploy?.running === true)
@@ -105,7 +109,7 @@ export class Visits {
       const needed = new Set(views.filter(view => view.status !== 'stopped' && view.status !== 'crashed').flatMap(view => view.config.dependsOn))
       return views.flatMap((view) => {
         const key = serverKey(workspaceId, view.id)
-        const hosts = routes.filter(route => route.workspace === workspaceId && route.server === view.id).map(route => route.host)
+        const hosts = routes.filter(route => route.workspace === workspaceId && route.server === view.id).map(route => routeHostKey(route.host))
         const { onDemand } = view.config
         // With no route served, no visit could start it again; what another running server needs is in use.
         if (onDemand == null || view.status !== 'running' || view.deploy?.running === true || hosts.length === 0 || needed.has(view.id)) {

@@ -7,7 +7,7 @@ import { accountIdProblem, API_TOKEN_SCOPES } from '#src/config/secrets'
 import { parseCookies } from '#src/helpers/cookies'
 import { logger } from '#src/helpers/logger'
 import { newRecoveryCodes, newTotpSecret, recoveryHash, totpStep } from '#src/helpers/totp'
-import { withTemporaryScopes } from '#src/shared/api-scopes'
+import { opensAppsOnly, withTemporaryScopes } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 
 export const SESSION_COOKIE = 'hh_session'
@@ -371,7 +371,7 @@ export class AuthService {
       return checked
     const { account } = checked
     // Nothing in the panel answers it, so a session would only show errors.
-    if (withTemporaryScopes(account).scopes.every(scope => scope === 'apps'))
+    if (opensAppsOnly(withTemporaryScopes(account)))
       return { ok: false, status: 401, code: 'LOGIN_FAILED', error: `the account "${account.id}" opens apps behind the reverse proxy, not this panel` }
 
     const config = this.getConfig()
@@ -429,7 +429,7 @@ export class AuthService {
       }
     }
 
-    if (!this.secrets.anyAccountEnabled) {
+    if (door === 'panel' && !this.secrets.anyAccountEnabled) {
       return { ok: false, status: 409, code: 'LOGIN_FAILED', error: 'no account can sign in yet' }
     }
 

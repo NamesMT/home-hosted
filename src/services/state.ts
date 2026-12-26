@@ -1,4 +1,5 @@
 import type { GlobalSettingsStore } from '#src/config/settings'
+import type { Reader } from '#src/helpers/workspace'
 import type { AuthService } from '#src/services/auth'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { TlsStore } from '#src/services/tls'
@@ -96,13 +97,15 @@ export function buildWorkspaceView(source: WorkspaceViewSource): WorkspaceView {
 }
 
 /**
- * The whole-panel snapshot, cut down to the workspaces a credential may read. The scope guard only
- * checks routes that name a workspace, and this one names none. `limit === null` returns it untouched.
+ * The whole-panel snapshot, cut down to what a credential may read. The scope guard only checks
+ * routes that name a workspace, and this one names none.
  */
-export function narrowStateFor(state: AppState, limit: string[] | null, isLimited = limit !== null): AppState {
+export function narrowStateFor(state: AppState, { limit, isLimited, view }: Reader): AppState {
   if (!isLimited)
     return state
-  const workspaces = state.workspaces.filter(workspace => limitAllows(limit, workspace.id))
+  const workspaces = state.workspaces
+    .filter(workspace => limitAllows(limit, workspace.id))
+    .map(workspace => ({ ...workspace, servers: workspace.servers.map(server => view(workspace.id, server)) }))
   return {
     ...state,
     workspaces,

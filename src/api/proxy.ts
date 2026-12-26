@@ -25,7 +25,7 @@ import {
 } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
-import { routeKey } from '#src/shared/proxy-form'
+import { routeBefore } from '#src/shared/proxy-form'
 import { validateProxyConfig } from '#src/shared/proxy-validate'
 
 const patchQuery = lazy(() => type({ 'ifRoutes?': 'string' }).onUndeclaredKey('reject'))
@@ -49,7 +49,7 @@ function keepAccess(current: ProxyRoute[], sent: NonNullable<ProxyPatch['routes'
   return sent.map(({ access, ...route }) => {
     if (access !== undefined)
       return access === null ? route : { ...route, access }
-    const stored = current.find(entry => entry.id === route.id) ?? current.find(entry => routeKey(entry) === routeKey({ host: route.host, path: route.path ?? '' }))
+    const stored = routeBefore(current, sent, route)
     return stored?.access === undefined ? route : { ...route, access: stored.access }
   })
 }

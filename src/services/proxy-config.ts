@@ -213,7 +213,7 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   const plain = routes.filter(route => route.tls === 'off')
   const suffix = config.httpsPort === 443 ? '' : `:${config.httpsPort}`
 
-  const counted = [...new Set(input.routes.filter(route => route.onDemand !== undefined).map(route => route.host))]
+  const counted = [...new Set(input.routes.filter(route => route.onDemand !== undefined).map(route => routeHostKey(route.host)))]
 
   /** The app, behind whatever guards it. */
   const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), ...(route.onDemand?.asleep === true ? wakeHandlers(route, input.gate) : [...countVisit(route), proxyHandler(route, counted.length > 0)])], terminal: true })

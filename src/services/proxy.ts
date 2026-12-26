@@ -220,7 +220,11 @@ export class ProxyService {
   servedRoutes(): readonly ProxyRoute[] {
     if (!this.config.enabled || this.engineDiffers || this.status().state !== 'running' || !fs.existsSync(this.options.configPath))
       return []
-    return fs.readFileSync(this.options.configPath, 'utf8') === configText(this.render(this.withheld().routes)) ? this.config.routes : []
+    const { routes: withheld } = this.withheld()
+    if (fs.readFileSync(this.options.configPath, 'utf8') !== configText(this.render(withheld)))
+      return []
+    const served = new Set(this.engineRoutes(withheld).map(({ id }) => id))
+    return this.config.routes.filter(({ id }) => served.has(id))
   }
 
   /** Requests in progress by upstream address; `null` when the engine does not answer. */

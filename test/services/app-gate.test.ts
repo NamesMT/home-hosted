@@ -80,3 +80,8 @@ it('tells an address or a range from anything else', () => {
   for (const network of ['', 'lan', '10.0.0', '10.0.0.0/33', '10.0.0.256', '192.168.01.0/24', '10.0.0.0/08', 'fe80::1/064', '10.0.0.0/8/8', '10.0.0.0.', 'fd00::/129', 'fe80::1%eth0', '1.2.3.4/', ':::'])
     expect(isNetwork(network), network).toBe(false)
 })
+
+it('refuses only visitors from outside the listed networks', () => {
+  const [guard] = guardHandlers({ id: 'app', access: { networks: ['10.0.0.0/8'] } }, undefined) as any[]
+  expect(guard.routes).toMatchObject([{ match: [{ not: [{ remote_ip: { ranges: ['10.0.0.0/8'] } }] }], handle: [{ status_code: 403 }] }])
+})

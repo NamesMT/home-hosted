@@ -65,6 +65,13 @@ describe('a server started by its visitors', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
+  it('is left to its owner once the panel gave up on it', () => {
+    const { visits, start, view } = setup({ status: 'stopped' })
+    Object.assign(view, { stoppedByPanel: true })
+    expect(visits.wake('default', 'wiki')).toBe('failed')
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it.each([{ onDemand: null }, { enabled: false }])('is not started with %o', (overrides) => {
     const { visits, start } = setup({ status: 'stopped', ...overrides })
     expect(visits.wake('default', 'wiki')).toBe('unknown')
@@ -81,6 +88,14 @@ describe('a server started by its visitors', () => {
     expect(stop).not.toHaveBeenCalled()
     await visits.tick(20 * MINUTE)
     expect(stop).toHaveBeenCalledExactlyOnceWith('wiki', { actor: 'policy' })
+  })
+
+  it('counts the visits of a hostname however the route spells it', async () => {
+    const { visits, stop, visit } = setup({ routes: [{ enabled: true, target: 'server', workspace: 'default', server: 'wiki', host: 'Wiki.LAN' }] })
+    await visits.tick(MINUTE)
+    visit()
+    await visits.tick(12 * MINUTE)
+    expect(stop).not.toHaveBeenCalled()
   })
 
   it('keeps running while a connection is open or the engine does not say', async () => {

@@ -10,7 +10,7 @@ import { readStateFile } from '#src/helpers/config-text'
 import { fileStatKey } from '#src/helpers/file-identity'
 import { logger } from '#src/helpers/logger'
 import { waitForStateLock } from '#src/helpers/restore-lock'
-import { API_TOKEN_SCOPES, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
+import { API_TOKEN_SCOPES, opensAppsOnly, PANEL_WIDE_SCOPES } from '#src/shared/api-scopes'
 import { errorMessage } from '#src/shared/error-message'
 import { passwordLength, WEAK_PASSWORD_LENGTH } from '#src/shared/password-policy'
 import { isRecord } from '#src/shared/shape'
@@ -736,8 +736,9 @@ export class SecretsStore {
     return this.verifyAccountSecret(record.id, LEGACY_DEFAULT_PASSWORD) ? LEGACY_DEFAULT_PASSWORD : null
   }
 
+  /** Whether someone can get into the panel. */
   get anyAccountEnabled(): boolean {
-    return this.accounts.some(entry => entry.enabled)
+    return this.accounts.some(entry => entry.enabled && !opensAppsOnly(entry))
   }
 
   /** One writer for every mutation, clearing the legacy fields so a migration cannot resurrect a revoked credential. */

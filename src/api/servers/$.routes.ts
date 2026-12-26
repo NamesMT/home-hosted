@@ -17,7 +17,7 @@ import { logger } from '#src/helpers/logger'
 import { ERROR_RESPONSES, jsonBody, sseResponse } from '#src/helpers/openapi'
 import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
-import { workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
+import { readableView, workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
 import { serverKey } from '#src/services/events'
 import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverUsageSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema, usageQuerySchema } from '#src/shared/contracts'
@@ -61,6 +61,7 @@ async function freeServerPort(runtime: WorkspaceRuntime, id: string) {
 }
 
 export function createServersRoute(deps: AppDeps) {
+  const viewsOf = (c: Context, runtime: WorkspaceRuntime) => runtime.supervisor.views().map(view => readableView(c, runtime.id, view))
   /** The 404 for a missing id, naming the workspaces the caller may see that do declare it. */
   const unknownHere = (c: Context, id: string) => unknownServerError(id, workspacesDeclaring(deps.panel, id, workspaceLimit(c)))
 
@@ -75,7 +76,7 @@ export function createServersRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json({ servers: runtime.supervisor.views() })
+        return c.json({ servers: viewsOf(c, runtime) })
       },
     )
 
@@ -173,7 +174,7 @@ export function createServersRoute(deps: AppDeps) {
         const runtime = workspaceOf(c, deps)
         // The caller's actor, never `boot`: history says who brought these up.
         await runtime.supervisor.startAll(requestOrigin(c, deps.auth))
-        return c.json({ servers: runtime.supervisor.views() })
+        return c.json({ servers: viewsOf(c, runtime) })
       },
     )
 
@@ -188,7 +189,7 @@ export function createServersRoute(deps: AppDeps) {
       async (c) => {
         const runtime = workspaceOf(c, deps)
         await runtime.supervisor.stopAll({ withPersistent: c.req.valid('query').withPersistent ?? false, ...requestOrigin(c, deps.auth) })
-        return c.json({ servers: runtime.supervisor.views() })
+        return c.json({ servers: viewsOf(c, runtime) })
       },
     )
 
@@ -203,7 +204,7 @@ export function createServersRoute(deps: AppDeps) {
         const server = runtime.supervisor.views().find(entry => entry.id === id)
         if (!server)
           throw unknownHere(c, id)
-        return c.json({ server })
+        return c.json({ server: readableView(c, runtime.id, server) })
       },
     )
 

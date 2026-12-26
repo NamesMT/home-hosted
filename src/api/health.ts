@@ -7,6 +7,7 @@ import { homeFingerprint } from '#src/helpers/paths'
 import { requestIdentity } from '#src/middleware/auth'
 import { localControlRefusal } from '#src/middleware/local-control'
 import { isOwnAddressRequest } from '#src/middleware/loopback'
+import { opensAppsOnly } from '#src/shared/api-scopes'
 import { healthResponseSchema } from '#src/shared/contracts'
 import { needsAttention } from '#src/shared/server-attention'
 
@@ -45,7 +46,7 @@ export function createHealthRoute(deps: AppDeps) {
         const local = localControlRefusal(c, deps.runtimeToken) === null
         const { authenticated: isKnown, account } = requestIdentity(c, deps.auth)
         // An account that only opens apps learns nothing about the panel.
-        const authenticated = local || (isKnown && account?.scopes.every(scope => scope === 'apps') !== true)
+        const authenticated = local || (isKnown && (account === undefined || !opensAppsOnly(account)))
 
         return c.json({
           status: broken.length > 0 ? 'degraded' : 'ok',
