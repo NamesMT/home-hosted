@@ -1,6 +1,35 @@
 # Changelog
 
 
+## v0.30.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.29.0...v0.30.0)
+
+### 🚀 Enhancements
+
+- **proxy:** A sign-in or a network list in front of any proxied app, and an `apps` scope for who may only open apps ([dfba3ca3](https://github.com/NamesMT/home-hosted/commit/dfba3ca3))
+- **servers:** Start a server on its first visit and stop it when idle ([c6f08ec3](https://github.com/NamesMT/home-hosted/commit/c6f08ec3))
+- **ui:** App sign-in, the apps scope and start on first visit in both UIs ([d2e7c20e](https://github.com/NamesMT/home-hosted/commit/d2e7c20e))
+
+### 🩹 Fixes
+
+- **accounts,usage,ui:** A server limit covers logs and usage, usage survives a kill and a removal, and a stale alerts page saves only its own change ([b4925c64](https://github.com/NamesMT/home-hosted/commit/b4925c64))
+- **proxy,auth:** Close what the review of app sign-in and waking found ([df804e71](https://github.com/NamesMT/home-hosted/commit/df804e71))
+- **accounts,proxy,servers:** Close what the second review found ([641e7b71](https://github.com/NamesMT/home-hosted/commit/641e7b71))
+- **proxy:** Answer a stranger's sign-in request as a path that does not exist ([020d75b9](https://github.com/NamesMT/home-hosted/commit/020d75b9))
+
+### 📖 Documentation
+
+- **media:** Refresh the README media for v0.29.0 ([6a0bad0d](https://github.com/NamesMT/home-hosted/commit/6a0bad0d))
+
+### ✅ Tests
+
+- **backups:** Wait out a pass that is still cleaning up ([9dbf55b7](https://github.com/NamesMT/home-hosted/commit/9dbf55b7))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.29.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.28.0...v0.29.0)

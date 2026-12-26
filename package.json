@@ -1,7 +1,7 @@
 {
   "name": "home-hosted",
   "type": "module",
-  "version": "0.29.0",
+  "version": "0.30.0",
   "packageManager": "pnpm@12.29.0",
   "description": "Control panel for the servers you self-host: supervision, restarts, port conflicts, health and logs on one page — with an API and an agent skill so scripts and AI agents manage the same servers.",
   "mcpName": "io.github.NamesMT/home-hosted",
@@ -231,6 +231,9 @@
       "Expect a message when an account, a sign-in setting or a proxy route changes; switch off `onAccess` where you do not want it.",
       "When you restore a backup on a machine with other paths, read the plan for folders it leaves out.",
       "Use an account with `admin` to install a UI from the panel."
+    ],
+    "0.30.0": [
+      "Give an account limited to certain servers their whole list if it reads logs."
     ]
   }
 }
