@@ -3,7 +3,9 @@ import type { ProxyUpstreamRoute } from '#src/services/proxy-config'
 import type { ProxyCertificateState, ProxyRoute, ProxyRouteStatus } from '#src/shared/contracts'
 import { dialHost } from '#src/helpers/bind'
 import { dialsPanel } from '#src/services/exposure'
+import { isGateUpstream } from '#src/services/proxy-gate'
 import { canonicalRoutePath, routeHostKey, routeKey, upstreamTarget } from '#src/shared/proxy-form'
+import { isNetwork } from '#src/shared/proxy-validate'
 
 /** What each route of the table dials right now, and which of them the engine is given. */
 
@@ -48,6 +50,14 @@ export function resolveRoutes(table: readonly ProxyRoute[], sources: RouteSource
       return { route, status: 'error', upstream: null, upstreamTls: false, message: `"${route.id}" ${reason}` }
     }
 
+    const wrong = route.access?.networks?.find(network => !isNetwork(network))
+    if (wrong !== undefined)
+      return { route, status: 'error', upstream: null, upstreamTls: false, message: `"${route.id}" is limited to "${wrong}", which is not an address or a range` }
+
+    // Nothing could ask who the visitor is, and an unasked question must not open the app.
+    if (route.access?.signIn === true && !sources.control().port)
+      return { route, status: 'no-upstream', upstream: null, upstreamTls: false, message: 'the control panel, which signs visitors in, is not listening' }
+
     if (route.target === 'external') {
       const parsed = upstreamTarget(route.url)
       if (parsed === null)
@@ -80,6 +90,7 @@ export function engineRoutes(resolved: readonly ResolvedRoute[], certificateFor:
     .map((entry) => {
       const certificate = certificateFor(entry.route)
       return {
+        id: entry.route.id,
         host: routeHostKey(entry.route.host),
         path: canonicalRoutePath(entry.route.path),
         dial: entry.upstream!,
@@ -89,6 +100,7 @@ export function engineRoutes(resolved: readonly ResolvedRoute[], certificateFor:
         // A name whose certificate is not there yet gets a rendered page on the
         // cleartext side instead of a redirect into a handshake that cannot finish.
         certificateReady: certificate.state === 'issued' || certificate.state === 'local' || certificate.state === 'uploaded',
+        ...(entry.route.access === undefined ? {} : { access: entry.route.access }),
       }
     })
 }
@@ -114,7 +126,9 @@ export function documentUpstreams(document: unknown): Array<{ dial: string, host
     const own = Array.isArray(match) ? match.flatMap(entry => (entry as { host?: string[] } | null)?.host ?? []) : []
     const names = own.length > 0 ? own : hosts
     if (Array.isArray(upstreams)) {
-      for (const upstream of upstreams as Array<{ dial?: unknown } | null>) {
+      // It leads to a few fixed routes for the engine, not to the panel.
+      const served = isGateUpstream(node) ? [] : upstreams
+      for (const upstream of served as Array<{ dial?: unknown } | null>) {
         if (typeof upstream?.dial === 'string')
           found.push({ dial: upstream.dial, hosts: names })
       }

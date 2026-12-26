@@ -25,6 +25,7 @@ import {
 } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 import { lazy } from '#src/shared/lazy'
+import { routeKey } from '#src/shared/proxy-form'
 import { validateProxyConfig } from '#src/shared/proxy-validate'
 
 const patchQuery = lazy(() => type({ 'ifRoutes?': 'string' }).onUndeclaredKey('reject'))
@@ -38,6 +39,19 @@ function candidateConfig(current: ProxyConfig, patch: Record<string, unknown>): 
   if (parsed instanceof type.errors)
     throw new DetailedError(parsed.summary, { statusCode: 400, code: 'INVALID_PROXY' })
   return parsed
+}
+
+/**
+ * Rows from a client that does not know `access` leave it out, and saving them as sent would open a guarded
+ * app. So a stored rule stays until it is `null`.
+ */
+function keepAccess(current: ProxyRoute[], sent: NonNullable<ProxyPatch['routes']>): ProxyRoutePatch[] {
+  return sent.map(({ access, ...route }) => {
+    if (access !== undefined)
+      return access === null ? route : { ...route, access }
+    const stored = current.find(entry => entry.id === route.id) ?? current.find(entry => routeKey(entry) === routeKey({ host: route.host, path: route.path ?? '' }))
+    return stored?.access === undefined ? route : { ...route, access: stored.access }
+  })
 }
 
 /** Key-order-independent equality for two stored routes. */
@@ -131,9 +145,8 @@ export function createProxyRoute(deps: AppDeps) {
   const save = async (c: Context, sent: ProxyPatch): Promise<string | null> => {
     // A workspace limit confines the rows of the route table, not the engine's own knobs.
     const limit = workspaceLimit(c)
-    const patch = limit !== null && sent.routes !== undefined
-      ? { ...sent, routes: limitedRoutes(proxy().config.routes, sent.routes, limit) }
-      : sent
+    const routes = sent.routes === undefined ? undefined : keepAccess(proxy().config.routes, sent.routes)
+    const patch = routes === undefined ? sent : { ...sent, routes: limit === null ? routes : limitedRoutes(proxy().config.routes, routes, limit) }
     guard(candidateConfig(proxy().config, patch))
 
     try {
@@ -176,7 +189,7 @@ export function createProxyRoute(deps: AppDeps) {
       describeRoute({
         tags: ['proxy'],
         summary: 'Change the reverse proxy settings or its route table',
-        description: 'A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer\'s `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client\'s, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`).',
+        description: 'A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer\'s `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client\'s, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`). A route sent without `access` keeps the stored one; `null` opens it.',
         responses: { 200: { description: 'Saved; `applyError` is set when the engine did not apply it', content: jsonBody(proxyViewSchema) }, 400: ERROR_RESPONSES[400], 403: { description: 'A workspace-limited account named a route it cannot own (`TOKEN_SCOPE`)' }, 409: ERROR_RESPONSES[409] },
       }),
       validate('query', patchQuery),

@@ -12,9 +12,10 @@
  *   Start, stop, restart and deploy can be limited to named servers (`servers` on a credential), which is what an agent diagnosing needs;
  * - `config` — server, workspace and settings writes, and backups;
  * - `proxy` — the reverse proxy: the engine, its routes and its certificates;
+ * - `apps` — open the apps a proxy route guards with a sign-in, and nothing in the panel;
  * - `admin` — everything, including tokens, the password, UI install and restoring secrets.
  */
-export const API_TOKEN_SCOPES = ['read', 'logs', 'lifecycle', 'config', 'proxy', 'admin'] as const
+export const API_TOKEN_SCOPES = ['read', 'logs', 'lifecycle', 'config', 'proxy', 'apps', 'admin'] as const
 export type ApiTokenScope = typeof API_TOKEN_SCOPES[number]
 
 /** Scopes with no per-workspace meaning: granting either grants the whole panel whatever `workspaces` says. */

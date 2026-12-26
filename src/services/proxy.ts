@@ -1,10 +1,12 @@
 import type { GlobalSettingsStore } from '#src/config/settings'
 import type { ProxyAdminTransport, ProxyEngine } from '#src/providers/proxy'
 import type { ChallengeAccount } from '#src/services/acme-challenge'
+import type { GateSecrets } from '#src/services/app-gate'
 import type { ControlEndpoint } from '#src/services/control-server'
 import type { ServedCertificate } from '#src/services/proxy-certificates/certificates'
 import type { ProxyConfigInput, ProxyUpstreamRoute } from '#src/services/proxy-config'
 import type { ChallengeAuth } from '#src/services/proxy-dns01'
+import type { GateEndpoint } from '#src/services/proxy-gate'
 import type { ResolvedRoute } from '#src/services/proxy-routes'
 import type {
   ProxyCertificateState,
@@ -24,13 +26,14 @@ import { DetailedError } from '@namesmt/utils'
 import { writeFileAtomic } from '#src/helpers/atomic'
 import { dialHost } from '#src/helpers/bind'
 import { logger } from '#src/helpers/logger'
-import { ensureStateDir, proxyChallengeAuthPath } from '#src/helpers/paths'
+import { ensureStateDir, proxyChallengeAuthPath, proxyGateSecretsPath } from '#src/helpers/paths'
 import {
   nannySpecPath,
   sweepNannySpecs,
 } from '#src/providers/nanny'
 import { proxyEngine, proxyEngineInfos } from '#src/providers/proxy'
 import { adminRequest, engineMessage } from '#src/providers/proxy/admin'
+import { gateSecrets } from '#src/services/app-gate'
 import { dialsPanel, primeUpstreamResolutions, primeUpstreams } from '#src/services/exposure'
 import { chooseAdmin, readAdmin, unixAdmin } from '#src/services/proxy-admin'
 import { CertificateDesk } from '#src/services/proxy-certificates/certificates'
@@ -65,6 +68,8 @@ export interface ProxyServiceOptions {
   engineCommandTimeoutMs?: number
   /** Where the engine's DNS-01 credentials live, 0600. */
   challengeAuthPath?: string
+  /** Where the secrets of the sign-in in front of apps live, 0600. */
+  gateSecretsPath?: string
   /** JSONL directory the nanny writes into; the panel's own `.hh/.logs`. */
   logDir: string
   /** Where the uploaded PEM pairs live, one `<id>.crt.pem`/`<id>.key.pem` per entry. */
@@ -109,6 +114,7 @@ export class ProxyService {
   /** Names a configuration posted since `configPath` was written may serve the panel at. */
   private readonly postedPanelHosts = new Set<string>()
 
+  private gate: GateSecrets | null = null
   private readonly certificates: CertificateDesk
   private readonly accounts: DnsAccounts
   private readonly binary: EngineBinary
@@ -192,6 +198,18 @@ export class ProxyService {
 
   challengeAuth(): ChallengeAuth {
     return challengeAuth(this.options.challengeAuthPath ?? proxyChallengeAuthPath)
+  }
+
+  gateSecrets(): GateSecrets {
+    return this.gate ??= gateSecrets(this.options.gateSecretsPath ?? proxyGateSecretsPath)
+  }
+
+  /** Where the engine asks who a visitor is, once a route needs it. */
+  private gateInput(routes: readonly Pick<ProxyUpstreamRoute, 'access'>[]): GateEndpoint | undefined {
+    if (!routes.some(route => route.access?.signIn === true))
+      return undefined
+    const { bindHost, port, protocol } = this.options.control()
+    return { dial: `${dialHost(bindHost)}:${port}`, tls: protocol === 'https', secret: this.gateSecrets().engine }
   }
 
   /** The DNS-01 renderer input: one policy per account, since an engine policy carries one provider. */
@@ -598,6 +616,7 @@ export class ProxyService {
     // take the panel's routes off a running engine without waiting for a route change.
     return this.resolveRoutes()
       .map(({ route, status, upstream, upstreamTls, skipVerify }) => `${route.id}:${this.certificateFor(route).state}:${status}:${upstream ?? ''}:${upstreamTls}:${skipVerify === true}`)
+      .concat(Object.values(this.gateInput(this.config.routes) ?? {}).slice(0, 2).join(':'))
       .concat(this.withheld().blocked === null ? [] : ['exposure-blocked'])
       .concat(this.servesUnguardedPanel() ? [SERVES_UNGUARDED_PANEL] : [])
       .join('|')
@@ -737,6 +756,7 @@ export class ProxyService {
       manual: this.certificates.manualPairs(),
       acme: this.acmeAccount(routes),
       dns01: this.dns01Input(routes),
+      gate: this.gateInput(routes),
       routes,
     })
   }

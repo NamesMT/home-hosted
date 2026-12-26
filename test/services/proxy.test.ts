@@ -133,6 +133,7 @@ async function harness(overrides: Partial<ProxyServiceOptions> = {}): Promise<Ha
     stateDir: path.join(dir, 'state'),
     adminPath: path.join(dir, 'state', 'admin.json'),
     challengeAuthPath: path.join(dir, 'state', 'challenge.json'),
+    gateSecretsPath: path.join(dir, 'state', 'gate.json'),
     logDir: path.join(dir, 'logs'),
     tlsDir: path.join(dir, 'tls'),
     control: () => ({ host: 'local', port: 3999, bindHost: '127.0.0.1', url: 'http://127.0.0.1:3999', protocol: 'http' }),
@@ -180,7 +181,7 @@ function writeStubEngine(enginePath: string, modules: string[]): void {
 
 describe('dNS-01 policy grouping', () => {
   function upstream(host: string, tls: 'auto' | 'off' | 'manual' = 'auto') {
-    return { host, path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls, certificateReady: true }
+    return { id: host, host, path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls, certificateReady: true }
   }
 
   const accounts: Record<string, { workspaceId: string, accountId: string, provider: string }> = {
@@ -344,9 +345,9 @@ describe('which account answers a challenge', () => {
   it('leaves a local-only name out of the DNS-01 policy', () => {
     const policies = groupDns01Policies(
       [
-        { host: 'git.example.com', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto', certificateReady: true },
-        { host: 'gitea.lan', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto', certificateReady: true },
-        { host: '127.0.0.1', path: '', dial: '127.0.0.1:6010', upstreamTls: false, tls: 'auto', certificateReady: true },
+        { id: 'git', host: 'git.example.com', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto', certificateReady: true },
+        { id: 'gitea', host: 'gitea.lan', path: '', dial: '127.0.0.1:3000', upstreamTls: false, tls: 'auto', certificateReady: true },
+        { id: 'ip', host: '127.0.0.1', path: '', dial: '127.0.0.1:6010', upstreamTls: false, tls: 'auto', certificateReady: true },
       ],
       () => ({ workspaceId: 'default', accountId: 'cf', provider: 'cloudflare' }),
     )

@@ -474,6 +474,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     stateDir: path.join(hhDir, '.proxy', 'state'),
     adminPath: path.join(hhDir, '.proxy', 'state', 'admin.json'),
     challengeAuthPath: path.join(hhDir, '.proxy', 'state', 'challenge.json'),
+    gateSecretsPath: path.join(hhDir, '.proxy', 'state', 'gate.json'),
     logDir: path.join(hhDir, '.logs'),
     tlsDir: path.join(hhDir, '.proxy', 'tls'),
     control: () => endpoint,

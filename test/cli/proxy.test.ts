@@ -38,6 +38,18 @@ describe('proxy routes', () => {
     expect(await (await patch('ifRoutes=x')).json()).toMatchObject({ code: 'ROUTES_CHANGED' })
   })
 
+  it('guards a route with --sign-in and --networks, adds to a rule it has, and opens it with --open', async () => {
+    const { proxy } = await panel()
+    const edit = async (...flags: string[]) => await runCli(['proxy', 'edit', 'nas', ...flags])
+    expect((await edit('--sign-in')).stdout).toContain('opens for signed-in accounts')
+    expect((await edit('--networks', '192.168.1.0/24, 10.0.0.1')).status).toBe(0)
+    expect(proxy.config.routes[0]!.access).toEqual({ signIn: true, networks: ['192.168.1.0/24', '10.0.0.1'] })
+    expect((await edit('--open', '--sign-in')).status).toBe(1)
+    expect((await edit('--no-sign-in')).status).toBe(1)
+    expect((await edit('--open')).status).toBe(0)
+    expect(proxy.config.routes[0]).not.toHaveProperty('access')
+  })
+
   it('refuses an empty path, and takes / for the whole host', async () => {
     const { proxy } = await panel()
     proxy.update({ routes: [{ ...NAS, path: 'admin' }] })

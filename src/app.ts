@@ -21,6 +21,7 @@ import { createControlRoute } from '#src/api/control'
 import { createDdnsRoute } from '#src/api/ddns'
 import { createDeployHookRoute } from '#src/api/deploy-hook'
 import { createEventsRoute } from '#src/api/events'
+import { createGateRoute } from '#src/api/gate'
 import { createHealthRoute } from '#src/api/health'
 import { createJobsRoute } from '#src/api/jobs'
 import { createLocalApiRoute } from '#src/api/local-api'
@@ -111,6 +112,9 @@ export function createRootApp(deps: AppDeps) {
 
     // The engine's DNS-01 channel: loopback-only, behind credentials the panel generates.
     .route('/_acme', createAcmeChallengeRoute(deps))
+
+    // Who a visitor of a guarded app is: answered to the engine alone.
+    .route('/_gate', createGateRoute(deps))
 
     // A Git host's push webhook: no account, but a signature with that server's own secret.
     .route('/_hook', createDeployHookRoute(deps))

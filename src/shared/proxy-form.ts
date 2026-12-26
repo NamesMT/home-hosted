@@ -293,6 +293,11 @@ export function routeTlsSource(route: Pick<ProxyRoute, 'tls' | 'host'>): 'plain'
   return isPublicHost(route.host) ? 'public' : 'local'
 }
 
+/** Who a route opens for, in one line; `null` for everyone. */
+export function accessSummary(access: ProxyRoute['access'], signedIn = 'signed-in accounts'): string | null {
+  return access === undefined ? null : [...access.signIn === true ? [signedIn] : [], ...access.networks ?? []].join(', ')
+}
+
 /** Where a route answers: TLS off means the plain port, and a standard port stays out of the URL. */
 export function routeUrl(route: Pick<ProxyRoute, 'host' | 'path' | 'tls'>, httpPort: number, httpsPort: number): string | null {
   const host = route.host.trim()
@@ -321,13 +326,19 @@ export function routesPatch(
   filled?: readonly ProxyRoute[],
 ): ProxyRoutePatch[] | null {
   if (filled === undefined)
-    return routesEqual(current, drafts) ? null : toProxyRoutes(drafts)
-  return mergeReplacedList({
+    return routesEqual(current, drafts) ? null : openedRoutes(current, toProxyRoutes(drafts))
+  const merged = mergeReplacedList({
     filled: filled.map(toRouteWire),
     draft: toProxyRoutes(drafts),
     live: current.map(toRouteWire),
     key: route => route.id,
   })
+  return merged === null ? null : openedRoutes(current, merged)
+}
+
+/** The panel keeps a rule it is not told about, so one taken away is said. */
+function openedRoutes(current: readonly ProxyRoute[], sent: ProxyRoutePatch[]): ProxyRoutePatch[] {
+  return sent.map(route => route.access === undefined && current.some(stored => stored.id === route.id && stored.access !== undefined) ? { ...route, access: null } : route)
 }
 
 /** Routes both this form and another client changed: a merge cannot keep both edits, so the save refuses. */
@@ -395,6 +406,7 @@ function toRouteWire(route: ProxyRoute): ProxyRoutePatch {
     dnsAccount: route.dnsAccount,
     // Sent only when set: a route that never opted out stays without the key.
     ...(route.upstreamSkipVerify === undefined ? {} : { upstreamSkipVerify: route.upstreamSkipVerify }),
+    ...(route.access === undefined ? {} : { access: route.access }),
   }
 }
 

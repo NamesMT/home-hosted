@@ -6,6 +6,14 @@ oldest first, above the changelog in the GitHub release body. One bold sentence 
 release with nothing to act on has no section. Panels show the bold sentences as plain text in their
 update notice ([RELEASING.md](RELEASING.md#upgrade-notes)), so each must stand alone.
 
+## 0.30.0
+
+**Give an account limited to certain servers their whole list if it reads logs.** The limit now covers logs and usage
+history too, and such an account reads no job logs.
+
+**Before downgrading, know that older releases open every route guarded by a sign-in or a network list.** They do not
+know the rule and ignore it, and they read an account that has only the `apps` scope as one with `read`.
+
 ## 0.29.0
 
 **In a script, clear a proxy route's path with `proxy edit <id> --path /`.** `--path ""` is now refused, because an

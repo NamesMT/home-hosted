@@ -4,15 +4,16 @@
  *
  * A write the panel saved but the engine did not apply (`applyError`) says so and exits 1.
  */
-import type { ProxyPatch, ProxyRoute, ProxyView } from '#src/shared/contracts'
+import type { ProxyPatch, ProxyRoute, ProxyRoutePatch, ProxyView } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { parseEntryRef } from '#src/cli/entry-ref'
 import { bold, confirmed, dim, fail, green, invocation, paint, printJson, refusal } from '#src/cli/io'
 import { answered, panelApi, requirePanelApi } from '#src/cli/panel-api'
-import { decimalPort } from '#src/cli/values'
+import { commaList, decimalPort } from '#src/cli/values'
 import { routesTag } from '#src/helpers/routes-tag'
 import { shellQuote } from '#src/helpers/shell'
+import { accessSummary } from '#src/shared/proxy-form'
 
 const WHY = 'the panel owns the routes and the engine'
 const jsonArg = { type: 'boolean', description: 'print one document on stdout' } as const
@@ -33,7 +34,7 @@ async function patchProxy(body: ProxyPatch): Promise<ProxyView> {
  * The API replaces the table whole, so it is read right before the write (never before a question), and
  * read again when someone else changed it in between. A panel from before `ifRoutes` ignores it.
  */
-async function changeRoutes(edit: (routes: ProxyRoute[]) => ProxyRoute[] | Promise<ProxyRoute[]>): Promise<ProxyView> {
+async function changeRoutes(edit: (routes: ProxyRoute[]) => ProxyRoutePatch[] | Promise<ProxyRoutePatch[]>): Promise<ProxyView> {
   for (let tries = 0; tries < 20; tries++) {
     const { routes } = (await readView()).config
     const answer = await panelApi('PATCH', '/api/proxy', { query: { ifRoutes: routesTag(routes) }, body: { routes: await edit(routes) } })
@@ -87,7 +88,8 @@ function routeLines({ routes: rows, status: engine }: ProxyView): string[] {
   const widths = header.map((title, column) => Math.max(title.length, ...cells.map(row => row[column]!.length)))
   const line = (row: string[]): string => row.map((cell, column) => cell.padEnd(widths[column]!)).join('  ').trimEnd()
   return [line(header), ...rows.flatMap((row, index) => {
-    const notes = [...new Set([row.message, certificates[index]?.message])].filter(note => note !== null && note !== undefined && note.length > 0)
+    const access = accessSummary(row.route.access)
+    const notes = [...new Set([access === null ? null : `opens for ${access}`, row.message, certificates[index]?.message])].filter(note => note !== null && note !== undefined && note.length > 0)
     return [line(cells[index]!), ...notes.map(note => `  ${note}`)]
   })]
 }
@@ -99,6 +101,7 @@ function reportRoute(verb: string, id: string, view: ProxyView, json: boolean, n
     fail(`the panel did not answer with route "${id}" — \`${invocation()} proxy ls\` shows what is stored`)
   report(view, { route: row }, [
     `${green(verb)} ${bold(id)}: ${address(row.route)} → ${target(row.route)}`,
+    ...(accessSummary(row.route.access) === null ? [] : [`  opens for ${accessSummary(row.route.access)}`]),
     ...(row.message === null ? [] : [`  ${row.message}`]),
     ...notes,
     ...(view.config.enabled ? [] : [dim(`the reverse proxy is off, so nothing is served yet — \`${invocation()} proxy on\``)]),
@@ -113,9 +116,12 @@ const routeArgs = {
   panel: { type: 'boolean', description: 'forward to this control panel' },
   path: { type: 'string', description: 'only this path prefix of the host; / is the whole host' },
   tls: { type: 'string', description: 'auto, off or manual' },
+  signIn: { type: 'boolean', description: 'let in only who signs in with an account that has the apps scope' },
+  networks: { type: 'string', description: 'let these addresses or ranges in without a sign-in, e.g. 192.168.1.0/24' },
+  open: { type: 'boolean', description: 'take --sign-in and --networks away again: everyone gets in' },
 } as const
 
-interface RouteFlags { host?: string, server?: string, workspace?: string, url?: string, panel?: boolean, path?: string, tls?: string }
+interface RouteFlags { host?: string, server?: string, workspace?: string, url?: string, panel?: boolean, path?: string, tls?: string, signIn?: boolean, networks?: string, open?: boolean }
 
 /** An unset shell variable must not clear a field. */
 function needsValue(name: string, value: string | undefined): void {
@@ -124,8 +130,8 @@ function needsValue(name: string, value: string | undefined): void {
 }
 
 /** The route fields these flags change. `current` is the stored route, for `edit`. */
-async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Partial<ProxyRoute>> {
-  for (const name of ['host', 'server', 'workspace', 'url', 'path', 'tls'] as const)
+async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Partial<ProxyRoutePatch>> {
+  for (const name of ['host', 'server', 'workspace', 'url', 'path', 'tls', 'networks'] as const)
     needsValue(name, flags[name])
   const targets = [flags.server === undefined ? '' : '--server', flags.url === undefined ? '' : '--url', flags.panel === true ? '--panel' : ''].filter(Boolean)
   if (targets.length > 1)
@@ -133,11 +139,19 @@ async function routeChange(flags: RouteFlags, current?: ProxyRoute): Promise<Par
   const tls = flags.tls?.trim()
   if (tls !== undefined && tls !== 'auto' && tls !== 'off' && tls !== 'manual')
     fail(`--tls takes auto, off or manual, not "${tls}"`)
-  const change: Partial<ProxyRoute> = {
+  const change: Partial<ProxyRoutePatch> = {
     ...(flags.host === undefined ? {} : { host: flags.host.trim() }),
     ...(flags.path === undefined ? {} : { path: flags.path.trim() === '/' ? '' : flags.path.trim() }),
     ...(tls === undefined ? {} : { tls }),
   }
+  if (flags.open === true && (flags.signIn === true || flags.networks !== undefined))
+    fail('--open lets everyone in, so it goes with neither --sign-in nor --networks')
+  if (flags.signIn === false)
+    fail('to take the sign-in away, say who gets in instead: --open for everyone')
+  if (flags.open === true)
+    change.access = null
+  else if (flags.signIn === true || flags.networks !== undefined)
+    change.access = { ...current?.access, ...(flags.signIn === true ? { signIn: true } : {}), ...(flags.networks === undefined ? {} : { networks: commaList(flags.networks) }) }
   if (flags.url !== undefined)
     Object.assign(change, { target: 'external', url: flags.url.trim(), workspace: '', server: '' })
   if (flags.panel === true)
@@ -221,7 +235,7 @@ const addCommand = defineCommand({
       fail(`which hostname? \`${invocation()} proxy add ${id} --host <hostname> --server <id>\``)
     if (change.target === undefined)
       fail('where to? Give one of --server <id>, --url <address> or --panel')
-    const route = { id, ...change } as ProxyRoute
+    const route = { id, ...change } as ProxyRoutePatch
     reportRoute('added', id, await changeRoutes((routes) => {
       if (routes.some(stored => stored.id === id))
         fail(`route "${id}" already exists — \`${invocation()} proxy edit ${id}\` changes it`)
@@ -236,13 +250,13 @@ const editCommand = defineCommand({
   run: async ({ args }) => {
     const id = requireId(args.id, 'edit <id> --host <hostname>')
     if (Object.keys(routeArgs).every(name => args[name as keyof typeof routeArgs] === undefined))
-      fail(`nothing to change: pass --host, --server, --url, --panel, --path or --tls — \`${invocation()} proxy edit ${id} --tls off\``)
+      fail(`nothing to change: pass --host, --server, --url, --panel, --path, --tls, --sign-in, --networks or --open — \`${invocation()} proxy edit ${id} --tls off\``)
     let checksAgain = false
     const view = await changeRoutes(async (routes) => {
       const current = existing(routes, id)
-      const edited: ProxyRoute = { ...current, ...await routeChange(args, current) }
+      const edited = { ...current, ...await routeChange(args, current) }
       // Skipping the check was a decision about the old target, and no flag here shows or clears it.
-      const retargeted = current.upstreamSkipVerify === true && target(edited) !== target(current)
+      const retargeted = current.upstreamSkipVerify === true && target(edited as ProxyRoute) !== target(current)
       if (retargeted)
         delete edited.upstreamSkipVerify
       // The panel's own certificate is never verified.

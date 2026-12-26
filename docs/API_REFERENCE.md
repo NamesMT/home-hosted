@@ -183,8 +183,11 @@ The reverse proxy: engine, routes and certificates.
 
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
+| `GET /_gate/check` | Whether this visitor may open a guarded route (the proxy engine only). | — |  |
+| `POST /_gate/sign-in` | Sign a visitor in to a guarded hostname (the proxy engine only). | — |  |
+| `GET /_gate/sign-out` | Sign a visitor out of a guarded hostname (the proxy engine only). | — |  |
 | `GET /api/proxy` | Reverse proxy policy, engine and resolved routes. An account with a `workspaces` limit sees only its own workspaces' routes and DNS accounts. | `read` |  |
-| `PATCH /api/proxy` | Change the reverse proxy settings or its route table. A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer's `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client's, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`). Query: `ifRoutes`. | `proxy` |  |
+| `PATCH /api/proxy` | Change the reverse proxy settings or its route table. A `200` means saved. Applying it to the engine follows; an engine that does not apply it is named in the answer's `applyError` (and `status.lastError`), and the saved settings stay. A workspace-limited account replaces only the routes of its workspaces, in their places; it may send back a route naming no workspace only unchanged. `routes` replaces the table, so to change one route without losing another client's, pass `?ifRoutes=`: the first 32 hex digits of the SHA-256 of `config.routes` as you read it, as compact JSON. When the table has changed since, nothing is saved (`409 ROUTES_CHANGED`). A route sent without `access` keeps the stored one; `null` opens it. Query: `ifRoutes`. | `proxy` |  |
 | `POST /api/proxy/engine` | Install or update the proxy engine. An engine that installed but did not apply the configuration answers `200` with `applyError`. | `proxy` |  |
 | `POST /api/proxy/start` | Start the proxy engine. | `proxy` |  |
 | `POST /api/proxy/stop` | Stop the proxy engine. | `proxy` |  |

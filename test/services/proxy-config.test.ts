@@ -30,13 +30,13 @@ function policiesOf(rendered: Record<string, unknown>): any[] {
   return ((rendered.apps as any).tls.automation.policies as any[]).slice(0, -1)
 }
 
-type RouteInput = Omit<ProxyUpstreamRoute, 'certificateReady'> & { certificateReady?: boolean }
+type RouteInput = Omit<ProxyUpstreamRoute, 'certificateReady' | 'id'> & { certificateReady?: boolean, id?: string }
 
 function render(input: Omit<ProxyConfigInput, 'acme' | 'routes'> & { acme?: ProxyConfigInput['acme'], routes: RouteInput[] }) {
   return renderCaddyConfig({
     acme: { email: '', staging: false, subjects: [] },
     ...input,
-    routes: input.routes.map(route => ({ certificateReady: route.certificateReady ?? true, ...route })),
+    routes: input.routes.map(route => ({ id: 'app', certificateReady: route.certificateReady ?? true, ...route })),
   })
 }
 

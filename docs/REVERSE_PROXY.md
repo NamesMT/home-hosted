@@ -72,6 +72,7 @@ the engine's nanny state; a stranger holding a capped process's ports is reporte
 | `path` | Optional prefix, so one hostname can serve several apps. `app`, `/app`, `/app/` and `/App` are the same prefix, so two routes spelling it differently on one host are refused as a clash. The longest matching prefix wins; a route with no path takes what is left. |
 | `tls` | `auto` (default), `off`, `manual` — see [HTTPS](#https). |
 | `upstreamSkipVerify` | Optional, off by default. On, an `https://` upstream's certificate is not verified — for a homelab upstream with a self-signed certificate, at the cost of accepting an impostor too. |
+| `access` | Optional: who may open it, instead of everyone — see [Who may open an app](#who-may-open-an-app). |
 | `dnsAccount` | Optional `workspace/account` for a DNS-01 challenge (see [DNS-01](#dns-01)). |
 
 A route that cannot be served — its server was removed, its upstream is unusable, or a `manual`
@@ -85,6 +86,37 @@ one ([SECURITY.md](./SECURITY.md)) — or the save is refused, whatever its `tls
 whose upstream is the panel's own listener (`127.0.0.1`, `localhost`, `[::1]` or `0.0.0.0` on the
 panel's port) counts too, and so does a restore. If a running engine's panel routes stop meeting the
 rule, the engine drops those and keeps serving the rest, with the reason shown as the proxy's error.
+
+## Who may open an app
+
+A route is open to everyone who can reach the hostname. For an app with no login of its own, or one you do not
+trust to face the internet, give the route an `access` rule: in the route's form, or
+
+```bash
+home-hosted proxy edit jellyfin --sign-in                        # ask for a panel account
+home-hosted proxy edit jellyfin --networks 192.168.1.0/24        # and let the home network in without one
+home-hosted proxy edit jellyfin --open                           # everyone again
+```
+
+```json
+{ "id": "jellyfin", "host": "media.example.com", "target": "server", "workspace": "default", "server": "jellyfin", "access": { "signIn": true, "networks": ["192.168.1.0/24"] } }
+```
+
+- **`signIn`** shows a sign-in page on the app's own hostname, with [two-step sign-in](./SECURITY.md) where the account
+  has it. The account needs the **`apps`** scope (`admin` includes it) and its workspace and server limits apply.
+  For someone who should open one app and nothing in the panel:
+  `home-hosted account create sam --scope apps --servers jellyfin`. An account with a limit opens no `external` route.
+- **`networks`** lets addresses and ranges in with no sign-in. Without `signIn`, everyone else is refused. Behind a CDN or
+  a tunnel every visitor has *its* address, so do not list that one.
+- A sign-in lasts 7 days, for that hostname, through panel restarts. Any change to the account ends it, and
+  `/.home-hosted/sign-out` on the app's hostname signs out.
+- **While the panel is down, a route with `signIn` answers `502`**: nobody could check the visitor. Open routes and
+  `networks` keep working.
+- **A program cannot sign in** (a phone app, a Git client, a webhook). Let its network in, or give the path it
+  uses a route of its own without `access`, such as `/api`.
+- **Only the proxy is guarded.** Leave the app bound to `local`, or its own port stays open to your network.
+- With `tls: "off"` the secret crosses the network unencrypted, unless something in front adds HTTPS.
+- A route to the panel takes `networks` only: it has its own sign-in.
 
 ## HTTPS
 
@@ -221,6 +253,8 @@ The routes are in the [API reference](./API_REFERENCE.md#proxy); writes need the
   `applyError` in the answer says the engine did not apply it.
 - `POST /api/proxy/routes`, `PATCH` and `DELETE /api/proxy/routes/:id` add, change or remove one route and leave
   the others alone.
+- A route sent without `access` keeps its rule, so a client that does not know the field cannot open an app;
+  `"access": null` opens it.
 - `POST /api/proxy/engine` takes `{ "version": "" }` for the current release.
 - `PUT /api/proxy/certificates/:id` takes `{ label, certificate, privateKey }`.
 - `POST /_acme/present` and `/_acme/cleanup` are the engine's own DNS-01 channel: loopback only, behind
@@ -234,6 +268,7 @@ The routes are in the [API reference](./API_REFERENCE.md#proxy); writes need the
 | `.hh/.proxy/engine/current.json` | The generated configuration; `previous.json` is the revision before it. Both `0600`: with DNS-01 on they carry the challenge credentials. |
 | `.hh/.proxy/engine/` | Also the engine's certificate storage, pinned away from `$HOME`. |
 | `.hh/.proxy/state/` | The nanny's spec and state, and `admin.json` (how to reach a running engine). |
+| `.hh/.proxy/state/gate.json` | What the engine shows when it asks who a visitor is, and the key that signs their cookies, `0600`. Delete it with the panel stopped to sign everyone out of every app. |
 | `.hh/.proxy/state/challenge.json` | The credentials the engine presents to `/_acme`, `0600`; only with DNS-01 on. |
 | `.hh/.proxy/tls/<id>.crt.pem` \| `<id>.key.pem` | One uploaded pair per entry (the key is `0600`). |
 | `.hh/.logs/proxy.log` | The engine's own JSON output. |

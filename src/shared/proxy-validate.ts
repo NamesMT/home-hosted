@@ -10,6 +10,14 @@ export interface DnsAccountCheck {
   hasCredentials: boolean
 }
 
+/** An IPv4 or IPv6 address, or a CIDR range. */
+export function isNetwork(value: string): boolean {
+  const [address, bits, ...rest] = value.split('/')
+  const v4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/.test(address!)
+  const v6 = !v4 && address!.includes(':') && /^[\da-f:.]+$/i.test(address!) && URL.canParse(`http://[${address}]/`)
+  return (v4 || v6) && rest.length === 0 && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (v4 ? 32 : 128)))
+}
+
 /** Cross-field problems ArkType cannot see, reported by the API before a save. */
 export function validateProxyConfig(config: ProxyConfig, dnsAccount?: (ref: string, workspaceId: string) => DnsAccountCheck | null): string[] {
   const errors: string[] = []
@@ -42,6 +50,17 @@ export function validateProxyConfig(config: ProxyConfig, dnsAccount?: (ref: stri
     if (seen.has(key))
       errors.push(`"${route.host}" is routed twice`)
     seen.add(key)
+
+    if (route.access !== undefined) {
+      const { signIn, networks = [] } = route.access
+      if (signIn !== true && networks.length === 0)
+        errors.push(`route "${route.id}" has an access rule that lets nobody in: ask for a sign-in, name a network, or leave the rule out`)
+      if (signIn === true && route.target === 'panel')
+        errors.push(`route "${route.id}" leads to this panel, which has its own sign-in; limit it to networks instead`)
+      const wrong = networks.filter(network => !isNetwork(network))
+      if (wrong.length > 0)
+        errors.push(`route "${route.id}": ${wrong.map(network => `"${network.slice(0, 60)}"`).join(', ')} is not an address or a range like 192.168.1.0/24`)
+    }
 
     if (route.target === 'server' && (route.workspace.length === 0 || route.server.length === 0))
       errors.push(`route "${route.id}" needs a workspace and a server`)

@@ -61,9 +61,9 @@ interface AttemptRecord {
   lastAttemptAt: number
 }
 
-export type LoginOutcome
-  = | { ok: true, status: 200, token: string, maxAgeMs: number }
-    | { ok: false, status: 401 | 409 | 429, code: 'LOGIN_FAILED' | 'LOGIN_THROTTLED' | 'SECOND_STEP_REQUIRED' | 'SECOND_STEP_WRONG', error: string, retryAfterMs?: number }
+interface SignInRefusal { ok: false, status: 401 | 409 | 429, code: 'LOGIN_FAILED' | 'LOGIN_THROTTLED' | 'SECOND_STEP_REQUIRED' | 'SECOND_STEP_WRONG', error: string, retryAfterMs?: number }
+
+export type LoginOutcome = { ok: true, status: 200, token: string, maxAgeMs: number } | SignInRefusal
 
 type AuthMethod = 'cookie' | 'token'
 
@@ -345,7 +345,39 @@ export class AuthService {
    * secret, so neither answer nor timing reveals which accounts exist.
    */
   login(id: string, secret: string, ip: string | null, code = ''): LoginOutcome {
+    const checked = this.verifyCredentials(id, secret, ip, code)
+    if (!checked.ok)
+      return checked
+    const { account } = checked
+    // Nothing in the panel answers it, so a session would only show errors.
+    if (withTemporaryScopes(account).scopes.every(scope => scope === 'apps'))
+      return { ok: false, status: 401, code: 'LOGIN_FAILED', error: `the account "${account.id}" opens apps behind the reverse proxy, not this panel` }
+
     const config = this.getConfig()
+    const now = Date.now()
+    if (this.sessions.size >= MAX_SESSIONS) {
+      const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt - b.lastSeenAt)[0]
+      if (oldest)
+        this.sessions.delete(oldest.token)
+    }
+
+    const token = crypto.randomBytes(32).toString('base64url')
+    const expiresAt = now + config.sessionTtlMs
+    this.sessions.set(token, {
+      token,
+      accountId: account.id,
+      passwordRevision: account.updatedAt,
+      expiresAt,
+      // The login response sets this same deadline, so the browser is already in step.
+      cookieExpiresAt: expiresAt,
+      lastSeenAt: now,
+      ip,
+    })
+    return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
+  }
+
+  /** The account these credentials sign in, or why not, with every limit on guessing. Starts no session. */
+  verifyCredentials(id: string, secret: string, ip: string | null, code = ''): { ok: true, account: AccountRecord } | SignInRefusal {
     const key = ip ?? 'unknown'
     const now = Date.now()
     const attempt = this.attempts.get(key)
@@ -403,24 +435,6 @@ export class AuthService {
     }
 
     this.attempts.delete(key)
-    if (this.sessions.size >= MAX_SESSIONS) {
-      const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt - b.lastSeenAt)[0]
-      if (oldest)
-        this.sessions.delete(oldest.token)
-    }
-
-    const token = crypto.randomBytes(32).toString('base64url')
-    const expiresAt = now + config.sessionTtlMs
-    this.sessions.set(token, {
-      token,
-      accountId: account.id,
-      passwordRevision: account.updatedAt,
-      expiresAt,
-      // The login response sets this same deadline, so the browser is already in step.
-      cookieExpiresAt: expiresAt,
-      lastSeenAt: now,
-      ip,
-    })
     // A sign-in is a use; best-effort, as for a bearer request.
     try {
       this.secrets.markAccountUsed(account.id, now)
@@ -429,8 +443,7 @@ export class AuthService {
       // A read-only secrets file must not refuse a correct sign-in.
     }
     this.tellUsed(account.id, ip)
-
-    return { ok: true, status: 200, token, maxAgeMs: config.sessionTtlMs }
+    return { ok: true, account }
   }
 
   private tellUsed(accountId: string, ip: string | null): void {

@@ -167,7 +167,7 @@ export function doctorChecks(): Check[] {
       }
     }
     const ids = readWorkspaceIds(paths.workspacesPath) ?? [paths.DEFAULT_WORKSPACE_ID]
-    return [paths.globalSecretsPath, paths.sharedCredentialPath, paths.runtimePath, paths.proxyChallengeAuthPath, ...ids.map(paths.workspaceSecretsPath), ...keys(paths.tlsDir), ...keys(paths.proxyTlsDir)]
+    return [paths.globalSecretsPath, paths.sharedCredentialPath, paths.runtimePath, paths.proxyChallengeAuthPath, paths.proxyGateSecretsPath, ...ids.map(paths.workspaceSecretsPath), ...keys(paths.tlsDir), ...keys(paths.proxyTlsDir)]
   }
 
   const bootCheck = async (): Promise<Finding[]> => {

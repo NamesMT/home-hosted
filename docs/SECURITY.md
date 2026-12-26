@@ -88,7 +88,7 @@ a browser session *and* works as `Authorization: Bearer <id>:<secret>` for a scr
 
 ## An account is scoped, and the scopes mean something
 
-Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowing:
+Seven scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowing:
 
 | scope | what it allows |
 | --- | --- |
@@ -97,6 +97,7 @@ Six scopes, **cumulative**, plus an optional `workspaces` and `servers` narrowin
 | `lifecycle` | `read` plus start, stop, restart, deploy, free a port, clear logs and run or stop jobs |
 | `config` | server, job, workspace and settings writes, and backups (only without a workspace limit). **This is command execution:** it writes what an entry or job runs, and the panel runs it |
 | `proxy` | the reverse proxy: the engine, its routes and its certificates |
+| `apps` | open the apps [a proxy route guards with a sign-in](./REVERSE_PROXY.md#who-may-open-an-app), and nothing in the panel; no other scope but `admin` includes it |
 | `admin` | everything, including accounts, the audit log, the panel's TLS pair, switching authentication off, a UI install and restoring secrets |
 
 Scopes apply to both sessions and bearer credentials. The local CLI uses its own channel, not an

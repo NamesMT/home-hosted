@@ -934,7 +934,7 @@ describe('panel-supplied display text', () => {
 /** Declared once in `api-scopes.ts`; the store, the request schema and the CLI help must all agree. */
 describe('the API scope catalogue', () => {
   it('accepts exactly the scopes the store knows, in the request schema', () => {
-    const accepted = ['read', 'logs', 'lifecycle', 'config', 'proxy', 'admin']
+    const accepted = ['read', 'logs', 'lifecycle', 'config', 'proxy', 'apps', 'admin']
     for (const scope of accepted) {
       const parsed = apiTokenScopeSchema(scope)
       expect(parsed instanceof type.errors, `${scope} must be accepted`).toBe(false)
@@ -949,7 +949,7 @@ describe('the API scope catalogue', () => {
 
   it('marks exactly the panel-wide scopes as one a workspace limit cannot narrow', () => {
     const byscope = Object.fromEntries(scopeCatalogue().map(entry => [entry.scope, entry.workspaceLimited]))
-    expect(byscope).toEqual({ read: true, logs: true, lifecycle: true, config: true, proxy: false, admin: false })
+    expect(byscope).toEqual({ read: true, logs: true, lifecycle: true, config: true, proxy: false, apps: true, admin: false })
     for (const scope of PANEL_WIDE_SCOPES)
       expect(byscope[scope], `${scope} is panel-wide`).toBe(false)
   })

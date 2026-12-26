@@ -1,8 +1,12 @@
 import type { ProxyAdminTransport } from '#src/providers/proxy'
-import type { ProxyConfig, ProxyTlsMode } from '#src/shared/contracts'
+import type { GateEndpoint } from '#src/services/proxy-gate'
+import type { ProxyConfig, ProxyRouteAccess, ProxyTlsMode } from '#src/shared/contracts'
+import { guardHandlers, signInRoutes, WITHOUT_GATE_COOKIE } from '#src/services/proxy-gate'
+import { escapeHtml, visitorPage } from '#src/services/visitor-page'
 import { canonicalRoutePath, isPublicHost, routeHostKey } from '#src/shared/proxy-form'
 
 export interface ProxyUpstreamRoute {
+  id: string
   host: string
   path: string
   /** `host:port` the engine forwards to. */
@@ -14,6 +18,8 @@ export interface ProxyUpstreamRoute {
   tls: ProxyTlsMode
   /** The handshake for this name can complete: a certificate is there or will be. */
   certificateReady: boolean
+  /** Who may open it; absent is everyone. */
+  access?: ProxyRouteAccess
 }
 
 export interface ProxyConfigInput {
@@ -22,6 +28,8 @@ export interface ProxyConfigInput {
   /** Where certificates and other engine state live; never a home directory. */
   engineDir: string
   routes: ProxyUpstreamRoute[]
+  /** Where the engine asks about a visitor; absent only when no route asks for a sign-in. */
+  gate?: GateEndpoint
   /** PEM pairs `tls: "manual"` may serve; `tags` carry a content fingerprint, so a pair replaced in place changes the config. */
   manual: Array<{ certificate: string, key: string, tags?: string[] }>
   /** Without it the engine registers an account with no contact address and cannot use staging. */
@@ -82,40 +90,9 @@ function acmeIssuers(acme: ProxyConfigInput['acme'], challenge: Record<string, u
   ]
 }
 
-/** The notice page interpolates a hostname from a possibly hand-edited config, so it is escaped. */
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-/** The one page shell both visitor-facing pages use. */
-function htmlPage(title: string, heading: string, body: string): string {
-  return `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title>
-<style>
-  :root { color-scheme: light dark }
-  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 15px/1.6 system-ui, sans-serif }
-  main { max-width: 34rem; padding: 2rem }
-  h1 { font-size: 1.15rem; margin: 0 0 .75rem }
-  p { margin: 0 0 .75rem }
-  code { font-family: ui-monospace, monospace; font-size: .9em }
-  footer { color: #888; font-size: .85em }
-</style></head>
-<body><main>
-  <h1>${heading}</h1>
-${body}
-</main></body></html>`
-}
-
 /** The page for a hostname no route claims, on both ports. */
 function notConfiguredPage(): string {
-  return htmlPage(
+  return visitorPage(
     'No route for this hostname',
     'This route is not configured for any target yet',
     `  <p>No route in <strong>home-hosted</strong>'s reverse proxy claims the hostname you
@@ -145,7 +122,7 @@ function notConfiguredRoute(): Record<string, unknown> {
 /** The page a visitor gets when a name has no certificate yet and HTTPS cannot work. */
 function noticePage(host: string, httpPort: number, httpsPort: number): string {
   const safeHost = escapeHtml(host)
-  return htmlPage(
+  return visitorPage(
     escapeHtml(`Certificate not ready — ${host}`),
     escapeHtml(`No certificate yet for ${host}`),
     `  <p>This hostname is routed, but the certificate authority has not issued a certificate
@@ -186,6 +163,7 @@ function proxyHandler(route: ProxyUpstreamRoute): Record<string, unknown> {
   return {
     handler: 'reverse_proxy',
     upstreams: [{ dial: route.dial }],
+    ...(route.access?.signIn === true ? WITHOUT_GATE_COOKIE : {}),
     // Caddy decides https from the port alone, so a TLS upstream is said explicitly. Its certificate
     // is verified unless the route opted out (or it is the panel's own self-signed listener).
     ...(route.upstreamTls
@@ -229,6 +207,9 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
   const plain = routes.filter(route => route.tls === 'off')
   const suffix = config.httpsPort === 443 ? '' : `:${config.httpsPort}`
 
+  /** The app, behind whatever guards it. */
+  const served = (route: ProxyUpstreamRoute): Record<string, unknown> => ({ match: [matchFor(route)], handle: [...guardHandlers(route, input.gate), proxyHandler(route)], terminal: true })
+
   const servers: Record<string, unknown> = {}
   if (managed.length > 0) {
     servers.https = {
@@ -237,7 +218,8 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
       // served by Caddy's own CA, and then the catch-all page below.
       tls_connection_policies: [{ default_sni: FALLBACK_NAME }],
       routes: [
-        ...managed.map(route => ({ match: [matchFor(route)], handle: [proxyHandler(route)], terminal: true })),
+        ...signInRoutes(managed, input.gate),
+        ...managed.map(served),
         // Named so Caddy manages it, which is what makes it issue the certificate the
         // policy above falls back to. Nothing is served from it but the same page.
         { match: [{ host: [FALLBACK_NAME] }], ...notConfiguredRoute(), terminal: true },
@@ -251,7 +233,8 @@ export function renderCaddyConfig(input: ProxyConfigInput): Record<string, unkno
       // Caddy would redirect every host it manages; we do it, with the real port.
       automatic_https: { disable_redirects: true, skip: plain.map(route => route.host) },
       routes: [
-        ...plain.map(route => ({ match: [matchFor(route)], handle: [proxyHandler(route)], terminal: true })),
+        ...signInRoutes(plain, input.gate),
+        ...plain.map(served),
         // A name without a certificate yet gets a notice page (once per host), not a redirect into a failing handshake.
         ...managed.filter(route => route.certificateReady).map(route => ({
           match: [matchForWithoutChallenge(route)],

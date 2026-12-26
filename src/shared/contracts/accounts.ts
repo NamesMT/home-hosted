@@ -4,7 +4,7 @@ import { TEMPORARY_ACCESS_MAX_MINUTES } from '#src/shared/api-scopes'
 import { lazy } from '#src/shared/lazy'
 
 /** Must match `API_TOKEN_SCOPES` (`#src/config/secrets`), which the guard reads; `test/shared/contracts.test.ts` pins the two. */
-export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'logs', 'lifecycle', 'config', 'proxy', 'admin'))
+export const apiTokenScopeSchema = lazy(() => type.enumerated('read', 'logs', 'lifecycle', 'config', 'proxy', 'apps', 'admin'))
 
 /** Signing in takes an id and a secret; the lengths are sanity caps, not policy. */
 export const loginSchema = lazy(() => type({

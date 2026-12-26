@@ -60,7 +60,7 @@ as `Authorization: Bearer <id>:<secret>`. Only a hash is stored, so the secret i
 (`HHOSTED_SECRET` sets your own on `create`). `--label` names it for people; `--json` prints the id and
 secret as one document.
 
-`--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `admin`
+`--scope` takes a comma-separated subset of `read`, `logs`, `lifecycle`, `config`, `proxy`, `apps`, `admin`
 (default: all on creation; explicit empty values are refused). `-w/--workspace` limits the account to
 some workspaces, and `--servers` limits direct starts, stops, restarts and deploys, and reading logs and usage history, to the ids named.
 `account edit --servers ""` lifts that limit; `--servers -` allows no server at all. What each scope and
@@ -304,6 +304,7 @@ home-hosted proxy add git --host git.example.com --server gitea # to a managed s
 home-hosted proxy add nas --host nas.lan --url http://10.0.0.5:8080 --tls off
 home-hosted proxy ls                                            # hostname, target, state, certificate
 home-hosted proxy edit git --path /git                          # only the fields named change; --path / is the whole host
+home-hosted proxy edit git --sign-in                            # ask for an account; --networks <ranges>, --open
 home-hosted proxy disable git                                   # stays configured; enable brings it back
 home-hosted proxy rm git                                        # asks; --yes
 home-hosted proxy status                                        # the engine, its ports, its last error
@@ -311,8 +312,8 @@ home-hosted proxy off                                           # every route go
 ```
 
 Every `proxy` command needs a running panel and has its rules: a public hostname needs the e-mail, and
-`--panel` (the panel itself as the target) needs authentication and your own secret. **The proxy adds no
-sign-in** to what you publish. A change takes effect at once.
+`--panel` (the panel itself as the target) needs authentication and your own secret. **A route
+is open to everyone** until you add [`--sign-in` or `--networks`](./REVERSE_PROXY.md#who-may-open-an-app). A change takes effect at once.
 
 <details>
 <summary>Details for scripts</summary>

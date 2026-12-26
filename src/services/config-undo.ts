@@ -53,14 +53,16 @@ export function undoCalls(file: ConfigFileKind, current: Fields, next: Fields): 
       ]
     }
     case 'panel': {
-      const { proxy } = groupPatch('proxy', current, next, proxyConfigSchema, PROXY_MERGE_KEYS)
+      const { proxy } = groupPatch('proxy', current, next, proxyConfigSchema, PROXY_MERGE_KEYS) as { proxy?: Fields }
       const patch = {
         ...groupPatch('host', current, next, hostSchema, EMPTY_MERGE_KEYS),
         ...groupPatch('backups', current, next, backupsSchema, BACKUP_MERGE_KEYS),
         ...groupPatch('control', current, next, controlSchema, CONTROL_MERGE_KEYS),
       }
+      // Left out, a route's `access` would stay as it is.
+      const table = Array.isArray(proxy?.routes) ? { routes: proxy.routes.map(route => ({ access: null, ...route as Fields })) } : {}
       return [
-        ...(proxy === undefined ? [] : [{ method: 'PATCH' as const, path: '/api/proxy', body: proxy }]),
+        ...(proxy === undefined ? [] : [{ method: 'PATCH' as const, path: '/api/proxy', body: { ...proxy, ...table } }]),
         ...(Object.keys(patch).length === 0 ? [] : [{ method: 'PATCH' as const, path: '/api/settings', body: patch }]),
       ]
     }

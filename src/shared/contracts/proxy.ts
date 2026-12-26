@@ -14,6 +14,17 @@ const proxyTlsModeSchema = lazy(() => type.enumerated('auto', 'off', 'manual'))
 export type ProxyTlsMode = typeof proxyTlsModeSchema.infer
 
 /** One public hostname and where it goes; routes are panel-wide, so a server target names its workspace too. */
+/**
+ * Who may open a route: whoever comes from one of `networks`, and with `signIn` whoever signs in with a
+ * panel account that holds `apps`. At least one of the two.
+ */
+export const proxyRouteAccessSchema = lazy(() => type({
+  'signIn?': 'boolean',
+  /** Addresses and CIDR ranges. */
+  'networks?': 'string[]',
+}).onUndeclaredKey('reject'))
+export type ProxyRouteAccess = typeof proxyRouteAccessSchema.infer
+
 export const proxyRouteSchema = lazy(() => type({
   'id': '/^[a-z0-9][a-z0-9_-]*$/',
   'host': '/^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/',
@@ -31,6 +42,8 @@ export const proxyRouteSchema = lazy(() => type({
   'dnsAccount': 'string = ""',
   /** Skip verifying an `https://` upstream's certificate; no default, so an untouched config is not rewritten. */
   'upstreamSkipVerify?': 'boolean',
+  /** Absent: open to everyone who reaches it. */
+  'access?': proxyRouteAccessSchema,
 }).onUndeclaredKey('reject'))
 export type ProxyRoute = typeof proxyRouteSchema.infer
 
@@ -182,6 +195,8 @@ function proxyRouteFieldsPatch() {
     'tls?': proxyTlsModeSchema,
     'dnsAccount': 'string?',
     'upstreamSkipVerify': 'boolean?',
+    /** Left out, a stored one stays; only `null` opens the route. */
+    'access?': proxyRouteAccessSchema.or('null'),
   } as const
 }
 

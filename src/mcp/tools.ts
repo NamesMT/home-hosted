@@ -10,6 +10,7 @@ import type { ApiTokenScope } from '#src/shared/api-scopes'
 import type { ActionResultBody, BackupFile, BackupTest, ConfigChange, ConfigUndone, LogSearchView, ProxyView, ServerHistory, ServerUsage, ServerView } from '#src/shared/contracts'
 import { type } from 'arktype'
 import { untrustedLines } from '#src/mcp/output'
+import { proxyRouteAccessSchema } from '#src/shared/contracts'
 import { deployFailureOf } from '#src/shared/deploy-failure'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 import { lazy } from '#src/shared/lazy'
@@ -468,6 +469,7 @@ const routeFields = {
   get 'path?'() { return type('string').describe('only this path prefix of the host; empty is the whole host') },
   get 'tls?'() { return type('"auto" | "off" | "manual"').describe('auto gets a certificate, off serves plain HTTP, manual uses an uploaded pair') },
   get 'enabled?'() { return type('boolean').describe('false keeps the route without serving it') },
+  get 'access?'() { return proxyRouteAccessSchema.describe('who may open it, instead of everyone: `signIn` asks for a panel account with the `apps` scope, `networks` (addresses, CIDR ranges) get in without. Replaces the rule as a whole; only the user can take it away, in the panel') },
 } as const
 
 /** The API's fields for a tool's: which target it is follows from `server` or `url`. */
@@ -489,6 +491,7 @@ function routeRow({ route, status, message, certificate }: ProxyView['routes'][n
     ...(route.path === '' ? {} : { path: route.path }),
     to: route.target === 'server' ? `${route.workspace}/${route.server}` : route.target === 'external' ? route.url : 'this panel',
     tls: route.tls,
+    ...(route.access === undefined ? {} : { access: route.access }),
     status,
     ...(message === null ? {} : { message: plainText(message) }),
     ...(certificate === undefined || certificate.state === 'off' ? {} : { certificate: certificate.state, ...(certificate.message === null ? {} : { certificateMessage: plainText(certificate.message) }) }),
@@ -898,7 +901,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'add_proxy_route',
     title: 'Add a reverse proxy route',
-    description: 'Serve a hostname from a declared server or an address. This can publish a service to the internet: confirm the hostname and the target with the user first, and check that the service has its own sign-in. DNS for the hostname is separate.',
+    description: 'Serve a hostname from a declared server or an address. This can publish a service to the internet: confirm the hostname and the target with the user first, and that the service has its own sign-in or gets one with `access`. DNS for the hostname is separate.',
     scope: 'proxy',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     input: lazy(() => type({ id: routeId, host: hostname, ...routeFields }).onUndeclaredKey('reject')),

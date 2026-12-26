@@ -328,7 +328,7 @@ export function createAuthRoute(deps: AppDeps) {
     )
 }
 
-function refusedSignIn(c: Context, { status, code, error, retryAfterMs }: { status: 401 | 409 | 429, code: string, error: string, retryAfterMs?: number }): DetailedError {
+export function refusedSignIn(c: Context, { status, code, error, retryAfterMs }: { status: 401 | 409 | 429, code: string, error: string, retryAfterMs?: number }): DetailedError {
   if (retryAfterMs !== undefined)
     c.header('Retry-After', String(Math.ceil(retryAfterMs / 1000)))
   return new DetailedError(error, { statusCode: status, code, ...(retryAfterMs === undefined ? {} : { detail: { retryAfterMs } }) })

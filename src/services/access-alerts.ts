@@ -11,6 +11,7 @@ import { networkOf } from '#src/helpers/network-of'
 import { isOwnAddress } from '#src/middleware/loopback'
 import { reasonLine } from '#src/services/standing-alerts'
 import { errorMessage } from '#src/shared/error-message'
+import { accessSummary } from '#src/shared/proxy-form'
 
 const CHECK_MS = 5000
 const RETRY_MS = 5 * 60_000
@@ -94,8 +95,8 @@ function snapshotOf({ accounts, control, proxy }: WatchedAccess): Snapshot {
       secret: fingerprint(account.hash),
     }
   }
-  for (const { id, upstreamSkipVerify, ...route } of proxy.routes)
-    snapshot[`proxy route "${id}"`] = fields({ ...route, upstreamSkipVerify: upstreamSkipVerify === true })
+  for (const { id, upstreamSkipVerify, access, ...route } of proxy.routes)
+    snapshot[`proxy route "${id}"`] = fields({ ...route, upstreamSkipVerify: upstreamSkipVerify === true, access: accessSummary(access) ?? 'everyone' })
   return snapshot
 }
 

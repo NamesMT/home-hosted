@@ -101,6 +101,8 @@ export const proxyStateDir = path.join(proxyDir, 'state')
 export const proxyAdminPath = path.join(proxyStateDir, 'admin.json')
 /** The PEM pair a route with `tls: "manual"` serves. */
 export const proxyTlsDir = path.join(proxyDir, 'tls')
+/** What the engine shows when it asks who a visitor is, and the key that signs visitors' cookies, 0600. */
+export const proxyGateSecretsPath = path.join(proxyStateDir, 'gate.json')
 /** The credentials the engine presents to the panel's DNS-01 endpoint, 0600. */
 export const proxyChallengeAuthPath = path.join(proxyStateDir, 'challenge.json')
 
