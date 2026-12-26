@@ -268,6 +268,21 @@ seen are created, data lands where *this* machine's config says, and `autostart`
 - **DDNS credentials are sealed under `HHOSTED_DDNS_SECRET`**, which is not in the archive. Use the
   same value on the new host, or re-enter them.
 
+### One server only
+
+```bash
+home-hosted backup restore <name> --server gitea             # shows the plan, then asks
+home-hosted backup restore <name> --server gitea -w media    # when two workspaces have that id
+```
+
+Brings back that server's entry, its secret values and its data (and stages its database dump). Every other
+server, the settings and the accounts stay as they are. A server you removed is added again; a workspace that
+is gone is created with only this server. To keep one part as it is now, take its id from the plan:
+`--exclude workspace:default:server:gitea` restores the data under today's config.
+
+Stop the server first, as the plan says when it is running. In the UI: **Restore → What to restore**. Over HTTP:
+`"server": { "workspaceId": "default", "id": "gitea" }` in the body of `POST /api/backups/restore`.
+
 ### Testing an archive
 
 `home-hosted backup test <name>` (or `--from <file>`) restores the archive as a blank machine would, into a

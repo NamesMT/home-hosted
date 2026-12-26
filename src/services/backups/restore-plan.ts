@@ -3,7 +3,6 @@ import type { SecretScope } from '#src/config/secret-parts'
 import type { AccountRecord } from '#src/config/secrets'
 import type { copyTree } from '#src/helpers/copy-tree'
 import type { BackupManifest } from '#src/services/backups/archive-safety'
-import type { ArchivedWorkspace } from '#src/services/backups/archived-config'
 import type { ArchivePlace } from '#src/services/backups/paths'
 import type { BackupSources, BackupWorkspaceSource } from '#src/services/backups/sources'
 import type { selectionOf } from '#src/shared/backup-scope'
@@ -26,8 +25,13 @@ import { workspaceIdSchema } from '#src/shared/contracts'
 
 /** The plan of a restore: what each phase shares, and the settings, secrets, servers and jobs it may write. */
 
+/** One server in an archive; without a workspace, the only one there with this id. */
+export interface ServerRef { workspaceId?: string, id: string }
+
 export interface RestoreCommandOptions {
   confirm: boolean
+  /** Restores this server only: its entry, its secret values and its data. `include` and `exclude` then pick among those. */
+  server?: ServerRef
   /** Required for, and ignored by, archives that are not password-protected. */
   password?: string
   /** Item ids to restore; omitted means every restorable item. */
@@ -208,16 +212,28 @@ export function planGlobalItems(ctx: RestoreContext, encryptsSchedule: boolean):
   return { settingsText, parsedGlobal }
 }
 
+/** The live workspace, or the one this restore creates for an id this host lacks; `null` when the id cannot be one. */
+export function restorableWorkspace(ctx: RestoreContext, id: string): BackupWorkspaceSource | null {
+  const { sources, createdWorkspaces, staging, place } = ctx
+  const known = sources.workspaces.find(candidate => candidate.id === id) ?? createdWorkspaces.get(id)
+  if (known !== undefined)
+    return known
+  if (workspaceIdSchema(id) instanceof type.errors)
+    return null
+  // The registry is the only place a label lives; an archive without one falls back to the id.
+  const label = readArchivedRegistry(path.join(staging, 'global', REGISTRY)).find(entry => entry.id === id)?.label ?? id
+  // Created rather than skipped, so the data pass never matches across workspaces.
+  const created: BackupWorkspaceSource = { id, label, ...workspacePathsFor(place.dataRoot, id), servers: [] }
+  createdWorkspaces.set(id, created)
+  return created
+}
+
 /**
  * One item group per workspace the archive names. A workspace this host lacks is created, not
  * skipped; its directories are made only when a leaf applies, so a dry run writes nothing.
  */
 export function planWorkspaceItems(ctx: RestoreContext): void {
-  const { plan, sources, staging, actions, archivedServers, createdWorkspaces } = ctx
-  // Optional: without a registry each workspace still restores under its own id.
-  const archivedWorkspaces = new Map<string, ArchivedWorkspace>()
-  for (const entry of readArchivedRegistry(path.join(staging, 'global', REGISTRY)))
-    archivedWorkspaces.set(entry.id, entry)
+  const { plan, staging, actions, archivedServers } = ctx
   const { secretsApply, addItem } = itemWriters(ctx)
 
   const archiveWorkspaces = path.join(staging, 'workspaces')
@@ -231,23 +247,12 @@ export function planWorkspaceItems(ctx: RestoreContext): void {
       const servers = readText(path.join(dir, 'servers.config.json'))
       const jobs = readText(path.join(dir, 'jobs.config.json'))
       const secrets = readText(path.join(dir, 'secrets.json'))
-      // The registry is the only place a label lives; fall back to the id.
-      const archivedLabel = archivedWorkspaces.get(id)?.label ?? id
-
-      // Created rather than skipped, so the data pass never matches across workspaces.
-      const workspace = sources.workspaces.find(candidate => candidate.id === id)
-        ?? createdWorkspaces.get(id)
-        ?? (workspaceIdSchema(id) instanceof type.errors
-          ? undefined
-          : { id, label: archivedLabel, ...workspacePathsFor(ctx.place.dataRoot, id), servers: [] as ServerConfig[] })
-      if (workspace === undefined) {
+      const workspace = restorableWorkspace(ctx, id)
+      if (workspace === null) {
         plan.skipped.push(`${id} (not a usable workspace id)`)
         plan.skippedItems.push({ label: id, reasonKey: 'settings.restore.reasonInvalidWorkspace' })
         continue
       }
-      if (!sources.workspaces.some(candidate => candidate.id === id))
-        createdWorkspaces.set(id, workspace)
-
       if (settings !== null) {
         const liftedSettings = readableWorkspaceSettings(settings)
         if (liftedSettings !== null) {
@@ -337,14 +342,16 @@ function workspacePathsFor(dataRoot: string, id: string): Pick<BackupWorkspaceSo
  * and clearing a selected field the archive does not carry.
  */
 function mergeIntoFile(target: string, archived: string, fields: string[]): void {
+  updateSecretsFile(target, current => mergeSecrets(current, parseSecrets(archived), fields))
+}
+
+export function updateSecretsFile(target: string, change: (current: Record<string, unknown>) => Record<string, unknown>): void {
   // The lock every secrets write takes: an account changed meanwhile must not be written back.
   const lock = waitForStateLock(path.dirname(target), 'secrets.lock', 'restore secrets', 5000)
   if (lock === null)
     throw new Error(`another process is writing ${target} — try again in a moment`)
   try {
-    const current = parseSecrets(readText(target) ?? '')
-    const merged = mergeSecrets(current, parseSecrets(archived), fields)
-    writeFileAtomic(target, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
+    writeFileAtomic(target, `${JSON.stringify(change(parseSecrets(readText(target) ?? '')), null, 2)}\n`, { mode: 0o600 })
   }
   finally {
     lock.release()

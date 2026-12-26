@@ -13,7 +13,7 @@ import { isInvalidPassword } from '#src/providers/archive'
 import { admitArchive } from '#src/services/backups/archive-safety'
 import { backupEntries } from '#src/services/backups/entries'
 import { newRestorePlan, openArchive, restoreContext, runApply } from '#src/services/backups/restore'
-import { planDataItems } from '#src/services/backups/restore-data'
+import { collectDataTargets, planDataItems } from '#src/services/backups/restore-data'
 import { planGlobalItems, planWorkspaceItems } from '#src/services/backups/restore-plan'
 import { makeStaging, removeStaging, sweepStaging } from '#src/services/backups/retention'
 import { errorMessage } from '#src/shared/error-message'
@@ -92,7 +92,7 @@ export async function testArchive(archivePath: string, password: string | null, 
     })
     const global = planGlobalItems(ctx, false)
     planWorkspaceItems(ctx)
-    await planDataItems(ctx, global)
+    await planDataItems(ctx, collectDataTargets(ctx, global))
     // Everything skipped so far would not come back: nothing was deselected.
     report.problems.push(...plan.skipped)
     const failure = await runApply(ctx)

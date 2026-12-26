@@ -160,7 +160,7 @@ export function createBackupsRoute(deps: AppDeps) {
           fs.writeFileSync(uploadedTo, Buffer.from(await file.arrayBuffer()), { mode: 0o600 })
           archive = uploadedTo
           // A multipart body only carries strings, so each selection arrives as JSON.
-          const jsonField = (key: 'include' | 'exclude'): unknown => {
+          const jsonField = (key: 'include' | 'exclude' | 'server'): unknown => {
             const raw = typeof body[key] === 'string' && body[key].length > 0 ? body[key] : null
             if (raw === null)
               return undefined
@@ -168,15 +168,17 @@ export function createBackupsRoute(deps: AppDeps) {
               return JSON.parse(raw)
             }
             catch {
-              throw new DetailedError(`\`${key}\` must be a JSON array of item ids`, { statusCode: 400, code: key === 'include' ? 'INVALID_INCLUDE' : 'INVALID_EXCLUDE' })
+              throw new DetailedError(key === 'server' ? '`server` must be JSON' : `\`${key}\` must be a JSON array of item ids`, { statusCode: 400, code: key === 'include' ? 'INVALID_INCLUDE' : key === 'exclude' ? 'INVALID_EXCLUDE' : 'INVALID_INPUT' })
             }
           }
           const include = jsonField('include')
           const exclude = jsonField('exclude')
+          const server = jsonField('server')
           request = parseOrThrow<RestoreRequest>(restoreRequestSchema, {
             ...(typeof body.password === 'string' ? { password: body.password } : {}),
             ...(include === undefined ? {} : { include }),
             ...(exclude === undefined ? {} : { exclude }),
+            ...(server === undefined ? {} : { server }),
           }, 'body')
         }
         else {

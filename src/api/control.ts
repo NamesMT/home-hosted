@@ -17,7 +17,7 @@ import { validate } from '#src/helpers/validator'
 import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { localOrigin, requireLocalControl } from '#src/middleware/local-control'
 import { selectionOf } from '#src/shared/backup-scope'
-import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, deployResultSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema } from '#src/shared/contracts'
+import { actionResultSchema, backupLocalResponseSchema, backupSelectionSchema, deployResultSchema, freePortResultSchema, jobEntryViewSchema, jobLogViewSchema, jobRunsListSchema, jobRunStartedSchema, jobsListSchema, logPageQuerySchema, okResponseSchema, restorePlanSchema, serverCreateSchema, serverSchema, serverSecretsSchema, serverViewSchema, usageViewSchema, workspaceIdSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam } from '#src/shared/query-params'
 
@@ -42,7 +42,7 @@ const controlJobPatch = lazy(() => type({ enabled: 'boolean' }).onUndeclaredKey(
 const controlStopResponse = lazy(() => type({ ok: 'boolean', stopped: 'boolean' }))
 const controlRunQuery = lazy(() => type({ 'detach?': booleanParam }).merge(workspaceQuerySchema))
 const controlJobLogQuery = lazy(() => type({ 'run?': 'string >= 1' }).merge(logPageQuerySchema).merge(workspaceQuerySchema))
-const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string' }).onUndeclaredKey('reject'))
+const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string', 'server?': 'string', 'workspace?': workspaceIdSchema }).onUndeclaredKey('reject'))
 
 const FORBIDDEN = { description: 'Bad token, or not a local caller' }
 const CANNOT_ACT = { description: 'The entry cannot act right now; `code` names why (`SERVER_DISABLED`, `SERVER_BUSY`, `PORT_IN_USE`, `DEPENDENCY_FAILED`, else `ACTION_FAILED`)' }
@@ -470,6 +470,7 @@ export function createControlRoute(deps: AppDeps) {
           password: backupPassword(c),
           include: idList(query.include),
           exclude: idList(query.exclude),
+          ...(query.server === undefined ? {} : { server: { id: query.server, ...(query.workspace === undefined ? {} : { workspaceId: query.workspace }) } }),
           // The run token proves this machine's owner, who can replace the accounts with no panel at all.
           authorizeCredentials: () => {},
           authorizeAuthOff: () => {},

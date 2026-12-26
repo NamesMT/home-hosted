@@ -1,4 +1,5 @@
 import type { BackupService } from '#src/services/backups'
+import type { ServerRef } from '#src/services/backups/restore-plan'
 import type { RestorePlan } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { selectionWritesCredentials } from '#src/shared/backup-scope'
@@ -28,6 +29,7 @@ export async function createBackup(backups: BackupService, { password, include, 
 }
 
 export interface RestoreInput extends BackupSelectionInput {
+  server?: ServerRef
   archive: string
   /** `false` plans only. */
   confirm: boolean
@@ -38,8 +40,9 @@ export interface RestoreInput extends BackupSelectionInput {
 }
 
 /** Plans or applies a restore. A refused archive or password is in the plan; each route answers it its own way. */
-export async function restoreBackup(backups: BackupService, { archive, confirm, authorizeCredentials, authorizeAuthOff, password, include, exclude }: RestoreInput): Promise<RestorePlan> {
-  if (confirm && selectionWritesCredentials({ include, exclude }))
+export async function restoreBackup(backups: BackupService, { archive, confirm, authorizeCredentials, authorizeAuthOff, password, server, include, exclude }: RestoreInput): Promise<RestorePlan> {
+  // One server's restore plans nothing panel-wide.
+  if (confirm && server === undefined && selectionWritesCredentials({ include, exclude }))
     authorizeCredentials()
-  return await backups.restore(archive, { confirm, password, include, exclude, authorizeAuthOff })
+  return await backups.restore(archive, { confirm, password, server, include, exclude, authorizeAuthOff })
 }

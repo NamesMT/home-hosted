@@ -17,7 +17,7 @@ afterEach(async () => {
 })
 
 interface Answer { status: number, body: Record<string, unknown> }
-interface Restore { name: string, confirm?: boolean, include?: string[], exclude?: string[], password?: string }
+interface Restore { name: string, confirm?: boolean, include?: string[], exclude?: string[], password?: string, server?: { id: string, workspaceId?: string } }
 
 async function setup(password?: string): Promise<{ created: Fixture, name: string, api: (input: Restore, headers?: Record<string, string>) => Promise<Answer>, local: (input: Restore) => Promise<Answer> }> {
   const created = await makeFixture({ password: 'admin-password' })
@@ -35,8 +35,8 @@ async function setup(password?: string): Promise<{ created: Fixture, name: strin
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })),
-    local: async ({ name, confirm, include, exclude, password }) => {
-      const query = new URLSearchParams({ name, ...(confirm === true ? { confirm: 'true' } : {}), ...(include === undefined ? {} : { include: include.join(',') }), ...(exclude === undefined ? {} : { exclude: exclude.join(',') }) })
+    local: async ({ name, confirm, include, exclude, password, server }) => {
+      const query = new URLSearchParams({ name, ...(confirm === true ? { confirm: 'true' } : {}), ...(include === undefined ? {} : { include: include.join(',') }), ...(exclude === undefined ? {} : { exclude: exclude.join(',') }), ...(server === undefined ? {} : { server: server.id, ...(server.workspaceId === undefined ? {} : { workspace: server.workspaceId }) }) })
       return read(await created.app.request(`/_hh/backups/restore?${query}`, {
         method: 'POST',
         headers: { 'x-home-hosted-token': 'runtime-token', ...(password === undefined ? {} : { 'x-home-hosted-backup-password': password }) },
@@ -68,6 +68,22 @@ describe('the two restore routes', () => {
     }
     expect(outcomes[0]).toMatchObject({ status: 200, body: { appliedIds: ['global:settings'] } })
     expect(outcomes[1]).toEqual(outcomes[0])
+  })
+
+  it('restore one server alike, which touches no account and so needs no owner', async () => {
+    const { created, api, local } = await setup()
+    created.store.addServer({ id: 'wiki', command: 'then' } as never)
+    const name = (await created.backups.create({})).file!.name
+    const whole = await api({ name })
+    expect(whole.body.archivedServers).toContainEqual({ workspaceId: 'default', id: 'wiki' })
+    for (const route of [api, local]) {
+      created.store.updateServer('wiki', { command: 'now' })
+      expect(await route({ name, confirm: true, server: { id: 'wiki' } })).toMatchObject({ status: 200, body: { appliedIds: ['workspace:default:server:wiki'] } })
+      created.store.load()
+      expect(created.store.getServer('wiki')!.command).toBe('then')
+    }
+    expect((await api({ name, confirm: true })).body.code).toBe('SESSION_REQUIRED')
+    expect(await api({ name, server: { id: 'gone' } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('no server "gone"') } })
   })
 
   it('ask for a password alike', async () => {

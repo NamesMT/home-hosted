@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BackupFile, RestorePlan } from '@shared/contracts'
 import { errorMessage } from '@shared/error-message'
+import { useRestoreServer } from '@ui-shared/useRestoreServer'
 import { computed, ref, watch } from 'vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
@@ -34,6 +35,7 @@ const file = ref<File | null>(null)
 const password = ref('')
 const target = ref<RestoreTarget>({ kind: 'upload' })
 const sourceValue = ref<string>(UPLOAD)
+const { serverOptions, server, onlyServer, seen, reset } = useRestoreServer(() => 'everything in the archive')
 
 const selectedCount = computed(() => plan.value?.items.filter(item => item.selected).length ?? 0)
 const restoringConfig = computed(() => plan.value?.items.some(item => item.id === 'global:settings' && item.selected) ?? false)
@@ -45,7 +47,7 @@ const sourceOptions = computed(() => [
 ])
 
 function restoreOptions(): api.RestoreOptions {
-  return password.value.length > 0 ? { password: password.value } : {}
+  return { ...onlyServer.value, ...(password.value.length > 0 ? { password: password.value } : {}) }
 }
 
 async function planCurrent(): Promise<void> {
@@ -62,6 +64,7 @@ async function planCurrent(): Promise<void> {
     plan.value = where.kind === 'stored'
       ? await api.restoreStoredBackup(where.name, false, restoreOptions())
       : await api.restoreUploadedBackup(file.value!, false, restoreOptions())
+    seen(plan.value)
   }
   catch (caught) {
     error.value = errorMessage(caught)
@@ -74,6 +77,7 @@ async function planCurrent(): Promise<void> {
 function chooseSource(value: string): void {
   sourceValue.value = value
   file.value = null
+  reset()
   target.value = value === UPLOAD ? { kind: 'upload' } : { kind: 'stored', name: value }
   void planCurrent()
 }
@@ -84,6 +88,12 @@ function onSourceChange(event: Event): void {
 
 function pickFile(event: Event): void {
   file.value = (event.target as HTMLInputElement).files?.[0] ?? null
+  reset()
+  void planCurrent()
+}
+
+function onServerChange(event: Event): void {
+  server.value = (event.target as HTMLSelectElement).value
   void planCurrent()
 }
 
@@ -141,6 +151,7 @@ watch(() => props.open, (isOpen) => {
     file.value = null
     password.value = ''
     error.value = null
+    reset()
     return
   }
 
@@ -175,6 +186,16 @@ watch(() => props.open, (isOpen) => {
           <span class="field__label">archive file (.zip)</span>
           <input type="file" accept=".zip,application/zip" :disabled="busy" @change="pickFile">
           <span v-if="file" class="field__hint">{{ file.name }}</span>
+        </label>
+
+        <label v-if="serverOptions.length > 1" class="field grid__full">
+          <span class="field__label">restore</span>
+          <select :value="server" :disabled="busy" @change="onServerChange">
+            <option v-for="option in serverOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <span class="field__hint">one server brings back its entry, secret values and data; every other server stays as it is</span>
         </label>
 
         <p v-if="busy" class="note">

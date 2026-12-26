@@ -15,8 +15,9 @@ import { ensureStateDir } from '#src/helpers/paths'
 import { extractZip, isInvalidPassword } from '#src/providers/archive'
 import { admitArchive, MANIFEST } from '#src/services/backups/archive-safety'
 import { readableGlobalSettings, readArchivedServers } from '#src/services/backups/archived-config'
-import { planDataItems } from '#src/services/backups/restore-data'
+import { collectDataTargets, planDataItems } from '#src/services/backups/restore-data'
 import { planGlobalItems, planWorkspaceItems } from '#src/services/backups/restore-plan'
+import { planServerItems } from '#src/services/backups/restore-server'
 import { makeStaging, removeStaging, sweepStaging } from '#src/services/backups/retention'
 import { readText } from '#src/services/backups/sources'
 import { selectionOf } from '#src/shared/backup-scope'
@@ -30,7 +31,7 @@ const serverIdSchema = serverSchema.get('id')
 /** Where a restore parks a dump until the entry's next start can load it. */
 const PENDING_LOAD = 'pending-load'
 /** A workspace leaf that carries state the panel re-reads after a restore. */
-const RELOADABLE = /^global:settings$|^workspace:[^:]+:(?:settings|servers)$/
+const RELOADABLE = /^global:settings$|^workspace:[^:]+:(?:settings|servers|server:[^:]+)$/
 
 /** What the caller does with what a restore brought; the offline CLI has nothing to reload. */
 export interface RestoreHooks {
@@ -94,10 +95,16 @@ export async function restoreArchive(archivePath: string, options: RestoreComman
 
     const ctx = restoreContext(plan, options, opened.manifest, staging, host)
 
-    const global = planGlobalItems(ctx, host.encryptsSchedule())
-    planWorkspaceItems(ctx)
-    await planDataItems(ctx, global)
-    noteRestartRequired(ctx, global)
+    if (options.server !== undefined) {
+      await planServerItems(ctx, options.server)
+    }
+    else {
+      const global = planGlobalItems(ctx, host.encryptsSchedule())
+      planWorkspaceItems(ctx)
+      await planDataItems(ctx, collectDataTargets(ctx, global))
+      noteRestartRequired(ctx, global)
+      plan.archivedServers = [...ctx.archivedServers].flatMap(([workspaceId, servers]) => servers.map(({ id }) => ({ workspaceId, id })))
+    }
 
     if (!options.confirm) {
       // A dry run reports what would happen, before anything is written.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BackupFile, RestorePlan } from '@/lib/api'
 import { errorMessage } from '@shared/error-message'
+import { useRestoreServer } from '@ui-shared/useRestoreServer'
 import { computed, ref, watch } from 'vue'
 import Notice from '@/components/settings/Notice.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -41,6 +42,7 @@ const file = ref<File | null>(null)
 const password = ref('')
 const target = ref<RestoreTarget>({ kind: 'upload' })
 const sourceValue = ref<string>(UPLOAD)
+const { serverOptions, server, onlyServer, seen, reset } = useRestoreServer(() => t('settings.restore.wholeArchive'))
 
 const selectedCount = computed(() => plan.value?.items.filter(item => item.selected).length ?? 0)
 
@@ -80,7 +82,7 @@ const sourceOptions = computed(() => [
 ])
 
 function restoreOptions(): api.RestoreOptions {
-  return password.value.length > 0 ? { password: password.value } : {}
+  return { ...onlyServer.value, ...(password.value.length > 0 ? { password: password.value } : {}) }
 }
 
 async function planCurrent(): Promise<void> {
@@ -97,6 +99,7 @@ async function planCurrent(): Promise<void> {
     plan.value = where.kind === 'stored'
       ? await api.restoreStoredBackup(where.name, false, restoreOptions())
       : await api.restoreUploadedBackup(file.value!, false, restoreOptions())
+    seen(plan.value)
   }
   catch (caught) {
     error.value = errorMessage(caught)
@@ -109,12 +112,19 @@ async function planCurrent(): Promise<void> {
 function chooseSource(value: string): void {
   sourceValue.value = value
   file.value = null
+  reset()
   target.value = value === UPLOAD ? { kind: 'upload' } : { kind: 'stored', name: value }
   void planCurrent()
 }
 
 function pickFile(event: Event): void {
   file.value = (event.target as HTMLInputElement).files?.[0] ?? null
+  reset()
+  void planCurrent()
+}
+
+function chooseServer(value: string): void {
+  server.value = value
   void planCurrent()
 }
 
@@ -181,6 +191,7 @@ watch(open, (isOpen) => {
     file.value = null
     password.value = ''
     error.value = null
+    reset()
     return
   }
 
@@ -216,6 +227,17 @@ watch(open, (isOpen) => {
           {{ file.name }}
         </p>
       </div>
+
+      <SelectField
+        v-if="serverOptions.length > 1"
+        :model-value="server"
+        :label="t('settings.restore.what')"
+        :hint="t('settings.restore.whatHint')"
+        :options="serverOptions"
+        :disabled="busy"
+        wide
+        @update:model-value="chooseServer"
+      />
 
       <Skeleton v-if="busy" class="h-20 w-full" />
 

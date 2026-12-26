@@ -11,10 +11,23 @@ import { isRecord } from '#src/shared/shape'
 /** The data half of a restore plan: which archived path lands where, decided by what a config declares. */
 
 /** One place a restore may write a data path to, and what declared it. */
-interface DataTarget {
+export interface DataTarget {
   workspace: string
   path: string
   origin: string
+}
+
+/** Every data path a restore could write: declared by the archive, by the part of it being applied, and by this host. */
+export interface DataTargets {
+  archiveAll: DataTarget[]
+  archiveTargets: DataTarget[]
+  instanceTargets: DataTarget[]
+}
+
+/** Which archived dumps and data paths to plan at all; omitted means every one. */
+interface DataFilter {
+  dump?: (dump: { workspaceId: string, serverId: string }) => boolean
+  data?: (entry: Record<string, unknown>) => boolean
 }
 
 /**
@@ -83,11 +96,9 @@ function panelFiles(ctx: RestoreContext): (destination: string) => boolean {
  * Data-path items and dumps. A data path is written only to a path a config declares. Runs after
  * the workspace phase: it reads `archivedServers` and the workspace items in `actions`.
  */
-export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal): Promise<void> {
+export async function planDataItems(ctx: RestoreContext, { archiveAll, archiveTargets, instanceTargets }: DataTargets, only: DataFilter = {}): Promise<void> {
   const { plan, sources, staging, manifest, selects } = ctx
   const { addItem } = itemWriters(ctx)
-
-  const { archiveAll, archiveTargets, instanceTargets } = collectDataTargets(ctx, global)
 
   const isPanelFile = panelFiles(ctx)
   const matchTarget = dataTargetMatcher(archiveTargets, instanceTargets)
@@ -97,9 +108,9 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
     (await sources.runningServers?.() ?? []).map(entry => `${entry.workspaceId}:${entry.serverId}`),
   )
 
-  planDumpItems(ctx)
+  planDumpItems(ctx, only.dump)
 
-  const archivedEntries = Array.isArray(manifest.data) ? manifest.data.filter(isRecord) : []
+  const archivedEntries = Array.isArray(manifest.data) ? manifest.data.filter(isRecord).filter(only.data ?? (() => true)) : []
   for (const entry of archivedEntries) {
     const archivedPath = typeof entry.path === 'string' ? entry.path : ''
     const origin = typeof entry.origin === 'string' ? entry.origin : undefined
@@ -152,11 +163,11 @@ export async function planDataItems(ctx: RestoreContext, global: ArchivedGlobal)
  * A dump is a restorable item so the selection can name it. Applying it writes nothing: the `load`
  * hook replays it after everything has landed.
  */
-function planDumpItems(ctx: RestoreContext): void {
+function planDumpItems(ctx: RestoreContext, wanted: DataFilter['dump'] = () => true): void {
   const { staging, manifest } = ctx
   const { addItem } = itemWriters(ctx)
 
-  for (const dump of manifest.dumps ?? []) {
+  for (const dump of (manifest.dumps ?? []).filter(wanted)) {
     const from = path.join(staging, 'dumps', dump.workspaceId, dump.serverId)
     if (!fs.existsSync(from))
       continue
@@ -208,11 +219,7 @@ function planUnplacedDataItem(
  * for the report; `archiveTargets` holds only those from a servers file this restore applies.
  * An applied `global:settings` brings its own `includePaths`.
  */
-function collectDataTargets(ctx: RestoreContext, global: ArchivedGlobal): {
-  archiveAll: DataTarget[]
-  archiveTargets: DataTarget[]
-  instanceTargets: DataTarget[]
-} {
+export function collectDataTargets(ctx: RestoreContext, global: ArchivedGlobal): DataTargets {
   const { sources, actions, archivedServers } = ctx
   const { parsedGlobal } = global
 

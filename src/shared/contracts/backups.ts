@@ -2,6 +2,7 @@
 import { type } from 'arktype'
 import { lazy } from '#src/shared/lazy'
 import { passwordValueSchema } from './accounts'
+import { workspaceIdSchema } from './common'
 
 /** How the copy of one archive to the second place went. */
 export const backupCopySchema = lazy(() => type({
@@ -214,6 +215,10 @@ export const restorePlanSchema = lazy(() => type({
     'schema?': 'number',
   }),
   'items': restoreItemSchema.array(),
+  /** The one server this plan was asked for. */
+  'server?': type({ workspaceId: 'string', id: 'string' }),
+  /** Every server the archive holds, each of which can be restored alone; absent from a one-server plan and an older panel. */
+  'archivedServers?': type({ workspaceId: 'string', id: 'string' }).array(),
   /** One row per backup hook that ran; `output` is a bounded tail, not a log. */
   'hooks?': type({
     'serverId': 'string',
@@ -281,6 +286,8 @@ export type BackupCreate = typeof backupCreateSchema.infer
 export const restoreRequestSchema = lazy(() => type({
   name: 'string?',
   password: passwordValueSchema.optional(),
+  /** Restores this server only: its entry, its secret values and its data. `workspaceId` may be left out when one workspace in the archive has this id. */
+  server: type({ 'workspaceId?': workspaceIdSchema, 'id': 'string >= 1' }).onUndeclaredKey('reject').optional(),
   /** Item ids to restore; omitted means every restorable item. */
   include: type('string[]').optional(),
   /** Item ids to leave out, applied after `include`. Empty is refused as ambiguous. */

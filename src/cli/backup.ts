@@ -1,4 +1,5 @@
 import type { requestControl, Runtime } from '#src/helpers/daemon'
+import type { ServerRef } from '#src/services/backups/restore-plan'
 import type { BackupCopy } from '#src/shared/contracts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,6 +8,7 @@ import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { runBackupTest } from '#src/cli/backup-test'
 import { agreed, bold, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { plainId } from '#src/cli/server-ref'
 import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
 import { unknownBackupIds } from '#src/shared/backup-scope'
@@ -467,7 +469,7 @@ function requireArchiveFile(file: string): void {
     fail(`no file at ${file} — \`--from\` takes the path to an archive on this machine`)
 }
 
-export async function runBackupRestore(options: { name?: string, from?: string, password?: string, scope: Scope, exclude?: string[], confirm: boolean, json: boolean }): Promise<void> {
+export async function runBackupRestore(options: { name?: string, from?: string, password?: string, server?: ServerRef, scope: Scope, exclude?: string[], confirm: boolean, json: boolean }): Promise<void> {
   const scope = options.scope
   const online = await usesPanel()
 
@@ -494,6 +496,7 @@ export async function runBackupRestore(options: { name?: string, from?: string, 
   const restoreOptions = (confirm: boolean) => ({
     confirm,
     password: options.password,
+    server: options.server,
     include: scope.kind === 'include' ? scope.ids : undefined,
     exclude: options.exclude,
   })
@@ -672,7 +675,7 @@ async function backupPassword(flag: string | undefined, required: boolean): Prom
 }
 
 /** One builder, so the plan and the apply ask about the same items. */
-function restoreQuery(source: RestoreSource, options: { exclude?: string[] }, scope: Scope): URLSearchParams {
+function restoreQuery(source: RestoreSource, options: { exclude?: string[], server?: ServerRef }, scope: Scope): URLSearchParams {
   const base = source.kind === 'from'
     ? new URLSearchParams({ from: source.path })
     : new URLSearchParams({ name: source.name })
@@ -680,16 +683,20 @@ function restoreQuery(source: RestoreSource, options: { exclude?: string[] }, sc
     base.set('include', scope.ids.join(','))
   if (options.exclude !== undefined)
     base.set('exclude', options.exclude.join(','))
+  if (options.server !== undefined)
+    base.set('server', options.server.id)
+  if (options.server?.workspaceId !== undefined)
+    base.set('workspace', options.server.workspaceId)
   return base
 }
 
 type BackupAction = 'list' | 'create' | 'restore' | 'test' | 'copy' | 'password'
-type BackupFlag = 'target' | 'unset' | 'from' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
+type BackupFlag = 'target' | 'unset' | 'from' | 'server' | 'workspace' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
 
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
   create: new Set(['password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json']),
-  restore: new Set(['target', 'from', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
+  restore: new Set(['target', 'from', 'server', 'workspace', 'password', 'include', 'exclude', 'all', 'confirm', 'json']),
   test: new Set(['target', 'from', 'password', 'json']),
   copy: new Set(['target', 'json']),
   password: new Set(['unset', 'json']),
@@ -708,7 +715,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
 
 function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<BackupFlag, unknown>>): void {
   const given: Partial<Record<BackupFlag, unknown>> = {}
-  for (const flag of ['target', 'unset', 'from', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
+  for (const flag of ['target', 'unset', 'from', 'server', 'workspace', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
     const value = args[flag]
     if (value !== undefined && value !== '')
       given[flag] = value
@@ -716,6 +723,20 @@ function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<Backup
   const problem = unhonouredBackupFlag(action, given)
   if (problem !== null)
     fail(problem)
+}
+
+/** The server `restore --server` names. The id is plain, as for every command that changes something. */
+function serverOf({ server, workspace }: { server?: string, workspace?: string }): ServerRef | undefined {
+  const workspaceId = workspace === undefined || workspace.length === 0 ? undefined : workspace
+  if (server === undefined) {
+    if (workspaceId !== undefined)
+      fail('--workspace says where --server is — name the server too')
+    return undefined
+  }
+  const id = plainId(server, 'backup restore … --server')
+  if (id.length === 0)
+    fail('--server is empty — name the server to restore')
+  return { id, ...(workspaceId === undefined ? {} : { workspaceId }) }
 }
 
 export const backupCommand = defineCommand({
@@ -729,6 +750,8 @@ export const backupCommand = defineCommand({
     password: { type: 'string', description: 'deprecated: visible in shell history and `ps` — use HHOSTED_BACKUP_PASSWORD or --encrypt' },
     encrypt: { type: 'boolean', description: 'create: encrypt the archive with a password asked for without echo' },
     include: { type: 'string', description: 'comma-separated item ids to act on' },
+    server: { type: 'string', description: 'restore: only this server — its entry, secret values and data; every other server stays as it is' },
+    workspace: { type: 'string', alias: 'w', description: 'restore --server: the workspace it is in, when the archive has the id in more than one' },
     exclude: { type: 'string', description: 'comma-separated item ids to leave out, applied after --include' },
     all: { type: 'boolean', description: 'act on everything, rather than naming ids' },
     confirm: { type: 'boolean', description: 'apply without asking (a restore writes over live data)' },
@@ -786,11 +809,15 @@ export const backupCommand = defineCommand({
         // A file question before a scope question.
         if (from !== undefined && parsed === null)
           requireArchiveFile(resolveUserPath(from))
-        const scope = parsed ?? await refuseWithoutScope('restore', suffix)
+        const server = serverOf(args)
+        if (server !== undefined && parsed !== null)
+          fail(`--server restores all of that server's parts — leave --${parsed.kind} out, and use --exclude to keep one part as it is`)
+        const scope: Scope = server !== undefined ? { kind: 'all' } : parsed ?? await refuseWithoutScope('restore', suffix)
         await runBackupRestore({
           ...(name === undefined ? {} : { name }),
           ...(from === undefined ? {} : { from }),
           password: await backupPassword(args.password, false),
+          ...(server === undefined ? {} : { server }),
           scope,
           exclude,
           confirm: args.confirm === true,

@@ -1,0 +1,140 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createOfflineBackup } from '#src/cli/backup-offline'
+import { runCli } from '../support/run-cli'
+
+const dirs: string[] = []
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+const stamped = (config: Record<string, unknown>): string => `${JSON.stringify({ meta: { writtenBy: 'test', schema: 2 }, ...config })}\n`
+
+/** Two servers with data and secrets, archived; then everything about both changes. */
+async function changedSince() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-restore-one-'))
+  dirs.push(home)
+  const hh = path.join(home, '.hh')
+  const file = (name: string): string => path.join(hh, 'default', name)
+  const data = (id: string): string => path.join(home, id)
+  const write = (servers: Record<string, unknown>[], secrets: Record<string, unknown>): void => {
+    fs.writeFileSync(file('servers.config.json'), stamped({ servers }))
+    fs.writeFileSync(file('.secrets.json'), JSON.stringify(secrets))
+  }
+  fs.mkdirSync(path.join(hh, 'default'), { recursive: true })
+  fs.writeFileSync(path.join(hh, 'settings.json'), stamped({ control: { label: 'then' } }))
+  fs.writeFileSync(path.join(hh, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'default', label: 'default' }] }))
+  fs.writeFileSync(file('settings.json'), stamped({}))
+  for (const id of ['wiki', 'shop']) {
+    fs.mkdirSync(data(id))
+    fs.writeFileSync(path.join(data(id), 'rows'), 'then')
+  }
+  const entry = (id: string, command: string): Record<string, unknown> => ({ id, command, secretEnv: ['KEY'], dataEnvs: { DATA: data(id) } })
+  write([entry('wiki', 'then'), entry('shop', 'then')], { serverEnv: { wiki: { KEY: 'then' }, shop: { KEY: 'then' } }, telegram: { bot: 'then' } })
+  const open = () => createOfflineBackup({ hhDir: hh, settingsPath: path.join(hh, 'settings.json') }).service
+  const service = open()
+  const archive = service.resolve((await service.create({})).file!.name)!
+
+  fs.writeFileSync(path.join(hh, 'settings.json'), stamped({ control: { label: 'now' } }))
+  write([entry('shop', 'now'), entry('wiki', 'now'), entry('later', 'now')], { serverEnv: { wiki: { KEY: 'now', NEW: 'now' }, shop: { KEY: 'now' } }, telegram: { bot: 'now' } })
+  for (const id of ['wiki', 'shop']) fs.writeFileSync(path.join(data(id), 'rows'), 'now')
+
+  const now = () => ({
+    label: (JSON.parse(fs.readFileSync(path.join(hh, 'settings.json'), 'utf8')) as any).control.label,
+    servers: (JSON.parse(fs.readFileSync(file('servers.config.json'), 'utf8')) as any).servers.map((server: any) => `${server.id} ${server.command}`),
+    secrets: JSON.parse(fs.readFileSync(file('.secrets.json'), 'utf8')),
+    data: Object.fromEntries(['wiki', 'shop'].map(id => [id, fs.readFileSync(path.join(data(id), 'rows'), 'utf8')])),
+  })
+  return { home, hh, file, data, archive, open, write, entry, now }
+}
+
+describe('restoring one server', () => {
+  it('brings back its entry, secrets and data, and leaves everything else as it is', async () => {
+    const { archive, open, now, data } = await changedSince()
+    const plan = await open().restore(archive, { confirm: false, server: { id: 'wiki' } })
+    expect(plan.items.map(item => [item.id, item.selected])).toEqual([
+      [`workspace:default:data:${data('wiki')}`, true],
+      ['workspace:default:server-secrets:wiki', true],
+      ['workspace:default:server:wiki', true],
+    ])
+    expect(now().servers, 'a plan writes nothing').toEqual(['shop now', 'wiki now', 'later now'])
+
+    const service = open()
+    const reload = vi.fn()
+    Object.assign((service as unknown as { options: object }).options, { onRestored: reload })
+    const result = await service.restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(result.error).toBeUndefined()
+    expect(reload, 'the panel reads the entry at once').toHaveBeenCalledOnce()
+    expect(now()).toEqual({
+      label: 'now',
+      servers: ['shop now', 'wiki then', 'later now'],
+      secrets: { serverEnv: { wiki: { KEY: 'then' }, shop: { KEY: 'now' } }, telegram: { bot: 'now' } },
+      data: { wiki: 'then', shop: 'now' },
+    })
+  })
+
+  it('adds a server that was removed, and keeps the part left out', async () => {
+    const { archive, open, now, write, entry } = await changedSince()
+    write([entry('shop', 'now')], {})
+    await open().restore(archive, { confirm: true, server: { workspaceId: 'default', id: 'wiki' }, exclude: ['workspace:default:server-secrets:wiki'] })
+    expect(now()).toMatchObject({ servers: ['shop now', 'wiki then'], secrets: {}, data: { wiki: 'then', shop: 'now' } })
+  })
+
+  it('restores the data alone to where the config of now declares it', async () => {
+    const { archive, open, now, write, entry, home, file } = await changedSince()
+    const moved = path.join(home, 'moved')
+    write([{ ...entry('wiki', 'now'), dataEnvs: { DATA: moved } }], {})
+    await open().restore(archive, { confirm: true, server: { id: 'wiki' }, include: ['workspace:default:data'] })
+    expect(fs.readFileSync(path.join(moved, 'rows'), 'utf8')).toBe('then')
+    expect(now()).toMatchObject({ servers: ['wiki now'], data: { wiki: 'now' } })
+    expect(fs.existsSync(file('servers.config.json'))).toBe(true)
+  })
+
+  it('restores a folder it shares, though it was archived under the other server', async () => {
+    const { open, write, entry, data, now } = await changedSince()
+    const shared = { DATA: data('shop') }
+    write([entry('shop', 'then'), { ...entry('wiki', 'then'), dataEnvs: shared }], {})
+    fs.writeFileSync(path.join(data('shop'), 'rows'), 'shared')
+    const service = open()
+    const archive = service.resolve((await service.create({})).file!.name)!
+    fs.writeFileSync(path.join(data('shop'), 'rows'), 'now')
+    await open().restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(now().data.shop).toBe('shared')
+  })
+
+  it('creates the workspace when this machine has lost it, with that server alone', async () => {
+    const { archive, open, hh } = await changedSince()
+    fs.writeFileSync(path.join(hh, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'other', label: 'other' }] }))
+    fs.rmSync(path.join(hh, 'default'), { recursive: true })
+    const result = await open().restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(result.createdWorkspaces).toEqual(['default'])
+    const { servers } = JSON.parse(fs.readFileSync(path.join(hh, 'default', 'servers.config.json'), 'utf8')) as { servers: Array<{ id: string }> }
+    expect(servers.map(server => server.id)).toEqual(['wiki'])
+  })
+
+  it('refuses before writing anything when it cannot finish', async () => {
+    const { archive, open, now, file } = await changedSince()
+    expect((await open().restore(archive, { confirm: true, server: { id: 'nope' } })).error).toBe('the archive has no server "nope" — it has default/wiki, default/shop')
+    const service = open()
+    fs.writeFileSync(file('servers.config.json'), '{ broken')
+    const result = await service.restore(archive, { confirm: true, server: { id: 'wiki' } })
+    expect(result.error).toContain('repair it first')
+    expect(result.applied).toEqual([])
+    expect(fs.readFileSync(file('servers.config.json'), 'utf8')).toBe('{ broken')
+    fs.writeFileSync(file('servers.config.json'), stamped({ servers: [] }))
+    expect(now().data.wiki).toBe('now')
+  })
+
+  it('works from the command line, which refuses --all beside it', async () => {
+    const { home, archive, now } = await changedSince()
+    const refused = runCli(['backup', 'restore', path.basename(archive), '--server', 'wiki', '--all', '--confirm'], { home })
+    expect(refused.status).toBe(1)
+    expect(refused.stderr).toContain('leave --all out')
+    const run = runCli(['backup', 'restore', path.basename(archive), '--server', 'wiki', '--confirm', '--json'], { home })
+    expect(run.status, run.output).toBe(0)
+    expect(now().servers).toEqual(['shop now', 'wiki then', 'later now'])
+  })
+})

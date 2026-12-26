@@ -31,6 +31,8 @@ export interface RestoreOptions {
   include?: string[]
   /** Leaf/entry item ids to leave out, applied after `include` — the CLI's `--exclude`. */
   exclude?: string[]
+  /** Only this server: its entry, secret values and data. */
+  server?: { workspaceId?: string, id: string }
 }
 
 /** Any other refusal: its `message` is the panel's own sentence, its `detail` the structure behind it. */
@@ -327,6 +329,8 @@ export function restoreBody(options: RestoreOptions): Record<string, unknown> {
   const body = selectionBody(options)
   if (options.password !== undefined && options.password.length > 0)
     body.password = options.password
+  if (options.server !== undefined)
+    body.server = options.server
   return body
 }
 
