@@ -1,6 +1,76 @@
 # Changelog
 
 
+## v0.29.0
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.28.0...v0.29.0)
+
+### 🚀 Enhancements
+
+- **accounts:** Give an account extra scopes for a while, which then end by themselves ([aa6f00a9](https://github.com/NamesMT/home-hosted/commit/aa6f00a9))
+- **config:** Keep a history of config changes, and undo one without losing the later ones ([b573a26a](https://github.com/NamesMT/home-hosted/commit/b573a26a))
+- **mcp:** `config_history` and `undo_config_change`, and mask secrets in arguments and URLs ([b96eefa3](https://github.com/NamesMT/home-hosted/commit/b96eefa3))
+- **logs:** Search every server's and job's log at once, with `logs --all`, the API and MCP ([2aab12d9](https://github.com/NamesMT/home-hosted/commit/2aab12d9))
+- **notifications:** Tell the owner when accounts, sign-in settings or proxy routes change, or an account is used from a new network ([8bd348b0](https://github.com/NamesMT/home-hosted/commit/8bd348b0))
+- **backups:** `backup test` says what an archive would not bring back ([340f3678](https://github.com/NamesMT/home-hosted/commit/340f3678))
+- **mcp:** Tools for proxy routes and backups, over new one-route proxy API calls ([56e4390f](https://github.com/NamesMT/home-hosted/commit/56e4390f))
+- **deploy:** `undo` steps take back a deploy that fails or does not come up ([b6d3b2dc](https://github.com/NamesMT/home-hosted/commit/b6d3b2dc))
+- Two-step sign-in with an authenticator app ([f8195c16](https://github.com/NamesMT/home-hosted/commit/f8195c16))
+- **backups:** Restore one server, with `backup restore --server`, the API and both UIs ([b9ea3fd2](https://github.com/NamesMT/home-hosted/commit/b9ea3fd2))
+- **deploy:** Deploy a server when its repository is pushed to, with a signed webhook ([9f31def8](https://github.com/NamesMT/home-hosted/commit/9f31def8))
+- **notifications:** Quiet hours, and a snooze for one server ([26290017](https://github.com/NamesMT/home-hosted/commit/26290017))
+- **cli:** Add `doctor`, which says what is wrong and how to fix it ([f41bc331](https://github.com/NamesMT/home-hosted/commit/f41bc331))
+- Keep 7 days of CPU and memory history per server ([ade036a2](https://github.com/NamesMT/home-hosted/commit/ade036a2))
+
+### 🩹 Fixes
+
+- **config:** Undo clears off-site copies, says what it leaves, and closes streams a grant opened ([3ad37e29](https://github.com/NamesMT/home-hosted/commit/3ad37e29))
+- **config:** Undo a hand edit that also reordered the list one entry at a time ([b62598b4](https://github.com/NamesMT/home-hosted/commit/b62598b4))
+- **ui:** Edit one deploy step without breaking another, and keep a failed deploy on its own server ([a8505f10](https://github.com/NamesMT/home-hosted/commit/a8505f10))
+- Declare a secret with its value in one step, and mask what a failed deploy still showed ([a6dd6524](https://github.com/NamesMT/home-hosted/commit/a6dd6524))
+- **cli:** Parallel `proxy` changes keep every route, and a pasted key is not cut to its first line ([58a3146b](https://github.com/NamesMT/home-hosted/commit/58a3146b))
+- Keep the config history readable whatever a value holds, and credit `secret set --declare` to its caller ([628e2439](https://github.com/NamesMT/home-hosted/commit/628e2439))
+- **cli:** Parallel `secret set` with no panel keeps every name, and the history masks more kinds of secrets ([6c616306](https://github.com/NamesMT/home-hosted/commit/6c616306))
+- **config:** The history masks dotted names in text, and a URL password cut by the length limit ([6fa14a76](https://github.com/NamesMT/home-hosted/commit/6fa14a76))
+- **backups:** Refuse a damaged archive instead of restoring damaged data ([fa24b7de](https://github.com/NamesMT/home-hosted/commit/fa24b7de))
+- **notifications:** Name the audit log where it is ([96d46b5b](https://github.com/NamesMT/home-hosted/commit/96d46b5b))
+- **ui:** Build again with the one-route proxy schemas, which could not be precompiled ([b36e2e76](https://github.com/NamesMT/home-hosted/commit/b36e2e76))
+- **deploy:** Undo a bad version the panel would restart, and follow up the first review ([1e933e8b](https://github.com/NamesMT/home-hosted/commit/1e933e8b))
+- Alerts, deploy undo and backup tests hold up when things go wrong ([0127000d](https://github.com/NamesMT/home-hosted/commit/0127000d))
+- Findings of the two-step sign-in review ([e097f942](https://github.com/NamesMT/home-hosted/commit/e097f942))
+- A changed secret stops requests already on their way ([c4447a57](https://github.com/NamesMT/home-hosted/commit/c4447a57))
+- **backups,deploy:** Place one server's data by where the archive holds it; accept forms signed over their JSON ([6850da01](https://github.com/NamesMT/home-hosted/commit/6850da01))
+- **notifications,cli:** Lose no alert to quiet hours, and no false alarms from `doctor` ([29b834e9](https://github.com/NamesMT/home-hosted/commit/29b834e9))
+- **backups,notifications:** Pair moved folders by name, never by order, and close the last gaps in held alerts ([c30d08c8](https://github.com/NamesMT/home-hosted/commit/c30d08c8))
+- Findings of the 0.29.0 review: two folders never restore into one place, no stuck deploy, no stale alert ([19ffd9f7](https://github.com/NamesMT/home-hosted/commit/19ffd9f7))
+
+### 💅 Refactors
+
+- **cli:** State each refusal as a statement, as the CLI's own check requires ([567584ba](https://github.com/NamesMT/home-hosted/commit/567584ba))
+- **contracts:** Split core.ts by subject, with a check that no type collapses to any ([338625fd](https://github.com/NamesMT/home-hosted/commit/338625fd))
+- **noc-console:** Split the global settings page into its sections ([b4fa7bdf](https://github.com/NamesMT/home-hosted/commit/b4fa7bdf))
+- **cli:** Name the doctor's loaded workspace apart from the shared type ([29dabb09](https://github.com/NamesMT/home-hosted/commit/29dabb09))
+
+### 📖 Documentation
+
+- **api:** Generate the endpoint and error code tables from the routes, in docs/API_REFERENCE.md ([02b05c4d](https://github.com/NamesMT/home-hosted/commit/02b05c4d))
+- Keep the advice about downgrading out of the upgrade notice ([3b971308](https://github.com/NamesMT/home-hosted/commit/3b971308))
+
+### 📦 Build
+
+- **deps:** Update vite, vue-router, knip, lucide and the other minors past the release-age gate ([27103696](https://github.com/NamesMT/home-hosted/commit/27103696))
+
+### ✅ Tests
+
+- Do not depend on a fast machine for the deploy wait and a new process's command line ([3910c4fa](https://github.com/NamesMT/home-hosted/commit/3910c4fa))
+- Interrupt a real backup ([fc5ccef8](https://github.com/NamesMT/home-hosted/commit/fc5ccef8))
+- Leave no processes or scratch folders behind ([6e12c7c7](https://github.com/NamesMT/home-hosted/commit/6e12c7c7))
+- **cli:** Classify the new CLI modules in the isolation guard ([3c05fee6](https://github.com/NamesMT/home-hosted/commit/3c05fee6))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.28.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.27.1...v0.28.0)
