@@ -1,6 +1,24 @@
 # Changelog
 
 
+## v0.30.1
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.0...v0.30.1)
+
+### 🩹 Fixes
+
+- Recognise a boot entry another tool wrote for this panel ([32445a95](https://github.com/NamesMT/home-hosted/commit/32445a95))
+- **backups:** Stop the off-site copy when `backup create` is interrupted just as it starts ([dd93e9c4](https://github.com/NamesMT/home-hosted/commit/dd93e9c4))
+- `doctor` keeps its other checks going while Windows lists its tasks ([570d7f27](https://github.com/NamesMT/home-hosted/commit/570d7f27))
+
+### 📖 Documentation
+
+- **media:** Refresh the README media for v0.30.0 ([0da4bcef](https://github.com/NamesMT/home-hosted/commit/0da4bcef))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.30.0
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.29.0...v0.30.0)
