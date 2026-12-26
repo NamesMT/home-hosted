@@ -55,3 +55,12 @@ describe('the route table hostname', () => {
     expect(table.text()).toContain('git.example.com')
   })
 })
+
+describe('the route table access line', () => {
+  it('says who a guarded route opens for, and nothing for an open one', () => {
+    const text = mountTable([draft({ access: { signIn: true, networks: ['10.0.0.5'] } })]).text()
+
+    expect(text).toContain('Opens for: signed-in accounts, 10.0.0.5')
+    expect(mountTable([draft()]).text()).not.toContain('Opens for')
+  })
+})

@@ -148,3 +148,17 @@ describe('the add-server dialog', () => {
     wrapper.unmount()
   })
 })
+
+describe('start on the first visit', () => {
+  it('sends the minutes only once switched on', async () => {
+    const wrapper = mountDialog()
+    await inputFor(wrapper, 'id').setValue('web')
+    await inputFor(wrapper, 'command').setValue('node')
+    await inputFor(wrapper, 'start on the first visit').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await vi.waitFor(() => expect(created).toHaveLength(1))
+
+    expect((created[0] as Record<string, unknown>).onDemand).toEqual({ idleMinutes: 15 })
+    wrapper.unmount()
+  })
+})

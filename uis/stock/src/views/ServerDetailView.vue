@@ -5,6 +5,7 @@ import { cpuCapacity } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
 import { existingLogFile } from '@shared/log-download'
 import { portReading } from '@shared/port-reading'
+import { isAsleep } from '@shared/server-form'
 import { liveProcessParts, liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
@@ -353,7 +354,7 @@ const SECTIONS = [
   <div v-else class="mx-auto max-w-7xl space-y-5 p-4 sm:p-5">
     <PageHeader :title="label" :back-to="workspacePath(workspace.activeId.value, 'servers')" :back-label="t('views.serverDetail.allServers')">
       <template #badges>
-        <StatusPill :status="server.status" :health="server.health" />
+        <StatusPill :status="server.status" :health="server.health" :asleep="isAsleep(server)" />
         <span
           v-if="!server.config.enabled"
           class="rounded-full border border-line bg-hover px-2 py-0.5 text-2xs text-muted"

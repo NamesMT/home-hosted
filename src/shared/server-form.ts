@@ -1,4 +1,4 @@
-import type { BackupHookConfig, HealthConfig, HttpCheckConfig, OnPortConflict, RestartConfig, ServerConfig, StopConfig } from './contracts'
+import type { BackupHookConfig, HealthConfig, HttpCheckConfig, OnPortConflict, RestartConfig, ServerConfig, ServerStatus, StopConfig } from './contracts'
 import type { Patch } from './patch-diff'
 import { clonePlain } from './clone'
 import { commaList, envToText, linesToArray, textToEnv } from './fields'
@@ -17,6 +17,7 @@ export type NumericInput = number | string | null | undefined
 
 export const BOOTSTRAP_TIMEOUT_MS = 120_000
 export const BACKUP_HOOK_TIMEOUT_MS = 600_000
+export const ON_DEMAND_IDLE_MINUTES = 15
 
 export function isBlankInput(raw: NumericInput): boolean {
   if (typeof raw === 'number')
@@ -87,6 +88,8 @@ export interface ServerEditForm<N extends NumericInput = NumericInput> {
   bootstrap: BootstrapForm<N>
   dump: HookForm<N>
   load: HookForm<N>
+  /** Started by the first visit through the proxy; `idleMinutes` 0 never stops it. */
+  onDemand: { enabled: boolean, idleMinutes: N }
 }
 
 function hookForm(hook: { command: string, args: string[], env: Record<string, string>, timeoutMs: number } | null | undefined, defaultMs: number): HookForm<number | null> {
@@ -132,7 +135,21 @@ export function serverEditForm(config: ServerConfig): ServerEditForm<number | nu
     bootstrap: { ...hookForm(config.bootstrap, BOOTSTRAP_TIMEOUT_MS), runOnce: config.bootstrap?.runOnce ?? true },
     dump: hookForm(config.dump, BACKUP_HOOK_TIMEOUT_MS),
     load: hookForm(config.load, BACKUP_HOOK_TIMEOUT_MS),
+    onDemand: { enabled: config.onDemand != null, idleMinutes: config.onDemand?.idleMinutes ?? ON_DEMAND_IDLE_MINUTES },
   }
+}
+
+/** `null` switches it off; a box that decided nothing keeps the filled minutes. */
+export function onDemandPayload(enabled: boolean, idleMinutes: NumericInput, filled?: ServerConfig['onDemand']): { idleMinutes: number } | null {
+  if (!enabled)
+    return null
+  const minutes = readFormNumber(idleMinutes)
+  return { idleMinutes: Number.isFinite(minutes) ? minutes : filled?.idleMinutes ?? ON_DEMAND_IDLE_MINUTES }
+}
+
+/** A stopped `onDemand` entry that the next visit through its proxy route starts. */
+export function isAsleep({ status, config }: { status: ServerStatus, config: Pick<ServerConfig, 'enabled' | 'onDemand' | 'port'> }): boolean {
+  return status === 'stopped' && config.enabled && config.onDemand != null && config.port != null
 }
 
 /** Keeps the stored ms when the box still shows its rounded value, so an untouched box is no change. */
@@ -275,6 +292,7 @@ export function serverEditPayload(form: ServerEditForm, filled: ServerConfig): P
       : null,
     dump: hookPayload(form.dump, filled.dump),
     load: hookPayload(form.load, filled.load),
+    onDemand: onDemandPayload(form.onDemand.enabled, form.onDemand.idleMinutes, filled.onDemand),
   }
 }
 

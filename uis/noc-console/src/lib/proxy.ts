@@ -2,7 +2,7 @@ import type { ProxyCertificateState, ProxyConfig, ProxyDnsAccountView, ProxyRout
 import type { ListenerDraft, RouteDraft } from '@shared/proxy-form'
 import { proxyPatch, routeTlsSource, dnsAccountOptions as sharedDnsAccountOptions } from '@shared/proxy-form'
 
-export { applyRouteDraft, certificateTitle, cloneListenerDraft, cloneRoutes, firstPublicHost, formatBytes, isPrivilegedPort, isPublicHost, newRouteDraft, proxyPatch, requiresEmail, retryInLabel, ROUTE_ID_PATTERN, routeConflicts, routesPatch, routeUrl, slugifyCertificateId, slugifyRouteId, targetSummary, toProxyRoutes, uniqueCertificateId, uniqueRouteId, UNPRIVILEGED_HTTP_PORT, UNPRIVILEGED_HTTPS_PORT, usesFallbackPorts, validateRouteDraft } from '@shared/proxy-form'
+export { accessFromForm, applyRouteDraft, certificateTitle, cloneListenerDraft, cloneRoutes, firstPublicHost, formatBytes, isPrivilegedPort, isPublicHost, newRouteDraft, proxyPatch, requiresEmail, retryInLabel, ROUTE_ID_PATTERN, routeConflicts, routesPatch, routeUrl, slugifyCertificateId, slugifyRouteId, targetSummary, toProxyRoutes, uniqueCertificateId, uniqueRouteId, UNPRIVILEGED_HTTP_PORT, UNPRIVILEGED_HTTPS_PORT, usesFallbackPorts, validateRouteDraft } from '@shared/proxy-form'
 export type { CertificateErrors, ListenerDraft, ProxyWorkspace, RouteDraft, RouteErrors } from '@shared/proxy-form'
 
 /**

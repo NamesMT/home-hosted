@@ -2,7 +2,7 @@
 import type { ServerDefaults } from '@shared/contracts'
 import { parseBind, serverCreateSchema } from '@shared/contracts'
 import { diffFields } from '@shared/patch-diff'
-import { BOOTSTRAP_TIMEOUT_MS, hookTimeoutMs } from '@shared/server-form'
+import { BOOTSTRAP_TIMEOUT_MS, hookTimeoutMs, onDemandPayload } from '@shared/server-form'
 import { type } from 'arktype'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import EnvSecretWarning from '@/components/EnvSecretWarning.vue'
@@ -131,6 +131,10 @@ function buildPayload(): Record<string, unknown> {
       runOnce: form.bootstrapRunOnce,
     }
   }
+
+  const onDemand = onDemandPayload(form.onDemandEnabled, form.onDemandIdleMinutes)
+  if (onDemand !== null)
+    payload.onDemand = onDemand
 
   return payload
 }

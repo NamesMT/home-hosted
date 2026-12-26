@@ -1,9 +1,10 @@
-import type { HealthConfig, RestartConfig, ServerDefaults, StopConfig } from '@shared/contracts'
+import type { HealthConfig, RestartConfig, ServerConfig, ServerDefaults, StopConfig } from '@shared/contracts'
 import type { FieldKey } from '../src/lib/serverForm'
-import { serverPatchSchema } from '@shared/contracts'
+import { serverPatchSchema, serverSchema } from '@shared/contracts'
+import { serverEditPatch } from '@shared/server-form'
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
-import { blankSharedForm, FIELD_CATALOG_PARTS, FIELD_SPECS, fieldSpec, FORM_LAYOUT, inheritBaseline, rssBytesFromForm, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '../src/lib/serverForm'
+import { blankSharedForm, editFormFromPage, FIELD_CATALOG_PARTS, FIELD_SPECS, fieldSpec, FORM_LAYOUT, inheritBaseline, pageFormFrom, rssBytesFromForm, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '../src/lib/serverForm'
 
 /** Both entry points render this catalogue, so it is pinned as data: a mount of one would miss the other. */
 
@@ -215,5 +216,16 @@ describe('the MiB round-trip', () => {
     const parsed = serverPatchSchema({ resources: { maxRssBytes: rssBytesFromForm('128') } })
     expect(parsed).not.toBeInstanceOf(type.errors)
     expect(JSON.stringify(parsed)).toContain('134217728')
+  })
+})
+
+describe('start on the first visit, on the page', () => {
+  it('fills from the entry, sends nothing untouched and `null` when switched off', () => {
+    const config = serverSchema.assert({ id: 'web', command: 'node', port: 4000, onDemand: { idleMinutes: 30 } }) as ServerConfig
+    const form = pageFormFrom(config)
+    expect([form.onDemandEnabled, form.onDemandIdleMinutes]).toEqual([true, '30'])
+    expect(serverEditPatch(editFormFromPage(form), config)).toEqual({})
+    form.onDemandEnabled = false
+    expect(serverEditPatch(editFormFromPage(form), config)).toEqual({ onDemand: null })
   })
 })

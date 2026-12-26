@@ -326,6 +326,28 @@ async function save(): Promise<void> {
       />
 
       <FieldGroup
+        :title="t('serverForm.onDemand')"
+        :description="t('serverForm.onDemandDescription')"
+        :columns="2"
+      >
+        <ToggleSwitch
+          v-model="form.onDemand.enabled"
+          :label="t('serverForm.onDemandEnabled')"
+          :hint="t('serverForm.onDemandHint')"
+          wide
+        />
+        <NumberField
+          v-if="form.onDemand.enabled"
+          v-model="form.onDemand.idleMinutes"
+          :label="t('serverForm.idleMinutes')"
+          :hint="t('serverForm.idleMinutesHint')"
+          nullable
+          :min="0"
+          :max="10080"
+        />
+      </FieldGroup>
+
+      <FieldGroup
         :title="t('serverForm.bootstrap')"
         :description="t('serverForm.bootstrapDescription')"
         :columns="2"

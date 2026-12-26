@@ -3,6 +3,7 @@ import { type } from 'arktype'
 import { clonePlain } from './clone'
 import { proxyRouteSchema } from './contracts'
 import { mergeReplacedList, replacedListConflicts } from './patch-diff'
+import { isNetwork } from './proxy-validate'
 
 /**
  * The reverse-proxy form, shared by both UIs. No Vue imports (the server may read this file), which
@@ -66,6 +67,7 @@ export interface RouteErrors {
   server?: string
   url?: string
   path?: string
+  networks?: string
   form?: string
 }
 
@@ -81,6 +83,7 @@ export interface RouteErrorMessages {
   workspaceRequired: () => string
   serverRequired: () => string
   urlInvalid: () => string
+  networkInvalid: (networks: string) => string
 }
 
 const ENGLISH_ROUTE_ERROR_MESSAGES: RouteErrorMessages = {
@@ -94,6 +97,7 @@ const ENGLISH_ROUTE_ERROR_MESSAGES: RouteErrorMessages = {
   workspaceRequired: () => 'pick the workspace that owns the server',
   serverRequired: () => 'pick a server in that workspace',
   urlInvalid: () => 'an upstream like http://10.0.0.5:8080',
+  networkInvalid: networks => `${networks} is not an address or a range like 192.168.1.0/24`,
 }
 
 /** The route list's words for a target or a retry delay, as a translation seam. */
@@ -219,6 +223,20 @@ export function parseResolvers(value: string): string[] {
   return value.split(/[\s,]+/).filter(entry => entry.length > 0)
 }
 
+/**
+ * The rule the route form describes; `undefined` for everyone. An unedited one is `filled` itself, so a
+ * save does not read its spelling as a change.
+ */
+export function accessFromForm(signIn: boolean, networks: string, filled?: ProxyRoute['access']): ProxyRoute['access'] {
+  // Split as the nameserver box is: commas or whitespace.
+  const list = parseResolvers(networks)
+  if (!signIn && list.length === 0)
+    return undefined
+  if (filled !== undefined && (filled.signIn === true) === signIn && (filled.networks ?? []).join() === list.join())
+    return filled
+  return { ...(signIn ? { signIn } : {}), ...(list.length > 0 ? { networks: list } : {}) }
+}
+
 /** The whole patch a save sends, or `null` when nothing changed. */
 export function proxyPatch(
   current: ProxyConfig,
@@ -328,12 +346,28 @@ export function routesPatch(
     live: current.map(toRouteWire),
     key: route => route.id,
   })
-  return merged === null ? null : openedRoutes(current, merged)
+  return merged === null ? null : openedRoutes(filled, merged)
 }
 
-/** The panel keeps a rule it is not told about, so one taken away is said. */
-function openedRoutes(current: readonly ProxyRoute[], sent: ProxyRoutePatch[]): ProxyRoutePatch[] {
-  return sent.map(route => route.access === undefined && current.some(stored => stored.id === route.id && stored.access !== undefined) ? { ...route, access: null } : route)
+/**
+ * The route a sent one was: by id, else by host and path, else the one with its target that is no longer
+ * sent, since a dialog may name a route after its hostname.
+ */
+export function routeBefore<T extends ProxyRoute>(before: readonly T[], sent: readonly Pick<ProxyRoutePatch, 'id' | 'host' | 'path' | 'target' | 'workspace' | 'server' | 'url'>[], route: typeof sent[number]): T | undefined {
+  const keyOf = ({ host, path }: typeof route): string => routeKey({ host, path: path ?? '' })
+  const targetOf = ({ target, workspace, server, url }: typeof route): string => JSON.stringify([target ?? 'server', workspace ?? '', server ?? '', url ?? ''])
+  return before.find(entry => entry.id === route.id)
+    ?? before.find(entry => keyOf(entry) === keyOf(route))
+    ?? before.find(entry => targetOf(entry) === targetOf(route) && !sent.some(other => other.id === entry.id || keyOf(other) === keyOf(entry)))
+}
+
+/** The panel keeps a rule it is not told about, so one this form took away is said. Judged against what the form showed. */
+function openedRoutes(shown: readonly ProxyRoute[], sent: ProxyRoutePatch[]): ProxyRoutePatch[] {
+  return sent.map((route) => {
+    if (route.access !== undefined)
+      return route
+    return routeBefore(shown, sent, route)?.access === undefined ? route : { ...route, access: null }
+  })
 }
 
 /** Routes both this form and another client changed: a merge cannot keep both edits, so the save refuses. */
@@ -461,6 +495,10 @@ export function validateRouteDraft(draft: RouteDraft, options: { others: readonl
 
   if (draft.target === 'external' && parseUpstream(draft.url) === null)
     errors.url = messages.urlInvalid()
+
+  const wrong = draft.access?.networks?.filter(network => !isNetwork(network)) ?? []
+  if (wrong.length > 0)
+    errors.networks = messages.networkInvalid(wrong.map(network => `"${network.slice(0, 60)}"`).join(', '))
 
   // The schema is the last word on anything the field checks cannot see.
   const parsed = proxyRouteSchema({ ...toRouteWire(draft), host })

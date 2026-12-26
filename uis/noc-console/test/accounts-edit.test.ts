@@ -69,4 +69,17 @@ describe('the accounts section', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  it('offers the `apps` scope only where the panel\'s own catalogue has it', async () => {
+    for (const [scopes, offered] of [[[{ scope: 'apps', workspaceLimited: true }], true], [[{ scope: 'read', workspaceLimited: true }], false]] as const) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ accounts: [], scopes }), { status: 200, headers: { 'content-type': 'application/json' } })))
+      const wrapper = mount(AccountsSection)
+      await new Promise(resolve => setTimeout(resolve, 50))
+      await wrapper.findAll('button').find(node => node.text() === 'create account')!.trigger('click')
+
+      expect(wrapper.findAll('label').some(node => node.text().startsWith('apps'))).toBe(offered)
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
 })

@@ -1,5 +1,8 @@
+// @vitest-environment happy-dom
 import type { RouteDraft } from '../src/lib/proxy'
+import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import ProxyRouteDialog from '../src/components/ProxyRouteDialog.vue'
 import { applyRouteDraft, cloneRoutes } from '../src/lib/proxy'
 
 /** A live frame re-clones the list with fresh row keys, so the edited row is matched by id. */
@@ -51,5 +54,36 @@ describe('applying a route dialog result', () => {
     const second = cloneRoutes([route('gitea', 'git.example.com', 'row-1')])
     expect(first[0]!.id).toBe(second[0]!.id)
     expect(first[0]!.key).not.toBe(second[0]!.key)
+  })
+})
+
+describe('who may open the route', () => {
+  async function opened(draft: RouteDraft) {
+    const dialog = mount(ProxyRouteDialog, { props: { open: false, draft, others: [], workspaces: [], dnsAccounts: [] } })
+    await dialog.setProps({ open: true })
+    return dialog
+  }
+  const field = (dialog: Awaited<ReturnType<typeof opened>>, label: string) => dialog.findAll('label').find(node => node.text().startsWith(label))
+  async function save(dialog: Awaited<ReturnType<typeof opened>>): Promise<RouteDraft> {
+    await dialog.get('form').trigger('submit')
+    return dialog.emitted('save')!.at(-1)![0] as RouteDraft
+  }
+
+  it('carries the switch and the networks out, and drops the key once both are empty', async () => {
+    const dialog = await opened(route('gitea', 'git.example.com', 'row-1'))
+    await field(dialog, 'ask visitors to sign in')!.get('input').setValue(true)
+    await field(dialog, 'networks let in')!.get('input').setValue('192.168.1.0/24, 10.0.0.5')
+    expect((await save(dialog)).access).toEqual({ signIn: true, networks: ['192.168.1.0/24', '10.0.0.5'] })
+
+    await field(dialog, 'ask visitors to sign in')!.get('input').setValue(false)
+    await field(dialog, 'networks let in')!.get('input').setValue('')
+    expect(await save(dialog)).not.toHaveProperty('access')
+  })
+
+  it('offers a route to the panel networks only', async () => {
+    const dialog = await opened({ ...route('panel', 'panel.example.com', 'row-1'), target: 'panel', url: '' })
+    expect(field(dialog, 'ask visitors to sign in')).toBeUndefined()
+    await field(dialog, 'networks let in')!.get('input').setValue('10.0.0.5')
+    expect((await save(dialog)).access).toEqual({ networks: ['10.0.0.5'] })
   })
 })

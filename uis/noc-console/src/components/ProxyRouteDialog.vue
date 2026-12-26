@@ -5,7 +5,7 @@ import { clonePlain } from '@shared/clone'
 import { computed, nextTick, ref, watch } from 'vue'
 import { vFocusTrap } from '@/composables/useFocusTrap'
 import { useModalLayer } from '@/composables/useModalLayer'
-import { dnsAccountOptions, isPublicHost, newRouteDraft, slugifyRouteId, TARGET_OPTIONS, TLS_OPTIONS, uniqueRouteId, validateRouteDraft } from '@/lib/proxy'
+import { accessFromForm, dnsAccountOptions, isPublicHost, newRouteDraft, slugifyRouteId, TARGET_OPTIONS, TLS_OPTIONS, uniqueRouteId, validateRouteDraft } from '@/lib/proxy'
 
 /** One route, edited in the console's own sheet. Nothing is saved here. */
 const props = defineProps<{
@@ -22,6 +22,9 @@ const emit = defineEmits<{ close: [], save: [route: RouteDraft] }>()
 
 const form = ref<RouteDraft>(newRouteDraft())
 const errors = ref<RouteErrors>({})
+/** The access rule as its two boxes hold it; `submit` turns them back into `access`. */
+const signIn = ref(false)
+const networks = ref('')
 const hostField = ref<HTMLInputElement | null>(null)
 
 const editing = computed(() => props.draft !== null)
@@ -61,6 +64,8 @@ watch(() => props.open, async (open) => {
   form.value = props.draft === null ? newRouteDraft() : clonePlain(props.draft)
   if (form.value.workspace.length === 0)
     form.value.workspace = props.workspaces[0]?.id ?? ''
+  signIn.value = form.value.access?.signIn === true
+  networks.value = form.value.access?.networks?.join(', ') ?? ''
   errors.value = {}
   await nextTick()
   hostField.value?.focus()
@@ -98,6 +103,12 @@ function submit(): void {
     server: form.value.target === 'server' ? form.value.server : '',
     url: form.value.target === 'external' ? form.value.url.trim() : '',
   }
+  // The panel has its own sign-in, so its route takes networks only.
+  const access = accessFromForm(form.value.target !== 'panel' && signIn.value, networks.value, props.draft?.access)
+  if (access === undefined)
+    delete candidate.access
+  else
+    candidate.access = access
 
   const found = validateRouteDraft(candidate, { others: props.others, workspaces: props.workspaces })
   errors.value = found
@@ -193,6 +204,27 @@ function submit(): void {
                 <em class="dim">— for a backend whose https certificate this machine does not trust, usually
                   self-signed. It turns off the check between the proxy and that backend, so anything able to
                   impersonate it is trusted.</em>
+              </span>
+            </label>
+          </div>
+
+          <div class="grid">
+            <label v-if="form.target !== 'panel'" class="field field--check grid__full">
+              <input v-model="signIn" type="checkbox">
+              <span class="field__label">
+                ask visitors to sign in
+                <em class="dim">— with a panel account that has the apps scope. Without it, only the networks below
+                  get in.</em>
+              </span>
+            </label>
+            <label class="field grid__full">
+              <span class="field__label">networks let in without signing in</span>
+              <input v-model="networks" placeholder="192.168.1.0/24, 10.0.0.5" spellcheck="false">
+              <span v-if="errors.networks" class="field__hint danger">{{ errors.networks }}</span>
+              <span v-else class="field__hint">
+                {{ form.target === 'panel'
+                  ? 'addresses or ranges, comma separated; with any listed, no one else gets in'
+                  : 'addresses or ranges, comma separated; with both empty the route is open to everyone. only the proxy is guarded, not the app’s own port' }}
               </span>
             </label>
           </div>

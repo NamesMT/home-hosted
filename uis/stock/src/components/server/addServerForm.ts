@@ -1,6 +1,6 @@
 import type { HealthConfig, RestartConfig, ServerCreate, ServerDefaults, StopConfig } from '@shared/contracts'
 import { diffFields } from '@shared/patch-diff'
-import { BOOTSTRAP_TIMEOUT_MS, hookTimeoutMs } from '@shared/server-form'
+import { BOOTSTRAP_TIMEOUT_MS, hookTimeoutMs, ON_DEMAND_IDLE_MINUTES, onDemandPayload } from '@shared/server-form'
 import { cloneHealth, SCHEMA_HEALTH, SCHEMA_RESTART, SCHEMA_STOP } from '@/components/settings/settingsForm'
 import { commaList, linesToArray, textToEnv } from '@/lib/fields'
 
@@ -41,6 +41,8 @@ export interface AddServerForm {
   /** Seconds: the schema floor is 1000 ms. */
   bootstrapTimeoutSeconds: number | null
   bootstrapRunOnce: boolean
+  onDemandEnabled: boolean
+  onDemandIdleMinutes: number | null
 }
 
 export const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
@@ -75,6 +77,8 @@ export function blankAddServerForm(defaults?: ServerDefaults): AddServerForm {
     bootstrapEnv: '',
     bootstrapTimeoutSeconds: 120,
     bootstrapRunOnce: true,
+    onDemandEnabled: false,
+    onDemandIdleMinutes: ON_DEMAND_IDLE_MINUTES,
   }
 }
 
@@ -136,6 +140,7 @@ export function addServerPayload(form: AddServerForm, defaults?: ServerDefaults)
   const rssMb = finite(form.maxRssMb)
   const bootstrapMs = hookTimeoutMs(form.bootstrapTimeoutSeconds, undefined, BOOTSTRAP_TIMEOUT_MS)
   const baseline = inheritBaseline(defaults)
+  const onDemand = onDemandPayload(form.onDemandEnabled, form.onDemandIdleMinutes)
 
   // A policy group is compared as a whole, against the same baseline.
   const groups = diffFields(
@@ -174,6 +179,7 @@ export function addServerPayload(form: AddServerForm, defaults?: ServerDefaults)
     ...(form.label.trim().length === 0 ? {} : { label: form.label.trim() }),
     command: form.command.trim(),
     ...(form.port === null || Number.isNaN(form.port) ? {} : { port: form.port }),
+    ...(onDemand === null ? {} : { onDemand }),
     ...(form.bootstrapEnabled
       ? {
           bootstrap: {

@@ -3,6 +3,7 @@ import type { ProxyCertificateView, ProxyRoute, ProxyView } from '@shared/contra
 import type { ListenerDraft, ProxyAction, ProxyWorkspace, RouteDraft } from '@/lib/proxy'
 import { errorMessage } from '@shared/error-message'
 import { isBlockEdited } from '@shared/patch-diff'
+import { accessSummary } from '@shared/proxy-access'
 import { useUnsavedGuard } from '@ui-shared/useUnsavedGuard'
 import { computed, onMounted, ref, watch } from 'vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
@@ -154,6 +155,7 @@ const rows = computed(() => routes.value.map((route) => {
     entry,
     meta: entry === null ? null : ROUTE_STATUS_META[entry.status],
     target: targetSummary(route, workspaces.value),
+    opensFor: accessSummary(route.access),
     tls: tlsSummary(route),
     certificate: entry === null ? null : routeCertificate(entry),
     // Where the engine listens now, not what the draft says: the link has to work.
@@ -640,6 +642,7 @@ function removeCertificate(certificate: ProxyCertificateView): void {
                     </td>
                     <td class="dim">
                       {{ row.target }}
+                      <span v-if="row.opensFor !== null" class="faint label">opens for {{ row.opensFor }}</span>
                     </td>
                     <td class="mono dim">
                       {{ row.entry?.upstream ?? '—' }}

@@ -1,7 +1,7 @@
 import type { HealthConfig, OnPortConflict, RestartConfig, ServerConfig, ServerDefaults, StopConfig } from '@shared/contracts'
 import type { HookForm, ServerEditForm } from '@shared/server-form'
 import { healthSchema, restartSchema, serverSchema, stopSchema } from '@shared/contracts'
-import { serverEditForm } from '@shared/server-form'
+import { ON_DEMAND_IDLE_MINUTES, serverEditForm } from '@shared/server-form'
 
 /**
  * The server form's shared half: the defaults a form starts from, and the definition of every field
@@ -63,6 +63,7 @@ export type FieldKey
     | 'env' | 'dataEnvs' | 'backupPaths' | 'backupIgnoreGenerated'
     | 'bootstrapEnabled' | 'bootstrapCommand' | 'bootstrapTimeoutSeconds' | 'bootstrapRunOnce'
     | 'bootstrapArgs' | 'bootstrapEnv'
+    | 'onDemandEnabled' | 'onDemandIdleMinutes'
     | 'dumpEnabled' | 'dumpCommand' | 'dumpTimeoutSeconds' | 'dumpArgs' | 'dumpEnv'
     | 'loadEnabled' | 'loadCommand' | 'loadTimeoutSeconds' | 'loadArgs' | 'loadEnv'
 
@@ -110,6 +111,8 @@ export function blankSharedForm(variant: FormVariant, defaults?: ServerDefaults 
     bootstrapEnv: '',
     bootstrapTimeoutSeconds: sheet ? '' : '120',
     bootstrapRunOnce: true,
+    onDemandEnabled: false,
+    onDemandIdleMinutes: String(ON_DEMAND_IDLE_MINUTES),
   }
 }
 
@@ -151,6 +154,8 @@ interface ServerFormShape {
   /** Seconds: the schema floor is 1000 ms. */
   bootstrapTimeoutSeconds: string
   bootstrapRunOnce: boolean
+  onDemandEnabled: boolean
+  onDemandIdleMinutes: string
 }
 
 /** A MiB box as the bytes the config stores; an empty box means "no guard". */
@@ -172,7 +177,7 @@ export interface FieldSpec {
   full?: boolean
   options?: Array<{ value: string, label: string }>
   /** A hook box, disabled until its section's own toggle is on. */
-  enabledBy?: 'bootstrapEnabled' | 'dumpEnabled' | 'loadEnabled'
+  enabledBy?: 'bootstrapEnabled' | 'dumpEnabled' | 'loadEnabled' | 'onDemandEnabled'
   /** `:placeholder="`inherited (N)`"`, from the workspace's own `logBufferLines`. */
   inheritedPlaceholder?: boolean
   /** The page's explicit-IPv4 box, shown only while `bind` is `custom`. */
@@ -214,6 +219,8 @@ const COMMON = {
     hint: 'node_modules, dist, .next, caches — nothing restores from them',
     full: true,
   },
+  onDemandEnabled: { label: 'start on the first visit', control: 'check', hint: 'needs a port and a proxy route: a visit there starts it, and only those visits keep it running', full: true },
+  onDemandIdleMinutes: { label: 'stop after (minutes without a visit)', control: 'text', numeric: true, hint: '0 never stops it', enabledBy: 'onDemandEnabled' },
   bootstrapEnabled: { label: 'run before the first start', control: 'check' },
   bootstrapRunOnce: { label: 'once per panel session', control: 'check', enabledBy: 'bootstrapEnabled' },
   bootstrapArgs: { label: 'args — one per line', control: 'textarea', rows: 2, enabledBy: 'bootstrapEnabled', full: true },
@@ -349,6 +356,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
           toggle: 'bootstrapEnabled',
           fields: ['bootstrapCommand', 'bootstrapTimeoutSeconds', 'bootstrapRunOnce', 'bootstrapArgs', 'bootstrapEnv'],
         },
+        { container: 'group', title: 'on demand', fields: ['onDemandEnabled', 'onDemandIdleMinutes'] },
       ],
     },
   ],
@@ -360,6 +368,7 @@ export const FORM_LAYOUT: Record<FormVariant, FormSection[]> = {
       fields: ['port', 'bind', 'customBind', 'onPortConflict', 'logBufferLines', 'liveBind', 'enabled', 'autostart', 'persistent', 'dependsOn'],
     },
     { container: 'lifecycle', fields: [] },
+    { container: 'pane', title: 'on demand', fields: ['onDemandEnabled', 'onDemandIdleMinutes'] },
     { container: 'pane', title: 'resources', fields: ['maxRssMb'] },
     {
       container: 'pane',
@@ -489,6 +498,8 @@ export function pageFormFrom(config: ServerConfig): PageForm {
     bootstrapEnv: edit.bootstrap.env,
     bootstrapTimeoutSeconds: text(edit.bootstrap.timeoutSeconds),
     bootstrapRunOnce: edit.bootstrap.runOnce,
+    onDemandEnabled: edit.onDemand.enabled,
+    onDemandIdleMinutes: text(edit.onDemand.idleMinutes),
     dumpEnabled: edit.dump.enabled,
     dumpCommand: edit.dump.command,
     dumpTimeoutSeconds: text(edit.dump.timeoutSeconds),
@@ -555,5 +566,6 @@ export function editFormFromPage(form: PageForm): ServerEditForm {
     },
     dump: hook(form, 'dump'),
     load: hook(form, 'load'),
+    onDemand: { enabled: form.onDemandEnabled, idleMinutes: form.onDemandIdleMinutes },
   }
 }

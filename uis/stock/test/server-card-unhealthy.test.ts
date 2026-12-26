@@ -79,3 +79,11 @@ describe('the card’s live readings', () => {
     expect(text, 'a stopped entry must not print a live process count').not.toMatch(/Processes\s+1/)
   })
 })
+
+describe('the card of a server that waits for a visit', () => {
+  it('says it is asleep once stopped', () => {
+    const config = serverSchema({ id: 'gateway', command: 'node', port: 4991, onDemand: {} }) as ServerConfig
+    expect(render({ status: 'stopped', config })).toContain('asleep')
+    expect(render({ status: 'running', config })).not.toContain('asleep')
+  })
+})

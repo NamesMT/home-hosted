@@ -3,7 +3,7 @@ import type { ServerEditForm } from '#src/shared/server-form'
 import { type } from 'arktype'
 import { describe, expect, it } from 'vitest'
 import { serverPatchSchema, serverSchema } from '#src/shared/contracts'
-import { liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload, unclosedStepQuote } from '#src/shared/server-form'
+import { isAsleep, liveConfigUpdate, serverEditForm, serverEditPatch, serverEditPayload, unclosedStepQuote } from '#src/shared/server-form'
 
 function config(overrides: Record<string, unknown> = {}): ServerConfig {
   const parsed = serverSchema({ id: 'web', command: 'node', port: 4000, ...overrides })
@@ -126,5 +126,42 @@ describe('liveConfigUpdate', () => {
     const moved = config({ label: 'renamed' })
     expect(liveConfigUpdate(moved, filled, false)).toBe('refill')
     expect(liveConfigUpdate(moved, filled, true)).toBe('notice')
+  })
+})
+
+describe('starting on the first visit', () => {
+  it('leaves an untouched entry alone, with or without it', () => {
+    for (const filled of [config(), config({ onDemand: { idleMinutes: 0 } }), config({ onDemand: null })])
+      expect(serverEditPatch(serverEditForm(filled), filled)).toEqual({})
+  })
+
+  it('switches on with the default minutes, and off with `null`', () => {
+    const off = config()
+    const form: ServerEditForm = serverEditForm(off)
+    form.onDemand.enabled = true
+    expect(serverEditPatch(form, off)).toEqual({ onDemand: { idleMinutes: 15 } })
+
+    const on = config({ onDemand: { idleMinutes: 30 } })
+    const cleared: ServerEditForm = serverEditForm(on)
+    cleared.onDemand.enabled = false
+    expect(serverEditPatch(cleared, on)).toEqual({ onDemand: null })
+  })
+
+  it('keeps the filled minutes for a cleared box, and sends a typed 0', () => {
+    const filled = config({ onDemand: { idleMinutes: 30 } })
+    const form: ServerEditForm = serverEditForm(filled)
+    form.onDemand.idleMinutes = ''
+    expect(serverEditPatch(form, filled)).toEqual({})
+    form.onDemand.idleMinutes = '0'
+    expect(serverEditPatch(form, filled)).toEqual({ onDemand: { idleMinutes: 0 } })
+  })
+
+  it('reads asleep only for a stopped entry a visit can start', () => {
+    const entry = (status: 'stopped' | 'running', overrides: Record<string, unknown> = {}) => ({ status, config: config({ onDemand: {}, ...overrides }) })
+    expect(isAsleep(entry('stopped'))).toBe(true)
+    expect(isAsleep(entry('running'))).toBe(false)
+    expect(isAsleep(entry('stopped', { enabled: false }))).toBe(false)
+    expect(isAsleep(entry('stopped', { port: null }))).toBe(false)
+    expect(isAsleep(entry('stopped', { onDemand: null }))).toBe(false)
   })
 })

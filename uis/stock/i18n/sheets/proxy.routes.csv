@@ -18,3 +18,5 @@ proxy.routes.noHostname,no hostname yet,chưa có hostname,尚无主机名,ホ�
 proxy.routes.toggle,Route {name},Tuyến đường {name},路由 {name},ルート {name},Ruta {name},경로 {name},Маршрут {name},Route {name},Route {name}
 proxy.routes.edit,Edit {name},Sửa {name},编辑 {name},{name} を編集,Editar {name},{name} 편집,Изменить {name},Modifier {name},{name} bearbeiten
 proxy.routes.remove,Remove {name},Gỡ {name},移除 {name},{name} を削除,Quitar {name},{name} 제거,Удалить {name},Retirer {name},{name} entfernen
+proxy.routes.opensFor,Opens for: {who},Mở cho: {who},允许访问：{who},アクセス可: {who},Se abre para: {who},접속 허용: {who},Открыт для: {who},Ouvert à : {who},Offen für: {who}
+proxy.routes.signedIn,signed-in accounts,tài khoản đã đăng nhập,已登录的账户,サインイン済みアカウント,cuentas con sesión iniciada,로그인한 계정,вошедшие учётные записи,les comptes connectés,angemeldete Konten

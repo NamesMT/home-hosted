@@ -7,6 +7,7 @@ import { crashExcerpt } from '@shared/crash-cause'
 import { deployFailureOf } from '@shared/deploy-failure'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
+import { isAsleep } from '@shared/server-form'
 import { serverKey } from '@shared/server-key'
 import { liveProcessParts, liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
@@ -244,7 +245,7 @@ async function clearBuffer(): Promise<void> {
         <span class="led" :class="ledClass(server.status)" />
         <span class="mono" style="color: var(--text-hi); font-size: 14px">{{ label }}</span>
         <span class="faint mono">{{ server.id }}</span>
-        <StatusChip :status="server.status" />
+        <StatusChip :status="server.status" :asleep="isAsleep(server)" />
         <span v-if="!config.enabled" class="chip chip--neutral">disabled</span>
         <!--
           The config on disk is not what this process is running: a save writes config only. The

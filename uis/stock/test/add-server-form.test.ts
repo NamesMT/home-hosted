@@ -219,3 +219,14 @@ describe('add-server policy groups', () => {
     expect(t(addServerProblem({ ...base, bootstrapEnabled: true })!.key)).toContain('bootstrap needs a command')
   })
 })
+
+describe('start on the first visit', () => {
+  it('travels only when switched on', () => {
+    const form = { ...blankAddServerForm(), id: 'web', command: 'node', port: 4000 }
+    expect(addServerPayload(form)).not.toHaveProperty('onDemand')
+    const payload = addServerPayload({ ...form, onDemandEnabled: true })
+    expect(payload.onDemand).toEqual({ idleMinutes: 15 })
+    expect(addServerPayload({ ...form, onDemandEnabled: true, onDemandIdleMinutes: 0 }).onDemand).toEqual({ idleMinutes: 0 })
+    expect(serverCreateSchema(payload) instanceof type.errors).toBe(false)
+  })
+})

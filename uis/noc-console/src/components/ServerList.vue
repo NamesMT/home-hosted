@@ -3,6 +3,7 @@ import type { HealthState, ServerView } from '@shared/contracts'
 import { cpuBand } from '@shared/cpu-scale'
 import { portReading } from '@shared/port-reading'
 import { probeBand } from '@shared/probe-latency'
+import { isAsleep } from '@shared/server-form'
 import { liveReadings } from '@shared/server-readings'
 import Sparkline from '@/components/Sparkline.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -121,7 +122,7 @@ function cpuColor(server: ServerView): string {
               <span v-if="server.config.label" class="dim label">{{ server.config.label }}</span>
             </td>
             <td>
-              <StatusChip :status="server.status" />
+              <StatusChip :status="server.status" :asleep="isAsleep(server)" />
               <span
                 class="led"
                 :class="healthLed(server.health)"

@@ -1,7 +1,7 @@
 import type { RouteDraft } from '#src/shared/proxy-form'
 import { describe, expect, it } from 'vitest'
 import { reactive, ref, toRaw } from 'vue'
-import { applyRouteDraft, cloneRoutes, dnsAccountOptions, newRouteDraft, newRouteKey, parseUpstream, routeTlsSource, routeUrl, toProxyRoutes, upstreamTarget, validateRouteDraft } from '#src/shared/proxy-form'
+import { accessFromForm, applyRouteDraft, cloneRoutes, dnsAccountOptions, newRouteDraft, newRouteKey, parseUpstream, routesPatch, routeTlsSource, routeUrl, toProxyRoutes, upstreamTarget, validateRouteDraft } from '#src/shared/proxy-form'
 
 function route(overrides: Partial<RouteDraft> = {}): RouteDraft {
   return {
@@ -157,4 +157,44 @@ describe('dnsAccountOptions', () => {
       'cf · cloudflare · default (NO-ZONES)',
     ])
   })
+})
+
+describe('who may open a route', () => {
+  it('turns the switch and the list into a rule, and nothing into none', () => {
+    expect(accessFromForm(false, ' ')).toBeUndefined()
+    expect(accessFromForm(true, '')).toEqual({ signIn: true })
+    expect(accessFromForm(false, '192.168.1.0/24,\n10.0.0.5')).toEqual({ networks: ['192.168.1.0/24', '10.0.0.5'] })
+  })
+
+  it('hands back the stored rule when neither box changed, however it was spelled', () => {
+    const stored = { signIn: false, networks: ['10.0.0.5'] }
+    expect(accessFromForm(false, '10.0.0.5', stored)).toBe(stored)
+    expect(accessFromForm(true, '10.0.0.5', stored)).toEqual({ signIn: true, networks: ['10.0.0.5'] })
+  })
+
+  it('refuses a network that is neither an address nor a range', () => {
+    const errors = validateRouteDraft(route({ access: { networks: ['10.0.0.0/8', 'home'] } }), { others: [], workspaces: [] })
+    expect(errors.networks).toContain('"home"')
+    expect(errors.networks).not.toContain('10.0.0.0/8')
+  })
+
+  it('says `null` for a rule taken away, also when the edit renamed the row', () => {
+    const stored = [route({ access: { signIn: true } })]
+    for (const id of ['gitea', 'git-example-com']) {
+      const sent = routesPatch(stored, [route({ id })], stored)
+      expect(sent, id).toEqual([expect.objectContaining({ id, access: null })])
+    }
+  })
+
+  it('leaves a rule another client added meanwhile to the panel', () => {
+    const filled = [route(), route({ id: 'media', host: 'media.example.com' })]
+    const live = [route({ access: { signIn: true } }), filled[1]!]
+    const sent = routesPatch(live, [filled[0]!, route({ id: 'media', host: 'media.example.com', url: 'http://10.0.0.6' })], filled)
+    expect(sent![0]).not.toHaveProperty('access')
+  })
+})
+
+it('opens a route whose rule was cleared while its hostname changed', () => {
+  const guarded = [route({ access: { signIn: true } })]
+  expect(routesPatch(guarded, [route({ id: 'moved', host: 'moved.example.com' })], guarded)).toEqual([expect.objectContaining({ id: 'moved', access: null })])
 })

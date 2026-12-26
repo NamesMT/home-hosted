@@ -311,6 +311,24 @@ async function submit(): Promise<void> {
 
         <LifecycleFields v-model:restart="form.restart" v-model:health="form.health" v-model:stop="form.stop" />
 
+        <FieldGroup :title="t('serverForm.onDemand')" :description="t('serverForm.onDemandDescription')" :columns="2" dense>
+          <ToggleSwitch
+            v-model="form.onDemandEnabled"
+            :label="t('serverForm.onDemandEnabled')"
+            :hint="t('serverForm.onDemandHint')"
+            wide
+          />
+          <NumberField
+            v-if="form.onDemandEnabled"
+            v-model="form.onDemandIdleMinutes"
+            :label="t('serverForm.idleMinutes')"
+            :hint="t('serverForm.idleMinutesHint')"
+            nullable
+            :min="0"
+            :max="10080"
+          />
+        </FieldGroup>
+
         <FieldGroup :title="t('serverForm.bootstrap')" :description="t('addServer.bootstrapDescription')" :columns="2" dense>
           <ToggleSwitch
             v-model="form.bootstrapEnabled"

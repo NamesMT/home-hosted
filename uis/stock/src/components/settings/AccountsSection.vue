@@ -62,10 +62,14 @@ const SCOPE_OPTIONS = [
   { value: 'lifecycle', label: t('settings.accounts.scopeLifecycle'), hint: t('settings.accounts.scopeLifecycleHint') },
   { value: 'config', label: t('settings.accounts.scopeConfig'), hint: t('settings.accounts.scopeConfigHint') },
   { value: 'proxy', label: t('settings.accounts.scopeProxy'), hint: t('settings.accounts.scopeProxyHint') },
+  { value: 'apps', label: t('settings.accounts.scopeApps'), hint: t('settings.accounts.scopeAppsHint') },
   { value: 'admin', label: t('settings.accounts.scopeAdmin'), hint: t('settings.accounts.scopeAdminHint') },
 ]
 
 const panelWide = ref<Set<string>>(new Set())
+/** An older panel has no `apps` scope and refuses it, so its catalogue decides. */
+const hasAppsScope = ref(false)
+const scopeOptions = computed(() => SCOPE_OPTIONS.filter(option => option.value !== 'apps' || hasAppsScope.value))
 
 /** `admin*` — the asterisk the note below the list explains. */
 function scopeMark(scope: string): string {
@@ -78,6 +82,7 @@ async function refresh(): Promise<void> {
     accounts.value = answer.accounts
     // A panel that predates the catalogue answers without it; the asterisk is then simply absent.
     panelWide.value = new Set((answer.scopes ?? []).filter(entry => !entry.workspaceLimited).map(entry => entry.scope))
+    hasAppsScope.value = (answer.scopes ?? []).some(entry => entry.scope === 'apps')
     error.value = null
   }
   catch (caught) {
@@ -162,7 +167,7 @@ const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit
 const limitValid = computed(() => workspaceMode.value === 'every' || picked.value.length > 0)
 const serverLimit = computed<string[] | null>(() => serverGrant(serverMode.value, serverPicked.value))
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
-const temporaryOptions = computed(() => grantableScopes(SCOPE_OPTIONS.map(option => option.value), scopes.value))
+const temporaryOptions = computed(() => grantableScopes(scopeOptions.value.map(option => option.value), scopes.value))
 const temporaryValid = computed(() => temporaryLength.value === '0' || temporaryOptions.value.some(scope => temporaryScopes.value.includes(scope)) || temporaryOptions.value.length === 0)
 const canSave = computed(() => scopes.value.length > 0 && limitValid.value && temporaryValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value && serverValid.value)
@@ -427,7 +432,7 @@ function when(ms: number | undefined): string {
             {{ t('settings.accounts.scopes') }}
           </p>
           <div class="flex flex-col gap-1.5">
-            <label v-for="option in SCOPE_OPTIONS" :key="option.value" class="flex cursor-pointer items-start gap-2 text-2xs">
+            <label v-for="option in scopeOptions" :key="option.value" class="flex cursor-pointer items-start gap-2 text-2xs">
               <input
                 type="checkbox"
                 :checked="scopes.includes(option.value)"

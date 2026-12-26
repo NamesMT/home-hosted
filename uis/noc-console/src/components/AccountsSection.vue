@@ -50,6 +50,7 @@ const SCOPE_HINTS: Record<string, string> = {
   lifecycle: 'start, stop, restart, free a port, clear logs',
   config: 'server, workspace and settings writes, and backups',
   proxy: 'add routes, run the engine and manage certificates',
+  apps: 'open apps that ask for a sign-in; nothing in the panel',
   admin: 'everything, including managing accounts',
 }
 
@@ -58,6 +59,9 @@ const SCOPE_HINTS: Record<string, string> = {
  * same ones.
  */
 const panelWide = ref<Set<string>>(new Set())
+/** An older panel has no `apps` scope and refuses it, so its catalogue decides. */
+const hasAppsScope = ref(false)
+const scopeKeys = computed(() => Object.keys(SCOPE_HINTS).filter(scope => scope !== 'apps' || hasAppsScope.value))
 
 /** `admin*` — the mark the note under the list explains. */
 function scopeMark(scope: string): string {
@@ -69,6 +73,7 @@ async function refresh(): Promise<void> {
     const answer = await api.listAccounts()
     accounts.value = answer.accounts
     panelWide.value = new Set((answer.scopes ?? []).filter(entry => !entry.workspaceLimited).map(entry => entry.scope))
+    hasAppsScope.value = (answer.scopes ?? []).some(entry => entry.scope === 'apps')
     error.value = null
   }
   catch (caught) {
@@ -146,7 +151,7 @@ const limitValid = computed(() => workspaceMode.value === 'every' || picked.valu
 const serverValid = computed(() => serverGrantValid(serverMode.value, serverPicked.value))
 /** The ids a grant may cover, one per id with all its workspaces. */
 const serverOptions = computed(() => serverChoices(props.servers, workspaceLimit.value, serverPicked.value))
-const temporaryOptions = computed(() => grantableScopes(Object.keys(SCOPE_HINTS), scopes.value))
+const temporaryOptions = computed(() => grantableScopes(scopeKeys.value, scopes.value))
 const temporaryValid = computed(() => temporaryLength.value === '0' || temporaryOptions.value.some(scope => temporaryScopes.value.includes(scope)) || temporaryOptions.value.length === 0)
 const canSave = computed(() => scopes.value.length > 0 && limitValid.value && serverValid.value && temporaryValid.value)
 const canCreate = computed(() => id.value.trim().length > 0 && canSave.value)
@@ -260,8 +265,6 @@ function when(ms: number | undefined): string {
     return 'never used'
   return formatDateTime(ms)
 }
-
-const scopeKeys = computed(() => Object.keys(SCOPE_HINTS))
 </script>
 
 <template>

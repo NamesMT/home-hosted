@@ -2,6 +2,7 @@
 import type { ProxyRouteView } from '@shared/contracts'
 import type { ProxyWorkspace, RouteDraft } from '@/lib/proxy'
 import { Pencil, Plus, Trash2, Waypoints } from '@lucide/vue'
+import { accessSummary } from '@shared/proxy-access'
 import { computed } from 'vue'
 import RetryCertificateButton from '@/components/proxy/RetryCertificateButton.vue'
 import Notice from '@/components/settings/Notice.vue'
@@ -54,6 +55,7 @@ const rows = computed(() => props.routes.map((route) => {
     view,
     meta: view === null ? null : ROUTE_STATUS_META[view.status],
     target: targetSummary(route, props.workspaces),
+    opensFor: accessSummary(route.access, t('proxy.routes.signedIn')),
     tls: tlsSummary(route),
     certificate: view === null ? null : routeCertificate(view),
     url: routeUrl(route, props.httpPort, props.httpsPort),
@@ -157,6 +159,9 @@ const problems = computed(() => rows.value.filter(row => row.view?.status === 'e
             </td>
             <td class="py-1.5 pr-3 text-2xs text-muted">
               {{ row.target }}
+              <p v-if="row.opensFor !== null" class="mt-0.5 text-faint">
+                {{ t('proxy.routes.opensFor', { who: row.opensFor }) }}
+              </p>
             </td>
             <td class="py-1.5 pr-3 font-mono text-2xs text-muted">
               {{ row.view?.upstream ?? '—' }}

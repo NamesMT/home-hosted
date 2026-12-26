@@ -17,6 +17,7 @@ import { cpuCapacity } from '@shared/cpu-scale'
 import { crashExcerpt } from '@shared/crash-cause'
 import { deployFailureOf } from '@shared/deploy-failure'
 import { portReading } from '@shared/port-reading'
+import { isAsleep } from '@shared/server-form'
 import { liveReadings } from '@shared/server-readings'
 import { browserServerUrl, pageHostname } from '@shared/server-url'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
@@ -262,7 +263,7 @@ function openDetail(): void {
           <span v-if="config.autostart" class="rounded bg-accent-soft px-1 py-px text-accent">{{ t('serverCard.autostart') }}</span>
         </p>
       </div>
-      <StatusPill :status="server.status" :health="server.health" />
+      <StatusPill :status="server.status" :health="server.health" :asleep="isAsleep(server)" />
       <!--
         The config on disk is not what this process is running: a save writes config only. Only ever
         present while something runs.

@@ -6,3 +6,5 @@ status.stopping,Stopping,Đang dừng,正在停止,停止中,Deteniendo,중지 �
 status.backoff,Restarting,Đang khởi động lại,正在重启,再起動中,Reiniciando,다시 시작 중,Перезапускается,Redémarrage,Neustart
 status.crashed,Crashed,Đã gặp sự cố,已崩溃,クラッシュ,Bloqueado,충돌함,Аварийно завершился,Planté,Abgestürzt
 status.conflict,Port conflict,Xung đột cổng,端口冲突,ポート競合,Conflicto de puerto,포트 충돌,Конфликт портов,Conflit de port,Portkonflikt
+status.asleep,asleep,đang ngủ,休眠中,スリープ中,en reposo,잠자는 중,спит,en veille,schläft
+status.asleepHint,The next visit through its proxy route starts it,Lượt truy cập tiếp theo qua tuyến proxy sẽ khởi động nó,下一次通过代理路由的访问会启动它,プロキシルート経由の次の訪問で起動します,La próxima visita por su ruta del proxy lo inicia,프록시 경로로 다음에 방문하면 시작됩니다,Следующее посещение по маршруту прокси запустит его,La prochaine visite par sa route proxy le démarre,Der nächste Besuch über seine Proxy-Route startet ihn

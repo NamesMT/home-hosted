@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import type { HealthState, ServerStatus } from '@shared/contracts'
 import { computed } from 'vue'
+import { t } from '@/i18n'
 import { cn } from '@/lib/cn'
 import { healthLabel, healthMeta as healthMetaOf, statusLabel, statusMeta, TONE_DOT, TONE_SURFACE } from '@/lib/status'
 
 const props = withDefaults(defineProps<{
   status: ServerStatus
   health?: HealthState | null
+  /** Stopped, and the next visit through the proxy starts it. */
+  asleep?: boolean
 }>(), {
   health: null,
+  asleep: false,
 })
 
 const meta = computed(() => statusMeta(props.status))
@@ -32,6 +36,9 @@ const pulse = computed(() => meta.value.transitional)
         <span :class="cn('relative size-1.5 rounded-full', TONE_DOT[meta.tone])" />
       </span>
       {{ statusLabel(status) }}
+    </span>
+    <span v-if="asleep" class="text-2xs text-faint" :title="t('status.asleepHint')">
+      {{ t('status.asleep') }}
     </span>
     <span
       v-if="showHealthChip && healthMeta"

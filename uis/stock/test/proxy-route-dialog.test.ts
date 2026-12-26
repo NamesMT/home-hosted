@@ -136,11 +136,10 @@ describe('applying a dialog result', () => {
 
 /** A verifying route must not send `false`: an older panel has no such key. */
 describe('the upstream verification opt-out', () => {
-  /** reka-ui's `SwitchRoot` button, found by its label key; tests load no catalogs, so `t()` returns the key. */
+  /** reka-ui's `SwitchRoot` button, found by the label that names it. */
   function switchState(wrapper: ReturnType<typeof mountDialog>): string | null {
-    const control = wrapper.findAll('[data-state]')
-      .filter(node => node.attributes('data-state') === 'checked' || node.attributes('data-state') === 'unchecked')
-    return control.length === 0 ? null : control[0]!.attributes('data-state') ?? null
+    const label = wrapper.findAll('[id]').find(node => node.text().startsWith('Skip certificate verification'))
+    return label === undefined ? null : wrapper.get(`[aria-labelledby="${label.attributes('id')}"]`).attributes('data-state') ?? null
   }
 
   function hasToggle(wrapper: ReturnType<typeof mountDialog>): boolean {
@@ -183,5 +182,48 @@ describe('the upstream verification opt-out', () => {
     // A form that was never opened far enough to submit emits nothing; assert only when it did.
     if (payload !== undefined)
       expect(payload).not.toHaveProperty('upstreamSkipVerify')
+  })
+})
+
+describe('who may open the route', () => {
+  async function opened(draft: RouteDraft) {
+    const dialog = mountDialog(draft)
+    await dialog.setProps({ open: true })
+    await nextTick()
+    return dialog
+  }
+  const field = (dialog: ReturnType<typeof mountDialog>, label: string) => {
+    const id = dialog.findAll('label').find(node => node.text() === label)!.attributes('for')
+    return dialog.get(`[id="${id}"]`)
+  }
+  const signIn = (dialog: ReturnType<typeof mountDialog>) => dialog.findAll('label').find(node => node.text().startsWith('Ask visitors to sign in'))
+  async function save(dialog: ReturnType<typeof mountDialog>): Promise<RouteDraft> {
+    await dialog.findAll('button').find(node => node.text().includes('Save'))!.trigger('click')
+    return dialog.emitted('save')!.at(-1)![0] as RouteDraft
+  }
+
+  it('carries the switch and the networks out', async () => {
+    const dialog = await opened(route())
+    await signIn(dialog)!.trigger('click')
+    await field(dialog, 'Networks let in without signing in').setValue('192.168.1.0/24, 10.0.0.5')
+
+    expect((await save(dialog)).access).toEqual({ signIn: true, networks: ['192.168.1.0/24', '10.0.0.5'] })
+  })
+
+  it('fills from the stored rule, and drops the key once both are empty', async () => {
+    const dialog = await opened(route({ access: { signIn: true, networks: ['10.0.0.5'] } }))
+    expect((field(dialog, 'Networks let in without signing in').element as HTMLInputElement).value).toBe('10.0.0.5')
+    await signIn(dialog)!.trigger('click')
+    await field(dialog, 'Networks let in without signing in').setValue('')
+
+    expect(await save(dialog)).not.toHaveProperty('access')
+  })
+
+  it('offers a route to the panel networks only', async () => {
+    const dialog = await opened(route({ target: 'panel', url: '' }))
+    expect(signIn(dialog)).toBeUndefined()
+    await field(dialog, 'Networks let in without signing in').setValue('10.0.0.5')
+
+    expect((await save(dialog)).access).toEqual({ networks: ['10.0.0.5'] })
   })
 })
