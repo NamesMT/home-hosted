@@ -447,7 +447,7 @@ when there is a problem, and 0 otherwise.
 | `state.` | the state folder exists, is writable, and (Linux, macOS) it and the secret files are owner-only |
 | `config.` | every config file parses, with its warnings, pending migrations, broken jobs and unknown names |
 | `panel.` | running and answering, a stale `run.json`, its version, who holds its port |
-| `boot.` | a [boot service](#starting-at-boot) is installed and enabled |
+| `boot.` | a [boot service](#starting-at-boot) is installed and enabled, whoever wrote it |
 | `servers.` | commands and working directories of enabled entries, shared ports, `dependsOn`, `secretEnv` names with no value; with the panel up, what needs attention |
 | `disk.` | each watched disk against your own threshold (**Global settings → Host vitals**) |
 | `backups.` | switched off, no archive, older than two schedule intervals, a failed run or off-site copy |
@@ -700,6 +700,8 @@ If an older service points into a versioned `.pnpm` directory, run `service unin
   `--startup` starts nothing until the next logon, so it installs beside a running panel.
 - An install over an existing unit is refused. `status` and `uninstall` act only on a file this
   command wrote; anything else is reported and left alone.
+- `status` and `doctor` also recognise an entry another tool wrote, such as the DSH plugin's, when its
+  command runs `up` with this home (`--home` or `HHOSTED_HOME`).
 - **Inside a container, `install` refuses** — a boot entry there is never seen by the host. Use the
   container's restart policy (`--restart unless-stopped`) instead; `status` says so too.
 

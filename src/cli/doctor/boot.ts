@@ -1,26 +1,13 @@
 /** Whether the panel comes back after a reboot, read with the queries `service status` uses. Never changes anything. */
+import type { BootEntry } from '#src/cli/boot-entries'
 import type { Finding } from '#src/cli/doctor/finding'
 import type { ServicePlatform, ServiceRunner, ServiceScope } from '#src/cli/service'
-import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { findBootEntries, launchdState, systemdState } from '#src/cli/boot-entries'
 import { passed, unchecked, warning } from '#src/cli/doctor/finding'
 import { invocation } from '#src/cli/io'
-import { CONTAINER_RESTART_HINT, managerCommands, ownsFile, serviceFileName } from '#src/cli/service'
-
-export interface BootEntry {
-  scope: ServiceScope
-  file: string
-  state: 'enabled' | 'disabled' | 'unregistered' | 'foreign' | 'unknown'
-  /** What the service manager said, for a state that needs explaining. */
-  said?: string
-}
-
-/** A manager that hangs (a user bus that is not there) must not hang `doctor`. */
-export const boundedRunner: ServiceRunner = (command, args) => {
-  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 2000 })
-  return { status: result.error === undefined ? result.status : 127, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
-}
+import { CONTAINER_RESTART_HINT, launchdLabel, managerCommands, ownsFile, serviceFileName } from '#src/cli/service'
 
 export function bootScopes(platform: ServicePlatform): ServiceScope[] {
   return platform === 'win32' ? ['user', 'system', 'startup'] : ['user', 'system']
@@ -29,11 +16,12 @@ export function bootScopes(platform: ServicePlatform): ServiceScope[] {
 export function readBootEntries(options: {
   platform: ServicePlatform
   name: string
+  home: string
   dir: (scope: ServiceScope) => string
   run: ServiceRunner
 }): BootEntry[] {
-  const { platform, name, dir, run } = options
-  return bootScopes(platform).flatMap((scope): BootEntry[] => {
+  const { platform, name, home, dir, run } = options
+  const own = bootScopes(platform).flatMap((scope): BootEntry[] => {
     const file = path.join(dir(scope), serviceFileName(platform, scope, name))
     // Windows keeps one scheduled task per name, whichever scope registered it.
     if (platform === 'win32' && scope === 'system')
@@ -42,6 +30,11 @@ export function readBootEntries(options: {
       return []
     return [{ scope, file, ...bootState({ platform, scope, file, name, run }) }]
   })
+  if (own.some(entry => entry.state === 'enabled'))
+    return own
+  const others = findBootEntries({ platform, home, dir, run }).filter(other => !own.some(entry => entry.state !== 'foreign' && (entry.file === other.file || (platform === 'win32' && other.name === name))))
+  // A file of this name that something else wrote is no obstacle when it starts this very panel.
+  return [...own.filter(entry => entry.state !== 'foreign' || !others.some(other => other.file === entry.file)), ...others]
 }
 
 function bootState({ platform, scope, file, name, run }: { platform: ServicePlatform, scope: ServiceScope, file: string, name: string, run: ServiceRunner }): Pick<BootEntry, 'state' | 'said'> {
@@ -57,21 +50,10 @@ function bootState({ platform, scope, file, name, run }: { platform: ServicePlat
   }
   if (!ownsFile(file, platform, run, name, scope))
     return { state: 'foreign' }
-  if (platform === 'linux') {
-    const result = run('systemctl', [...(scope === 'user' ? ['--user'] : []), 'is-enabled', `${name}.service`])
-    const said = result.stdout.trim()
-    if (said.startsWith('enabled'))
-      return { state: 'enabled' }
-    return said.length > 0 ? { state: 'disabled', said } : { state: 'unknown', said: result.stderr.trim().split('\n')[0] }
-  }
-  if (platform === 'darwin') {
-    // Without root, `launchctl list` sees only this account's jobs.
-    if (scope === 'system')
-      return { state: 'enabled' }
-    const [command, args] = managerCommands(platform, scope, 'status', file, name)[0]!
-    const result = run(command, args)
-    return result.status === 0 ? { state: 'enabled' } : { state: 'disabled', said: 'launchd has not loaded it' }
-  }
+  if (platform === 'linux')
+    return systemdState(scope, `${name}.service`, run)
+  if (platform === 'darwin')
+    return launchdState(scope, launchdLabel(name), run)
   return { state: 'enabled' }
 }
 
@@ -91,6 +73,8 @@ export function bootFindings(entries: readonly BootEntry[], options: { platform:
   // A user unit waits for a login, which a headless machine never has.
   if (enabled?.scope === 'user' && !options.lingers && !entries.some(entry => entry.state === 'enabled' && entry.scope !== 'user'))
     return [warning('boot.service', 'the boot service waits for you to log in after a reboot', { detail: enabled.file, fix: 'loginctl enable-linger' })]
+  if (options.platform === 'linux' && enabled?.scope === 'startup' && !entries.some(entry => entry.state === 'enabled' && entry.scope !== 'startup'))
+    return [warning('boot.service', 'the panel waits for a desktop login after a reboot', { detail: enabled.file })]
   if (enabled !== undefined)
     return [passed('boot.service', `a boot service is installed and enabled (${enabled.file})`)]
   if (entries.length === 0) {
@@ -101,14 +85,15 @@ export function bootFindings(entries: readonly BootEntry[], options: { platform:
     })]
   }
   return entries.map((entry) => {
+    const name = entry.name ?? options.name
     const system = entry.scope === 'system' ? ' --system' : ''
     switch (entry.state) {
       case 'disabled':
         return warning('boot.service', 'the boot service is installed but not enabled', {
           detail: entry.said === undefined ? entry.file : `${entry.file}: ${entry.said}`,
           fix: options.platform === 'linux'
-            ? `systemctl ${entry.scope === 'user' ? '--user ' : ''}enable ${options.name}`
-            : options.platform === 'darwin' ? `launchctl load -w ${entry.file}` : `schtasks /Change /TN ${options.name} /ENABLE`,
+            ? `systemctl ${entry.scope === 'user' ? '--user ' : ''}enable ${name}`
+            : options.platform === 'darwin' ? `launchctl load -w ${entry.file}` : `schtasks /Change /TN "${name}" /ENABLE`,
         })
       case 'unregistered':
         return warning('boot.service', 'the boot service file exists but no task is registered', { detail: entry.file, fix: `delete that file, then ${invocation()} service install${system}` })

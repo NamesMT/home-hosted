@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { boundedRunner, findBootEntries } from '#src/cli/boot-entries'
 import { dim, fail, green, invocation, paint } from '#src/cli/io'
 
 /**
@@ -563,13 +564,21 @@ export async function runService(options: ServiceOptions, entry: string): Promis
     return
   }
 
-  const dir = options.targetDir ?? serviceDir(platform, options.scope, { homedir: os.homedir(), env: process.env, hhDir: (await import('#src/helpers/paths')).hhDir })
+  const { hhDir } = await import('#src/helpers/paths')
+  const scopeDir = (scope: ServiceScope): string => options.targetDir ?? serviceDir(platform, scope, { homedir: os.homedir(), env: process.env, hhDir })
+  const dir = scopeDir(options.scope)
   const file = path.join(dir, rendered.fileName)
   const commands = managerCommands(platform, options.scope, options.action, file, spec.name)
 
   const container = options.container === undefined ? detectContainer() : options.container
 
   if (options.action === 'status') {
+    const owned = fs.existsSync(file) && ownsFile(file, platform, run, spec.name, options.scope)
+    const other = owned ? undefined : findBootEntries({ platform, home: spec.home, dir: scopeDir, run: options.run ?? boundedRunner }).find(entry => entry.state === 'enabled' && !isServiceOurs(readMaybe(entry.file) ?? '', platform))
+    if (other !== undefined) {
+      out(`${green('covered')} ${other.file} ${dim('— another boot entry already starts this panel, so there is nothing to install')}\n`)
+      return
+    }
     if (!fs.existsSync(file)) {
       const next = container === null
         ? `\`${invocation()} service install${options.scope === 'system' ? ' --system' : ''}\` adds it`
@@ -578,7 +587,7 @@ export async function runService(options: ServiceOptions, entry: string): Promis
       process.exitCode = 1
       return
     }
-    if (!ownsFile(file, platform, run, spec.name, options.scope)) {
+    if (!owned) {
       out(`${paint('33', 'note')} ${file} exists but was not written by this command — leaving it alone\n`)
       out(`${dim('  \`service install\` refuses to replace it; remove it yourself if it is yours')}\n`)
       process.exitCode = 1

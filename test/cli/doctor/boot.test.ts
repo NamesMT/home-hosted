@@ -1,4 +1,4 @@
-import type { BootEntry } from '#src/cli/doctor/boot'
+import type { BootEntry } from '#src/cli/boot-entries'
 import type { ServiceRunner } from '#src/cli/service'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -32,6 +32,7 @@ function read(dir: string, run: ServiceRunner): BootEntry[] {
   return readBootEntries({
     platform: 'linux',
     name: 'hh-x',
+    home: '/srv/panel',
     dir: scope => scope === 'user' ? dir : path.join(scratch, 'none'),
     run,
   })
