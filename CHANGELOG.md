@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.30.2
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.1...v0.30.2)
+
+### 🚀 Enhancements
+
+- `doctor` and `service status` recognise a panel that another panel starts ([e66a7354](https://github.com/NamesMT/home-hosted/commit/e66a7354))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.30.1
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.0...v0.30.1)
