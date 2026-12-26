@@ -167,7 +167,7 @@ export type ConfiguredListener
  * A listener is only this home's panel when `/healthz` says so (`homeFingerprint`); anything else is
  * `other`. It probes and never signals: without a record there is no pid this process can prove it owns.
  */
-export async function configuredPanelAddress(): Promise<ConfiguredListener | null> {
+export async function configuredPanelAddress(timeoutMs = 2500): Promise<ConfiguredListener | null> {
   const { readStateFile } = await import('#src/helpers/config-text')
   const { globalSettingsPath, homeFingerprint } = await import('#src/helpers/paths')
   const { probePort } = await import('#src/providers/port')
@@ -187,7 +187,7 @@ export async function configuredPanelAddress(): Promise<ConfiguredListener | nul
   // https only when plain http got no answer at all: the panel may serve TLS on its own port.
   for (const protocol of ['http', 'https']) {
     const base = `${protocol}://127.0.0.1:${port}`
-    const answer = await localCall(base, '/healthz', 'GET', undefined, 2500)
+    const answer = await localCall(base, '/healthz', 'GET', undefined, timeoutMs)
     if (answer === null)
       continue
     return answeredHome(answer.body) === homeFingerprint() ? { kind: 'panel', url: base } : { kind: 'other', port }

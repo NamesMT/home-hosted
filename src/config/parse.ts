@@ -299,7 +299,7 @@ function validateCrossField(servers: ServerConfig[]): string[] {
       if (dependency === server.id)
         errors.push(`"${server.id}" depends on itself`)
       else if (!ids.has(dependency))
-        errors.push(`"${server.id}" depends on unknown server "${dependency}"`)
+        errors.push(unknownDependencyWarning(server.id, dependency))
     }
   }
 
@@ -321,19 +321,31 @@ function validateCrossField(servers: ServerConfig[]): string[] {
   for (const server of servers) walk(server.id)
 
   // A warning, not an error: entries sharing a port may be exclusive by design (`onPortConflict`).
-  const byPort = new Map<number, string[]>()
-  for (const server of servers) {
-    // A disabled entry never binds, so it cannot clash with anything.
-    if (server.port === null || !server.enabled)
-      continue
-    byPort.set(server.port, [...(byPort.get(server.port) ?? []), server.id])
-  }
-  for (const [port, ids] of byPort) {
-    if (ids.length > 1)
-      errors.push(`port ${port} is declared by ${ids.map(id => `"${id}"`).join(', ')} — only one can bind it`)
-  }
+  for (const [port, sharing] of sharedPorts(servers))
+    errors.push(sharedPortWarning(port, sharing.map(server => server.id)))
 
   return [...new Set(errors)]
+}
+
+/** The ports two or more entries would bind, each with those entries. */
+export function sharedPorts<T extends { port: number | null, enabled: boolean }>(entries: readonly T[]): Map<number, T[]> {
+  const byPort = new Map<number, T[]>()
+  for (const entry of entries) {
+    // A disabled entry never binds, so it cannot clash with anything.
+    if (entry.port === null || !entry.enabled)
+      continue
+    byPort.set(entry.port, [...(byPort.get(entry.port) ?? []), entry])
+  }
+  return new Map([...byPort].filter(([, sharing]) => sharing.length > 1))
+}
+
+/** The store's two cross-entry warnings that `doctor` reports itself, so it can leave these out of a file's. */
+export function sharedPortWarning(port: number, ids: readonly string[]): string {
+  return `port ${port} is declared by ${ids.map(id => `"${id}"`).join(', ')} — only one can bind it`
+}
+
+export function unknownDependencyWarning(id: string, dependency: string): string {
+  return `"${id}" depends on unknown server "${dependency}"`
 }
 
 /** Adds the stamp every write carries, so the next release can tell what wrote the file. */

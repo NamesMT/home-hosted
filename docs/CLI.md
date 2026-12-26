@@ -428,6 +428,39 @@ A key the running panel cannot answer is left out, never sent as an empty list: 
   not be confirmed as that server (always so on Windows for one that is not persistent). `status` only
   reports them.
 
+## When something is wrong
+
+```bash
+home-hosted doctor          # what is wrong, and the command or action that fixes each
+home-hosted doctor --all    # the passed checks too
+home-hosted doctor --json   # { ok, checks: [{ id, status, title, detail?, fix?, workspace?, server? }] }
+```
+
+`doctor` only reads: it creates, starts, stops and repairs nothing, and prints no secret. It works
+with the panel up or down, and takes about five seconds at most. Each check ends as `ok`, `warning`,
+`problem` or `could not check` (`status` in JSON: `ok`, `warning`, `problem`, `unchecked`). It exits 1
+when there is a problem, and 0 otherwise.
+
+| `id` starts with | Looks at |
+| --- | --- |
+| `state.` | the state folder exists, is writable, and (Linux, macOS) it and the secret files are owner-only |
+| `config.` | every config file parses, with its warnings, pending migrations, broken jobs and unknown names |
+| `panel.` | running and answering, a stale `run.json`, its version, who holds its port |
+| `boot.` | a [boot service](#starting-at-boot) is installed and enabled |
+| `servers.` | commands and working directories of enabled entries, shared ports, `dependsOn`, `secretEnv` names with no value; with the panel up, what needs attention |
+| `disk.` | each watched disk against your own threshold (**Global settings → Host vitals**) |
+| `backups.` | switched off, no archive, older than two schedule intervals, a failed run or off-site copy |
+| `access.` | a first-run or short secret on a panel other machines can reach |
+| `proxy.` | with the proxy on: the engine, expiring certificates, whether each public hostname resolves here |
+| `ddns.` | with the panel up: each record's last error |
+
+- A hostname is compared with this machine's addresses and with the public address dynamic DNS
+  detected. Without one, a name that resolves elsewhere is `could not check`, as is a lookup no name
+  server answered. `doctor` asks no other service.
+- Commands are looked up on the `PATH` of the shell running `doctor`, unless the panel already runs
+  the entry.
+- With the panel down, a relative `cwd` needs `--project <dir>` or a `run.json` left behind.
+
 ## Coming from pm2 or compose
 
 `import` **prints a plan and writes nothing** until you pass `--confirm` (`--dry-run` never writes).
@@ -698,8 +731,8 @@ the way you installed it, then run `home-hosted restart`. A failed check only sh
 - `--home <dir>` and `--project <dir>` (or `HHOSTED_HOME`/`HHOSTED_PROJECT`) work on every command;
   hints name the command as you ran it, `--home` included, so they can be pasted.
 - `HHOSTED_CLIENT=<name>` labels a script's changes in history and the [audit log](SECURITY.md#who-changed-what).
-- Commands that only look — `status`, `logs`, `usage`, `backup list`, a backup plan — never create
-  state files.
+- Commands that only look — `status`, `doctor`, `logs`, `usage`, `backup list`, a backup plan — never
+  create state files.
 - A question whose input ends (Ctrl-D) is a **no** for a yes/no question; any other is refused with exit 1.
 - `--json` prints **one JSON document on stdout, or nothing**; a refusal goes to stderr, except that
   `start`, `stop`, `restart <id>`, `free-port` and `job run` print it as the document, and so does a `proxy`

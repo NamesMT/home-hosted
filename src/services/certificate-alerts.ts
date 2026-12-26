@@ -22,7 +22,7 @@ function shortList(entries: string[], separator = ', '): string {
   return unique.length <= LISTED ? unique.join(separator) : `${unique.slice(0, LISTED).join(separator)}${separator}and ${unique.length - LISTED} more`
 }
 
-function expiresSoon(certificate: ServedCertificate, now: number): boolean {
+export function expiresSoon(certificate: Pick<ServedCertificate, 'notAfter' | 'lifetimeMs'>, now: number): boolean {
   return certificate.notAfter - now < Math.min(THRESHOLD_MS, certificate.lifetimeMs * THRESHOLD_SHARE)
 }
 

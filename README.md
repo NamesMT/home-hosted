@@ -371,6 +371,7 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 | --- | --- |
 | `home-hosted up` / `down` / `restart [<id>]` | start the panel detached; stop it and everything it started; restart it, or one server |
 | `home-hosted status` | running? where? every server, what needs attention and why; paths and local API access |
+| `home-hosted doctor` | something is wrong: what, and what fixes each problem; reads only ([more](./docs/CLI.md#when-something-is-wrong)) |
 | `home-hosted add <id> -- <command…>` / `ls [--all] [--port <n>]` | declare a server, or list one workspace's or every one's, or who has a port — with the panel up or down |
 | `home-hosted show <id> [--events <n>]` / `edit <id> --set key=value` / `rm <id>` | read (with its health and past events), change any field of, or remove a server — with the panel up or down |
 | `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |

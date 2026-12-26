@@ -27,6 +27,7 @@ const SYNOPSIS: Record<string, string> = {
   'down': 'home-hosted down [--with-persistent]',
   'restart': 'home-hosted restart [<id>] [options]',
   'status': 'home-hosted status [--json]',
+  'doctor': 'home-hosted doctor [--all] [--json]',
   'logs': 'home-hosted logs [<id>|--all] [--lines <n>] [--search <text>] [--stream <name>] [--since <when>] [--timestamps] [--follow] [--json] [--workspace <id>]',
   'usage': 'home-hosted usage [--json]',
   'backup': 'home-hosted backup [list|create|restore|test|copy|password] [options]',
@@ -65,6 +66,7 @@ const SUMMARIES: Record<string, string> = {
   'restart': 'down then up — or one server, given an id',
   'status': 'is it running, where, and which servers or jobs need attention, with the reason',
   'logs': 'show the panel\'s console, one server\'s own log with an id, or every log with --all',
+  'doctor': 'check for problems and say how to fix each; changes nothing',
   'usage': 'live CPU and memory per server, loudest first',
   'backup': 'list, create, restore, test or copy a backup archive',
   'start': 'start one server, leaving the panel up',
@@ -121,6 +123,14 @@ const STATUS_SECTION: OptionSection = {
   heading: 'Options for status',
   lines: [
     ['--json', 'print machine-readable JSON: `entries` (every server) and `problems` come first'],
+  ],
+}
+
+const DOCTOR_SECTION: OptionSection = {
+  heading: 'Options for doctor',
+  lines: [
+    ['--all', 'show the checks that passed too'],
+    ['--json', 'print one document: ok, checks; exits 1 on a problem, not on a warning'],
   ],
 }
 
@@ -548,6 +558,7 @@ const SECTIONS: Record<string, OptionSection> = {
   'up': UP_SECTION,
   'down': DOWN_SECTION,
   'status': STATUS_SECTION,
+  'doctor': DOCTOR_SECTION,
   'logs': LOGS_SECTION,
   'usage': USAGE_SECTION,
   'backup': BACKUP_SECTION,
@@ -620,6 +631,7 @@ const COMMANDS = {
   'down': () => import('#src/cli/down').then(module => module.downCommand),
   'restart': () => import('#src/cli/restart').then(module => module.restartCommand(CLI_ENTRY)),
   'status': () => import('#src/cli/status').then(module => module.statusCommand),
+  'doctor': () => import('#src/cli/doctor').then(module => module.doctorCommand),
   'logs': () => import('#src/cli/logs').then(module => module.logsCommand),
   'usage': () => import('#src/cli/usage').then(module => module.usageCommand),
   'start': () => import('#src/cli/server').then(module => module.startCommand),

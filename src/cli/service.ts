@@ -281,24 +281,38 @@ export function scheduledTaskXml(spec: ServiceSpec): string {
   ].join('\r\n')
 }
 
+/** The unit's name: one per home, so two homes never share a unit. */
+export function serviceName(home: string, fingerprint: (root: string) => string): string {
+  return path.resolve(home) === path.resolve(path.join(os.homedir(), '.home-hosted')) ? 'home-hosted' : `home-hosted-${fingerprint(home).slice(0, 8)}`
+}
+
+export function serviceFileName(platform: ServicePlatform, scope: ServiceScope, name: string): string {
+  if (platform === 'linux')
+    return `${name}.service`
+  if (platform === 'darwin')
+    return `${launchdLabel(name)}.plist`
+  return scope === 'startup' ? `${name}.cmd` : `${name}.xml`
+}
+
 export function renderService(platform: ServicePlatform, spec: ServiceSpec): { text: string, bytes: Buffer, fileName: string } {
   // Every path (`--print` included) renders first, so validating here covers all of them.
   validateServiceSpec(spec)
+  const fileName = serviceFileName(platform, spec.scope, spec.name)
   if (platform === 'linux') {
     const text = systemdUnit(spec)
-    return { text, bytes: Buffer.from(text, 'utf8'), fileName: `${spec.name}.service` }
+    return { text, bytes: Buffer.from(text, 'utf8'), fileName }
   }
   if (platform === 'darwin') {
     const text = launchdPlist(spec)
-    return { text, bytes: Buffer.from(text, 'utf8'), fileName: `${launchdLabel(spec.name)}.plist` }
+    return { text, bytes: Buffer.from(text, 'utf8'), fileName }
   }
   if (spec.scope === 'startup') {
     const text = startupCmd(spec)
-    return { text, bytes: Buffer.from(text, 'utf8'), fileName: `${spec.name}.cmd` }
+    return { text, bytes: Buffer.from(text, 'utf8'), fileName }
   }
   const text = scheduledTaskXml(spec)
   // schtasks reads the encoding the declaration names: UTF-16 with a BOM.
-  return { text, bytes: Buffer.from(`\uFEFF${text}`, 'utf16le'), fileName: `${spec.name}.xml` }
+  return { text, bytes: Buffer.from(`\uFEFF${text}`, 'utf16le'), fileName }
 }
 
 /** Task Scheduler keeps the task itself; its XML is kept in the home as the record of what was registered. */
@@ -400,8 +414,7 @@ export function serviceEntry(entry: string, project: string): string {
 export async function currentSpec(entry: string, scope: ServiceScope): Promise<ServiceSpec> {
   const { cliLaunch } = await import('#src/helpers/runtime')
   const { daemonLogPath, dataRoot, homeFingerprint, projectDir } = await import('#src/helpers/paths')
-  const defaultHome = path.join(os.homedir(), '.home-hosted')
-  const name = path.resolve(dataRoot) === path.resolve(defaultHome) ? 'home-hosted' : `home-hosted-${homeFingerprint(dataRoot).slice(0, 8)}`
+  const name = serviceName(dataRoot, homeFingerprint)
   const launch = cliLaunch(serviceEntry(entry, projectDir))
   return {
     node: launch.command,
@@ -505,7 +518,7 @@ function asPlatform(platform: NodeJS.Platform): ServicePlatform {
  * Whether the file carries this command's marker. A failed read counts as not ours: deleting the
  * wrong file is not recoverable. A scheduled task is checked through `schtasks /Query /XML`.
  */
-function ownsFile(file: string, platform: ServicePlatform, run: ServiceRunner, name: string, scope: ServiceScope): boolean {
+export function ownsFile(file: string, platform: ServicePlatform, run: ServiceRunner, name: string, scope: ServiceScope): boolean {
   try {
     // A Startup `.cmd` is the artifact itself; only a scheduled task needs the manager asked.
     if (platform === 'win32' && scope !== 'startup') {

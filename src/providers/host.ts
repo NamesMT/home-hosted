@@ -377,14 +377,22 @@ export interface HostBreach {
   message: string
 }
 
+/** The disks at or past the configured threshold; `0` switches the alert off. */
+export function diskBreaches(config: Pick<HostConfig, 'diskUsedPercent'>, disks: HostView['disks']): HostBreach[] {
+  return disks
+    .filter(disk => config.diskUsedPercent > 0 && disk.usedPercent >= config.diskUsedPercent)
+    .map(disk => ({ kind: `disk:${disk.path}`, message: `disk ${disk.path} is ${disk.usedPercent.toFixed(1)}% full` }))
+}
+
+/** One reading per configured path, in order; `null` where the filesystem could not be read in time. */
+export async function sampleDisks(paths: readonly string[], resolvePath: (target: string) => string, timeoutMs = STATFS_TIMEOUT_MS): Promise<Array<HostView['disks'][number] | null>> {
+  return await Promise.all(paths.map(entry => diskUsage(resolvePath(entry), timeoutMs)))
+}
+
 /** The thresholds a sampled frame crosses. A reading the frame marks unmeasured crosses nothing. */
 export function hostBreaches(config: HostConfig, view: HostView): HostBreach[] {
   const unmeasured = new Set(view.unmeasured ?? [])
-  const breaches: HostBreach[] = []
-  for (const disk of view.disks) {
-    if (config.diskUsedPercent > 0 && disk.usedPercent >= config.diskUsedPercent)
-      breaches.push({ kind: `disk:${disk.path}`, message: `disk ${disk.path} is ${disk.usedPercent.toFixed(1)}% full` })
-  }
+  const breaches: HostBreach[] = diskBreaches(config, view.disks)
   if (!unmeasured.has('memory') && config.memoryUsedPercent > 0 && view.memoryUsedPercent >= config.memoryUsedPercent)
     breaches.push({ kind: 'memory', message: `memory is ${view.memoryUsedPercent.toFixed(1)}% used` })
   if (!unmeasured.has('swap') && config.swapUsedPercent > 0 && view.swapUsedPercent >= config.swapUsedPercent)
@@ -414,7 +422,7 @@ export async function sampleHost(config: HostConfig, resolvePath: (target: strin
     memory.swapUsedPercent = await swapUsedPercent()
   const tempCelsius = await readTemperature(config)
 
-  const disks = (await Promise.all(config.diskPaths.map(entry => diskUsage(resolvePath(entry), statfsTimeoutMs)))).filter(
+  const disks = (await sampleDisks(config.diskPaths, resolvePath, statfsTimeoutMs)).filter(
     (disk): disk is HostView['disks'][number] => disk !== null,
   )
 

@@ -84,7 +84,8 @@ function adoptLegacyState(file: string, legacy: string): void {
   }
 }
 
-function readState(file: string): DdnsStateFile {
+/** Also read by `doctor` for the addresses last confirmed, which no panel needs to be running for. */
+export function readDdnsState(file: string): DdnsStateFile {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DdnsStateFile>
     const records: Record<string, CacheEntry> = {}
@@ -133,7 +134,7 @@ export class DdnsService {
   constructor(private readonly deps: DdnsDeps) {
     if (deps.legacyStatePath !== undefined)
       adoptLegacyState(deps.statePath, deps.legacyStatePath)
-    this.persisted = readState(deps.statePath)
+    this.persisted = readDdnsState(deps.statePath)
   }
 
   private now(): number {

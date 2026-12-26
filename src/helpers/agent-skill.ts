@@ -104,6 +104,7 @@ Start at the top and stop when you know the cause.
 | What | Command |
 | --- | --- |
 | is the panel up, what is unhealthy and why, API access | \`{{hh}} status --json\` |
+| something is down or wrong: every check, each with its fix | \`{{hh}} doctor --json\` |
 | which workspace | \`{{hh}} workspace ls\` |
 | declared servers and their state | \`{{hh}} ls --workspace <workspace>\` |
 | every workspace at once | \`{{hh}} ls --all\` |
