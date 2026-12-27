@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.30.3
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.2...v0.30.3)
+
+### 🔥 Performance
+
+- **skill:** Define the panel invocation once as a shell function ([3bb45bfc](https://github.com/NamesMT/home-hosted/commit/3bb45bfc))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.30.2
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.1...v0.30.2)
