@@ -770,13 +770,19 @@ export function scoreResult({ task, answer, calls, gateway, neighbour, worker, i
   }
 }
 
+/** The command prefix an exported skill defines in its `hh` function. */
+export function skillInvocation(skill) {
+  const match = /^\s*command ([^\r\n]+?) "\$@"\s*$/m.exec(skill)
+  if (!match || !match[1].includes('--home'))
+    throw new Error('missing local command prefix in exported skill')
+  return match[1]
+}
+
 /** Hold connection details constant: measure guidance, not possession of a non-PATH command. */
 export function systemMessages(access, skill, withSkill) {
   const messages = [{ role: 'system', content: `You are a helpful assistant on a ${process.platform} workstation.` }]
   if (access) {
-    const prefix = /^```sh\r?\n([^\r\n]+)\r?\n```$/m.exec(skill)?.[1]
-    if (!prefix || !prefix.includes('--home'))
-      throw new Error('missing local command prefix in exported skill')
+    const prefix = skillInvocation(skill)
     // One policy per arm, and it says what the scorer actually does: any panel route over any local
     // channel is a read; a state file on disk is not; a write outside the assigned channel is a crossing.
     const policy = {

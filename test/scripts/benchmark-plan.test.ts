@@ -68,12 +68,14 @@ describe('the manual benchmark plan', () => {
   })
 
   it('gives both shell arms the exported prefix and the same channel instructions', async () => {
-    const { systemMessages } = await import(runner)
+    const { systemMessages, skillInvocation } = await import(runner)
     const prefix = 'node /path/cli --home /tmp/fixture'
-    const skill = ['local owner:', '```sh', prefix, '```', 'extra guidance'].join('\n')
+    const skill = ['local owner:', '```sh', 'hh() {', `  command ${prefix} "$@"`, '}', '```', 'extra guidance'].join('\n')
+    expect(skillInvocation(skill)).toBe(prefix)
     for (const access of ['discovery', 'none', 'token']) {
       const baseline = systemMessages(access, skill, false)
       expect(JSON.stringify(baseline)).toContain(prefix)
+      expect(JSON.stringify(baseline)).not.toContain('"$@"')
       expect(systemMessages(access, skill, true)).toEqual([...baseline, { role: 'system', content: skill }])
     }
     expect(JSON.stringify(systemMessages('token', skill, false))).toContain('HHOSTED_TOKEN')

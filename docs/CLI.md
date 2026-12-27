@@ -576,9 +576,10 @@ home-hosted skills uninstall                # every root that has it, --dir ones
 - `update` rewrites the skill only where it is installed; `status` writes nothing; `uninstall`
   removes it from every root that has it (or the ones named). Only `SKILL.md` is removed: anything
   else in the folder, and the target of a symlinked folder, stays. `--json` prints one document.
-- **Every command in the skill reaches this panel**: `hh` when the first `hh` on `PATH` is
-  home-hosted's, otherwise this Node and this package by absolute path, plus `--home` when the panel
-  lives outside `~/.home-hosted`. Run `skills` from the install and home the agents should use.
+- **Every command in the skill reaches this panel**: the skill defines a `hh` shell function once
+  with this panel's exact invocation. It uses `hh` when the first `hh` on `PATH` is home-hosted's,
+  otherwise this Node and this package by absolute path, plus `--home` when the panel lives outside
+  `~/.home-hosted`. Run `skills` from the install and home the agents should use.
 - **`up` keeps it current.** The panel process refreshes an installed skill that is not what its
   release writes (an upgrade, a moved install, a hand edit), whether `up` or a service started it.
   It never installs one, never downgrades one a newer release wrote, and leaves alone a skill that

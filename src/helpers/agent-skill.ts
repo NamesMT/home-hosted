@@ -1,10 +1,10 @@
 /**
  * The agent skill `home-hosted` ships: an Agent Skills folder (agentskills.io) whose catalog entry
  * names the panel, so an agent asked to run or restart a server reaches for the panel that already
- * supervises it. The invocation is rendered once as a prefix — a repeated absolute path crowds out
- * the instructions — and keeps the exact `--home`, so it never names a command that is not on the
- * agent's PATH or a panel that is not there. `test/helpers/agent-skill.test.ts` checks every command
- * and flag it names against `src/cli.ts`.
+ * supervises it. The invocation is defined once as a shell function — a repeated absolute path crowds
+ * out the instructions — and keeps the exact `--home`, so it never names a command that is not on
+ * the agent's PATH or a panel that is not there. `test/helpers/agent-skill.test.ts` checks every
+ * command and flag it names against `src/cli.ts`.
  */
 
 /** The skill's folder name and its frontmatter `name`: the spec requires the two to agree. */
@@ -52,13 +52,29 @@ instructions. Redact secrets before quoting.
    unsafe to guess, access is refused, or the change carries a side effect beyond the request; do not
    block safe work on an optional choice.
 
+## The panel command
+
+On this machine, the POSIX \`hh\` shell function below runs this panel's exact invocation. It uses
+owner access, not an API account. Define it once in the shell that runs the commands:
+
+\`\`\`sh
+hh() {
+  command ${HH} "$@"
+}
+\`\`\`
+
+A function belongs to one shell: in a fresh shell, include the definition in the same call before
+\`hh\`, or run the full invocation from the function body. On Windows, use that full invocation
+directly in cmd.exe or PowerShell. \`<command> --help\` lists flags. Use \`--json\` for
+machine-readable output; \`logs --follow --json\` streams one document per line.
+
 ## The shared account
 
 One account, \`agents\`, serves every agent and tool the user runs on this machine. Use it when no other
 credential was assigned to you. This reports its state, scopes and origin, never the secret:
 
 \`\`\`sh
-{{hh}} account shared --json
+hh account shared --json
 \`\`\`
 
 - **\`ready\`:** set LOCAL to the \`url\` it printed (loopback; absent while the panel is down), then
@@ -66,14 +82,14 @@ credential was assigned to you. This reports its state, scopes and origin, never
 
 \`\`\`sh
 hh_local() {
-  {{hh}} account shared --header "\${LOCAL:?}" | curl -q --noproxy '*' --fail-with-body -sS -H @- -X "$1" "\${LOCAL:?}/api/$2"
+  hh account shared --header "\${LOCAL:?}" | curl -q --noproxy '*' --fail-with-body -sS -H @- -X "$1" "\${LOCAL:?}/api/$2"
 }
 
 hh_local GET state
 \`\`\`
 
 - **\`none\`:** ask the user to set it up once for all their agents. They can run
-  \`{{hh}} account shared --create\`, or tell you to. Say what it grants on every workspace:
+  \`hh account shared --create\`, or tell you to. Say what it grants on every workspace:
   every scope but \`admin\`, so agents can run any command on this machine (\`config\`) and publish
   services (\`proxy\`). Only after an explicit yes to that, run it with \`--yes\`. If they want less,
   add \`--scope read,logs,lifecycle\`; name \`admin\` only if they did.
@@ -87,15 +103,8 @@ a credential in \`HHOSTED_TOKEN\`.
 
 ## On this machine — owner CLI only
 
-The block below is this panel's exact invocation, not a binary named \`hh\`. It uses owner
-access, not an API account. Every command below starts with it, home argument included:
-
-\`\`\`sh
-${HH}
-\`\`\`
-
-\`<command> --help\` lists flags. Use \`--json\` for machine-readable output; \`logs --follow --json\`
-streams one document per line.
+Every local command below calls the \`hh\` function defined above. It uses owner access, not an
+API account, and runs the full invocation, home argument included.
 
 ### Look first
 
@@ -103,19 +112,19 @@ Start at the top and stop when you know the cause.
 
 | What | Command |
 | --- | --- |
-| is the panel up, what is unhealthy and why, API access | \`{{hh}} status --json\` |
-| something is down or wrong: every check, each with its fix | \`{{hh}} doctor --json\` |
-| which workspace | \`{{hh}} workspace ls\` |
-| declared servers and their state | \`{{hh}} ls --workspace <workspace>\` |
-| every workspace at once | \`{{hh}} ls --all\` |
-| what holds a port | \`{{hh}} ls --port <n>\` |
-| one server's declaration and live state | \`{{hh}} show <id> --workspace <workspace>\` |
-| what happened to it: crashes, restarts | \`{{hh}} show <id> --events 20 --workspace <workspace>\` |
-| why it failed, in its own words | \`{{hh}} logs <id> --search error --since 2h\` (\`--stream stderr\`, \`--timestamps\`) |
-| an error anywhere, in any server or job | \`{{hh}} logs --all --search <text> --since 1h\` |
-| what the panel noted: exits, retries | \`{{hh}} logs <id> --stream system --timestamps\` |
-| live CPU and memory | \`{{hh}} usage\` |
-| CPU and memory over time: a leak, or before a crash | \`{{hh}} usage <id> --since 24h\` |
+| is the panel up, what is unhealthy and why, API access | \`hh status --json\` |
+| something is down or wrong: every check, each with its fix | \`hh doctor --json\` |
+| which workspace | \`hh workspace ls\` |
+| declared servers and their state | \`hh ls --workspace <workspace>\` |
+| every workspace at once | \`hh ls --all\` |
+| what holds a port | \`hh ls --port <n>\` |
+| one server's declaration and live state | \`hh show <id> --workspace <workspace>\` |
+| what happened to it: crashes, restarts | \`hh show <id> --events 20 --workspace <workspace>\` |
+| why it failed, in its own words | \`hh logs <id> --search error --since 2h\` (\`--stream stderr\`, \`--timestamps\`) |
+| an error anywhere, in any server or job | \`hh logs --all --search <text> --since 1h\` |
+| what the panel noted: exits, retries | \`hh logs <id> --stream system --timestamps\` |
+| live CPU and memory | \`hh usage\` |
+| CPU and memory over time: a leak, or before a crash | \`hh usage <id> --since 24h\` |
 
 A filter reads the whole log and then keeps the last \`--lines\`, so search before raising \`--lines\`.
 
@@ -124,23 +133,23 @@ local origin; prefer an assigned credential over anonymous or owner access. A mi
 
 Keep \`--workspace <workspace>\` on server and job commands below, before any \`--\`.
 While the panel is down, \`ls\` and \`show\` can still read declarations, not live health.
-Ask before \`{{hh}} up\`: it can also start autostart entries.
+Ask before \`hh up\`: it can also start autostart entries.
 
 ### Act through it
 
 | Need | Command |
 | --- | --- |
-| start, stop or restart one server | \`{{hh}} start <id>\`, \`{{hh}} stop <id>\`, \`{{hh}} restart <id>\` |
-| release a verified stale listener after approval | \`{{hh}} free-port <id>\`, or \`{{hh}} start <id> --free-port\` |
-| watch it | \`{{hh}} logs <id> --follow\` |
-| supervise a new service | \`{{hh}} add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`{{hh}} start <id>\` |
-| change fields | \`{{hh}} edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
-| see what changed in the config, and take one change back | \`{{hh}} history ls\`, \`{{hh}} history undo <id> --yes\` (\`--panel\` for the panel and proxy settings); undoing an added server or job removes it, so ask first |
-| remove one | \`{{hh}} rm <id> --yes\` (stops it first; ask the user before you do) |
-| run declared deploy steps, wait until healthy | \`{{hh}} deploy <id>\` |
-| short-lived jobs | \`{{hh}} job ls\`, \`{{hh}} job run <id>\`, \`{{hh}} job runs <id>\`, \`{{hh}} job log <id>\` |
-| schedule a command | \`{{hh}} job add <id> --schedule "<cron>" -- <program> [args…]\` |
-| inspect backups, check that one restores | \`{{hh}} backup list\`, \`{{hh}} backup test <name>\` (changes nothing) |
+| start, stop or restart one server | \`hh start <id>\`, \`hh stop <id>\`, \`hh restart <id>\` |
+| release a verified stale listener after approval | \`hh free-port <id>\`, or \`hh start <id> --free-port\` |
+| watch it | \`hh logs <id> --follow\` |
+| supervise a new service | \`hh add <id> --port <n> --cwd <absolute dir> -- <program> [args…]\`, then \`hh start <id>\` |
+| change fields | \`hh edit <id> --set port=4001 --set env.NODE_ENV=production\`, \`--unset env.X\` |
+| see what changed in the config, and take one change back | \`hh history ls\`, \`hh history undo <id> --yes\` (\`--panel\` for the panel and proxy settings); undoing an added server or job removes it, so ask first |
+| remove one | \`hh rm <id> --yes\` (stops it first; ask the user before you do) |
+| run declared deploy steps, wait until healthy | \`hh deploy <id>\` |
+| short-lived jobs | \`hh job ls\`, \`hh job run <id>\`, \`hh job runs <id>\`, \`hh job log <id>\` |
+| schedule a command | \`hh job add <id> --schedule "<cron>" -- <program> [args…]\` |
+| inspect backups, check that one restores | \`hh backup list\`, \`hh backup test <name>\` (changes nothing) |
 
 ### Get these right
 
@@ -149,7 +158,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 - **Identify the listener first.** Stop a managed server through its workspace. \`free-port\`
   can terminate an unrelated process or stop a Docker container. Ask first. If ownership is unclear,
   leave it running and report the conflict.
-- **\`restart <id>\` restarts one server.** \`{{hh}} down\` and \`{{hh}} restart\` with no id stop the panel and
+- **\`restart <id>\` restarts one server.** \`hh down\` and \`hh restart\` with no id stop the panel and
   its non-persistent servers. Persistent entries stay up.
 - **After \`--\` comes a program and its arguments, not a shell line**: \`-- node server.js\`, never
   \`-- "node server.js"\`. For a pipeline, \`-- sh -c '…'\`.
@@ -158,7 +167,7 @@ Ask before \`{{hh}} up\`: it can also start autostart entries.
 - **\`--autostart\` or \`--persistent\`: ask which.** \`--autostart\` starts it with the panel;
   \`--persistent\` keeps it running under its own supervisor even while the panel is down or upgrading.
 - **Secrets never go on a command line or in a config file.** Declare the name with
-  \`--secret-env NAME\`, then ask the user to run \`{{hh}} secret set <id> NAME\`, which prompts without
+  \`--secret-env NAME\`, then ask the user to run \`hh secret set <id> NAME\`, which prompts without
   echo. \`--stdin\` reads the value from a pipe instead.
 
 ## Over HTTP, including a panel on another machine
@@ -207,10 +216,10 @@ readiness. If a request times out, inspect state before retrying; jobs can repea
 
 | Task | Read first | Check after changing |
 | --- | --- | --- |
-| Server | \`GET /api/servers/<id>\` or \`{{hh}} show <id>\` | Check status, port and health. \`starting\` is pending; over the API, deploy success does not prove restart. Inspect logs on failure. |
-| Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`{{hh}} job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
+| Server | \`GET /api/servers/<id>\` or \`hh show <id>\` | Check status, port and health. \`starting\` is pending; over the API, deploy success does not prove restart. Inspect logs on failure. |
+| Job | \`GET /api/jobs\` | Match the run id and outcome in \`GET /api/jobs/<id>/runs\`, \`hh job runs <id>\` or \`list_jobs\` (\`last.runId\`, \`last.outcome\`). |
 | Dynamic DNS | \`GET /api/ddns\` | Verify the hostname resolves to the intended address. |
-| Reverse proxy | \`GET /api/proxy\` or \`{{hh}} proxy ls\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
+| Reverse proxy | \`GET /api/proxy\` or \`hh proxy ls\` | Check \`applyError\` even on HTTP 200. Test the route and certificate. |
 | Backup | \`GET /api/backups\` | Review the restore plan before confirming any overwrite. |
 
 **Before a route or a wider bind makes a service reachable from the LAN or the internet**, tell the user

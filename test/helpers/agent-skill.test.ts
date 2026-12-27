@@ -48,16 +48,17 @@ describe('renderAgentSkill', () => {
     expect(skillMetadata(windows, 'home')).toBe('C:\\Users\\me\\.home-hosted')
   })
 
-  it('renders every local command with the real invocation, preserving literal shell words', () => {
+  it('defines the invocation once as a shell function and preserves literal shell words', () => {
     expect(body).not.toContain('{{')
-    expect(body).toContain('```sh\nHHCMD\n```')
-    expect(body).not.toMatch(/`hh /)
-    // A command example that keeps the placeholder reaches a model as a command that does not exist.
-    // Assert the rendered prefix, not the token: how the body spells it is an implementation detail.
-    expect(body.match(/HHCMD/g)!.length).toBeGreaterThan(10)
+    expect(body).toContain('```sh\nhh() {\n  command HHCMD "$@"\n}\n```')
+    expect(body.match(/HHCMD/g)).toHaveLength(1)
+    // Every local example calls the function, not a binary or an absolute prefix.
+    expect(body.match(/`hh /g)!.length).toBeGreaterThan(15)
     expect(body).not.toMatch(/(?<![\w-])HH [a-z]/)
     const command = `node /opt/hh --home '/tmp/$&'`
-    expect(renderAgentSkill({ ...input, command })).toContain(command)
+    expect(renderAgentSkill({ ...input, command })).toContain(`command ${command} "$@"`)
+    // A fallback that starts with hh must bypass the function rather than recurse.
+    expect(renderAgentSkill({ ...input, command: 'hh --home /srv/panel' })).toContain('command hh --home /srv/panel "$@"')
   })
 
   it('routes to real MCP tools and rules out self-enrollment before giving a local command', () => {
@@ -81,17 +82,18 @@ describe('renderAgentSkill', () => {
     expect(shared).toMatch(/ask the user/i)
     expect(shared).toMatch(/only after an explicit yes/i)
     // An agent that copies a `--yes` line has not asked: no runnable example may carry it.
-    expect(shared.match(/HHCMD[^`\n]*--yes/g)).toBeNull()
+    expect(shared.match(/(?<![\w-])hh[^`\n]*--yes/g)).toBeNull()
+    expect(shared).toContain('hh account shared --json')
     // Every use of the secret goes straight into curl's stdin, past any proxy.
-    const uses = shared.split('\n').filter(line => /HHCMD.*--header/.test(line))
+    const uses = shared.split('\n').filter(line => /(?<![\w-])hh .*--header/.test(line))
     expect(uses).toHaveLength(1)
-    expect(uses[0]).toMatch(/--header "\$\{LOCAL:\?\}" \| curl -q --noproxy '\*' .*-H @- .*\$\{LOCAL:\?\}/)
+    expect(uses[0]).toMatch(/hh account shared --header "\$\{LOCAL:\?\}" \| curl -q --noproxy '\*' .*-H @- .*\$\{LOCAL:\?\}/)
     expect(body.slice(0, body.indexOf('## The shared account'))).toContain('(#the-shared-account)')
   })
 
   it('leads with status, then searches the log before reading more of it', () => {
     const look = body.slice(body.indexOf('### Look first'), body.indexOf('### Act through it'))
-    const order = ['status --json', 'ls --workspace', 'show <id>', 'logs <id> --search'].map(command => look.indexOf(`HHCMD ${command}`))
+    const order = ['status --json', 'ls --workspace', 'show <id>', 'logs <id> --search'].map(command => look.indexOf(`hh ${command}`))
     expect(order).not.toContain(-1)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(body).toMatch(/means running, not healthy/)
@@ -103,7 +105,7 @@ describe('renderAgentSkill', () => {
     const commands = new Set([...synopsis.matchAll(/^\s{2}'?([a-z][a-z-]*)'?:/gm)].map(match => match[1]!))
     expect(commands.size).toBeGreaterThan(10)
 
-    const named = [...body.matchAll(/HHCMD ([a-z][a-z-]*)/g)].map(match => match[1]!)
+    const named = [...body.matchAll(/(?<![\w-])hh ([a-z][a-z-]*)/g)].map(match => match[1]!)
     expect(named.length).toBeGreaterThan(10)
     expect(named.filter(command => !commands.has(command))).toEqual([])
     // Only the local commands' flags are this CLI's: the remote section's `curl` is another program.
@@ -171,8 +173,9 @@ describe('renderAgentSkill', () => {
     // A health check is not an identity.
     expect(remote, 'healthz is a liveness check').toMatch(/liveness check, not proof of identity/)
 
-    // The remote reader must not be handed a `--home` command: that only works on the panel's machine.
-    expect(remote.match(/HHCMD[^\n]*--home/g), 'no local command in the remote section').toBeNull()
+    // The remote reader must not be handed the local invocation: that only works on the panel's machine.
+    expect(remote).not.toContain('HHCMD')
+    expect(remote).not.toMatch(/--home/)
   })
   it('is one deterministic document ending in a single newline', () => {
     expect(content.endsWith('\n')).toBe(true)
