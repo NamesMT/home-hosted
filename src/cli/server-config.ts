@@ -293,7 +293,7 @@ export async function runEdit(id: string, flags: PatchFlags, options: { workspac
 }
 
 export async function runRm(id: string, options: { workspace?: string, yes?: boolean, json?: boolean }): Promise<void> {
-  if (!await confirmed(`remove server ${label(id, options.workspace)}, stopping it first`, options.yes === true))
+  if (!await confirmed(`remove server ${label(id, options.workspace)}, stopping it first and deleting its logs`, options.yes === true))
     fail('nothing removed')
   const live = await panelApi('DELETE', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
   if (live !== null) {
@@ -317,7 +317,7 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
     return
   }
   process.stdout.write(`${green('removed')} ${label(id, options.workspace)}\n`)
-  process.stdout.write(`${dim('its log files stay on disk')}\n`)
+  process.stdout.write(`${dim(live === null ? 'its log files stay on disk' : 'its logs, history and secret values are gone; its data directories stay')}\n`)
 }
 
 export const showCommand = defineCommand({

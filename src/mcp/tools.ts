@@ -751,7 +751,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'remove_server',
     title: 'Remove a server',
-    description: 'Stop a server and delete its declaration. Its logs and data directories are left on disk. Confirm with the user first.',
+    description: 'Stop a server and delete its declaration. Its logs, history and secret values are deleted; its data directories stay. Confirm with the user first.',
     scope: 'config',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     input: oneServer,
