@@ -1,15 +1,14 @@
 # Readings — one home per number
 
-Why a reading's absence, band, scale and aggregate are each decided once. Scope:
+Where a reading's absence, band, scale and aggregate are decided. Scope:
 `src/shared/host-readings.ts`, `server-readings.ts`, `cpu-scale.ts`, `probe-latency.ts` and the
 surfaces that render them. The rules are in [AGENTS.md](../AGENTS.md#rules) (Readings).
 
 ## Absence is decided where a reading is rendered, not on the wire
 
-`emptyHostView()` (the boot frame, and the frame with sampling off) has `sampledAt: null` and every
-value `0`, because the wire type is `number` and an overridden UI under `.hh/.ui` calls `.toFixed()`
-on it. `hostReadings()` turns that into `null` readings, and every surface renders those. It also
-returns `null` readings when:
+On the wire, `emptyHostView()` (the boot frame, and the frame with sampling off) has `sampledAt: null` and every
+value `0`: older UIs expect a number. `hostReadings()` turns that into `null` readings, and every surface renders
+those. It also returns `null` readings when:
 
 - **`enabled: false`** — the kept sample is the last one, shown only with its age;
 - **the sample is stale** (older than three intervals) — `HostMonitor.view` publishes the empty frame;

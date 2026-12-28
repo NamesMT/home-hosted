@@ -1,12 +1,19 @@
 # Servers
 
-Every supervised process is one entry in a **workspace**'s `servers.config.json` —
-`$HHOSTED_HOME/.hh/<workspace-id>/servers.config.json`, default `~/.home-hosted/.hh/default/…`.
-Add it with **➕ Add server** in the panel, or write it by hand — the panel writes the same file.
+A server is one entry in its **workspace**'s `$HHOSTED_HOME/.hh/<workspace>/servers.config.json` (default
+`~/.home-hosted/.hh/default/…`). Add one with **➕ Add server**, [`home-hosted add`](./CLI.md#declaring-servers),
+`POST /api/servers` or by editing the file.
 
-<sub>A workspace owns its servers, secrets, logs and nanny state. Pick one in the header; its server
-defaults and log retention are in **Workspace Settings**. Panel-wide things (listener, auth, TLS, host
-vitals, backups, UI) are in **Global settings**.</sub>
+| To | Read |
+| --- | --- |
+| look up a field | [Field reference](#field-reference) |
+| change an entry, and know whether it needs a restart | [Changing a server](#changing-a-server) |
+| pass a secret | [Secret environment](#secret-environment) |
+| update an app | [Deploying](#deploying) |
+| fix `port … is already in use` | [A busy port](#a-busy-port) |
+| fix `… was not found` | [`PATH`](#path-and-the-program-an-entry-runs) |
+| keep a server up while the panel restarts | [Persistent entries](#persistent-entries) |
+| start an app only when someone visits it | [Starting on the first visit](#starting-on-the-first-visit) |
 
 ```json
 {
@@ -21,89 +28,131 @@ vitals, backups, UI) are in **Global settings**.</sub>
 }
 ```
 
-Relative paths resolve against the directory you ran `home-hosted` from, so a project can keep its
-servers and its state together. **A service manager starts you somewhere else:** systemd uses `/`
-unless the unit sets `WorkingDirectory=`, and so does `docker run` without `-w` — every relative `cwd`,
-`{projectDir}` and `dataEnvs` then points under `/`. Pin the base with `--project`, `$HHOSTED_PROJECT`,
-or the unit's `WorkingDirectory=`.
-
-A scheduled command is a [job](./JOBS.md), not a server: an entry carrying `kind` or `schedule` is
-refused. To bring in a pm2 or compose setup, use `home-hosted import`
-([CLI.md](./CLI.md#coming-from-pm2-or-compose)); what it cannot carry (pm2's `watch`, `cron_restart`,
-cluster mode) is reported by name, and a compose stack becomes one entry.
+- **Relative paths** resolve against the project directory: where `home-hosted` was started, or `--project` /
+  `$HHOSTED_PROJECT`. systemd starts it in `/` unless the unit sets `WorkingDirectory=`; so does `docker run`
+  without `-w`.
+- **A scheduled command is a [job](./JOBS.md).** An entry with `kind` or `schedule` is refused.
+- **From pm2 or compose:** [`home-hosted import`](./CLI.md#coming-from-pm2-or-compose).
+- Server defaults and log retention are per workspace, in **Workspace Settings**.
 
 ## Field reference
 
+Only `id` and `command` are required. An omitted field takes the workspace's default.
+
+**What to run**
+
+| field | default | what it does |
+| --- | --- | --- |
+| `id` | | lowercase letters, digits, `-` and `_`, starting with a letter or digit; unique in its workspace |
+| `label` | the id | the name shown |
+| `command` | | **one program, not a command line**: `"command": "node", "args": ["server.js"]`. No shell runs it |
+| `args` | `[]` | its arguments; [placeholders](#placeholders) expand |
+| `cwd` | `.` | working directory, taken literally: `~` does not expand |
+| `enabled` | `true` | `false` stops it and refuses every start |
+| `autostart` | `false` | start it when the panel comes `up` |
+| `onDemand` | | `{ "idleMinutes": 15 }`: [start it on the first visit](#starting-on-the-first-visit) |
+| `persistent` | `false` | [keep it running without the panel](#persistent-entries) |
+| `dependsOn` | `[]` | ids that must be healthy first |
+| `bootstrap` | | one command before the first start: `command`, `args`, `env`, `timeoutMs` (120000), `runOnce` (`true`: once per `up`) |
+| `deploy` | | [how to update it](#deploying) |
+
+**Environment.** Later wins: `env` < `envFile` < `dataEnvs` < `secretEnv`.
+
 | field | what it does |
 | --- | --- |
-| `id`, `label` | `id` is lowercase letters, digits, `-` and `_`, starting with a letter or digit, and unique within the workspace; `label` is the display name (defaults to the id) |
-| `command`, `args`, `cwd` | what to run. **`command` is a program, not a command line** — it is spawned with no shell, so write `"command": "node", "args": ["server.js"]`, not `"node server.js"`. `cwd` defaults to `.`. [Placeholders](#placeholders) expand in `args`, `env`, `dataEnvs`, `backupPaths` and the hook args; `command`, `cwd` and `envFile` are literal, so `cwd: "~/app"` is not your home directory |
-| `enabled` | `true` (default). `false` keeps the entry but refuses to start it, stops it if running, and leaves a disabled `persistent` entry unattached at boot |
-| `autostart` | `false` (default). `true` starts it when the panel comes `up` |
-| `onDemand` | `{ "idleMinutes": 15 }`: started by the first visit through the reverse proxy, stopped after that long without one — see [Starting on the first visit](#starting-on-the-first-visit) |
-| `env`, `envFile`, `dataEnvs` | environment. `envFile` is a `KEY=value` file (relative to `cwd`) that keeps secrets out of the config; a BOM or UTF-16 from a Windows editor is fine. `dataEnvs` is `NAME: path` — exported to the process **and** backed up, so a data directory is declared once. Precedence, lowest first: `env` < `envFile` < `dataEnvs` < `secretEnv` |
-| `secretEnv` | the **names** of secret variables; the values live in the workspace's `.secrets.json` (0600) — see [Secret environment](#secret-environment) |
-| `port`, `bind` | `port` enables the readiness wait, health checks and the conflict preflight. With no port the entry reads `running` once its process exists, and a command that cannot start shows `crashed` with the reason. `bind` is `local` (`127.0.0.1`, default), `lan` (`0.0.0.0`) or one IPv4 address of this machine, exposed to the program as `{host}`. In the form, **Custom** suggests the machine's first non-internal IPv4; check it if you use a VPN |
-| `onPortConflict` | `block` (default), `warn`, `follow`, `reclaim` or `kill` — see [A busy port](#a-busy-port) |
-| `persistent` | `false` (default). Run it under its own nanny so it survives the panel — see [Persistent entries](#persistent-entries) |
-| `health.enabled`, `health.mode` | on by default; `port` (TCP connect, default) or `http`. `intervalMs` 5000, `timeoutMs` 1500, `startTimeoutMs` 20000 (the readiness wait after spawn) |
-| `health.http.*` | `path` (`/`), `method` (`GET` or `HEAD` — a `HEAD` has no body, so a body check is skipped with a warning), `expectStatus` (exact, 100–599) or `expectStatusBelow` (default 400), `expectBody` (a substring), `scheme` (`http` or `https` for a backend serving TLS itself) and `allowInvalidCert` (accept a self-signed certificate; off by default) |
-| `health.unhealthyThreshold`, `health.forceRestartAfterMs` | failed probes in a row before the card warns (default 3), and how long unhealthy before a forced restart — default `0`, which **never** fires. Forced restarts are bounded by `restart.maxRetries`, after which the entry is stopped with the reason on its card. A start that never answers within `startTimeoutMs` counts as a full failed streak |
-| `restart.*` | `enabled` (true), `maxRetries` (3), `baseDelayMs` (1000), `factor` (2), `maxDelayMs` (30000), `resetAfterMs` (60000: alive this long resets the counter). The spent budget is kept on disk, so a crash loop cannot outlast `maxRetries` by outliving the panel |
-| `stop.*` | `signal` (`SIGTERM`, `SIGINT` or `SIGKILL`; default `SIGTERM`), `killGroup` (true), `graceMs` (5000, before SIGKILL), `killPortHolders` (false; sweep a leftover listener) |
-| `dependsOn` | ids that must be healthy first. `stop-all`/`down` stop dependents before their dependencies; stopping **one** server does not cascade (the log names any dependent left running). In a cycle neither waits |
-| `logBufferLines` | lines of live output kept in memory for the Logs page (50–100000, default 500). The file on disk is bounded by the workspace's `logs.maxBytes` / `logs.keep`; lowering `keep` deletes rotations above it |
-| `resources.maxRssBytes` | restart when the process tree — or a compose stack's containers, summed — grows past this (`0`, the default, disables). It also acts on an adopted process |
-| `bootstrap` | one command run before the first start (migrations, warmups): `command`, `args`, `env`, `timeoutMs` (120000), `runOnce` (true: once per `up`) |
-| `deploy` | what "update this service" means — see [Deploying](#deploying) |
-| `dump`, `load` | database hooks around a backup — see [Dumping a database for backups](#dumping-a-database-for-backups) |
-| `backupPaths`, `backupIgnoreGenerated` | extra paths this entry owns, included in backups; the flag (on by default) skips `node_modules`, `dist`, `.next` and framework caches inside them. A symlink inside a declared path that leads outside it is not followed — declare the target instead |
+| `env` | `NAME: value`; placeholders expand |
+| `envFile` | a `KEY=value` file, relative to `cwd`; path taken literally. UTF-8 with a BOM and UTF-16 are read. Not in a backup |
+| `dataEnvs` | `NAME: path`: passed to the process **and** backed up |
+| `secretEnv` | **names** of secret variables; [values are stored apart](#secret-environment) |
+
+**Port and health**
+
+| field | default | what it does |
+| --- | --- | --- |
+| `port` | none | enables the readiness wait, health checks and the port check. Without one, the entry is `running` once its process exists |
+| `bind` | `local` | `local` (`127.0.0.1`), `lan` (`0.0.0.0`) or one IPv4 address of this machine. The program gets it only if you pass `{host}` |
+| `onPortConflict` | `block` | `block`, `warn`, `follow`, `reclaim`, `kill`: [a busy port](#a-busy-port) |
+| `health.enabled` | `true` | |
+| `health.mode` | `port` | `port` (TCP connect) or `http` |
+| `health.intervalMs`, `timeoutMs` | 5000, 1500 | between probes, and for one probe |
+| `health.startTimeoutMs` | 20000 | how long a start may take. Not answering in time counts as a full failed streak |
+| `health.unhealthyThreshold` | 3 | failed probes in a row before it is unhealthy |
+| `health.forceRestartAfterMs` | 0 | restart after this long unhealthy; `0` never. Bounded by `restart.maxRetries` |
+| `health.http.path`, `method` | `/`, `GET` | `HEAD` skips `expectBody`, with a warning |
+| `health.http.expectStatus` | | one exact status, 100–599 |
+| `health.http.expectStatusBelow` | 400 | any status below this |
+| `health.http.expectBody` | | text the body must contain |
+| `health.http.scheme`, `allowInvalidCert` | `http`, `false` | `https` for a backend that serves TLS; accept a self-signed certificate |
+
+**Restart, stop, limits and logs**
+
+| field | default | what it does |
+| --- | --- | --- |
+| `restart.enabled` | `true` | restart it after a crash |
+| `restart.maxRetries` | 3 | then it stays down with the reason. The count survives a panel restart |
+| `restart.baseDelayMs`, `factor`, `maxDelayMs` | 1000, 2, 30000 | the growing wait between tries |
+| `restart.resetAfterMs` | 60000 | alive this long resets the count |
+| `stop.signal` | `SIGTERM` | or `SIGINT`, `SIGKILL` |
+| `stop.graceMs` | 5000 | then `SIGKILL` |
+| `stop.killGroup` | `true` | signal the whole process group |
+| `stop.killPortHolders` | `false` | also stop a listener left on its port |
+| `resources.maxRssBytes` | 0 | restart when its process tree, or a compose stack's containers together, use more; `0` is off |
+| `logBufferLines` | 500 | lines kept in memory, 50–100000. The file is bounded by the workspace's `logs.maxBytes` and `logs.keep` |
+
+**Backups**
+
+| field | default | what it does |
+| --- | --- | --- |
+| `backupPaths` | `[]` | extra paths to back up. A symlink leading outside a listed path is not followed: list its target |
+| `backupIgnoreGenerated` | `true` | skip `node_modules`, `dist`, `.next` and framework caches in them |
+| `dump`, `load` | | [database hooks around a backup](#dumping-a-database-for-backups) |
+
+**Dependencies.** Starting an entry starts what it depends on. `stop-all` and `down` stop dependents first.
+Stopping one server does not stop its dependents; the log names those still running. In a cycle, neither waits.
 
 ### Secret environment
 
-An `envFile` beside the code is **not** in a backup, so a move to a new machine silently loses it.
-`secretEnv` puts the **names** in the config and the **values** in the workspace's `.secrets.json`
-(0600), which a backup's secrets carry:
+`secretEnv` puts the names in the config; the values live in the workspace's `.secrets.json` (0600) and are
+carried by a backup's secrets.
 
 ```json
 { "id": "app", "command": "node", "args": ["server.js"], "secretEnv": ["DATABASE_URL", "SESSION_KEY"] }
 ```
 
-Set a value with `home-hosted secret set app DATABASE_URL` ([CLI.md](./CLI.md#secret-environment)) or
-in the entry's config page. A name is `^[A-Za-z_][A-Za-z0-9_]*$` and may not repeat.
+Set a value with `home-hosted secret set app DATABASE_URL` ([CLI.md](./CLI.md#secret-environment)) or in the
+entry's config page.
 
-- The secret wins over every other layer for its variable.
-- **Only declared names are passed**, so a removed entry's leftover values never reach a process.
-- Values never appear in the config, a log, history or an error
+- A name matches `^[A-Za-z_][A-Za-z0-9_]*$` and may not repeat.
+- Only declared names are passed to the process.
+- Values never appear in the config, a log the panel writes, history or an error
   ([SECURITY.md](./SECURITY.md#a-servers-secret-environment-never-enters-its-config)).
-- Changing `secretEnv` needs a restart; the view says so through `restartRequired`.
-  A new **value** needs one too: `secret set` and the config page say so when they store it, but
-  `restartRequired` does not track values.
+- **A new value needs a restart.** `restartRequired` tracks the names, not the values.
 
 ### Placeholders
 
+They expand in `args`, `env`, `dataEnvs`, `backupPaths` and hook `args`; not in `command`, `cwd` or `envFile`.
+
 | placeholder | resolves to |
 | --- | --- |
-| `{id}` `{label}` | the entry's id, and its label (falling back to the id) |
-| `{port}` | its configured port, empty when it has none |
-| `{bind}` `{host}` `{displayHost}` | `local`/`lan`/an address; the address it binds (`127.0.0.1`, `0.0.0.0`); the address to *show* (`127.0.0.1`, the LAN IP) |
+| `{id}` `{label}` | the entry's id and label |
+| `{port}` | its port, empty when it has none |
+| `{bind}` | `local`, `lan` or the address, as configured |
+| `{host}` | the address to bind: `127.0.0.1`, `0.0.0.0` or the one set |
+| `{displayHost}` | the address to show: `127.0.0.1` or the LAN address |
 | `{lanIp}` | this machine's LAN address, or `127.0.0.1` |
 | `{cwd}` | the entry's resolved working directory |
-| `{projectDir}` | where you ran `home-hosted` (or `--project`) — `$HHOSTED_PROJECT` |
-| `{dataRoot}` | the state directory — `$HHOSTED_HOME`, default `~/.home-hosted` |
+| `{projectDir}` | the project directory |
+| `{dataRoot}` | the state directory, `$HHOSTED_HOME` |
 | `{home}` | the current user's home directory |
-| `{dumpDir}` | in `dump`/`load` only: the directory the backup carries |
+| `{dumpDir}` | in `dump` and `load` only: the directory the backup carries |
 
-An unknown placeholder stays visible rather than becoming empty, and `${VAR}` reads from the panel's
-environment (including `envFile`). The log and the event history record arguments as written here, with
-`${VAR}` unfilled. Every process also gets `HHOSTED_SERVER_ID`,
-`HHOSTED_CONTROL_PORT` and `HHOSTED_PANEL_HOME`, so a service knows which entry it is, how to reach the
-panel, and which state directory that panel uses.
+- `${VAR}` reads the panel's environment and `envFile`. An unknown placeholder is left as written.
+- Logs and history record arguments with `${VAR}` unfilled.
+- Every process also gets `HHOSTED_SERVER_ID`, `HHOSTED_CONTROL_PORT` and `HHOSTED_PANEL_HOME`.
 
 ### Dumping a database for backups
 
-Copying a running database's data directory gives a torn copy. Declare `dump` and `load` so the engine
-writes the backup itself:
+A copy of a running database's files is torn. Let its own tool write the backup:
 
 ```json
 {
@@ -115,48 +164,90 @@ writes the backup itself:
 }
 ```
 
-`{dumpDir}` is created by the panel and carried by the archive; both hooks see the same path. Each hook
-is one program plus `args` (never a shell string), with optional `env` and `timeoutMs` (default 10
-minutes).
-
-- **A failed `dump` refuses the backup** — an archive that looks complete is worse than none.
-- `load` runs after the files are restored, once the entry answers on its port. An entry with no port
-  waits `waitMs` (default 2 s) instead — raise it for a slow database.
+- Each hook is one program with `args`, and optional `env` and `timeoutMs` (default 10 minutes).
+- The panel creates `{dumpDir}`, and the archive carries it. Both hooks see the same path.
+- **A failed `dump` refuses the backup.**
+- `load` runs after the files are restored, once the entry answers on its port. An entry with no port waits
+  `waitMs` (default 2 s).
 
 | engine | `dump` | `load` |
 | --- | --- | --- |
 | MongoDB | `mongodump --db=DB --archive={dumpDir}/db.archive` | `mongorestore --archive={dumpDir}/db.archive --drop` |
 | PostgreSQL | `pg_dump -Fc -d DB -f {dumpDir}/db.dump` | `pg_restore -d DB --clean --if-exists {dumpDir}/db.dump` |
-| MySQL | `mysqldump --single-transaction --result-file={dumpDir}/db.sql DB` | no file flag, so `command: "bash"`, `args: ["-c", "mysql DB < {dumpDir}/db.sql"]` |
+| MySQL | `mysqldump --single-transaction --result-file={dumpDir}/db.sql DB` | `command: "bash"`, `args: ["-c", "mysql DB < {dumpDir}/db.sql"]` |
 | Redis | `redis-cli --rdb {dumpDir}/dump.rdb` | `command: "cp"`, `args: ["{dumpDir}/dump.rdb", "<dir>/dump.rdb"]`, with Redis stopped |
 | SQLite | `sqlite3 {dbPath} ".backup '{dumpDir}/db.sqlite'"` | `cp {dumpDir}/db.sqlite {dbPath}` |
 
-For Redis and SQLite a plain file copy with the server stopped is usually simpler; the hooks earn their
-place for a database you cannot stop.
+If you can stop Redis or SQLite for the backup, a plain file copy is simpler.
 
 ### The "open server" link
 
-An entry with a `port` gets a link in the UI. For a `lan` entry the link uses **the hostname you are
-reading the panel at**, so `http://box.example:4999` links to `http://box.example:4991` rather than an
-unreachable LAN address. The port and the `http` scheme are always the entry's own. A `local` or
-specific-IP entry keeps its reported address.
+An entry with a `port` gets a link. For `bind: lan` it uses the hostname you opened the panel at, so
+`http://box.example:4999` links to `http://box.example:4991`. The scheme is always `http`.
+
+## Changing a server
+
+| From | How |
+| --- | --- |
+| the panel | the server's config page |
+| a shell | `home-hosted edit <id> --set key=value` ([CLI.md](./CLI.md#declaring-servers)) |
+| the API | `PATCH /api/servers/<id>?workspace=<id>` with only the fields to change |
+| an MCP client | `update_server` |
+| the file | edit `servers.config.json`; it is read within a couple of seconds |
+
+**A change is saved at once and never restarts a running server.** Whether you need to:
+
+| fields | take effect |
+| --- | --- |
+| `command`, `args`, `cwd`, `env`, `envFile`, `secretEnv`, `dataEnvs`, `port`, `bind`, `persistent`, `stop` | on the next start: restart the server when the view says `restartRequired: true` |
+| `enabled: false` | at once: the server stops |
+| everything else (`restart`, `health`, `autostart`, `resources`, `deploy`, …) | at once, without a restart |
+
+**Editing the file `envFile` names, or a secret's value, needs a restart too**, and `restartRequired` does not show it.
+
+**How a `PATCH` merges:**
+
+- `restart`, `health` and `stop` merge key by key, `health.http` included: send only the keys to change.
+- **Every other field is replaced whole**, `env`, `args`, `dependsOn` and `deploy` included: read the entry, change
+  it, send the full value. (`home-hosted edit --set env.NAME=value` and `update_server` merge `env` for you.)
+- `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and any key inside `restart`, `health` or
+  `stop`. For another field send the value you want: `[]`, `{}`, `false`.
+- A `deploy` that leaves out `secretEnv`, `undo` or `hookBranch` keeps the stored ones. Send `[]` to clear a list, and
+  `"hookBranch": ""` for the default branch again.
+- An unknown field is a `400`.
+
+**Adding and removing:** a new entry is not started until you start it, or until the next `up` with `autostart`.
+A duplicate id is `409 SERVER_EXISTS`. **Removing an entry stops it and deletes its logs,
+history and secret values**; its data directories stay.
+
+### Editing fields
+
+Hand edits to the file (an editor, `git checkout`, config management):
+
+- A changed, added or removed entry behaves as above.
+- A file that does not parse or fails the schema is reported with its path, and the running config stays.
+- While the file is unusable, or changed since the panel read it, a save is refused with
+  `409 CONFIG_CHANGED_ON_DISK`. The panel reloads it; save again.
+- `.hh/settings.json` is watched too. A new `control.host` or `control.port` waits for a panel restart. A
+  revision that does not parse, or would newly expose the panel without a secret, is logged and not applied.
+- A lowered `logs.keep` deletes the rotations above it.
+
+A save from the panel sends only the fields you changed. If the entry changed elsewhere meanwhile, your edits
+are kept and only they are saved. A cleared number box keeps its old value.
 
 ## Presets
 
-The add-server panel offers a gallery — Minecraft, Jellyfin, a Node app, a Python file server, Gitea,
-MongoDB, Docker Compose, a chat bot. A preset only **fills the form**. Two things to check:
+The add-server panel offers Minecraft, Jellyfin, a Node app, a Python file server, Gitea, MongoDB, Docker Compose
+and a chat bot. A preset only fills the form. Check two things:
 
-- **The port is what the panel probes, not always what the program binds.** Node, Python, Gitea and
-  MongoDB take the form's port (`{port}`). Minecraft reads `server.properties`, Jellyfin reads
-  `network.xml`, and a compose stack publishes what its file says — set the port to what the program
-  actually uses. The bot has no port, so no probe.
-- **The working directory matters.** Python's `http.server` serves it; Minecraft needs the folder
-  holding `server.jar`.
+- **The port.** Node, Python, Gitea and MongoDB take the form's. Minecraft reads `server.properties`, Jellyfin
+  `network.xml`, a compose stack its own file: set `port` to what they use. The bot has none.
+- **The working directory.** Python serves it; Minecraft needs the folder with `server.jar`.
 
 ## Deploying
 
-A `deploy` block is an ordered list of steps, run in the entry's working directory with its
-environment (but [not its secrets](#secrets-and-deploy-steps)), then a restart:
+A `deploy` block is a list of steps, run in the entry's working directory with its environment
+(but [not its secrets](#secrets-and-deploy-steps)), then a restart:
 
 ```json
 {
@@ -174,30 +265,24 @@ environment (but [not its secrets](#secrets-and-deploy-steps)), then a restart:
 }
 ```
 
-Declare the steps from a shell with `home-hosted add` or `edit` and one
-[`--deploy-step`](./CLI.md#declaring-servers) per step.
+Declare steps from a shell with one [`--deploy-step`](./CLI.md#declaring-servers) each. Run them with
+`home-hosted deploy <id>`, **Deploy** on the card, or `POST /api/servers/:id/deploy`. All three wait for the
+steps and for the restart to begin; only the command also waits until the server is
+[healthy](./CLI.md#deploying).
 
-Run it with `home-hosted deploy <id>`, **Deploy** on the card, or `POST /api/servers/:id/deploy`. All
-three wait for the steps and for the restart to begin. Only the command goes on to wait until the server
-is [healthy](./CLI.md#deploying).
-
-- **A failed step stops the sequence** and **leaves the running process alone** — the card says it is
-  still the previous version, and the failure is recorded and notified like a crash.
-- **One at a time.** A second call answers `409 DEPLOY_RUNNING`. Stopping the server cancels a deploy
-  (the step's process group is killed).
-- A step's `cwd` resolves against the entry's own. Its `timeoutMs` (default 5 minutes) kills a hung
-  step. `restart` defaults to `true`, and starts the server again if it crashed during the deploy. One
-  that was stopped or had given up before the deploy stays down.
-- **The restart is separate from the steps.** If it is refused, or the new process crashes, the deploy
-  still counts as done in the history: the steps ran, and the crash gets its own event and notification.
-  With [`undo` steps](#undoing-a-bad-deploy) it does not.
-
-The editor shows one step per line (`command arg "an arg with spaces"`) and keeps each line's `cwd` and
-`timeoutMs` by its position.
+- **A failed step ends the deploy and leaves the running process alone.** It is recorded and notified like a crash.
+- **One at a time:** a second call is `409 DEPLOY_RUNNING`. Stopping the server cancels its deploy.
+- A step's `cwd` resolves against the entry's. `timeoutMs` (default 5 minutes) kills a hung step.
+- `restart` (default `true`) also starts a server that crashed during the deploy. One that was stopped or had
+  given up before it stays down.
+- A restart that is refused or crashes does not make the deploy a failure, unless it has
+  [`undo` steps](#undoing-a-bad-deploy). The crash gets its own event and notification.
+- The editor shows one step per line, `command arg "an arg with spaces"`, and keeps each line's `cwd` and
+  `timeoutMs` by position.
 
 ### Deploying on a push
 
-A Git host can start the deploy: GitHub, Gitea, Forgejo, Gogs or GitLab.
+GitHub, Gitea, Forgejo, Gogs or GitLab can start the deploy.
 
 ```bash
 home-hosted deploy-hook web --create     # prints the address and, once, the secret
@@ -205,20 +290,19 @@ home-hosted deploy-hook web              # is it set up?
 home-hosted deploy-hook web --off
 ```
 
-Paste both into the repository's webhook settings, for **push** events (GitLab calls the secret a *secret
-token*). Or use **Deploy on push** in the server's config page. The Git host must be able to reach the panel:
-through [a route of its reverse proxy](./REVERSE_PROXY.md), or directly when it runs on your network.
+Paste both into the repository's webhook settings, for **push** events (GitLab: *secret token*), or use **Deploy
+on push** in the server's config page. The Git host must be able to reach the panel, through
+[a proxy route](./REVERSE_PROXY.md) or directly on your network.
 
-- **Only a push to the default branch deploys.** `"hookBranch": "release"` in `deploy` names another. Tags,
-  deleted branches and other events are answered and ignored; the server's log says why.
-- **The steps decide what is fetched**, so the first one is usually `git pull`. The webhook passes nothing on.
-- **A push during a deploy gets one more deploy after it**, however many arrive.
-- The host is answered at once with `202`. How it went is in the server's activity, its log, and the usual
-  failure notification.
-- The secret can start this one deploy and nothing else. It is kept in the workspace secrets file, so a backup
-  carries it. Removing the server ends its webhook.
+- **Only a push to the default branch deploys**, or to `"hookBranch"` in `deploy`. Tags, deleted branches and
+  other events are ignored; the server's log says why.
+- **The steps must fetch the code**: the first is usually `git pull`. The webhook passes nothing on.
+- A push during a deploy gets one more deploy after it, however many arrive.
+- The host gets `202` at once. The result is in the server's activity, its log and the failure notification.
+- The secret can start only this deploy. It is in the workspace secrets, so backups carry it. Removing the
+  server ends the webhook.
 
-From a script, sign the body the way GitHub does:
+From a script, sign the body as GitHub does:
 
 ```bash
 body='{}'
@@ -228,7 +312,7 @@ curl -d "$body" -H 'Content-Type: application/json' -H "X-Hub-Signature-256: sha
 
 ### Undoing a bad deploy
 
-Give the entry `undo` steps, and a deploy that goes wrong takes itself back:
+`undo` steps run when a deploy goes wrong:
 
 ```json
 {
@@ -245,52 +329,38 @@ Give the entry `undo` steps, and a deploy that goes wrong takes itself back:
 }
 ```
 
-- **When they run:** a step failed, or the restarted server crashed, was refused or did not get
-  [healthy](./CLI.md#deploying) in time. After a failed step the server is
-  restarted only if the old process went down meanwhile, even if the panel already started it again. After a bad restart it always is, from what the undo
-  steps brought back.
-- **When not:** a person stopped the server meanwhile. With `restart` off, or a server that was not up, nothing
-  is restarted, so only a failed step is undone. An undo step that fails ends the undo, and nothing is tried twice.
-- A command that exits and leaves another process serving counts as crashed, so such a server is always undone.
-- The panel holds back a health restart of this server until the deploy is over.
-- **`{previousCommit}`** is the Git commit checked out in the entry's directory before the first step, usable
-  in any step's `args`. When Git names none, nothing is deployed.
-- **`git reset --hard` throws away uncommitted changes** in that directory, and undoing cannot take back a
-  database migration. Write the steps for what your deploy really changes.
-- The deploy counts as failed in the history and the notification, which say how the undo went. The API
-  answers `409 DEPLOY_UNHEALTHY`, and only once that is known, so the call takes longer than without `undo`,
-  also for `home-hosted deploy --no-wait`.
+From a shell: `home-hosted edit web --set 'deploy.undo=[{"command":"git","args":["reset","--hard","{previousCommit}"]}]'`.
 
-The editor has a box for them. From a shell: `home-hosted edit web --set 'deploy.undo=[{"command":"git","args":["reset","--hard","{previousCommit}"]}]'`.
+- **They run when** a step fails, or the restarted server crashes, is refused or is not
+  [healthy](./CLI.md#deploying) in time. A command that exits and leaves another process serving counts as crashed.
+- **They do not run when** a person stopped the server meanwhile. With `restart` off, or a server that was not
+  up, only a failed step is undone.
+- **After a bad restart** the server is restarted from what the undo steps brought back. After a failed step it is
+  restarted only if the old process went down meanwhile.
+- An undo step that fails ends the undo. Nothing is tried twice.
+- **`{previousCommit}`** is the Git commit checked out before the first step, usable in any step's `args`. When
+  Git names none, nothing is deployed.
+- **`git reset --hard` throws away uncommitted changes**, and no undo takes back a database migration.
+- The deploy counts as failed, and history and the notification say how the undo went. The API answers
+  `409 DEPLOY_UNHEALTHY` once that is known, so the call takes longer, also with `deploy --no-wait`.
+- Health restarts of this server wait until the deploy is over.
 
 ### When a step fails
 
-Whoever ran the deploy sees the step's number, its command, how it ended and **its own last lines**: at
-most 15, each cut at 400 characters, 4 KiB in all. The whole output is in the server's log.
+The answer to that deploy (CLI, card, API, MCP) carries the step's number, its command, how it ended and its own
+last lines: at most 15, each cut at 400 characters, 4 KiB in all. The whole output is in the server's log.
 
-<details>
-<summary>Who gets the lines, and what is masked</summary>
-
-- Only the answer to that one deploy carries them: in the CLI, on the card, from the API and from the MCP
-  tool. They are never in a notification, the history, the live state, the metrics or the audit log. With
-  `?wait=false` nobody gets them.
-- Terminal control sequences are removed, and of a line redrawn with `\r` (a progress bar) only the last
-  state is kept.
-- These values appear as `***`, whether or not the step got them: the server's stored secrets, and any
-  variable whose name looks like a secret (`*_TOKEN`, `*_PASSWORD`, …) or is in `secretEnv`, from the
-  entry's `env`, its `envFile` or the environment the panel (or, with the panel down, the command) was
-  started in.
-- **The mask is a safety net, not a guarantee.** It finds only the exact value. It misses one that is
-  encoded, escaped, or split over lines, one shorter than 6 characters, and any secret the panel does not
-  know, such as one a step reads from another file or a variable with an ordinary name. **The server's log is
-  not masked.**
-
-</details>
+- With `?wait=false` nobody gets the lines. They are never in a notification, history, live state, metrics or
+  the audit log.
+- Terminal control sequences are removed, and only the last state of a line redrawn with `\r` is kept.
+- `***` replaces the server's stored secrets, and any variable listed in `secretEnv` or with a name like a
+  secret's (`*_TOKEN`, `*_PASSWORD`, …) from `env`, `envFile` or the panel's environment.
+- **Masking is not a guarantee.** It misses a value that is encoded, escaped, split over lines or shorter than 6
+  characters, and any secret the panel does not know. **The server's log is not masked.**
 
 ### Secrets and deploy steps
 
-**A step does not get the entry's `secretEnv` values**, so an install script cannot read them from its
-environment. When a step needs one, name it in `deploy.secretEnv`:
+**A step does not get the entry's `secretEnv` values.** Name the ones it needs in `deploy.secretEnv`:
 
 ```json
 {
@@ -301,111 +371,89 @@ environment. When a step needs one, name it in `deploy.secretEnv`:
 }
 ```
 
-The deploy log names what was withheld, never a value: `the steps run without DATABASE_URL`. A name must
-also be in the entry's own `secretEnv`; anything else is refused on save. A `PATCH` replaces `deploy` as a
-whole, but one that leaves `deploy.secretEnv` or `deploy.undo` out keeps the stored list; send `[]` to clear it.
-
-<details>
-<summary>What is withheld, and what is not</summary>
-
-- A withheld **name** is absent from the step, wherever its value would have come from: the secret store,
-  `env`, `envFile`, or the environment the panel was started in. A `${NAME}` in another variable stays as
-  written.
-- **The rest of `envFile` still reaches the steps**, because a build often depends on it. Move a value that
-  only the server needs into `secretEnv`, or list its name there: a listed name is withheld even when
-  `envFile` holds the value.
-- `bootstrap` and backup hooks never got `secretEnv`, and still do not.
-- **This is not a sandbox.** A step runs as the panel's user and can read any file that user can,
-  including `envFile` and the workspace's `.secrets.json`. It keeps secrets out of a build's
-  environment, not away from code written to look for them.
-
-</details>
+- Each name must also be in the entry's own `secretEnv`, or the save is refused.
+- A withheld name is absent wherever its value would come from: the secret store, `env`, `envFile` or the
+  panel's environment. The deploy log names what was withheld. A `${NAME}` elsewhere stays as written.
+- **The rest of `envFile` reaches the steps.** List a name in `secretEnv` to withhold it too.
+- `bootstrap` and backup hooks never get `secretEnv`.
+- **This is not a sandbox.** A step runs as the panel's user and can read that user's files, `envFile` and
+  `.secrets.json` included.
 
 ## `PATH`, and the program an entry runs
 
-`command` resolves against the environment the **panel** was started with. Under systemd, a container
-or a `sudo` that reset the environment, that `PATH` is often shorter than your shell's, and every entry
-fails with:
+`command` is looked up on the `PATH` the **panel** was started with. Under systemd, a container or `sudo` that is
+often shorter than your shell's:
 
 ```text
 `node` was not found — is it installed, and is it on PATH for the user running the panel?
 ```
 
-Fixes, best first: use an **absolute path** in `command` (`/usr/bin/node`); set `PATH` in the entry's
-`env`; or fix the unit/container (`Environment=PATH=…`, `ENV PATH=…`) when everything fails.
+Fix it with, best first: an absolute path in `command` (`/usr/bin/node`); `PATH` in the entry's `env`; or, when
+every entry fails, the unit's or container's `PATH`.
 
 ## A busy port
 
-A preflight runs before every start, so two servers cannot silently fight over one port. Over the API,
-`portState` reads `unknown` from the moment a process exits until the next probe.
+Before every start the panel checks the port. `onPortConflict` decides what happens when something listens on it:
 
-| `onPortConflict` | when something already listens |
+| policy | what happens |
 | --- | --- |
 | `block` *(default)* | the entry goes to **conflict** (`port 4000 is already in use (pid 4242)`) and does not start |
 | `warn` | it starts anyway |
-| `follow` | adopts a **detached restart of this same entry**; anything else blocks |
-| `reclaim` | stops such a restart and starts a supervised process of its own; anything else blocks |
-| `kill` | stops **whatever holds the port**, then starts — see [The `kill` policy](#the-kill-policy) |
+| `follow` | adopts [a detached restart of this same entry](#when-a-program-restarts-itself); anything else blocks |
+| `reclaim` | stops such a restart and starts its own supervised process; anything else blocks |
+| `kill` | [stops whatever holds the port](#the-kill-policy), then starts |
 
-**A port held by a server this panel supervises is never adopted or killed**, in any workspace. The
-refusal names the workspace and entry to stop:
+To see the holder: `home-hosted ls --port <n>`. To free the port: `home-hosted free-port <id>`,
+`start <id> --free-port`, **Kill what holds port N** on the card (**Free port** in the NOC console), or
+`POST /api/servers/:id/free-port?workspace=<id>`.
+
+**A port held by a server this panel supervises is never adopted or killed**, in any workspace. The refusal names
+the one to stop:
 
 ```text
 port 7021 is held by pid 2505354, which this panel supervises on media-box/photos —
 stop that server instead
 ```
 
-The same rule applies to the card's **Kill what holds port N** button (**Free port** in the NOC
-console), `free-port` and `stop.killPortHolders`.
+Over the API, `portState` reads `unknown` from the moment a process exits until the next probe.
 
 ### Docker and compose
 
-A compose stack is one entry: `command: docker`, `args: ["compose","up"]`, `cwd` the directory holding
-`compose.yml`, and `port` the published port (that is the health probe). The foreground form streams
-every container's log, and a stop takes the stack down.
+A compose stack is one entry. `cwd` is the directory with `compose.yml`, `port` the published port:
 
 ```json
 { "id": "blog", "command": "docker", "args": ["compose", "up"], "cwd": "./blog", "port": 8080 }
 ```
 
-- **Drop `-d`.** `docker compose up -d` exits at once, leaving nothing to supervise.
-- **Stop and `down` end the containers**, then list them again: one still up makes the entry report a
-  **conflict** naming it. Containers are attributed by compose's labels (the project, else the compose
-  file), so another stack is never touched.
-- **A stack already up** at boot (`restart: unless-stopped`, a manual `up -d`) cannot be adopted. Under
-  `block` the page names the container and leaves it; `warn` starts the entry so the panel supervises
-  it from then on.
-- **CPU and RSS are the containers', summed**, via `docker stats`, and `resources.maxRssBytes` acts on
-  that — only when `command` is docker (`compose` or `docker-compose`). With docker unreachable the
-  wrapper's reading is used; no reading shows as absent, never `0`.
-- **A published port** belongs to a root-owned `docker-proxy`, so the panel asks docker and names the
-  container. `free-port` and `kill` stop that container through docker.
-
-From a shell: `home-hosted free-port <id>`, or `start <id> --free-port`; over HTTP,
-`POST /api/servers/:id/free-port?workspace=<id>`.
+- **Leave out `-d`**: with it the command exits at once and there is nothing to supervise.
+- A stop ends the containers, then checks. One still up makes the entry a **conflict** that names it. Another
+  stack is never touched.
+- **A stack already up** (`restart: unless-stopped`, a manual `up -d`) cannot be adopted. `block` names the
+  container and leaves it; `warn` starts the entry, which then supervises the stack.
+- CPU, memory and `resources.maxRssBytes` count the containers when `command` is docker. While docker is
+  unreachable they count the wrapper process.
+- `free-port` and `kill` stop the container that publishes the port, through docker.
 
 ### When a program restarts itself
 
-Some programs restart by launching a detached successor and exiting (a self-update, a re-exec on
-config change). Every process gets `HHOSTED_SERVER_ID`, which a successor inherits, so the preflight
-can tell it from a stranger (read from `/proc` on Linux, `ps -E` on macOS). **Windows cannot read
-another process's environment**, so there — and as a fallback elsewhere — a holder is the successor
-when its image and its arguments both match the entry's own, literally.
+Some programs restart by starting a detached copy and exiting (a self-update, a re-exec).
 
-| policy | what it does | trade-off |
+| policy | what it does | cost |
 | --- | --- | --- |
-| `follow` | adopts the successor: pid, health probe, CPU/RSS, stop, and a fresh start when it exits | keeps what the program set up, but its **output is not captured** |
-| `reclaim` | stops the successor and starts a supervised process | full logs and stop semantics, at the cost of one restart |
+| `follow` | adopts the copy: pid, health, CPU and memory, stop, and a fresh start when it exits | its **output is not captured** |
+| `reclaim` | stops the copy and starts a supervised process | one more restart |
 
-Both show the entry as **detached** while adopted. These still block rather than being identified:
+Both show the entry as **detached** while adopted. The copy is recognised by the `HHOSTED_SERVER_ID` it inherits
+(Linux, macOS), or by a program and arguments that match the entry's exactly (Windows, and as a fallback).
+
+These still block; use `kill` for them:
 
 - more than one matching holder (the pids are named);
-- a successor under a **different image**, or one that rewrites its arguments;
-- on macOS, an argument containing a space (`ps` joins argv with spaces);
-- on Windows, an `npm`/`pnpm` **`.cmd` shim** (the port holder is `node.exe`), or a `CommandLine`
-  PowerShell cannot read.
+- a copy running a different program, or with rewritten arguments;
+- on macOS, an argument with a space in it;
+- on Windows, an `npm` or `pnpm` `.cmd` shim, or a command line PowerShell cannot read.
 
-`kill` covers those. When the holder is your own restart under another policy, the message says so:
+The conflict message says when the holder is such a copy:
 
 ```text
 port 4374 is already in use (pid 912) — pid 912 is a detached restart of this entry:
@@ -415,80 +463,61 @@ or "kill" to stop whatever holds the port
 
 ### An entry with no port that outlived the panel
 
-With no port there is nothing to preflight, so every spawn also records the child's pid and start
-time, checked before the next spawn:
+The panel records each child's pid and start time, and checks them before the next spawn:
 
-- alive, born when the record says, and carrying `HHOSTED_SERVER_ID` → adopted;
-- **gone** → the run is reported as ended (at boot, as a crash with the reason), then the start
-  proceeds;
-- alive but its identity cannot be confirmed → refused with the pid named, rather than duplicated.
-  Stop that pid, or use `persistent: true`.
+- alive and confirmed as this entry's → adopted;
+- gone → the run is reported as ended (at boot, as a crash), and the start goes on;
+- alive but not confirmed → the start is refused and names the pid. Stop that pid, or use `persistent: true`.
 
 ### The `kill` policy
 
-1. SIGTERM every listener on the port, escalating to SIGKILL after `stop.graceMs`.
-2. Wait for the port to be free, then start.
-3. If it is still held, go to **conflict** with the pids it tried — no retry loop.
+1. Sends SIGTERM to every listener on the port, then SIGKILL after `stop.graceMs`.
+2. Waits for the port to be free, then starts.
+3. If the port is still held, goes to **conflict** with the pids it tried. It does not retry.
 
-It is the one policy that stops a **stranger**, so the log names each pid. It never touches the panel
-or a process the panel supervises. To look at a leftover first, run `home-hosted ls --port <n>`.
+**It stops programs that are not the panel's**; the log names each pid. It never touches the panel or a process
+the panel supervises.
 
 ## Persistent entries
 
-`"persistent": true` keeps the entry running whatever happens to the panel — `down`, a restart, or a
-kill. It is off by default and set per entry.
+`"persistent": true` keeps the entry running when the panel stops, restarts or is killed. The entry runs under a
+**nanny**, a small process that owns it and writes its log; the panel reattaches to it on the next boot.
+Turning it on takes effect when the server is next restarted.
 
-The panel runs the entry under a **nanny** (the same CLI in a hidden mode) that owns its pipes and
-writes its log. The panel reattaches to the nanny on the next boot through
-`.hh/<workspace>/.state/<id>.json`.
+| what you do | a persistent entry |
+| --- | --- |
+| `down`, `restart` (the panel), `stop-all` | keeps running, and the command says so |
+| **Stop**, or disabling or removing the entry | stops |
+| `down --with-persistent`, `restart --with-persistent` | stops, with the panel up or down. `restart` starts it again, `autostart: false` included |
+| **Stop all** in the panel | asks: **Ignore** or **With persistent** |
+| `POST /api/servers/stop-all?withPersistent=true` | stops |
+| the panel starts, even with `--no-autostart` | is reattached, not restarted. A disabled one is not reattached |
 
-- **`down`, `restart` and `stop-all` leave it running** and say so. An explicit **Stop**, or removing or
-  disabling the entry, ends it. The panel's **Stop all** asks (**Ignore** / **With persistent**);
-  the API takes `POST /api/servers/stop-all?withPersistent=true`.
-- **`down --with-persistent` / `restart --with-persistent` stop them too**, through the panel when it
-  is up, or by signalling each nanny from its state file when it is not. `restart --with-persistent`
-  starts them again afterwards, `autostart: false` included.
-- **It is reattached, not restarted** — even with `--no-autostart`.
-- **Logs keep flowing** while the panel is down. A log file is always written for it, even with
-  `logs.persist: false` (the Logs page still hides it). A quiet log nobody is watching is read every one
-  to two seconds, so its next line can show up that late.
-- **A crash while the panel is away is reported, not restarted**: it shows **crashed** on the next boot
-  with the exit code explained (`code 137 (SIGKILL — which the kernel sends when memory runs out)`).
-- **`onPortConflict` applies only when the state file is gone.** A program that restarts itself wants
-  `reclaim`, not `follow`: the nanny exits with its child, so `follow` would adopt a successor with no
-  log capture.
-- **A nanny the panel cannot verify, or an application that outlived its nanny, shows a conflict**
-  rather than starting a duplicate. Check the reported process before retrying; other entries still
-  start.
-- **CPU, RSS and process counts** are shown for the application and its nanny separately. The total, and
-  `resources.maxRssBytes`, include both (a compose stack is measured by its containers).
-
-<details>
-<summary>How a nanny is verified, and downgrading the panel</summary>
-
-A nanny writes its state file on startup and exit only, and listens on a random `127.0.0.1` port that
-accepts no commands. To verify one, the panel checks the process and asks it to sign a fresh challenge
-tied to the state file and both process ids.
-
-**Before downgrading to an older panel**, stop the reverse proxy and run
-`home-hosted down --with-persistent` with the current CLI: an older panel expects a heartbeat and would
-mistake a quiet nanny for a stopped one.
-
-</details>
+- **A crash while the panel is away is reported, not restarted.** The entry is **crashed** on the next boot, with
+  the exit code explained.
+- **Its log is always written to a file**, even with `logs.persist: false`. A quiet log nobody is watching is read
+  every one to two seconds.
+- **For a program that restarts itself, use `reclaim`, not `follow`.** `onPortConflict` applies only when the
+  nanny's state file is gone.
+- **A nanny the panel cannot verify, or a program that outlived its nanny, is a conflict**, not a second copy.
+  Check the reported process before you retry.
+- CPU, memory and process counts are shown for the application and its nanny apart. The total and
+  `resources.maxRssBytes` include both.
+- **Before downgrading the panel**, turn the reverse proxy off and run `home-hosted down --with-persistent` with
+  the current CLI.
 
 ### What still ends one
 
-- **systemd** with the default `KillMode=control-group` kills the whole cgroup, nanny included. Use
-  `KillMode=process` to let the panel decide.
-- **A container** stops everything in it, so persistence lasts as long as the container.
+- **systemd** with the default `KillMode=control-group` kills the nanny too. Set `KillMode=process`.
+- **A container** stops everything in it.
 
-`down` forces the panel only after the slowest configured stop has had its time (between 20 s and 10
-minutes), and even then ends only the panel's own pid — so a persistent entry survives that too.
+`down` gives the slowest stop its configured time (between 20 s and 10 minutes) before it forces the panel to
+end, and then ends only the panel.
 
 ## Starting on the first visit
 
-An app you open now and then need not run all day. With `onDemand` and a [proxy route](./REVERSE_PROXY.md) to it, the
-first visit starts it, and it stops after `idleMinutes` without another (default 15, up to a week; `0` never stops it):
+With `onDemand` and a [proxy route](./REVERSE_PROXY.md), the first visit starts the app. It stops after
+`idleMinutes` without another (default 15, up to a week; `0` never stops it):
 
 ```bash
 home-hosted edit wiki --set 'onDemand={"idleMinutes":30}'
@@ -497,93 +526,56 @@ home-hosted edit wiki --set onDemand=null                  # only a person start
 
 The visitor sees a "Starting" page that opens the app once it answers. A program gets `503` with `Retry-After`.
 
-- **Only visits through the proxy count.** Someone using the app's own port neither wakes it nor keeps it running. An
-  open connection (a WebSocket, a long download) does keep it running.
-- **Work it does with nobody visiting ends with it**: a feed reader that fetches at night belongs on `autostart`.
-- **Search engines and scanners visit public names too.** Ask for a [sign-in](./REVERSE_PROXY.md#who-may-open-an-app)
-  and only people who passed it wake the app.
-- **Visits are counted per hostname**: two such servers at different paths of one hostname keep each other awake.
-- **Stopping it by hand lasts until the next visit.** Set `enabled` to `false` to keep it off.
+- **Only visits through the proxy count.** The app's own port neither wakes it nor keeps it running. An open
+  connection (a WebSocket, a long download) keeps it running.
+- **Background work ends with it.** An app that works with nobody visiting needs `autostart` instead.
+- **Search engines and scanners wake public names too.** Ask for a
+  [sign-in](./REVERSE_PROXY.md#who-may-open-an-app) and only signed-in people do.
+- Visits count per hostname: two such servers at different paths of one hostname keep each other awake.
+- Stopped by hand, it stays down until the next visit. Set `enabled` to `false` to keep it off.
 - It is not stopped during a deploy, while a running server lists it in `dependsOn`, or while the proxy is off.
-- The panel has to be up to start it. While the panel is down, a sleeping app answers `502`.
+- While the panel is down, a sleeping app answers `502`.
 
 ## Orphaned processes
 
-**Any supervised server outlives the panel being killed.** The child runs in its own process group and
-writes its output to files it holds open, so nothing breaks when the panel dies. The panel keeps a
-handle per entry (`.hh/<workspace>/.state/<id>.run.json`) and **adopts** the child on the next boot.
-What `persistent` adds is surviving the panel's *deliberate* stops.
+**A supervised server survives the panel being killed**, `persistent` or not, and is adopted on the next boot.
+`persistent` adds surviving the panel's own `down` and `restart`.
 
-An **orphan** is a process whose entry was **renamed or removed while the panel was not running**: it
-keeps running and holding its port with nothing to own it. (Edit the config while the panel is up and
-it stops the old entry itself.) **Servers** shows a warning naming each orphan's id, pid and start time,
-with a **Stop it** button. There is no automatic kill.
+An **orphan** is a process whose entry was renamed or removed while the panel was not running. **Servers** lists
+each one's id, pid and start time with a **Stop it** button. Nothing kills it automatically.
 
 ## Where a server's output goes
 
-When an entry crashes or is backing off, its card and detail page quote the last lines the failed run
-wrote to stderr under the crash summary, with a link to the full output.
+Read it with `home-hosted logs <id>`, the Logs page or `GET /api/logs/:id`. The file is `.logs/<id>.log`.
+A crashed or backing-off entry shows the last lines of its stderr on its card and page.
 
-Two files per entry, `.hh/<workspace>/.state/<id>.out` and `<id>.err`. The child writes them; the panel
-reads them back into the log, the Logs page and SSE. They are **transport, not history**: not served,
-not counted by `logs.keep`, not backed up, and deleted with the entry. The file to keep is
-`.logs/<id>.log`. A `persistent` entry skips them — its nanny writes the log directly.
+`.hh/<workspace>/.state/<id>.out` and `<id>.err` only carry output from the process to the panel: they are
+emptied as they are read, not backed up, and deleted with the entry.
 
 ### A server that outruns the reader
 
-The panel reads up to 256 KiB per stream four times a second (about 1 MB/s), and empties a file once it
-has reached 8 MB and been fully read. A server that sustains more than that falls behind; past an 8 MB
-backlog the oldest unread whole lines are dropped, with a line in the entry's log:
-`the server wrote faster than the panel could read it — N KiB of its output was dropped`. A home
-service seeing that is usually stuck in a log loop.
+The panel reads about 1 MB/s per stream. Past an 8 MB backlog it drops the oldest unread lines and logs
+`the server wrote faster than the panel could read it — N KiB of its output was dropped`. The usual cause is a
+program stuck in a log loop.
 
 ## CPU and memory history
 
-The panel keeps **7 days** of each server's CPU and memory, so a slow leak, or what happened before a
-crash, can be read afterwards: the chart on a server's page, [`usage <id>`](./CLI.md#logs-and-usage),
+The panel keeps **7 days** per server: the chart on its page, [`usage <id>`](./CLI.md#logs-and-usage),
 `GET /api/servers/:id/usage`, or the MCP tool `server_usage`.
 
-- One entry per 5 minutes: average and peak CPU, peak memory. CPU is percent of one core, summed over
-  the server's processes (containers, for Compose).
+- One entry per 5 minutes: average and peak CPU, peak memory. CPU is percent of one core, summed over the server's
+  processes, or its containers.
 - A time with no reading (stopped, or the panel down) is a gap, never zero.
-- Files are `.hh/<workspace>/.state/usage/<UTC date>.jsonl`, about 20 KB per server per day. Backups
-  do not include them.
-- Removing a server ends its history, while the panel is down too: a new one with the same id starts empty.
-- A panel that is killed loses at most the last minute.
-
-## Editing fields
-
-A save from the panel is validated, atomic, and sends only the fields you changed. A cleared number box
-keeps its value rather than becoming `0`. If the entry changed elsewhere while you were editing, the
-page keeps your edits and saves only them.
-
-Hand edits to the file (an editor, `git checkout`, config management) are picked up within a couple of
-seconds:
-
-- **A changed definition** takes effect on that entry's next start; a running process is not restarted.
-- **An added entry** appears, but nothing starts it until the next `up` (if `autostart`) — the same
-  for the panel, the API and `home-hosted add` ([CLI.md](./CLI.md#declaring-servers)). A duplicate id
-  is refused (`409 SERVER_EXISTS`). **A removed entry** is stopped and forgotten.
-- **A file that does not parse or fails the schema** is reported with its path, and the running config
-  is kept until you fix it.
-- **A lowered `logs.keep`** deletes rotations above it, as it would from the panel.
-- **The panel-wide `.hh/settings.json`** is watched too. A new `control.host` or `port` waits for a
-  restart; a revision that does not parse, or would newly expose the panel without a secret, is
-  logged and not applied.
-
-A panel save never overwrites an edit it has not read: if the file changed on disk, the save is refused
-(`409 CONFIG_CHANGED_ON_DISK`), the panel reloads, and you save again. While the file is unusable,
-every save is refused the same way. A UTF-8 BOM or UTF-16LE (common from Windows tools) is read fine.
+- Files are `.hh/<workspace>/.state/usage/<UTC date>.jsonl`, about 20 KB per server per day, not backed up.
+- Removing a server ends its history. A killed panel loses at most the last minute.
 
 ## CPU temperature where the OS exposes none
 
-The Host vitals tile reads **n/a** when the machine offers no sensor — typical on WSL2 (no
-`thermal_zone*`, empty `/sys/class/hwmon`), macOS and plain Windows.
+**Host vitals** reads **n/a** where the machine offers no sensor: usual on WSL2, macOS and Windows.
 
-If your hardware has a sensor, give the panel a command that prints it: **Global settings → Host vitals →
-Temperature command** (`host.tempCommand` in `settings.json`). It runs on every sample and takes the
-first plausible °C number from stdout; empty uses the built-in probe, which you should keep wherever it
-works. `tempCommandTimeoutMs` (default 5000) kills a helper that hangs.
+To supply one, set a command that prints it under **Global settings → Host vitals → Temperature command**
+(`host.tempCommand` in `settings.json`). It runs on every sample, and the first plausible °C number on stdout is
+used. `tempCommandTimeoutMs` (default 5000) kills one that hangs. Leave it empty where the built-in probe works.
 
 ### WSL2
 
@@ -594,19 +586,19 @@ The Windows host can read the sensor through
 home-hosted setup-temp --wsl
 ```
 
-It writes a PowerShell helper, offers the ~6 MB download, and points `host.tempCommand` at the helper
-only once it answers. **Global settings → Host vitals** has the same button on WSL.
+It writes a PowerShell helper, offers the ~6 MB download, and sets `host.tempCommand` once the helper answers.
+**Global settings → Host vitals** has the same button on WSL.
 
 | flag | what it does |
 | --- | --- |
 | *(none)* | reports whether a source is set, and lists the options |
 | `--wsl` | writes the helper and offers the download |
-| `--wsl --download` / `--wsl --no-download` | install without asking / never install (either without `--wsl` is refused) |
-| `--clear` | stop using it, and delete the helper when this home's command runs it (refused beside the others) |
+| `--wsl --download` / `--wsl --no-download` | install without asking / never install. Both need `--wsl` |
+| `--clear` | stop using it, and delete the helper when this home's command runs it. Used alone |
 
 - It installs into `%ProgramData%\home-hosted`, which may ask for elevation.
-- **The panel must run elevated (Administrator) for CPU temperature**: otherwise the sensor reads `0`,
-  which the panel reports as "LibreHardwareMonitor needs administrator rights".
-- Each sample costs a few hundred milliseconds, so raise `host.intervalMs` to 15–30 s.
-- A helper left by an earlier setup under another Windows account may be undeletable from WSL; the
-  error names the elevated `Remove-Item` command to run.
+- **The panel must run as Administrator**, or the sensor reads `0` and the panel reports "LibreHardwareMonitor
+  needs administrator rights".
+- Each sample takes a few hundred milliseconds: raise `host.intervalMs` to 15–30 s.
+- A helper left by another Windows account may be undeletable from WSL; the error names the elevated
+  `Remove-Item` command to run.

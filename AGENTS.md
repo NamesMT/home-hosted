@@ -2,10 +2,9 @@
 
 `home-hosted` is a Node 24 / TypeScript control panel for self-hosted servers. `up` starts a Hono/srvx
 server (default `127.0.0.1:3999`) that supervises each workspace's `servers.config.json`, serves a
-replaceable static UI, and exposes everything over `/api` (OpenAPI at `/openapi/spec.json`). The
-product promise is **a robust core others build on**: the API, its SSE frames and its spec are the
-contract, and the two UIs in `uis/` are ordinary clients of it. pnpm; user docs in `README.md` and
-`docs/`.
+replaceable static UI, and exposes everything over `/api` (OpenAPI at `/openapi/spec.json`). The API,
+its SSE frames and its spec are **the contract others build on**; the two UIs in `uis/` are ordinary
+clients of it. pnpm; user docs in `README.md` and `docs/`.
 
 Read when you need it:
 
@@ -169,8 +168,10 @@ These prevent real defects. Break one only with a reason in the commit message.
   real thing when a stub cannot answer. Never write an identifier, hash, path or version from memory.
 - **Report risk with the change**, plus what you could not verify.
 - **Docs ship with the change**, in the same commit: `README.md`/`docs/` for anything a user sees, and a
-  section in `.agentDocs/UPGRADING.md` for anything someone must act on. User docs are for a person:
-  short first read, depth in `<details>` or a topic doc.
+  section in `.agentDocs/UPGRADING.md` for anything someone must act on.
+- **Docs state facts, rules and actions, not the reasoning for them.** People and agents look things up there: put the answer
+  first, under a heading that names the question, one fact per bullet. Give a reason only when it changes what the reader does.
+  A question that sends an agent into `src/` or `dist/` is a gap in `docs/`, a route's `describeRoute` or the skill: fix it there.
 - **Conventional commits**: changelogen derives the changelog and the version from them.
 - **Concise.** A comment explains non-obvious intent in a line or two; the argument for a change goes
   in the commit message, not the code.

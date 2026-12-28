@@ -145,8 +145,6 @@ panel port (`control.port`) so two can run side by side. Worked example:
 
 ### 🧰 Start it at boot
 
-A reboot should not be the thing that takes your stack down.
-
 ```bash
 hh service install              # a user service: systemd on Linux, launchd on macOS, Task Scheduler on Windows
 hh service install --system     # machine-wide, at boot (sudo / an administrator)
@@ -154,11 +152,8 @@ hh service status               # installed? running?
 hh service uninstall
 ```
 
-If the panel is already running, `hh down` first: `install` does not take it over. The unit runs
-`up --foreground` and restarts the panel only after a failure; persistent entries keep
-running when it stops. On Linux, a user service waits for a login after a reboot unless you run
-`loginctl enable-linger`. Windows without an administrator, `--print`, containers:
-[CLI.md](./docs/CLI.md#starting-at-boot).
+If the panel is already running, `hh down` first. On Linux, a user service waits for a login after a reboot unless you
+run `loginctl enable-linger`. Windows without an administrator, containers: [CLI.md](./docs/CLI.md#starting-at-boot).
 
 > [!CAUTION]
 > **Under Docker, set the working directory** (`-w`) or `HHOSTED_PROJECT`: relative paths in your

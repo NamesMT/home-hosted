@@ -195,7 +195,7 @@ export function createServersRoute(deps: AppDeps) {
 
     .get(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'One server', responses: { 200: { description: 'The server', content: jsonBody(serverResponse) }, 404: ERROR_RESPONSES[404] } }),
+      describeRoute({ tags: ['servers'], summary: 'One server', description: '`config` is the entry, beside its live `status`, `health` and `lastError`. `restartRequired: true` means the process still runs with older settings.', responses: { 200: { description: 'The server', content: jsonBody(serverResponse) }, 404: ERROR_RESPONSES[404] } }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       (c) => {
@@ -309,7 +309,7 @@ export function createServersRoute(deps: AppDeps) {
 
     .post(
       '/:id/restart',
-      describeRoute({ tags: ['servers'], summary: 'Restart a server', responses: { 200: { description: 'Result', content: jsonBody(actionResultSchema) }, 404: ERROR_RESPONSES[404], 409: { description: 'The entry cannot act right now' } } }),
+      describeRoute({ tags: ['servers'], summary: 'Restart a server', description: 'Answers once the restart began; read the server for its `status` and `health`.', responses: { 200: { description: 'Result', content: jsonBody(actionResultSchema) }, 404: ERROR_RESPONSES[404], 409: { description: 'The entry cannot act right now' } } }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       async (c) => {
@@ -362,7 +362,7 @@ export function createServersRoute(deps: AppDeps) {
 
     .patch(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'Edit a server', responses: { 200: { description: 'The server', content: jsonBody(serverWriteResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
+      describeRoute({ tags: ['servers'], summary: 'Edit a server', description: 'Send only the fields to change. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`.', responses: { 200: { description: 'The server', content: jsonBody(serverWriteResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
       validate('query', workspaceQuerySchema),
       validate('param', idParam),
       validate('json', serverPatchSchema),

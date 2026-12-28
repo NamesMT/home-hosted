@@ -1,75 +1,44 @@
-# Architecture — per-file rationale
+# Architecture
 
-Why each module exists and what it owns, so a change lands in the right file. The rules are in
-[AGENTS.md](../AGENTS.md#rules).
+What each module owns, so a change lands in the right file. The rules are in [AGENTS.md](../AGENTS.md#rules).
 
 ## Layout
 
-- `src/cli.ts` — the CLI's thin root. Before [citty](https://github.com/unjs/citty) sees anything,
-  `--home`/`--project` are applied (`src/cli/args.ts`) and the curated dispatch (`help`/`version`,
-  `unknown command`, the `-p 4000` shorthand for `up`) is decided, because `#src/helpers/paths.ts`
-  resolves at import time. So its static imports are only node builtins, citty and path-free local
-  modules; every command is a lazy `() => import('#src/cli/<command>')` in `subCommands` and may use
-  static `#src` imports. After a command name only the flag forms (`--help`/`-h`, `--version`/`-v`)
-  count, never a bare `help` (`init --name help`). The hidden `__nanny` is dispatched by an early branch. `runMain` is
-  unused because it prints its own error shape instead of `fail()`'s. `src/cli/io.ts` owns prompts and
-  colours.
-- `src/index.ts` — `runControlPlane()`: wiring, startup guards (exposure, free port, live run.json),
-  `run.json`, signals.
-- `src/app.ts` — the Hono root, chained routes only. `/_hh` is mounted before the `/api/*` auth guard
-  (a local `down` uses run.json's token, not a session). `AppType` is what `hc<AppType>` clients and
-  the OpenAPI document derive from.
-- `src/openapi.ts` — `/openapi/spec.json`, generated from the ArkType schemas the routes validate with,
-  and the `/openapi/ui` reference. Both sit outside `/api`: a UI author reads the spec before logging in.
-- `src/api/**` — one file per URL group (`$.routes.ts` = several routes), mirroring the path.
-- `src/shared/` — `contracts.ts` re-exports every ArkType schema from `contracts/`, which never imports it back; `shape.ts`
-  the plain-object predicate; `proxy-form.ts`/`ddns-form.ts` the forms both UIs edit; `fields.ts` the
-  server form's textarea round-trips; `error-message.ts` the one rendering of a caught value;
-  `cpu-scale.ts` and `host-readings.ts` the reading rules ([READINGS.md](READINGS.md)).
-  In `contracts/`, imports go one way: `common` and `activity`, then `servers`, `jobs` and `settings`, then
-  `views` and `responses`. A cycle can collapse an inferred type to `any`, which still compiles, so
-  `test/shared/contract-types.test.ts` checks the deepest ones.
-- `src/config/` — `settings.ts` (`GlobalSettingsStore`: `.hh/settings.json`), `store.ts`
-  (`WorkspaceStore`: a workspace's `settings.json` + `servers.config.json`, reporting
-  `configError`/`configWarnings` instead of throwing), `jobs.ts` (`jobs.config.json`), `workspaces.ts`
-  (the registry), `layout.ts` (refuses a pre-workspace home), `schema.ts` (on-disk shapes + `meta`),
-  `parse.ts` (tolerant readers), `patch.ts` (merge helpers), `migrations.ts` (schema constant and
-  ordered steps), `accounts.ts`, `secrets.ts`/`seed.ts`.
-- `src/providers/` — stateless leaves: `process` (spawn, `terminate`), `port` (probe, holder lookup),
-  `proc` (sampler, process-tree ownership), `docker` (a compose entry's containers and one batched
-  `docker stats`), `identity` (is a port holder this entry's successor), `nanny` (a persistent entry's
-  spec/state files), `log-tail`, `ddns/`, `proxy/` (the engines; the route model stays the panel's),
+`AGENTS.md` has the [folder table](../AGENTS.md#layout). What it leaves out:
+
+- **`src/cli.ts`** applies `--home`/`--project` and picks the command before any `#src` path module loads, so its static imports are
+  only node builtins, citty and path-free local modules. Every command is a lazy `import()` in `subCommands`. After a command name
+  only the flag forms (`--help`, `--version`) count, never a bare `help`. `src/cli/io.ts` owns prompts and colours.
+- **`src/index.ts`**: wiring, startup guards (exposure, free port, live `run.json`), `run.json`, signals.
+- **`src/app.ts`**: `/_hh` is mounted before the `/api/*` guard and has its own token. `AppType` feeds the typed clients.
+- **`src/openapi.ts`**: `/openapi/spec.json` from the route schemas, and `/openapi/ui`. Both need no credential.
+- **`src/api/**`** mirrors the URL path; `$.routes.ts` holds several routes.
+- **`src/shared/`**: `contracts.ts` re-exports `contracts/`, whose imports go one way: `common` and `activity`, then `servers`, `jobs`
+  and `settings`, then `views` and `responses`. A cycle can turn an inferred type into `any` (`test/shared/contract-types.test.ts`).
+  Also here: `proxy-form.ts` and `ddns-form.ts` (the forms both UIs edit), `fields.ts` (textarea round-trips), `error-message.ts` (the
+  one rendering of a caught value), `ui-format.ts` (formatters), `cpu-scale.ts` and `host-readings.ts` ([READINGS.md](READINGS.md)).
+- **`src/config/`**: `settings.ts` (the panel's `settings.json`), `store.ts` (a workspace's `settings.json` and
+  `servers.config.json`; reports `configError` instead of throwing), `jobs.ts`, `workspaces.ts` (the registry), `layout.ts` (refuses a
+  pre-workspace home), `schema.ts` (on-disk shapes and `meta`), `parse.ts` (tolerant readers), `patch.ts` (merging), `migrations.ts`,
+  `accounts.ts`, `secrets.ts`, `seed.ts`.
+- **`src/providers/`**: `process` (spawn, `terminate`), `port` (probe, holder lookup), `proc` (sampler, tree ownership), `docker`,
+  `identity` (is a port holder this entry's successor), `nanny` (spec and state files), `log-tail`, `ddns/`, `proxy/` (the engines),
   health-check, host, telegram, archive.
-- `src/services/` — stateful orchestration. `panel` holds one `WorkspaceRuntime` per workspace and
-  builds the single aggregate state frame; every per-workspace service hangs off it.
-- `src/middleware/auth.ts` — the `/api/*` guard and `requestIdentity()`, the one place credentials are
-  read (`hh_session` cookie or `Authorization: Bearer`), verified from the secrets file on every request.
-- `src/middleware/loopback.ts` — the client-address helpers; whether srvx's address means anything is
-  decided by `trustProxy`.
-- `src/helpers/` — the bottom of the import graph (may read `providers`, `config`, `middleware`,
-  `shared`). `daemon`'s loopback probe bypasses `fetch`, so a self-signed TLS pair still answers.
-  Before adding a formatter, reuse `src/shared/ui-format.ts` or an existing one.
-- **The UI builds precompile every schema** (`@ark/aot`, in `uis/vite.shared.ts`), so arktype's parser is not
-  shipped; dev, tests and the server run arktype itself. A schema is defined before it is used, across files too:
-  the build does not catch that, and the page fails to load. A build error names what the precompiler cannot read. The server stays dynamic: its
-  settings schemas render defaults into JSON Schema, which cannot be precompiled yet. `@ark/aot` needs
-  exactly the `arktype` version in the lockfile, so bump both together.
-- **Config history:** the three config stores record each difference in `src/config/change-log.ts` (its
-  `AsyncLocalStorage` knows whose request it is). `src/services/config-undo.ts` turns an undo into calls to
-  the ordinary `/api` routes, run as the caller, so it needs no rules or side effects of its own. A new
-  settings group must be added there.
-- `uis/<name>/` — Vite + Vue 3 + Tailwind v4 through `uis/vite.shared.ts`. Aliases: `@` → the UI's
-  `src`, `@shared` → `src/shared`, `@ui-shared` → `uis/shared`, `@server` → `src` (**types only**).
-  `public/ui.json` is its identity.
-- `uis/shared/` — Vue code every UI here needs: late-answer guards, unsaved-edit guards, the session,
-  the state stream. **Logic without Vue goes to `src/shared` instead.** A composable takes the API
-  calls it makes and returns facts, never wording; templates, styles and text stay in each UI.
-  Not a UI, so it has no `vite.config.ts` or `tsconfig.json`; each UI's typecheck covers it.
-- `bin/home-hosted.mjs` — runs `dist/cli.js`, or `src/cli.ts` through tsx when unbuilt (a linked checkout).
-- `scripts/` — build (`build-uis`, `build-locales`, `build-brand`, `build-social-preview`,
-  `build-types`, `capture-media`, `dev`) and gates (`quickcheck`, `typecheck-uis`,
-  `check-release-version`, `release-notes`, `check-doc-links`, `stamp-uis`).
-- `docs/` — topic docs, `mockups/*.html`, and `media/*` from `pnpm run media` (a build artifact).
+- **`src/services/panel.ts`** holds one `WorkspaceRuntime` per workspace and builds the one state frame.
+- **`src/middleware/auth.ts`**: `requestIdentity()` is the one place credentials are read, from the secrets file on every request.
+- **`src/helpers/`** is the bottom of the import graph; it may read `providers`, `config`, `middleware` and `shared`. `daemon`'s
+  loopback probe bypasses `fetch`, so a self-signed TLS pair still answers.
+- **Config history**: the three config stores record each difference in `src/config/change-log.ts`. `src/services/config-undo.ts`
+  turns an undo into ordinary `/api` calls run as the caller.
+- **Precompiled schemas**: the UI builds compile every schema with `@ark/aot` (`uis/vite.shared.ts`); the server, dev and tests run
+  arktype. Define a schema before you use it, across files too: the build does not catch that and the page fails to load. `@ark/aot`
+  needs exactly the lockfile's `arktype` version, so bump both together.
+- **`uis/<name>/`**: aliases are `@` (the UI's `src`), `@shared` (`src/shared`), `@ui-shared` (`uis/shared`) and `@server` (`src`,
+  **types only**). `public/ui.json` is its identity.
+- **`uis/shared/`**: late-answer and unsaved-edit guards, the session, the state stream. **Logic without Vue goes to `src/shared`.** A
+  composable takes the API calls it makes and returns facts, never wording.
+- **`bin/home-hosted.mjs`** runs `dist/cli.js`, or `src/cli.ts` through tsx when unbuilt.
+- **`docs/media/*`** comes from `pnpm run media`; do not edit it.
 
 ## Where a feature starts
 
@@ -92,11 +61,9 @@ Why each module exists and what it owns, so a change lands in the right file. Th
 
 ## What both UIs share
 
-- A module moves into `src/shared/` when its dependencies resolve there; it stays out when it would
-  import upward (a typed `hc<AppType>` client needs `src/app.ts`, so the UIs use the shared client).
-- Reactive values are detached with `clonePlain` (`clone.ts`), so form logic is shared and only the
-  render stays per-UI. A UI-only helper whose signature differs per product (`formatBytes`,
-  `formatDateTime`) may stay per-UI; that carve-out does not apply inside `src/`.
+- A module moves into `src/shared/` when its dependencies resolve there. It stays out when it would import upward.
+- Detach reactive values with `clonePlain` (`clone.ts`): form logic is shared, the render stays per-UI. A UI-only helper
+  whose signature differs per UI (`formatBytes`, `formatDateTime`) may stay per-UI.
 - An exported type name in `src/shared` is declared once across `src/` and the UIs
   (`test/shared/ui-parity.test.ts`); a function name may repeat across layers.
 - **Moving code means moving its tests**: `src/shared` has a 95% coverage floor.
@@ -108,9 +75,8 @@ inputs; not `test/`): patch for a fix, minor for a feature, **major only for a r
 `ui-update` prints it against the release it offers. `scripts/stamp-uis.mjs` checks it in the
 pre-commit hook (deleted files count) and writes nothing.
 
-`tag` and `unix` are build provenance: `build-uis.mjs` stamps them into `dist/ui.json`
-(`HHOSTED_UI_TAG` in the release, else `v<package version>`). Never commit them: a recorded tag made
-`ui-update` reinstall the same UI on every boot.
+`build-uis.mjs` stamps `tag` and `unix` into `dist/ui.json` (`HHOSTED_UI_TAG` in the release, else `v<package version>`).
+**Never commit them**: `ui-update` would reinstall the same UI on every boot.
 
 **A shared contract is a build input the hook cannot see.** A `src/shared` change bumps every UI that
 *calls* the changed export at runtime (`serverPatchSchema` is validated client-side), not one that

@@ -44,8 +44,8 @@ The processes being supervised.
 | `GET /api/servers` | Every supervised server in one workspace, with its live state. | `read` | ✅ |
 | `POST /api/servers` | Add a server to a workspace. The answer has an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line). | `config` | ✅ |
 | `PUT /api/servers/:id` | Create or replace one entry (idempotent). The body is the whole entry and must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `201` when it created, `200` when it replaced. | `config` | ✅ |
-| `GET /api/servers/:id` | One server. | `read` | ✅ |
-| `PATCH /api/servers/:id` | Edit a server. | `config` | ✅ |
+| `GET /api/servers/:id` | One server. `config` is the entry, beside its live `status`, `health` and `lastError`. `restartRequired: true` means the process still runs with older settings. | `read` | ✅ |
+| `PATCH /api/servers/:id` | Edit a server. Send only the fields to change. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`. | `config` | ✅ |
 | `DELETE /api/servers/:id` | Stop and remove a server. The entry is removed only once its process is stopped; a stop that fails answers `409` with the lifecycle result, and the entry stays. | `config` | ✅ |
 | `POST /api/servers/orphans/:id/stop` | Stop an orphaned process this panel started. | `lifecycle` | ✅ |
 | `POST /api/servers/start-all` | Start every enabled server in a workspace. | `lifecycle` | ✅ |
@@ -55,7 +55,7 @@ The processes being supervised.
 | `GET /api/servers/:id/stream` | Server state and logs as server-sent events. Every frame carries an `id:` sequence. Reconnect with `Last-Event-ID` (or `?since=<seq>`) to replay buffered `log` frames after one current `server` snapshot. Query: `since`. | `read` | ✅ |
 | `POST /api/servers/:id/start` | Start a server. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/stop` | Stop a server. | `lifecycle` | ✅ |
-| `POST /api/servers/:id/restart` | Restart a server. | `lifecycle` | ✅ |
+| `POST /api/servers/:id/restart` | Restart a server. Answers once the restart began; read the server for its `status` and `health`. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/clear-logs` | Forget the buffered log lines. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/free-port` | Ask whatever holds this server's port to stop. A holder this panel supervises is refused. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. With `deploy.undo` steps the answer also waits until the new process is up; if it is not, the undo steps run, it is restarted and the answer is `409 DEPLOY_UNHEALTHY`. Query: `wait`. | `lifecycle` | ✅ |

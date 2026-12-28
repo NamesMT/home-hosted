@@ -28,17 +28,15 @@ $HHOSTED_HOME/.hh/.ui/        ← where your build lives
 the files at its root or inside one wrapper directory (`zip -r ui.zip dist` works). Copying by hand
 into `.ui/` instead, put `index.html` at the root — `.ui/dist/index.html` is not served.
 
-The upload is `multipart/form-data` with one `file` part, and it is **session-only**: a bearer
-credential is refused `403 SESSION_REQUIRED`, because a UI is script on the panel's own origin. On
-success the panel adds `uploadedAt` and `files` (the count unpacked) to the installed `ui.json`.
+The upload is `multipart/form-data` with one `file` part and needs a signed-in session with `admin`: a bearer credential is
+`403 SESSION_REQUIRED`. The panel adds `uploadedAt` and `files` (the count unpacked) to the installed `ui.json`.
 
 From the CLI, `home-hosted ui-switch` installs one from a GitHub release asset, a local zip
 (`--file ./ui.zip`) or a URL. A release asset is checked against the sha256 digest GitHub publishes for
 it.
 
 **If it breaks:** `home-hosted ui-revert` (or *Revert to stock* in Global settings) brings the stock
-UI back. The installed copy is deleted, not archived — keep your own copy of the build. While a
-custom UI is active, `up` prints a reminder.
+UI back. It deletes the installed copy: keep your own.
 
 > [!IMPORTANT]
 > **An installed UI hides the stock build**, so rebuilding the stock UI in this repo changes nothing
@@ -92,8 +90,8 @@ version instead. Don't write `tag` or `unix` — this repo's build stamps those.
 3. **Keep the login flow.** `401 { code: "AUTH_REQUIRED" }` → show a login screen and
    `POST /api/auth/login` with `{ id, secret }`. While `session.usingDefaultPassword` is true, tell the
    person to change the first-run secret (`home-hosted status` on the machine shows it).
-4. **Live data from SSE** (`/api/events`). A panel that only polls feels broken.
-5. **Self-host your assets.** An offline home server should not need a CDN.
+4. **Live data from SSE** (`/api/events`), not polling.
+5. **Self-host your assets**: no CDN.
 6. **Plain-http LAN friendly.** No `Secure`-only cookies, no hard-coded port, and no reliance on
    secure-context APIs: `navigator.clipboard` is *undefined* on `http://192.168.x.x`. Fall back to
    `document.execCommand('copy')` and say so when even that fails.
@@ -115,26 +113,19 @@ version instead. Don't write `tag` or `unix` — this repo's build stamps those.
 - **A live frame must never overwrite a half-typed edit.** State frames arrive every second. Refill
   a settings block only while it is untouched since it was last filled, and track *every* field the
   block holds, lists included.
-- **Decide to open the stream from the session**, not from the auth flags: with auth off both flags
-  stay `false`, and a watcher on them never fires.
-- **Reconnect after the browser gives up.** Sessions live in memory, so a restarted panel answers the
-  stream's reconnect with `401`, and an `EventSource` stops retrying on any non-`200`. On an error
-  with `readyState === CLOSED`, re-check the session: signed out goes to login, anything else
-  reconnects with backoff.
-- **Resume a stream, don't rebuild it** ([how](./API.md#resuming-a-stream)): treat the replay as log
-  lines only, never as fresher state. A fresh per-server stream seeds its last 200 lines, so clear
-  that server's buffer on a fresh `open` — but not on a resumed one, or the replay lands in a buffer
-  you just emptied.
-- **Tolerate a value you have not heard of.** A newer panel may add a status or a health state; show
-  it as it came rather than refusing the frame.
+- **Decide to open the stream from the session**, not from the auth flags: with auth off those never change.
+- **Reconnect after the browser gives up.** An `EventSource` stops retrying on any non-`200`, and a restarted panel answers
+  `401`. On an error with `readyState === CLOSED`, check the session: signed out goes to login, anything else reconnects with
+  backoff.
+- **Resume a stream, don't rebuild it** ([how](./API.md#resuming-a-stream)): the replay is log lines only. Clear a server's log
+  buffer when a fresh per-server stream opens, not when one resumes.
+- **Show a status or health state you do not know as it came**: a newer panel may add one.
 - **Text the panel formats itself** (a backup entry's label, why a path is skipped) arrives as
   English plus an optional `labelKey`/`noteKey` and `…Params`. Resolve the key if you have a catalog,
   otherwise render the English.
-- **An event's `actor`** (`policy`, `user`, `agent`, `boot`) says what asked for it. It is absent on
-  older events and on a `start`/`exit` nobody asked for (a process that ended on its own).
+- **An event's `actor`** (`policy`, `user`, `agent`, `boot`) says what asked for it. It is absent when nobody did.
 - **Render a timestamp as ISO in the host's timezone**, never localised: `YYYY-MM-DD` /
-  `YYYY-MM-DD HH:MM:SS`, and `HH:MM:SS.mmm` for a log line. A date is read against log lines and
-  pasted into bug reports, so it must sort and match as a string. Relative times (`12s ago`) may use
+  `YYYY-MM-DD HH:MM:SS`, and `HH:MM:SS.mmm` for a log line. Relative times (`12s ago`) may use
   `Intl`.
 - `GET /api/backups` is not in the state frame: fetch it when a dialog opens.
 
@@ -156,7 +147,7 @@ rather than re-implementing the rules above: `@shared/api-client` (the API clien
 `@shared/ui-format` (`formatDateIso`, `formatDateTimeIso`, `formatClockIso`), `@shared/live-frames`
 (unknown values), and `uis/tap-targets.css`. A Vue UI also has `@ui-shared/…` (`uis/shared/`), the
 composables both UIs here use: `useUnsavedGuard`, `useJobRuns`, `useLogFiles` and others. All of it is
-optional: it is compiled into your build, and the panel knows nothing about it.
+optional.
 
 ## A worked example, outside this repo
 
@@ -170,8 +161,7 @@ cd dist && zip -r ../my-panel.zip . && cd ..
 For development, proxy `/api` from your dev server to a panel (`pnpm dev` in this repo runs one on
 `http://127.0.0.1:6600`, account `default` with secret `dev`). Two settings matter:
 
-- **`changeOrigin: false`.** The panel answers `421 HOST_NOT_ALLOWED` to a `Host` it does not know,
-  and a proxy that rewrites it sends one the panel never accepted.
+- **`changeOrigin: false`**, or the panel answers `421 HOST_NOT_ALLOWED`.
 - **Proxy `/healthz` and `/openapi` too**, not only `/api`, or the dev server answers `index.html`
   for them. `uis/vite.shared.ts` is a working configuration.
 

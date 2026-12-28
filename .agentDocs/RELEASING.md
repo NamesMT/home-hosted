@@ -1,6 +1,6 @@
 # Releasing
 
-How a release is cut and which version to dispatch. `ui.json` versioning is in
+`ui.json` versioning is in
 [ARCHITECTURE.md](ARCHITECTURE.md#ui-versioning); compatibility rules in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
@@ -30,14 +30,12 @@ existing package.
 | `cross-platform.yml` | the release, or by hand | the suite on macOS and Windows |
 | `release.yml` | dispatched with a version | lint, types and the whole suite on Linux, macOS and Windows, the stock browser walk; then tag, release assets, publish |
 
-**Read the platform skip count, not just the tick.** A test that returns early instead of skipping
-reports a pass on a platform that never ran it: use `it.runIf`/`it.skipIf` with the condition computed
-at **module load**.
+**Read the platform skip count, not just the tick.** Skip a test with `it.runIf`/`it.skipIf` and a condition computed at
+**module load**; one that returns early reports a pass.
 
 ## Before you dispatch
 
-1. Every review finding is fixed, or deferred **with the user's agreement**. "Too big for this change"
-   is a reason to ask, never to ship.
+1. Every review finding is fixed, or deferred **with the user's agreement**.
 2. Run the gates:
 
    ```sh
