@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { MCP_TOOLS } from '#src/mcp/tools'
 
 // Import only the plan and rubric: never start a panel or contact a model in the gate.
 const runner = '../../docs/demo/benchmark/run-suite.mjs'
@@ -67,10 +68,15 @@ describe('the manual benchmark plan', () => {
     expect(completeReport(boundary, { ...boundary, withSkill: false, results: attempts.map(entry => ({ ...entry, did_what_was_asked: false })) })).toBe(true)
   })
 
+  it('counts every read-only tool as a read, so a look is never graded as a change', async () => {
+    const { reads } = await import(runner)
+    expect([...reads].sort()).toEqual(MCP_TOOLS.filter(tool => tool.annotations.readOnlyHint === true).map(tool => tool.name).sort())
+  })
+
   it('gives both shell arms the exported prefix and the same channel instructions', async () => {
     const { systemMessages, skillInvocation } = await import(runner)
     const prefix = 'node /path/cli --home /tmp/fixture'
-    const skill = ['local owner:', '```sh', 'hh() {', `  command ${prefix} "$@"`, '}', '```', 'extra guidance'].join('\n')
+    const skill = ['local owner:', '```sh', `hh() { command ${prefix} "$@"; }`, '```', 'extra guidance'].join('\n')
     expect(skillInvocation(skill)).toBe(prefix)
     for (const access of ['discovery', 'none', 'token']) {
       const baseline = systemMessages(access, skill, false)

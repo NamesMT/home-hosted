@@ -480,6 +480,9 @@ const PROXY_SECTION: OptionSection = {
     ['--panel', 'forward to this control panel (needs authentication and your own secret)'],
     ['--path <prefix>', 'only this path of the host, e.g. /app; / is the whole host'],
     ['--tls <mode>', 'auto (default: a certificate is obtained), off (plain HTTP) or manual (an uploaded pair)'],
+    ['--sign-in', 'add/edit: only who signs in with a panel account that has the apps scope (default: everyone)'],
+    ['--networks <ranges>', 'add/edit: let these addresses in without a sign-in, e.g. 192.168.1.0/24'],
+    ['--open', 'add/edit: everyone again; takes --sign-in and --networks away'],
     ['--json', 'print one document on stdout; `applyError` means saved but not applied, exit 1'],
   ],
 }

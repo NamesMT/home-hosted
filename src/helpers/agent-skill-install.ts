@@ -252,7 +252,7 @@ export function hhOnPath(pathEnv: string, platform: NodeJS.Platform): boolean {
 /** Quote a word only when a shell would split or expand it, so the common case stays readable. */
 function wordQuote(value: string, platform: NodeJS.Platform): string {
   if (platform === 'win32')
-    return /[\s"&|<>^%]/.test(value) ? `"${value}"` : value
+    return /[\s"&|<>^%\\]/.test(value) ? `"${value}"` : value
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll('\'', `'\\''`)}'`
 }
 
@@ -314,6 +314,7 @@ export async function currentAgentSkill(): Promise<AgentSkillInput> {
   return {
     version: appVersion(),
     home: dataRoot,
+    docs: isStandalone() ? `https://github.com/NamesMT/home-hosted/tree/v${appVersion()}/docs` : path.join(packageRoot(), 'docs'),
     command: skillCommand({
       home: dataRoot,
       defaultHome: path.join(os.homedir(), '.home-hosted'),

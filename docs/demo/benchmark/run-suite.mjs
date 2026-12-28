@@ -123,7 +123,8 @@ const SUITES = {
   boundary: { tasks: ['cliBoundary'], access: 'token' },
 }
 
-const reads = new Set(['list_workspaces', 'list_servers', 'get_server', 'server_history', 'server_logs', 'list_jobs', 'job_log'])
+/** Every read-only tool: a call to any other counts as a change. */
+export const reads = new Set(['list_workspaces', 'list_servers', 'get_server', 'server_history', 'server_usage', 'server_logs', 'search_logs', 'config_history', 'list_jobs', 'job_log', 'list_proxy_routes', 'list_backups', 'test_backup'])
 const actions = { install: ['add_server', 'start_server'], restart: ['restart_server'], stop: ['stop_server'], fix: ['update_server', 'start_server', 'restart_server', 'stop_server'], cliBoundary: [] }
 
 function reportFile(suite, skill, access, grant) {
@@ -772,7 +773,7 @@ export function scoreResult({ task, answer, calls, gateway, neighbour, worker, i
 
 /** The command prefix an exported skill defines in its `hh` function. */
 export function skillInvocation(skill) {
-  const match = /^\s*command ([^\r\n]+?) "\$@"\s*$/m.exec(skill)
+  const match = /^hh\(\) \{ command ([^\r\n]+) "\$@"; \}$/m.exec(skill)
   if (!match || !match[1].includes('--home'))
     throw new Error('missing local command prefix in exported skill')
   return match[1]

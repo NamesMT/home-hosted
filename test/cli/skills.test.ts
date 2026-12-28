@@ -24,7 +24,7 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
-const wanted = (home: string, version = '2.0.0'): AgentSkillInput => ({ version, command: 'hh', home: path.join(home, '.home-hosted') })
+const wanted = (home: string, version = '2.0.0'): AgentSkillInput => ({ version, command: 'hh', home: path.join(home, '.home-hosted'), docs: '/opt/hh/docs' })
 const trackedFile = (home: string): string => path.join(home, '.home-hosted', '.hh', 'agent-skills.json')
 function context(home: string, skill = wanted(home)): import('#src/cli/skills').SkillsContext {
   return { home, skill, trackedFile: trackedFile(home), ensureDir: dir => void fs.mkdirSync(dir, { recursive: true }) }

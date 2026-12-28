@@ -34,7 +34,7 @@ function seed(root: string, content: string): string {
 }
 
 function skill(home: string, overrides: Partial<AgentSkillInput> = {}): AgentSkillInput {
-  return { version: '1.2.0', command: 'hh', home: path.join(home, '.home-hosted'), ...overrides }
+  return { version: '1.2.0', command: 'hh', home: path.join(home, '.home-hosted'), docs: '/opt/hh/docs', ...overrides }
 }
 
 describe('skillTargets', () => {

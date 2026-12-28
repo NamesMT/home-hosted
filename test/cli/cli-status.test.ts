@@ -197,7 +197,7 @@ describe('status against a running panel', () => {
     expect(text).toMatch(/url [^\n]+\n {2}access .*\/api.*no credential needed/)
     expect(text).not.toMatch(/^ {2}login /m)
     const access = /^ {2}access (.+)$/m.exec(text)![1]!.trim()
-    const skill = renderAgentSkill({ home, command: 'hh', version: 'test' })
+    const skill = renderAgentSkill({ home, command: 'hh', version: 'test', docs: '/opt/hh/docs' })
     const docs = fs.readFileSync(path.join(import.meta.dirname, '../../docs/CLI.md'), 'utf8')
     expect(docs).toContain(access)
     for (const doc of [docs, skill])
