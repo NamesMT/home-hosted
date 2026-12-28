@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.30.4
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.3...v0.30.4)
+
+### 🚀 Enhancements
+
+- **skill:** Do common tasks in fewer steps, and point at the docs instead of the source ([ee13da49](https://github.com/NamesMT/home-hosted/commit/ee13da49))
+
+### 🩹 Fixes
+
+- **cli:** Say that removing a server deletes its logs and secret values ([85b1e6d0](https://github.com/NamesMT/home-hosted/commit/85b1e6d0))
+
+### 📖 Documentation
+
+- State facts and actions, and add how to change a server ([8d581b35](https://github.com/NamesMT/home-hosted/commit/8d581b35))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.30.3
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.2...v0.30.3)
