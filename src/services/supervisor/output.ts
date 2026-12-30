@@ -48,15 +48,36 @@ export function openOutput(files: OutputFiles): OpenedOutput {
   // `ensureStateDir`, not a bare mkdir, so `.hh` itself is never created 0755.
   ensureStateDir(path.dirname(files.stdout))
   const fds = {} as Record<Stream, number>
-  for (const stream of STREAMS) {
-    // Empty before opening for append, so the descriptor never sees a stale length.
-    try {
-      fs.truncateSync(files[stream], 0)
+  try {
+    for (const stream of STREAMS) {
+      // Empty before opening for append, so the descriptor never sees a stale length.
+      try {
+        fs.truncateSync(files[stream], 0)
+      }
+      catch (error) {
+        // Created below; a file that does not exist yet has nothing to empty. Any other failure (such as
+        // a directory at the path, which Windows `openSync(..., 'a')` otherwise opens as a handle) must surface.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+          throw error
+      }
+      const fd = fs.openSync(files[stream], 'a', 0o600)
+      if (!fs.fstatSync(fd).isFile()) {
+        fs.closeSync(fd)
+        throw Object.assign(new Error(`output path is not a file: ${files[stream]}`), { code: 'EISDIR' })
+      }
+      fds[stream] = fd
     }
-    catch {
-      // Created below; a file that does not exist yet has nothing to empty.
+  }
+  catch (error) {
+    for (const fd of Object.values(fds)) {
+      try {
+        fs.closeSync(fd)
+      }
+      catch {
+        // Already closed.
+      }
     }
-    fds[stream] = fs.openSync(files[stream], 'a', 0o600)
+    throw error
   }
   return { files, fds }
 }

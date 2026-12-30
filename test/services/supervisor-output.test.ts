@@ -273,6 +273,15 @@ describe('a child\'s output read back from its file', () => {
     expect(path.basename(files.stdout)).not.toContain('.log')
     expect(path.basename(files.stderr)).not.toContain('.log')
   })
+
+  it('refuses a directory at an output path and closes earlier stream descriptors', () => {
+    const dir = scratch()
+    const files = outputFiles(dir, 'web')
+    fs.mkdirSync(files.stderr, { recursive: true })
+    expect(() => openOutput(files)).toThrow()
+    // Cleanup succeeds on Windows too only if stdout was closed after stderr failed.
+    fs.rmSync(files.stdout, { force: true })
+  })
 })
 
 /** Asserted on spawnManaged's options: a revert to 'pipe' is invisible elsewhere, as output still arrives. */
