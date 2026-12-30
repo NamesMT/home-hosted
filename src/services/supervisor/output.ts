@@ -63,7 +63,7 @@ export function openOutput(files: OutputFiles): OpenedOutput {
       const fd = fs.openSync(files[stream], 'a', 0o600)
       if (!fs.fstatSync(fd).isFile()) {
         fs.closeSync(fd)
-        throw Object.assign(new Error(`output path is not a file: ${files[stream]}`), { code: 'EISDIR' })
+        throw new Error(`output path is not a file: ${files[stream]}`)
       }
       fds[stream] = fd
     }
