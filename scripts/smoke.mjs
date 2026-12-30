@@ -122,7 +122,7 @@ async function startPanel() {
   const run = (argv, env = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cli, '--home', home, ...argv], {
       cwd: root,
-      env: { ...process.env, HHOSTED_HOME: home, ...env },
+      env: { ...process.env, HHOSTED_HOME: home, HHOSTED_DISCOVERY_DIR: path.resolve(home, 'panels'), ...env },
     })
     let out = ''
     child.stdout.on('data', (chunk) => {

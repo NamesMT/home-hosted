@@ -53,3 +53,10 @@ describe('status and the cached update', () => {
     expect(JSON.parse(status('--json'))).not.toHaveProperty('update')
   })
 })
+
+it('does not offer a stale run record as a live upgrade target', () => {
+  const report = JSON.parse(status('--upgrade'))
+  expect(report).toMatchObject({ panelVersion: null, inventoryAvailable: false, comparison: 'unknown', update: null })
+  expect(report).not.toHaveProperty('token')
+  expect(report).not.toHaveProperty('logFile')
+})

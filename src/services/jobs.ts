@@ -241,7 +241,7 @@ export class JobsService {
     return this.ledger.runs(id)
   }
 
-  /** One run and the lines it wrote, found by its time window: one run at a time per job. */
+  /** One run and the lines bounded by its supervisor markers. */
   async runDetail(id: string, runId: string): Promise<JobRunDetail | null> {
     const run = this.ledger.run(id, runId)
     if (run === null)
@@ -251,18 +251,20 @@ export class JobsService {
     // Cut at the run's own start and end lines, not by time: a run ending and the next one starting
     // in the same millisecond would otherwise share lines. One run per job at a time, appended in order.
     const marker = `run ${run.runId} `
-    const isStart = (line: LogLine): boolean => line.stream === 'system' && line.text.startsWith(`${marker}started`)
-    const isEnd = (line: LogLine): boolean => line.stream === 'system' && line.text.startsWith(marker) && !isStart(line)
-    let from = tail.findIndex(isStart)
-    // The start scrolled out of the tail: the run's lines begin at the tail's first line.
-    const truncated = from === -1 && tail.length === RUN_LINES && (tail[0]?.ts ?? 0) >= run.startedAt
-    if (from === -1 && !truncated)
+    const start = tail.findIndex(line => line.stream === 'system' && line.text.startsWith(`${marker}started`))
+    if (start < 0) {
+      // The retry may own the entire tail. Only an end marker identifies a completed run here.
+      const end = tail.findIndex(line => line.stream === 'system' && line.text.startsWith(marker))
+      if (end >= 0)
+        return { run, lines: tail.slice(0, end + 1), truncated: true }
+      if (this.running.get(id)?.run.runId === runId && tail.length === RUN_LINES && tail.every(line => line.ts >= run.startedAt))
+        return { run, lines: tail, truncated: true }
       return { run, lines: [] }
-    if (from === -1)
-      from = 0
-    const endAt = tail.findIndex((line, index) => index >= from && isEnd(line))
-    const lines = tail.slice(from, endAt === -1 ? tail.length : endAt + 1)
-    return { run, lines, ...(truncated ? { truncated } : {}) }
+    }
+    // An interrupted run can lack an end marker. Stop before the next run starts.
+    const next = tail.findIndex((line, index) => index > start && line.stream === 'system' && line.text.startsWith('run '))
+    const until = next < 0 ? tail.length : tail[next]!.text.startsWith(marker) ? next + 1 : next
+    return { run, lines: tail.slice(start, until) }
   }
 
   /** A job's own log, newest last. */

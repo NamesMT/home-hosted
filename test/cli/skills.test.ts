@@ -19,6 +19,7 @@ function scratch(): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
   for (const dir of dirs.splice(0))
     fs.rmSync(dir, { recursive: true, force: true })
@@ -56,12 +57,30 @@ async function run(flags: import('#src/cli/skills').SkillsFlags, home: string): 
       throw error
   }
   finally {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   }
   return { stdout: out.join(''), stderr: err.join(''), exitCode }
 }
 
 describe('skills install', () => {
+  it('keeps the DSH profile across panel refreshes without changing other installations', async () => {
+    const { refreshSkillsOnUp } = await import('#src/cli/skills')
+    const home = scratch()
+    const dsh = path.join(home, 'custom-harness')
+    const root = path.join(dsh, 'skills')
+    const file = path.join(root, 'home-hosted', 'SKILL.md')
+    vi.stubEnv('DSH_HOME', dsh)
+    await run({ target: 'agents', dir: root }, home)
+    expect(fs.readFileSync(file, 'utf8')).toBe(renderAgentSkill(wanted(home), true))
+    expect(fs.readFileSync(agentsFile(home), 'utf8')).toBe(renderAgentSkill(wanted(home)))
+    vi.stubEnv('DSH_HOME', undefined)
+    const next = wanted(home, '2.1.0')
+    await refreshSkillsOnUp({ ...context(home, next), hint: false })
+    expect(fs.readFileSync(file, 'utf8')).toBe(renderAgentSkill(next, true))
+    expect(fs.readFileSync(agentsFile(home), 'utf8')).toBe(renderAgentSkill(next))
+  })
+
   it('writes the cross-client and Claude Code roots, and says how agents will reach the panel', async () => {
     const home = scratch()
     const result = await run({}, home)

@@ -18,12 +18,13 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, printJson } from '#src/cli/io'
 import { commaList } from '#src/cli/values'
-import { SKILL_TARGET_IDS } from '#src/helpers/agent-skill-install'
+import { renderAgentSkill } from '#src/helpers/agent-skill'
+import * as install from '#src/helpers/agent-skill-install'
 
 export const skillsArgs = {
   action: { type: 'positional', description: 'install (default), update, status, uninstall or export', required: false },
   path: { type: 'positional', description: 'export: the directory to write into, or - for stdout', required: false },
-  target: { type: 'string', description: `${SKILL_TARGET_IDS.join(', ')}; repeat or comma-separate` },
+  target: { type: 'string', description: `${install.SKILL_TARGET_IDS.join(', ')}; repeat or comma-separate` },
   dir: { type: 'string', description: 'a skills directory of your own, kept current by `up`; repeat for more' },
   json: { type: 'boolean', description: 'print machine-readable JSON', default: false },
 } as const
@@ -60,9 +61,9 @@ export function parseSkillsFlags(flags: SkillsFlags): ParsedSkillsFlags | { erro
     return { error: `unknown action \`${named}\` — use ${ACTIONS.map(action => `\`skills ${action}\``).join(', ')}` }
   const action = named as SkillsAction
   const ids = [...new Set(listOf(flags.target))]
-  const unknown = ids.filter(id => !(SKILL_TARGET_IDS as readonly string[]).includes(id))
+  const unknown = ids.filter(id => !(install.SKILL_TARGET_IDS as readonly string[]).includes(id))
   if (unknown.length > 0)
-    return { error: `unknown --target ${unknown.map(id => `\`${id}\``).join(', ')} — the targets are ${SKILL_TARGET_IDS.map(id => `\`${id}\``).join(', ')}` }
+    return { error: `unknown --target ${unknown.map(id => `\`${id}\``).join(', ')} — the targets are ${install.SKILL_TARGET_IDS.map(id => `\`${id}\``).join(', ')}` }
   // A directory name may hold a comma, so `--dir` is split only by repeating it.
   const dirs = [...new Set((flags.dir === undefined ? [] : [flags.dir].flat()).map(dir => dir.trim()).filter(dir => dir.length > 0).map(dir => path.resolve(dir)))]
   const exportTo = flags.path?.trim() || null
@@ -95,7 +96,6 @@ export async function runSkills(flags: SkillsFlags, context: SkillsContext): Pro
   if ('error' in parsed)
     fail(parsed.error)
   const { action, ids, dirs } = parsed
-  const install = await import('#src/helpers/agent-skill-install')
   const json = flags.json === true
 
   if (action === 'export')
@@ -128,7 +128,7 @@ export async function runSkills(flags: SkillsFlags, context: SkillsContext): Pro
     ? []
     : plan.filter(entry => entry.change === 'install' ? action === 'install' : entry.change === 'update')
   for (const entry of writes)
-    install.writeSkill(entry.file, context.skill)
+    install.writeSkill(entry.file, context.skill, entry.dsh)
   if (action === 'install' && dirs.length > 0)
     install.writeTrackedDirs(context.trackedFile, [...tracked, ...dirs], context.ensureDir)
 
@@ -162,19 +162,17 @@ export async function runSkills(flags: SkillsFlags, context: SkillsContext): Pro
   }
 }
 
-async function exportSkill(destination: string, context: SkillsContext, json: boolean): Promise<void> {
-  const { renderAgentSkill } = await import('#src/helpers/agent-skill')
-  const content = renderAgentSkill(context.skill)
+function exportSkill(destination: string, context: SkillsContext, json: boolean): void {
   if (destination === '-') {
+    const content = renderAgentSkill(context.skill)
     if (json)
       return printJson({ action: 'export', file: null, content })
     process.stdout.write(content)
     return
   }
-  const { skillFile, writeSkill } = await import('#src/helpers/agent-skill-install')
-  const file = skillFile(path.resolve(destination))
+  const file = install.skillFile(path.resolve(destination))
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  writeSkill(file, context.skill)
+  install.writeSkill(file, context.skill)
   if (json)
     return printJson({ action: 'export', file })
   process.stdout.write(`${green('exported')} ${dim(file)}\n`)
@@ -205,9 +203,8 @@ function describe(entry: SkillPlanEntry, written: boolean, version: string, home
  * roots — and, when `hint` is set, say which default roots have none.
  */
 export async function refreshSkillsOnUp(context: Pick<SkillsContext, 'home' | 'skill' | 'trackedFile'> & { hint: boolean }): Promise<string[]> {
-  const { dirTarget, readTrackedDirs, refreshInstalledSkills, skillTargets } = await import('#src/helpers/agent-skill-install')
-  const targets = [...skillTargets(context.home), ...readTrackedDirs(context.trackedFile).map(dirTarget)]
-  const outcome = refreshInstalledSkills(targets, context.skill, path.join(context.home, '.home-hosted'))
+  const targets = [...install.skillTargets(context.home), ...install.readTrackedDirs(context.trackedFile).map(install.dirTarget)]
+  const outcome = install.refreshInstalledSkills(targets, context.skill, path.join(context.home, '.home-hosted'))
   const notes = outcome.refreshed.map(file => `refreshed the agent skill for this release: ${dim(file)}`)
   if (context.hint && outcome.error === null && outcome.missing.length > 0)
     notes.push(`${missingLabel(outcome.missing)} will not find this panel — \`${invocation()} skills\` installs a skill for them`)
@@ -220,11 +217,10 @@ function missingLabel(missing: SkillTarget[]): string {
 
 /** The real machine: the user's home and this panel home's state. */
 export async function realSkillsContext(): Promise<SkillsContext> {
-  const { currentAgentSkill } = await import('#src/helpers/agent-skill-install')
   const { agentSkillsPath, ensureStateDir } = await import('#src/helpers/paths')
   return {
     home: os.homedir(),
-    skill: await currentAgentSkill(),
+    skill: await install.currentAgentSkill(),
     trackedFile: agentSkillsPath,
     ensureDir: dir => ensureStateDir(dir),
   }

@@ -1,6 +1,7 @@
 import type { Fixture } from './fixture'
 import fs from 'node:fs'
 import path from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeFixture, makeView } from './fixture'
 
@@ -128,6 +129,103 @@ describe('the remote endpoint, POST /api/mcp', () => {
     expect(start).toHaveBeenCalledWith('web', expect.anything())
   })
 
+  it('reads the requested run after a later run finishes and keeps log output inside boundaries', async () => {
+    const created = await fixture()
+    const jobs = created.workspaces.get('staging')!.runtime.jobs
+    jobs.create({ id: 'sync', command: process.execPath, args: ['-e', 'for(let i=0;i<60;i++)console.log("first-output");process.exitCode=3'] })
+    const first = await jobs.run('sync')
+    jobs.update('sync', { args: ['-e', 'console.log("later-output")'] })
+    await jobs.run('sync')
+    const headers = bearer(created, ['read', 'logs'], ['staging'])
+    const read = async (runId: string, lines = 100) => (await rpc(created, headers, 'tools/call', {
+      name: 'job_log',
+      arguments: { id: 'sync', workspace: 'staging', runId, lines },
+    })).body.result
+    const latest = await read('last-failed')
+    expect(latest.structuredContent).toMatchObject({ runId: first!.runId, outcome: 'failed', exitCode: 3 })
+    expect(latest.content[0].text).not.toContain('later-output')
+    const result = await read(first!.runId)
+    expect(result.structuredContent).toMatchObject({ runId: first!.runId, outcome: 'failed', exitCode: 3, truncated: false })
+    expect(result.content[0].text).toMatch(/BEGIN UNTRUSTED[\s\S]*first-output[\s\S]*END UNTRUSTED/)
+    expect(result.content[0].text).not.toContain('later-output')
+    expect((await read(first!.runId, 50)).structuredContent.truncated).toBe(true)
+    expect((await read('missing')).isError).toBe(true)
+  })
+
+  it('reports missing retained failures without falling back to the job log', async () => {
+    const created = await fixture()
+    created.workspaces.get('default')!.runtime.jobs.create({ id: 'sync', command: 'node' })
+    const result = await rpc(created, bearer(created, ['logs', 'read']), 'tools/call', {
+      name: 'job_log',
+      arguments: { id: 'sync', runId: 'last-failed' },
+    })
+    expect(result.body.result.structuredContent).toEqual({ code: 'NO_RETAINED_FAILURE', job: 'sync' })
+  })
+
+  it('keeps workspace configuration errors visible on a server miss and respects workspace limits', async () => {
+    const created = await fixture()
+    vi.spyOn(created.store, 'configError', 'get').mockReturnValue('invalid config')
+    const list = async (headers: Record<string, string>, args: Record<string, unknown>) =>
+      (await rpc(created, headers, 'tools/call', { name: 'list_servers', arguments: { id: 'missing', ...args } })).body.result.structuredContent
+    const all = bearer(created, ['read'])
+    expect(await list(all, {})).toEqual({ servers: [], fileError: 'invalid config' })
+    expect(await list(all, { allWorkspaces: true })).toEqual({ servers: [], fileErrors: [{ workspaceId: 'default', message: 'invalid config' }] })
+    expect(await list(bearer(created, ['read'], ['staging']), { allWorkspaces: true })).toEqual({ servers: [] })
+  })
+
+  it('lists matching jobs across allowed workspaces without sending commands or arguments', async () => {
+    const created = await fixture()
+    for (const { runtime } of created.workspaces.values())
+      runtime.jobs.create({ id: 'sync', command: 'node', args: ['private-argument'] })
+    created.workspaces.get('staging')!.runtime.jobs.create({ id: 'nightly', command: 'node' })
+    const list = async (headers: Record<string, string>, args: Record<string, unknown>) =>
+      (await rpc(created, headers, 'tools/call', { name: 'list_jobs', arguments: args })).body.result
+    const all = bearer(created, ['read'])
+    const query = { allWorkspaces: true, id: 'sync' }
+    const both = await list(all, query)
+    expect(both.structuredContent.jobs).toHaveLength(2)
+    expect(both.content[0].text).not.toContain('private-argument')
+    expect(both.structuredContent.jobs[0]).not.toHaveProperty('command')
+    const limited = await list(bearer(created, ['read'], ['staging']), query)
+    expect(limited.structuredContent.jobs).toMatchObject([{ workspaceId: 'staging', id: 'sync' }])
+    expect((await list(all, { id: 'sync' })).structuredContent.jobs).toMatchObject([{ command: 'node', args: ['private-argument'] }])
+    expect((await list(all, { ...query, workspace: 'staging' })).isError).toBe(true)
+  })
+
+  it('finds duplicate services in one permitted snapshot and filters pending changes independently of health', async () => {
+    const created = await fixture()
+    created.workspaces.get('default')!.supervisor.views().push(makeView('web', {
+      status: 'running',
+      restartRequired: true,
+      restartFields: ['persistent'],
+      panelStopAction: 'stop',
+    }))
+    created.workspaces.get('staging')!.supervisor.views().push(
+      makeView('web', { workspaceId: 'staging', stoppedByPanel: true, recoveryPaused: true, snoozedUntil: 12345 }),
+      makeView('other', { workspaceId: 'staging' }),
+    )
+    const all = bearer(created, ['read'])
+    const limited = bearer(created, ['read'], ['staging'])
+    const list = async (headers: Record<string, string>, filters = {}) => {
+      const response = await rpc(created, headers, 'tools/call', {
+        name: 'list_servers',
+        arguments: { allWorkspaces: true, id: 'web', ...filters },
+      })
+      return response.body.result
+    }
+    const both = await list(all)
+    expect(both.structuredContent.servers).toHaveLength(2)
+    expect(both.content[0].text).not.toContain('"config"')
+    expect((await list(limited)).structuredContent.servers).toMatchObject([{ workspaceId: 'staging', id: 'web' }])
+    expect((await list(all, { attention: true, restartRequired: false })).structuredContent.servers).toMatchObject([
+      { workspaceId: 'staging', attention: true, stoppedByPanel: true, recoveryPaused: true, snoozedUntil: 12345 },
+    ])
+    expect((await list(all, { restartRequired: true, attention: false })).structuredContent.servers).toMatchObject([
+      { workspaceId: 'default', restartFields: ['persistent'], panelStopAction: 'stop' },
+    ])
+    expect((await list(all, { workspace: 'staging' })).isError).toBe(true)
+  })
+
   it('lets the API refuse what a workspace limit forbids, even for a tool the scope offers', async () => {
     const created = await fixture()
     const limited = bearer(created, ['read'], ['staging'])
@@ -184,7 +282,8 @@ describe('config history tools', () => {
     const created = await fixture()
     const config = bearer(created, ['config'])
     const tool = async (name: string, args: Record<string, unknown>, headers = config, path = '/api/mcp'): Promise<any> => (await rpc(created, headers, 'tools/call', { name, arguments: args }, path)).body.result
-    await tool('update_server', { id: 'web', changes: { args: ['--token', 'hunter2', 'x'.repeat(400)] } })
+    created.supervisor.views().push(makeView('web'))
+    const saved = await tool('update_server', { id: 'web', changes: { args: ['--token', 'hunter2', 'x'.repeat(400)] } })
     await tool('add_server', { id: 'api', command: 'node' })
 
     const listed = await tool('config_history', {})
@@ -194,6 +293,9 @@ describe('config history tools', () => {
     expect(text.length, 'a long value is cut').toBeLessThan(1200)
 
     const [added, edited] = listed.structuredContent.changes
+    expect(saved.isError).toBe(false)
+    expect(saved.structuredContent.changeId).toBe(edited.id)
+    expect(saved.content[0].text).toContain(edited.id)
     expect(await tool('undo_config_change', { id: edited.id })).toMatchObject({ isError: false, structuredContent: { ok: true, warnings: [] } })
     expect(created.store.raw.servers.servers).toEqual([{ id: 'web', command: 'node' }, { id: 'api', command: 'node' }])
     expect((await tool('undo_config_change', { id: edited.id })).content[0].text).toContain('CHANGED_SINCE')
@@ -211,6 +313,17 @@ describe('config history tools', () => {
 
 /** A change must say whether it needs a restart: a blind bounce on every edit costs uptime for nothing. */
 describe('update_server', () => {
+  it('identifies the saved edit when the subsequent status read fails', async () => {
+    const created = await fixture()
+    const headers = bearer(created, ['config'])
+    const call = async (name: string, args: object) => (await rpc(created, headers, 'tools/call', { name, arguments: args })).body.result
+    const saved = await call('update_server', { id: 'web', changes: { label: 'changed' } })
+    const [change] = (await call('config_history', {})).structuredContent.changes
+    expect(saved.isError).toBe(true)
+    expect(saved.content[0].text).toContain(`Saved change ${change.id}`)
+    expect(saved.content[0].text).toContain('verification failed')
+  })
+
   it('answers with the panel\'s verdict on whether the running process is stale', async () => {
     const created = await makeFixture({ password: 'a-long-enough-password', servers: [{ id: 'web', command: 'node' }], views: [makeView('web')] })
     fixtures.push(created)
@@ -235,7 +348,9 @@ describe('update_server', () => {
 
     // Nothing runs: the next start picks the change up.
     view().status = 'stopped'
-    expect((await call({ label: 'web' })).structuredContent).toMatchObject({ restartRequired: false })
+    const repeated = await call({ label: 'web' })
+    expect(repeated.structuredContent).toMatchObject({ restartRequired: false })
+    expect(repeated.structuredContent).not.toHaveProperty('changeId')
   })
 
   it('names the servers a narrowed credential may restart', async () => {
@@ -329,6 +444,59 @@ describe('server_history and the MCP call log', () => {
       expect(line).not.toHaveProperty('arguments')
       expect(JSON.stringify(line)).not.toContain('hh_')
     }
+  })
+
+  it('supports dryRun previews and atomic ifPreview guarded writes on update_server', async () => {
+    const base = makeView('web')
+    const created = await makeFixture({
+      password: 'a-long-enough-password',
+      servers: [{ id: 'web', command: 'node', port: 6831 }],
+      views: [makeView('web', { config: { ...base.config, port: 6831 } })],
+    })
+    fixtures.push(created)
+    const config = bearer(created, ['read', 'config'])
+
+    // Preview does not mutate stored config.
+    const preview = await rpc(created, config, 'tools/call', {
+      name: 'update_server',
+      arguments: { id: 'web', changes: { port: 6832 }, dryRun: true },
+    })
+    expect(preview.body.result.isError).toBe(false)
+    const previewId = preview.body.result.structuredContent.previewId as string
+    expect(previewId).toMatch(/^[a-f0-9]{64}$/)
+    expect(preview.body.result.structuredContent).toMatchObject({ dryRun: true, id: 'web', changedFields: ['port'] })
+    expect(created.store.getServer('web')?.port).toBe(6831)
+
+    // Combining dryRun and ifPreview is rejected.
+    const both = await rpc(created, config, 'tools/call', {
+      name: 'update_server',
+      arguments: { id: 'web', changes: { port: 6832 }, dryRun: true, ifPreview: previewId },
+    })
+    expect(both.body.result.isError).toBe(true)
+
+    // Intervening edit to the same field rejects the stale preview.
+    created.store.editServer('web', { port: 6833 })
+    const stale = await rpc(created, config, 'tools/call', {
+      name: 'update_server',
+      arguments: { id: 'web', changes: { port: 6832 }, ifPreview: previewId },
+    })
+    expect(stale.body.result.isError).toBe(true)
+    expect(stale.body.result.content[0].text).toContain('preview')
+    expect(created.store.getServer('web')?.port).toBe(6833)
+
+    // Refresh preview; an unrelated field edit still allows the guarded save.
+    const refreshed = await rpc(created, config, 'tools/call', {
+      name: 'update_server',
+      arguments: { id: 'web', changes: { port: 6832 }, dryRun: true },
+    })
+    const freshId = refreshed.body.result.structuredContent.previewId as string
+    created.store.editServer('web', { label: 'keep-me' })
+    const applied = await rpc(created, config, 'tools/call', {
+      name: 'update_server',
+      arguments: { id: 'web', changes: { port: 6832 }, ifPreview: freshId },
+    })
+    expect(applied.body.result.isError).toBe(false)
+    expect(created.store.getServer('web')).toMatchObject({ port: 6832, label: 'keep-me' })
   })
 })
 describe('the local channel, POST /_hh/mcp', () => {

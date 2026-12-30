@@ -55,9 +55,17 @@ curl -H "Authorization: Bearer $HH_TOKEN" "http://127.0.0.1:3999/api/servers/web
 curl -X POST -H "Authorization: Bearer $HH_TOKEN" "http://127.0.0.1:3999/api/servers/web/restart?workspace=default"
 ```
 
+For a guarded edit, pass the [CLI dry run](./CLI.md#for-scripts)'s `previewId` as
+`?workspace=default&ifPreview=<previewId>` with the same patch. On `409 STALE_PREVIEW`,
+review the current configuration and obtain approval for a fresh preview before retrying.
+
 - **Send only the fields to change.** `restart`, `health` and `stop` merge key by key; every other field is replaced whole,
   `env` and `args` included. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside
   those three groups; for another field send the value you want.
+- Check `GET /api/servers` for `fileError` before treating a missing entry as absent. A configuration error can leave last-known rows in the list.
+- `GET /api/servers/:id` includes `dependencies` beside `server` when startup dependencies are configured.
+  It lists direct and transitive services in startup order, followed by any missing IDs. Rows contain
+  state only. Health is included only for running dependencies.
 - **A change never restarts a running server.** `GET /api/servers/:id` says `restartRequired: true` when the process still runs
   with older settings. [Which fields need a restart](./SERVERS.md#changing-a-server).
 - `POST /api/servers` takes `id`, `command` and the fields you choose; the workspace's defaults fill the rest, so leave out

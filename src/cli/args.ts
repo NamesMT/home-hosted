@@ -226,7 +226,8 @@ export async function flagTarget(argv: string[], command: CommandShape | undefin
   if (sub === undefined)
     return { args: await resolveLazy(command.args), argsFor: argv }
   // The subcommand word is consumed by the group, so it is not validated as an argument.
-  return { args: await resolveLazy(sub.args), argsFor: [...argv.slice(0, index), ...argv.slice(index + 1)] }
+  const rest = [...argv.slice(0, index), ...argv.slice(index + 1)]
+  return flagTarget(rest, sub)
 }
 
 export interface UpFlags {

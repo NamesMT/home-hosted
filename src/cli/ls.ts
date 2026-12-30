@@ -3,7 +3,7 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { bold, dim, fail, green, invocation, paint, printJson, refusal } from '#src/cli/io'
 import { liveControl } from '#src/cli/panel-api'
-import { isUnhealthy, readPanelState, reasonOf, serverNeedsAttention, STATE_PATH, stateFrom } from '#src/cli/panel-state'
+import { isServerList, isUnhealthy, oneLine, readPanelState, reasonOf, serverNeedsAttention, STATE_PATH, stateFrom } from '#src/cli/panel-state'
 import { decimalPort } from '#src/cli/values'
 import { shellQuote } from '#src/helpers/shell'
 
@@ -36,6 +36,7 @@ export interface LsRow {
   enabled: boolean
   /** One line: the last error, or what the failing health check found. */
   lastError: string | null
+  restartFields?: string[]
   restartRequired: boolean | null
   attention?: true
 }
@@ -56,6 +57,7 @@ export function rowFromView(view: StateServer, workspaceId: string): LsRow {
     persistent: config.persistent === true,
     enabled: config.enabled !== false,
     lastError: reasonOf(view),
+    ...(view.restartFields ? { restartFields: view.restartFields } : {}),
     restartRequired: view.restartRequired === true,
     ...(serverNeedsAttention(view) ? { attention: true } : {}),
   }
@@ -123,12 +125,14 @@ export function otherWorkspacesLine(others: readonly OtherWorkspace[]): string |
 }
 
 function liveOthers(state: readonly StateWorkspace[], current: string): OtherWorkspace[] {
-  return state.filter(workspace => workspace.id !== current).map(workspace => ({
-    id: workspace.id,
-    servers: workspace.servers.length,
-    running: workspace.servers.filter(server => server.status === 'running').length,
-    needingAttention: workspace.servers.filter(serverNeedsAttention).length,
-  }))
+  return state.filter(workspace => workspace.id !== current).map(workspace => workspace.configError
+    ? { id: workspace.id }
+    : ({
+        id: workspace.id,
+        servers: workspace.servers.length,
+        running: workspace.servers.filter(server => server.status === 'running').length,
+        needingAttention: workspace.servers.filter(serverNeedsAttention).length,
+      }))
 }
 
 /** What this home declares, read with no panel. `rows` is `null` for a workspace whose files cannot be read. */
@@ -166,6 +170,10 @@ async function offlineReader(): Promise<{ defaultId: string, ids: string[] | nul
 
 const cannotRead = (id: string): string => `cannot read the servers of workspace "${id}" — \`${invocation()} up\` names the problem`
 
+function inventoryWarning(id: string, error: string): string {
+  return `workspace "${id}" may have stale or missing servers: ${oneLine(error)}`
+}
+
 /** Every workspace's rows, and the ones that could not be read. */
 async function everyWorkspace(): Promise<{ panelPid: number | null, live: boolean, rows: LsRow[], unreadable: string[], problems: string[] }> {
   const result = await liveControl('GET', STATE_PATH, {})
@@ -174,7 +182,14 @@ async function everyWorkspace(): Promise<{ panelPid: number | null, live: boolea
     if (state === null)
       fail(`the panel on ${result.runtime.url} is home-hosted ${result.runtime.version}, which cannot list every workspace from the CLI — restart it on this release`)
     const { readRuntime } = await import('#src/helpers/daemon')
-    return { panelPid: readRuntime()?.pid ?? null, live: true, rows: state.flatMap(workspace => workspace.servers.map(server => rowFromView(server, workspace.id))), unreadable: [], problems: [] }
+    const broken = state.filter(workspace => workspace.configError)
+    return {
+      panelPid: readRuntime()?.pid ?? null,
+      live: true,
+      rows: state.flatMap(workspace => workspace.servers.map(server => rowFromView(server, workspace.id))),
+      unreadable: broken.map(workspace => workspace.id),
+      problems: broken.map(workspace => inventoryWarning(workspace.id, workspace.configError!)),
+    }
   }
   const offline = await offlineReader()
   const problems: string[] = []
@@ -263,7 +278,7 @@ async function runLsAll(json: boolean, port?: number): Promise<void> {
   }
   else if (rows.length === 0) {
     if (port !== undefined)
-      process.stdout.write(`${dim(`no server declares port ${port}`)}\n`)
+      process.stdout.write(`${dim(`${problems.length ? 'no visible server' : 'no server'} declares port ${port}`)}\n`)
     else if (problems.length === 0)
       process.stdout.write(`${dim(`no servers in any workspace — \`${invocation()} add <id> -- <command>\` declares one`)}\n`)
   }
@@ -290,6 +305,7 @@ export async function runLs(input: { workspace?: string, all?: boolean, port?: s
     return
   }
 
+  let fileError: string | null | undefined
   let rows: LsRow[]
   let workspaceId: string
   let others: OtherWorkspace[] | null
@@ -301,7 +317,7 @@ export async function runLs(input: { workspace?: string, all?: boolean, port?: s
       fail(`the panel on ${runtime.url} is home-hosted ${runtime.version}, which cannot list servers from the CLI — restart it on this release`)
     if (answer.status !== 200)
       fail((answer.body as { message?: string } | null)?.message ?? `the panel answered ${answer.status}`)
-    const body = answer.body as { servers?: StateServer[], workspaceId?: string } | null
+    const body = answer.body as { servers?: StateServer[], workspaceId?: string, fileError?: string } | null
     const selected = workspace ?? body?.workspaceId
     if (typeof selected === 'string') {
       workspaceId = selected
@@ -312,11 +328,14 @@ export async function runLs(input: { workspace?: string, all?: boolean, port?: s
       const { workspacesPath } = await import('#src/helpers/paths')
       workspaceId = readDefaultWorkspaceId(workspacesPath)
     }
-    rows = (body?.servers ?? []).map(view => rowFromView(view, workspaceId))
+    if (!isServerList(body?.servers) || !workspaceId.trim())
+      fail('the panel did not return a server inventory')
+    rows = body.servers.map(view => rowFromView(view, workspaceId))
     // Only a pointer to more, so a panel that cannot answer it costs the line, never the list.
     const { readRuntime } = await import('#src/helpers/daemon')
     const current = readRuntime()
     const state = current === null ? null : await readPanelState(current, 2500)
+    fileError = body.fileError ?? state?.find(item => item.id === workspaceId)?.configError
     others = state === null ? null : liveOthers(state, workspaceId)
   }
   else {
@@ -332,10 +351,16 @@ export async function runLs(input: { workspace?: string, all?: boolean, port?: s
     }) ?? null
   }
 
+  if (fileError) {
+    refusal(inventoryWarning(workspaceId, fileError))
+    process.exitCode = 1
+  }
   if (input.json === true) {
-    printJson({ workspace: workspaceId, panelRunning: live, servers: rows, ...(others === null ? {} : { otherWorkspaces: others }) })
+    printJson({ workspace: workspaceId, panelRunning: live, servers: rows, otherWorkspaces: others ?? undefined, unreadableWorkspaces: fileError ? [workspaceId] : undefined })
     return
   }
+  if (rows.length === 0 && fileError)
+    return
   if (rows.length === 0) {
     process.stdout.write(`${dim(`no servers in workspace "${workspaceId}" — \`${invocation()} add <id> -- <command>\` declares one`)}\n`)
   }

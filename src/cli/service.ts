@@ -54,6 +54,7 @@ export interface ServiceSpec {
   entry: string[]
   home: string
   project: string
+  discoveryDir?: string
   pathEnv: string
   /** Where the panel's console goes when the manager has no journal of its own (launchd). */
   logFile: string
@@ -81,11 +82,14 @@ function systemdEnv(key: string, value: string): string {
  * Refuse a value that cannot be represented in the file. These come from argv/env, and a newline in
  * `--home` would inject a whole directive into a unit that starts at boot.
  */
-export function validateServiceSpec(spec: Pick<ServiceSpec, 'node' | 'entry' | 'home' | 'project' | 'pathEnv' | 'logFile' | 'user' | 'name'>): void {
+export function validateServiceSpec(spec: Pick<ServiceSpec, 'node' | 'entry' | 'home' | 'project' | 'discoveryDir' | 'pathEnv' | 'logFile' | 'user' | 'name'>): void {
+  if (spec.discoveryDir && !path.isAbsolute(spec.discoveryDir))
+    throw new Error('HHOSTED_DISCOVERY_DIR must be an absolute path')
   const values: Array<[string, string]> = [
     ['node', spec.node],
     ['home', spec.home],
     ['project', spec.project],
+    ['discovery directory', spec.discoveryDir ?? ''],
     ['PATH', spec.pathEnv],
     ['log file', spec.logFile],
     ['user', spec.user],
@@ -121,6 +125,7 @@ export function systemdUnit(spec: ServiceSpec): string {
     `ExecStart=${serviceArgv(spec).map(systemdWord).join(' ')}`,
     systemdEnv('HHOSTED_HOME', spec.home),
     systemdEnv('HHOSTED_PROJECT', spec.project),
+    ...(spec.discoveryDir ? [systemdEnv('HHOSTED_DISCOVERY_DIR', spec.discoveryDir)] : []),
     systemdEnv('PATH', spec.pathEnv),
     // Only the panel: it stops its own servers, and a persistent entry is meant to outlive it.
     'KillMode=process',
@@ -202,6 +207,7 @@ export function launchdPlist(spec: ServiceSpec): string {
     `    <string>${xml(spec.home)}</string>`,
     '    <key>HHOSTED_PROJECT</key>',
     `    <string>${xml(spec.project)}</string>`,
+    ...(spec.discoveryDir ? ['    <key>HHOSTED_DISCOVERY_DIR</key>', `    <string>${xml(spec.discoveryDir)}</string>`] : []),
     '    <key>PATH</key>',
     `    <string>${xml(spec.pathEnv)}</string>`,
     '  </dict>',
@@ -423,6 +429,7 @@ export async function currentSpec(entry: string, scope: ServiceScope): Promise<S
     entry: launch.args,
     home: dataRoot,
     project: projectDir,
+    ...(process.env.HHOSTED_DISCOVERY_DIR ? { discoveryDir: process.env.HHOSTED_DISCOVERY_DIR } : {}),
     pathEnv: servicePath(process.env.PATH ?? '', launch.command),
     logFile: daemonLogPath,
     scope,

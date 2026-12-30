@@ -192,6 +192,32 @@ describe('the run history', () => {
     expect(await service.runDetail('twice', 'nope')).toBeNull()
   })
 
+  it('never attributes a full tail of retry output to an older failure', async () => {
+    const { service } = await workspace([{ id: 'sync', args: ['-e', 'process.exitCode = 3'] }])
+    const first = await service.run('sync')
+    service.update('sync', { args: ['-e', 'console.log("retry\\n".repeat(5100))'] })
+    const retry = await service.run('sync')
+    const recent = await service.runDetail('sync', retry!.runId)
+    expect(recent?.truncated).toBe(true)
+    expect(recent?.lines[0]?.text).toBe('retry')
+    const older = await service.runDetail('sync', first!.runId)
+    expect(older?.run.outcome).toBe('failed')
+    expect(older?.lines).toHaveLength(0)
+  })
+
+  it('stops at the next start when the first end marker is missing', async () => {
+    const { service } = await workspace([{ id: 'sync', args: ['-e', 'console.log("first")'] }])
+    const first = await service.run('sync')
+    const file = service.logPath('sync')
+    const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n')
+    expect(lines.pop()).toContain(`run ${first!.runId} finished`)
+    fs.writeFileSync(file, `${lines.join('\n')}\n`)
+    service.update('sync', { args: ['-e', 'console.log("second")'] })
+    await service.run('sync')
+    const result = await service.runDetail('sync', first!.runId)
+    expect(result?.lines.map(line => line.text)).toEqual([expect.stringContaining(first!.runId), 'first'])
+  })
+
   it('keeps two runs apart even when one ends in the millisecond the next starts', async () => {
     const { service } = await workspace([{ id: 'fast', args: ['-e', 'console.log("hi")'] }])
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)

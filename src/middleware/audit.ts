@@ -7,6 +7,13 @@ import { guardIdentity, requestOrigin } from '#src/middleware/auth'
 import { localControlRefusal, localOrigin } from '#src/middleware/local-control'
 import { isRecord } from '#src/shared/shape'
 
+declare module 'hono' {
+  interface ContextVariableMap {
+    resolvedWorkspaceId?: string
+    createdServerId?: string
+  }
+}
+
 /** Reads by another verb, or a session's own housekeeping: recording them would only bury the changes. */
 const NOT_CHANGES = new Set(['POST /api/mcp', 'POST /_hh/mcp', 'POST /api/auth/logout', 'POST /api/backups/:name/test'])
 
@@ -43,8 +50,8 @@ export function createAudit(deps: { audit?: AuditLog, auth: AuthService, runtime
       at: new Date(started).toISOString(),
       ...origin,
       action,
-      workspace: c.req.query('workspace') || undefined,
-      id: targetOf(route, c.req.path),
+      workspace: c.get('resolvedWorkspaceId') ?? (c.req.query('workspace') || undefined),
+      id: c.get('createdServerId') ?? targetOf(route, c.req.path),
       fields: status < 400 && (c.req.method === 'PATCH' || c.req.method === 'PUT') ? await bodyKeys(c) : undefined,
       outcome,
       status,

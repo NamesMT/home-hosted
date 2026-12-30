@@ -33,6 +33,6 @@ export function readParentPanel(port: number, file: string = parentPanelPath): P
     store.load({ write: false })
     return store.servers.filter(server => server.enabled && server.port === port)
   })
-  const server = found.find(entry => entry.autostart) ?? found[0]
+  const server = found.length === 1 ? found[0] : undefined
   return server === undefined ? null : { home, server: server.id, autostart: server.autostart }
 }

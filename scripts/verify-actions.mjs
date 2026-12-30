@@ -29,7 +29,7 @@ const BASE = `http://127.0.0.1:${PORT}`
 const parent = process.env.HHOSTED_HOME || os.tmpdir()
 fs.mkdirSync(parent, { recursive: true })
 const HOME = fs.mkdtempSync(path.join(parent, 'hh-verify-'))
-const env = { ...process.env, HHOSTED_HOME: HOME, HHOSTED_PROJECT: HOME }
+const env = { ...process.env, HHOSTED_HOME: HOME, HHOSTED_DISCOVERY_DIR: path.resolve(HOME, 'panels'), HHOSTED_PROJECT: HOME }
 const ACCOUNT = 'verify'
 const SECRET = 'verify-secret-123456'
 /** `<id>:<secret>`, the bearer form of the account created below. */

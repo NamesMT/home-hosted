@@ -22,7 +22,8 @@ export function handleExit(ctx: ExitContext, persistent: PersistentEntries, entr
   if (entry.pid !== null)
     ctx.forgetSample(entry.pid)
   // A nanny's own exit code is only a mirror: the state file decides the reason.
-  if (isPersistentRun(entry))
+  const managedByNanny = isPersistentRun(entry)
+  if (managedByNanny)
     persistent.consumeExit(entry)
   const nannyExit = entry.nannyExit
   entry.nannyExit = null
@@ -34,8 +35,8 @@ export function handleExit(ctx: ExitContext, persistent: PersistentEntries, entr
   endProcessReadings(entry)
   // Health describes a process; kept, a crashed server whose port a stranger holds read as green.
   resetHealth(entry)
-  entry.exitCode = code
-  entry.exitSignal = signal
+  entry.exitCode = managedByNanny ? nannyExit?.code ?? null : code
+  entry.exitSignal = managedByNanny ? nannyExit?.signal ?? null : signal
 
   // Known exited: pids are recycled, and a record kept past its process is a false adoption waiting.
   forgetRecordedChild(ctx, entry, child.pid ?? null)
@@ -73,6 +74,8 @@ export function handleAdoptedExit(ctx: ExitContext, persistent: PersistentEntrie
   // A nanny that vanished while we watched still leaves the real exit behind.
   if (isPersistentRun(entry))
     persistent.consumeExit(entry)
+  entry.exitCode = entry.nannyExit?.code ?? null
+  entry.exitSignal = entry.nannyExit?.signal ?? null
   const ranForMs = entry.nannyExit?.runtimeMs ?? (entry.startedAt === null ? 0 : Date.now() - entry.startedAt)
   const detail = entry.nannyExit === null ? 'adopted process exited' : describeNannyExit(entry.nannyExit)
   entry.nannyExit = null
@@ -80,8 +83,6 @@ export function handleAdoptedExit(ctx: ExitContext, persistent: PersistentEntrie
   forgetRecordedChild(ctx, entry, adoptedPid)
   endProcessReadings(entry)
   resetHealth(entry)
-  entry.exitCode = null
-  entry.exitSignal = null
   if (!entry.removed) {
     ctx.options.history.record(entry.config.id, {
       type: 'exit',
@@ -119,12 +120,19 @@ function afterExit(ctx: ExitContext, entry: Entry, detail: string, ranForMs: num
     entry.status = 'backoff'
     entry.nextRetryAt = Date.now() + backoffMs
     ctx.log(entry, 'system', `restart ${entry.restarts}/${restart.maxRetries} in ${backoffMs}ms`)
-    entry.retryTimer = setTimeout(() => {
+    const retry = (): void => {
+      if (ctx.options.notifications.recoveryPaused(entry.config.id)) {
+        entry.nextRetryAt = ctx.options.notifications.snoozedUntil(entry.config.id) ?? Date.now()
+        entry.retryTimer = setTimeout(retry, 1000)
+        entry.retryTimer.unref()
+        return
+      }
       entry.retryTimer = null
       void ctx.start(entry.config.id, { retry: true }).catch((error: unknown) => {
         logger.error(`could not restart ${entry.config.id}`, error)
       })
-    }, backoffMs)
+    }
+    entry.retryTimer = setTimeout(retry, backoffMs)
     entry.retryTimer.unref()
   }
   else {

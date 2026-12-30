@@ -16,6 +16,8 @@ const configChangeSchema = lazy(() => type({
   'changes': type({ 'path': 'string', 'before?': 'unknown', 'after?': 'unknown' }).array(),
   /** The change this one undid. */
   'undoes?': 'string',
+  /** Effective paths before masking when a whole list was reordered. */
+  'affectedPaths?': 'string[]',
   /** The paths edited again since; undoing would discard that, so it is refused while there are any. */
   'changedSince': 'string[]',
 }).merge(actionOriginSchema).onDeepUndeclaredKey('ignore'))

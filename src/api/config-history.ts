@@ -51,15 +51,21 @@ function masked(value: unknown, path: readonly string[] = []): unknown {
 
 function list(log: ConfigChangeLog, files: Files): ConfigChange[] {
   const now = Object.fromEntries(Object.entries(files).map(([kind, content]) => [kind, content()]))
-  return log.all().filter(record => now[record.file] !== undefined).reverse().map(({ diffs, ...record }) => ({
-    ...record,
-    changes: diffs.map(diff => ({
-      path: diff.path.join('.'),
-      ...('before' in diff ? { before: masked(diff.before, diff.path) } : {}),
-      ...('after' in diff ? { after: masked(diff.after, diff.path) } : {}),
-    })),
-    changedSince: undoDiffs(now[record.file], splitReordered(diffs)).conflicts.map(path => path.join('.')),
-  }))
+  return log.all().filter(record => now[record.file] !== undefined).reverse().map(({ diffs, ...record }) => {
+    const effective = splitReordered(diffs)
+    return {
+      ...record,
+      ...(diffs.some(diff => diff.path.length === 1 && ['servers', 'jobs'].includes(diff.path[0]!))
+        ? { affectedPaths: effective.map(diff => diff.path.join('.')) }
+        : {}),
+      changes: diffs.map(diff => ({
+        path: diff.path.join('.'),
+        ...('before' in diff ? { before: masked(diff.before, diff.path) } : {}),
+        ...('after' in diff ? { after: masked(diff.after, diff.path) } : {}),
+      })),
+      changedSince: undoDiffs(now[record.file], effective).conflicts.map(path => path.join('.')),
+    }
+  })
 }
 
 export function createConfigHistoryRoute(deps: AppDeps, self: AppSelf) {

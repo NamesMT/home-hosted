@@ -8,25 +8,11 @@
 
 <sub>The harness for your servers — for you, and for the agents you work with.</sub>
 
-Point it at the things you run — a gateway, a media server, a bot, a database — and it starts them,
-watches them, restarts what dies, and shows you one page of what is going on. Split them into
-[workspaces](#-workspaces) when one panel holds more than one setup, and
-[bring your own UI](#-bring-your-own-ui-byou) when you want one that fits you exactly.
+[![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted) [![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted) [![CI](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml/badge.svg)](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml) [![License](https://img.shields.io/npm/l/home-hosted.svg)](https://github.com/NamesMT/home-hosted/blob/main/LICENSE) [![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
 
-It is also the one place that knows your servers, so a script — or a coding agent in a fresh session
-— can look instead of guess: **[`hh skills`](#-ai-agents-scripts-and-tools)** teaches them to.
-
-[![npm](https://img.shields.io/npm/v/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
-[![Downloads](https://img.shields.io/npm/dm/home-hosted.svg)](https://www.npmjs.com/package/home-hosted)
-[![CI](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml/badge.svg)](https://github.com/NamesMT/home-hosted/actions/workflows/quickcheck.yml)
-[![License](https://img.shields.io/npm/l/home-hosted.svg)](https://github.com/NamesMT/home-hosted/blob/main/LICENSE)
-[![Node](https://img.shields.io/node/v/home-hosted.svg)](https://nodejs.org)
-
-[🚀 Quick start](#-quick-start) · [🗂 Workspaces](#-workspaces) · [🧩 Servers](./docs/SERVERS.md) · [⏱ Jobs](./docs/JOBS.md) · [🤖 Agents & API](#-ai-agents-scripts-and-tools) · [✨ Features](#-features) · [🛠 CLI](#-cli) · [🔌 API](./docs/API.md) · [🔔 Notifications](./docs/NOTIFICATIONS.md) · [🌐 Dynamic DNS](./docs/DDNS.md) · [💾 Backups](#-backups) · [🔀 Reverse proxy](./docs/REVERSE_PROXY.md) · [🔐 Security](#-security) · [🎨 BYOU](#-bring-your-own-ui-byou) · [❓ FAQ](#-faq)
+[Quick start](#-quick-start) · [HTTPS](#-add-https) · [Agents](#-built-for-ai-agents) · [CLI](docs/CLI.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [FAQ](#-faq)
 
 </div>
-
----
 
 <div align="center">
 
@@ -37,21 +23,22 @@ you could build yourself — <a href="#-bring-your-own-ui-byou">BYOU</a>.</sub>
 
 </div>
 
----
+<a name="-why"></a>
+<a name="-features"></a>
+<a name="what-a-plain-supervisor-does-not-do"></a>
 
-## 🤔 Why?
+## ✨ Why home-hosted?
 
-Running services on a home server or dev box usually forces a bad trade-off:
+Give home-hosted the command you already run. It watches the process, keeps its logs and shows you what needs attention. Start with a single app or group a whole stack in a workspace.
 
-- 🧟 Ad-hoc `tmux` sessions and background processes that die on reboot — or get orphaned between
-  sessions when a coding agent starts them.
-- 📜 Hand-rolled systemd units, plus PM2, plus Caddy and DDNS scripts scattered across `/etc`.
-- 🐳 Heavy orchestrators — Kubernetes, Portainer, a full PaaS panel — that take over the machine when
-  you just want to run a few apps.
+- **Keep services running** through panel upgrades with `persistent: true`.
+- **Wait for a healthy database** before starting a dependent app.
+- **Publish a service** with automatic HTTPS and dynamic DNS.
+- **Trace a failure** through logs, health checks and resource history.
+- **Take your setup with you** with scheduled backups of configuration, secrets and declared data.
 
-🙂✨ home-hosted sits in the sweet spot: cross-platform, one `npx` command, no Docker, and no separate
-Caddy, DDNS or PM2 to babysit. A declared server comes back supervised, HTTPS-routed and backed up,
-and your agents get MCP, skills and OpenAPI to inspect and manage it.
+<details>
+<summary><b>How the panel, workspaces and processes fit together</b></summary>
 
 ```text
                    ┌──────────────────────────────────────┐
@@ -72,211 +59,7 @@ and your agents get MCP, skills and OpenAPI to inspect and manage it.
    └────────────┴────────────┴────────────┘
 ```
 
-|  |  |
-| --- | --- |
-| ❌ **"Is it still running?"** | Health, CPU/memory, uptime and live logs per server |
-| ❌ **Silent deaths** | Restarted automatically, and you are told — in the panel, Telegram or a webhook |
-| ❌ **Fragile reboots** | `autostart` brings the stack back; one `down` stops it all cleanly |
-| ❌ **"Move it to the new box"** | One archive — config, secret environment values and declared data — restored on a blank host |
-| ❌ **"Which servers exist?"** | One list, in one place — instead of every session rediscovering your machine |
-| ✅ **home-hosted** | Declare it once, watch it forever |
-
-It ships with **no servers configured**: a server is a command, its arguments and its environment.
-
-```json
-{ "id": "gateway", "command": "node", "args": ["server.js"], "port": 4000, "autostart": true }
-```
-
----
-
-## ⚡ Quick start
-
-```bash
-npx home-hosted            # start it (detached) and print the first-run sign-in
-npx home-hosted status     # where it is, what is running, the first-run sign-in until you change it
-npx home-hosted down       # stop the panel *and* everything it started
-```
-
-Open **<http://127.0.0.1:3999>** and sign in with what `up` printed — `sign in as default / <secret>`:
-account id `default`, that secret. Set your own under **Global settings → Authentication**. Then
-supervise something — **➕ Add server** in the panel, or:
-
-```bash
-npx home-hosted add web --port 4000 --secret-env DATABASE_URL -- node server.js   # declare it (panel up or not)
-npx home-hosted secret set web DATABASE_URL             # its secret, prompted without echo
-npx home-hosted start web                               # start it; waits until it answers on 4000
-npx home-hosted ls                                      # what this workspace declares
-```
-
-<sub>Needs Node 24+; the CLI refuses an older one and names the version it found. `pnpm dlx home-hosted …`
-works too.</sub>
-
-> [!IMPORTANT]
-> **Before you expose it beyond this machine**, set your own secret — until then it
-> refuses to bind past `127.0.0.1` — *then* bind to `lan` (UI, `settings.json`, or `up --host lan`).
-> **Treat an `admin` account as a shell on this machine.** [SECURITY.md](./docs/SECURITY.md).
-
-<details>
-<summary><b>📦 Install it instead of npx-ing it</b></summary>
-
-```bash
-npm install -g home-hosted      # or: pnpm add -g home-hosted
-hh up                           # `hh` is the short name for `home-hosted`
-```
-
-Everything it owns lives under `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`). Delete that and
-nothing of it is left behind.
-
 </details>
-
-### 📁 Keep a whole setup in a git repository
-
-Version-control what you run, and the next machine is a clone away.
-
-```bash
-npx home-hosted init            # every step has a default; --yes takes them all
-```
-
-The project's scripts all pass `--home ./state`, and its `.gitignore` commits the server definitions
-while keeping secrets, logs, TLS keys and archives local. Clone, `pnpm install`, `pnpm run up` — the
-same setup on any machine with Node (`pnpm up` is pnpm's own update command). Give each project its own
-panel port (`control.port`) so two can run side by side. Worked example:
-**[hhosted-ai-pack](https://github.com/NamesMT/hhosted-ai-pack)**.
-
-### 🧰 Start it at boot
-
-```bash
-hh service install              # a user service: systemd on Linux, launchd on macOS, Task Scheduler on Windows
-hh service install --system     # machine-wide, at boot (sudo / an administrator)
-hh service status               # installed? running?
-hh service uninstall
-```
-
-If the panel is already running, `hh down` first. On Linux, a user service waits for a login after a reboot unless you
-run `loginctl enable-linger`. Windows without an administrator, containers: [CLI.md](./docs/CLI.md#starting-at-boot).
-
-> [!CAUTION]
-> **Under Docker, set the working directory** (`-w`) or `HHOSTED_PROJECT`: relative paths in your
-> servers (`cwd`, `{projectDir}`, `dataEnvs`) resolve against it.
-
----
-
-## 🤖 AI Agents, scripts and tools
-
-The panel already holds what an agent would otherwise guess: which servers exist, their config, ports
-and status, and which process is a stray. Servers outlive the chat session that started them, so a
-fresh session picks up where the last one left off.
-
-<details>
-<summary><b>🤖 Teach the agents on this machine</b></summary>
-
-```bash
-home-hosted skills          # or: hh skills
-```
-
-Writes an [Agent Skills](https://agentskills.io) folder to `~/.agents/skills` (Codex, Cursor, Copilot,
-Gemini CLI, OpenCode, …) and `~/.claude/skills` (Claude Code), with the exact command that reaches
-*this* panel. `up` keeps it current; `skills uninstall` removes it. More: [CLI.md](./docs/CLI.md#skills).
-
-**A skill teaches; it does not limit access.** A shell with access to the panel home can use the
-owner CLI, including creating accounts. For a restricted agent, give it a scoped HTTPS connection
-instead and keep the panel home and owner shell out of reach ([security guide](./docs/SECURITY.md#agent-access)).
-
-</details>
-
-<details>
-<summary><b>🔌 Connect Claude Code, Codex or any MCP client</b></summary>
-
-One command prints the block your client reads:
-
-```bash
-home-hosted mcp --print-config --client claude --scope read,logs  # .mcp.json, plus the one-line `claude mcp add-json`
-home-hosted mcp --print-config --client codex --scope read,logs  # [mcp_servers.home-hosted] for ~/.codex/config.toml
-home-hosted mcp --print-config --scope read,logs                  # plain mcpServers JSON, for any other client
-```
-
-These entries are read-only. Omitting `--scope` grants every tool, including command execution.
-Add `lifecycle` for operations, or use HTTP with an account narrowed to named servers
-([SECURITY.md](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something)).
-
-An agent on another machine connects to `POST /api/mcp` with an account's bearer credential instead of a subprocess
-([API.md](./docs/API.md#mcp)). More: [CLI.md](./docs/CLI.md#mcp).
-
-</details>
-
-<details>
-<summary><b>⏱ See it work: a five-minute demo with a throwaway panel</b></summary>
-
-Choose an unused `./demo` directory and free ports. This panel starts in the background:
-
-```bash
-npx home-hosted --home ./demo up --port 6798
-npx home-hosted --home ./demo add demo --port 6791 -- node -e "setInterval(() => console.error('demo: cannot reach the database'), 1000)"
-npx home-hosted --home ./demo start demo          # never answers 6791, so it reports unhealthy
-```
-
-Hand an agent that panel, **read-only**, and ask it *"What is running, and why is the demo
-unhealthy?"*:
-
-```bash
-npx home-hosted --home ./demo mcp --print-config --client claude --scope read,logs   # or --client codex
-```
-
-A good answer names `demo`, quotes `demo: cannot reach the database`, and offers to restart it. With
-`read,logs` it cannot restart anything — that is the point of the first run. Then decide what it may do:
-
-```bash
-npx home-hosted --home ./demo account create agent --scope read,logs,lifecycle --servers demo
-```
-
-This creates a **separate HTTP credential**. It does not change the stdio entry. To use it, configure
-the client for this panel’s trusted HTTPS `/api/mcp` endpoint and supply the bearer through its
-secret store. `--servers demo` narrows direct starts, stops, restarts and deploys, not jobs or
-free-port. See [account limits](./docs/SECURITY.md#an-account-is-scoped-and-the-scopes-mean-something).
-
-When done, remove the client entry and run `npx home-hosted --home ./demo down` **before** deleting
-the demo directory.
-
-</details>
-
-Everything the panel does goes through one HTTP API — the stock UI is just one client of it. Get a
-credential, then use the API (loopback shown; use trusted HTTPS remotely). Supply `HHOSTED_TOKEN`
-privately in the environment as `monitor:<secret>` and keep shell tracing off:
-
-```bash
-home-hosted account create monitor --scope read,lifecycle   # prints the secret once
-# or `home-hosted account shared --create`: one account for every agent on this machine
-
-hh_api() {
-  test -n "$HHOSTED_TOKEN" || return 1
-  printf 'Authorization: Bearer %s\n' "$HHOSTED_TOKEN" | curl -q --noproxy 127.0.0.1 -NsS --fail-with-body -H @- -X "$1" "http://127.0.0.1:3999/api/$2"
-}
-hh_api GET state
-hh_api POST 'servers/gateway/restart?workspace=default'
-hh_api GET events      # live SSE
-```
-
-- **TypeScript:** `import { createClient } from 'home-hosted/client'` — a small client typed from the
-  panel's own routes, with the live event stream ([API.md](./docs/API.md#the-typescript-client)).
-- **Any other language:** `GET /openapi/spec.json` documents every route (browse at `/openapi/ui`), so an
-  OpenAPI generator gives you a typed client.
-- **Uptime monitors:** `GET /healthz` needs no credential and is `503` while any server needs attention.
-
-Every endpoint, SSE frame, error code and metric: **[API.md](./docs/API.md)**. An `admin` credential can
-run commands as the panel's user, so give a script the least `--scope` it needs.
-
----
-
-## ✨ Features
-
-### What a plain supervisor does not do
-
-| | |
-| --- | --- |
-| ♾️ **`persistent: true` survives the panel** | The entry runs under its own tiny supervisor (a **nanny**), so `down`, an upgrade or a crash leaves it serving; the next panel re-attaches |
-| 🔗 **`dependsOn` waits for *healthy*** | A dependent starts only once what it needs passes its health probe — a web app never binds before its database accepts connections |
-| 🔄 **`onPortConflict: follow`** | A program that restarts itself into a new process is recognised as the entry's own successor and taken over, instead of blocking on its own port |
-| 👻 **The orphan list** | A process this panel started that no entry owns any more is listed under **Servers** with a **Stop it** button. Nothing is killed on a guess |
 
 <details>
 <summary><b>📋 The full feature list</b></summary>
@@ -302,9 +85,182 @@ run commands as the panel's user, so give a script the least `--scope` it needs.
 
 </details>
 
----
+<a name="-cli"></a>
+
+## ⚡ Quick start
+
+**1. Run a web server.** With Node.js 24+ and port 4000 free, try this in Bash or PowerShell.
+
+```sh
+npx home-hosted up
+npx home-hosted add hello --port 4000 --autostart -- node -e "require('node:http').createServer((req,res)=>res.end('Hello from home-hosted')).listen(4000,'127.0.0.1')"
+npx home-hosted start hello
+```
+
+Open [the app](http://127.0.0.1:4000) to see **Hello from home-hosted**. Open [the panel](http://127.0.0.1:3999) with the credentials printed by `up`. Change the first-run secret under **Global settings → Authentication**.
+
+### 🌐 Add HTTPS
+
+**2. Give it a public address.** On a fresh setup, point your hostname at your public IP. Forward TCP **80 → 4480** and **443 → 4443** to this machine. Leave the panel and app ports private.
+
+<details>
+<summary><b>Changing public IP? Set up dynamic DNS with the CLI</b></summary>
+
+Home-hosted can keep the same hostname pointed at your home IPv4 address. Here’s an example for a domain managed by Cloudflare.
+
+**Before storing credentials**, set a private, persistent `HHOSTED_DDNS_SECRET` in the panel’s environment and restart the panel with it. The built-in key offers no protection. On the fresh demo, `npx home-hosted down` followed by `npx home-hosted up` restarts the panel and its autostart service.
+
+Create a Cloudflare API token scoped to your zone with **Zone → DNS → Edit** and **Zone → Zone → Read**. Replace the hostname below. Enter the token at the hidden prompt and press Enter to skip the legacy email and key.
+
+```sh
+npx home-hosted ddns account cf --provider cloudflare
+npx home-hosted ddns credentials cf
+npx home-hosted ddns add hello.example.org --account cf
+npx home-hosted ddns on
+npx home-hosted ddns status
+```
+
+This enables updates for the whole workspace. Wait for the A record to resolve to your public IPv4 address before continuing. DDNS still needs the IPv4 port forwarding above.
+
+For dual stack, first verify the proxy is reachable over IPv6 on ports 80 and 443. Then run `npx home-hosted ddns settings --ipv6 on` and `npx home-hosted ddns edit hello.example.org --types A,AAAA`. [IPv6 and other providers](docs/DDNS.md)
+
+</details>
+
+Replace the email and hostname below. **This route is public** so use the demo or an app intended for public access.
+
+```sh
+npx home-hosted proxy install
+npx home-hosted proxy on --email you@example.org --http-port 4480 --https-port 4443
+npx home-hosted proxy add hello --host hello.example.org --server hello
+```
+
+Once Caddy obtains the certificate, open **https://hello.example.org** with your hostname. You should see the same greeting over HTTPS.
+
+[Proxy guide](docs/REVERSE_PROXY.md) · [Restrict access](docs/REVERSE_PROXY.md#who-may-open-an-app) · [Real example with y3p](https://y3p.app/server#with-home-hosted)
+
+<details>
+<summary><b>Check HTTPS or remove the demo</b></summary>
+
+Run `npx home-hosted proxy ls` to check the route and certificate. If the hostname fails, check DNS and port forwarding first.
+
+These commands remove the demo route, stop the service and delete its definition and logs.
+
+```bash
+npx home-hosted proxy rm hello --yes
+npx home-hosted rm hello --yes
+```
+
+These commands leave the proxy and DDNS running. Stop tracking the demo with `npx home-hosted ddns rm hello.example.org` (substitute your hostname) and delete its record at your DNS provider if no longer needed. Remove the router forwards if you no longer need them.
+
+</details>
+
+<details>
+<summary><b>📦 Install it instead of npx-ing it</b></summary>
+
+```bash
+npm install -g home-hosted      # or: pnpm add -g home-hosted
+hh up                           # `hh` is the short name for `home-hosted`
+```
+
+Panel state lives under `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`). Boot services and installed agent skills live separately.
+
+Use `hh --help` or `hh <command> --help`. [CLI reference](docs/CLI.md) · [JSON and exit codes](docs/CLI.md#for-scripts) · [Upgrading](docs/CLI.md#upgrading)
+
+</details>
+
+<details>
+<summary><b>📁 Keep your setup in a Git repository</b></summary>
+
+Version-control what you run, and the next machine is a clone away.
+
+```bash
+npx home-hosted init            # every step has a default; --yes takes them all
+```
+
+The project's scripts all pass `--home ./state`, and its `.gitignore` commits the server definitions
+while keeping secrets, logs, TLS keys and archives local. Clone, `pnpm install`, `pnpm run up` — the
+same setup on any machine with Node (`pnpm up` is pnpm's own update command). Give each project its own
+panel port (`control.port`) so two can run side by side. Worked example:
+**[hhosted-ai-pack](https://github.com/NamesMT/hhosted-ai-pack)**.
+
+</details>
+
+<details>
+<summary><b>🧰 Start the panel at boot</b></summary>
+
+```bash
+hh service install              # a user service: systemd on Linux, launchd on macOS, Task Scheduler on Windows
+hh service install --system     # machine-wide, at boot (sudo / an administrator)
+hh service status               # installed? running?
+hh service uninstall
+```
+
+If the panel is already running, `hh down` first. On Linux, a user service waits for a login after a reboot unless you
+run `loginctl enable-linger`. Windows without an administrator, containers: [CLI.md](./docs/CLI.md#starting-at-boot).
+
+</details>
+
+> [!CAUTION]
+> **Under Docker, set the working directory** (`-w`) or `HHOSTED_PROJECT`: relative paths in your
+> servers (`cwd`, `{projectDir}`, `dataEnvs`) resolve against it.
+
+<a name="-ai-agents-scripts-and-tools"></a>
+
+## 🤖 Built for AI agents
+
+Run `npx home-hosted skills` to [teach local agents](docs/CLI.md#skills) to find panels, inspect services and diagnose failures. Any harness can use the CLI, HTTP API or MCP.
+
+> Try asking “Which workspace owns port 4000? Check its logs and health without changing anything.”
+
+**A skill grants no isolation.** Omitting `--scope` from local MCP enables every tool, including command execution. For restricted access, keep the owner shell and panel files out of reach and use a scoped account.
+
+<details>
+<summary><b>Inspect, preview and verify from the terminal</b></summary>
+
+With the CLI installed globally, start with the services that need attention. Specify the workspace when names repeat.
+
+```sh
+hh status --attention --json
+hh diagnose web -w media --json
+hh edit web -w media --set port=6832 --dry-run --summary
+```
+
+Compare the saved and proposed values before asking for approval. On a CLI and panel that support guarded edits, repeat the approved edit with `--if-preview <previewId> --json` in place of the preview flags. If it no longer matches, review a fresh preview. Check `diagnose` again for pending restarts. Use the returned `changeId` to find the exact edit in `hh history ls --server web -w media`.
+
+</details>
+
+<details>
+<summary><b>🔌 Connect Codex, Claude Code or another MCP client</b></summary>
+
+For a read-only MCP connection, print the configuration for your client:
+
+```bash
+hh mcp --print-config --client codex --scope read,logs
+hh mcp --print-config --client claude --scope read,logs
+```
+
+For restricted agents,
+use [MCP over HTTPS](./docs/API.md#for-an-ai-agent) with a scoped account and keep the owner shell
+and panel home out of reach. [Try the five-minute demo](./docs/CLI.md#try-mcp-on-a-throwaway-panel).
+
+</details>
+
+<details>
+<summary><b>🔧 Use the API, TypeScript client or health endpoint</b></summary>
+
+Scripts can use the [HTTP API](./docs/API.md) or [TypeScript client](./docs/API.md#the-typescript-client).
+For uptime checks, `GET /healthz` needs no credential and returns `503` when a server needs attention.
+
+</details>
+
+<a name="-servers"></a>
 
 ## 🗂 Workspaces
+
+A server is a command, its arguments and its environment. A job runs to completion. Workspaces let you reuse names like `web` across projects.
+
+<details>
+<summary><b>🗂 Workspaces and file locations</b></summary>
 
 A workspace owns its servers, secrets, logs and settings; listener, auth, backups, TLS and UI stay
 panel-wide. The first boot creates `default`. A server id is unique only inside its workspace. A
@@ -316,9 +272,6 @@ Each workspace has its own **Overview**, **Servers**, **Logs** and **Settings** 
 and proxy pages apply on **Save** (a "Pending save" badge marks them; the proxy's engine buttons act at
 once), and leaving with unsaved edits asks first. List fields take one entry per line.
 
-<details>
-<summary><b>🗂 What lives where</b></summary>
-
 | | |
 | --- | --- |
 | panel-wide — `$HHOSTED_HOME/.hh/` | `settings.json` (listener, auth, TLS, host vitals, backups, proxy), `workspaces.json`, `.control-secrets.json` (account and token hashes, 0600), `.shared-credential` (what local agents sign in with, 0600), `.tls/`, `.ui/`, `.backups/`, `.logs/`, `.proxy/` (the engine and its state), `run.json` (the live panel, 0600), `.alerts/` (which panel alerts are standing, and the last seen access settings), `agent-skills.json` (the `skills --dir` directories `up` keeps current), `update-check.json` (the opt-in update check's last answer), `parent-panel.json` (the home of the panel that runs this one as a server) |
@@ -326,9 +279,8 @@ once), and leaving with unsaved edits asks first. List fields take one entry per
 
 </details>
 
----
-
-## 🧩 Servers
+<details>
+<summary><b>🧩 Server configuration</b></summary>
 
 Add one with **➕ Add server** — presets for Node, Python, Jellyfin, Minecraft, Gitea, MongoDB, Docker
 Compose and more fill the form — or write it into the workspace's `servers.config.json`:
@@ -337,10 +289,10 @@ Compose and more fill the form — or write it into the workspace's `servers.con
 {
   "id": "blog",
   "command": "node",
-  "args": ["server.js", "--port", "{port}"],
+  "args": ["server.js", "--host", "{host}", "--port", "{port}"],
   "cwd": "./apps/blog",
   "port": 8080,
-  "bind": "lan",
+  "bind": "local",
   "autostart": true,
   "dataEnvs": { "DATA_DIR": "{projectDir}/data/blog" }
 }
@@ -352,49 +304,43 @@ Compose and more fill the form — or write it into the workspace's `servers.con
   program reads it as `{host}`.
 - `dataEnvs` sets an environment variable *and* marks that directory for backups.
 
+For a secret, declare its name with `--secret-env DATABASE_URL` when adding the server, then run `hh secret set blog DATABASE_URL` to enter the value without echoing it.
+
 **Every field, placeholder and port-conflict policy, plus Docker Compose and persistent entries:
 [SERVERS.md](./docs/SERVERS.md).**
 
----
+</details>
 
-## 🛠 CLI
+<details>
+<summary><b>🗓 Jobs and scheduling</b></summary>
 
-`home-hosted <command>` (or `hh`). `<command> --help` prints what it takes; behaviour in depth:
-[CLI.md](./docs/CLI.md).
+For a nightly library scan, create a job with a cron schedule. If a run fails, select the most recent failure even after a successful retry, or pass a specific run ID.
 
-| command | |
-| --- | --- |
-| `home-hosted up` / `down` / `restart [<id>]` | start the panel detached; stop it and everything it started; restart it, or one server |
-| `home-hosted status` | running? where? every server, what needs attention and why; paths and local API access |
-| `home-hosted doctor` | something is wrong: what, and what fixes each problem; reads only ([more](./docs/CLI.md#when-something-is-wrong)) |
-| `home-hosted add <id> -- <command…>` / `ls [--all] [--port <n>]` | declare a server, or list one workspace's or every one's, or who has a port — with the panel up or down |
-| `home-hosted show <id> [--events <n>]` / `edit <id> --set key=value` / `rm <id>` | read (with its health and past events), change any field of, or remove a server — with the panel up or down |
-| `home-hosted workspace ls\|add\|rename\|rm` | manage workspaces |
-| `home-hosted start` / `stop` / `free-port <id>` | one server, leaving the panel up (`--json` for its state after) |
-| `home-hosted snooze <id> 2h\|off` | silence one server's alerts for a while |
-| `home-hosted secret set\|unset\|ls <id> [NAME]` | a server's or job's secret environment; never prints a value (`set --declare` adds a new name) |
-| `home-hosted import pm2\|compose <file>` | carry a pm2 ecosystem or a compose stack in as entries |
-| `home-hosted deploy <id>` / `deploy-hook <id>` / `job ls\|run\|log` | run an entry's deploy steps and wait until it is healthy; run them on every push; list, run or read scheduled jobs |
-| `home-hosted proxy ls\|add\|edit\|rm\|on\|off` | the HTTPS reverse proxy: its routes and their certificates, its engine ([more](./docs/CLI.md#reverse-proxy)) |
-| `home-hosted history ls\|undo` | what changed in the config and by whom; take one change back ([more](./docs/CLI.md#undoing-a-config-change)) |
-| `home-hosted logs [<id>]` / `usage [<id>]` | the panel's console, one server's log or every log (`--all`, `--search`, `--stream`, `--since`); CPU and memory per server, or one server's history |
-| `home-hosted backup` | `list`, `create`, `restore`, `test` (would an archive restore?) — works with the panel stopped |
-| `home-hosted account` | accounts for people and scripts, without a browser |
-| `home-hosted migrate` / `init` | bring configs up to this release; scaffold a project |
-| `home-hosted ui-switch` / `ui-update` / `ui-revert` | install, update or remove a custom UI |
-| `home-hosted setup-temp` / `service` | CPU temperature on WSL2; start the panel at boot |
-| `home-hosted skills` | install, refresh, export or remove the agent skill (`skills status`, `skills uninstall`, `--target`, `--dir`, `skills export`) |
-| `home-hosted mcp` | serve the panel to an AI tool as an MCP server over stdio (`--print-config`, `--scope`) |
+```bash
+npx home-hosted job runs scan --json
+npx home-hosted job log scan --run last-failed --json
+```
 
-`--json` prints one document. Scripting rules and exit codes: [CLI.md](./docs/CLI.md#for-scripts).
+[Job configuration and schedules](docs/JOBS.md) · [Notifications](docs/NOTIFICATIONS.md)
 
-**Upgrading:** a newer release reads an older config; `home-hosted migrate --dry-run` shows what it
-would change, and a config it cannot read stops `up` with the exact problem —
-[CLI.md](./docs/CLI.md#upgrading).
+</details>
 
----
+<details>
+<summary><b>🌐 Networking and HTTPS</b></summary>
 
-## 🔐 Security
+Use a separate hostname for each public service. Keep private tools behind [sign-in or network restrictions](docs/REVERSE_PROXY.md#who-may-open-an-app). To check the engine, run `npx home-hosted proxy status`. See the [HTTPS quick start](#-add-https).
+
+</details>
+
+<a name="-security"></a>
+<a name="-backups"></a>
+
+## 🔐 Security and recovery
+
+**Treat an administrator account as shell access to this machine.** Set your own secret before enabling LAN access with `up --host lan`. **Backups can contain credentials.** Protect the archive and keep its password separately.
+
+<details>
+<summary><b>Authentication and permissions</b></summary>
 
 **Safe out of the box.** The panel listens on `127.0.0.1` only, behind a secret generated on first
 start, and refuses to listen anywhere else — or to be served through its own reverse proxy — until
@@ -404,9 +350,10 @@ Use a long, unique secret: one of fewer than 8 characters is accepted, but every
 weak until you replace it. Account scopes, recovery and secret storage:
 **[SECURITY.md](./docs/SECURITY.md)**.
 
----
+</details>
 
-## 💾 Backups
+<details>
+<summary><b>Backups and restoration</b></summary>
 
 **Global settings → Backups** takes one `.zip` of the panel and the workspaces you pick — settings,
 servers, secrets, declared data — plain or AES-256, on a schedule or by hand, and puts it back.
@@ -420,7 +367,7 @@ Both work with the panel **stopped**. A server's code and its `envFile` are not 
 `global:secrets` carries the old machine's accounts. Item ids, encryption, schedules and what not to
 restore: **[BACKUPS.md](./docs/BACKUPS.md)**.
 
----
+</details>
 
 ## 🎨 Bring your own UI (BYOU)
 
@@ -430,8 +377,6 @@ takes a zip, `home-hosted ui-switch --asset noc-console` installs the NOC consol
 
 An agent can build the one you actually want: point it at
 **[UI_CREATION.md](./docs/UI_CREATION.md)**, which has a prompt to start from, the rules and a checklist.
-
----
 
 ## ❓ FAQ
 
@@ -472,8 +417,6 @@ Add that name to `control.allowedHosts` in `.hh/settings.json` (or **Global sett
 reached by IP). IPs and local names never need it.
 
 </details>
-
----
 
 ## 🗂 Working on it
 

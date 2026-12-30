@@ -517,7 +517,7 @@ const SECTIONS = [
         v-if="server.restartRequired"
         class="flex items-center justify-between gap-3 rounded-control border border-warn/25 bg-warn-soft px-3 py-2 text-2xs leading-4 text-warn"
       >
-        <span>{{ t('serverCard.restartRequiredHint') }}</span>
+        <span>{{ t('serverCard.restartRequiredHint') }} {{ server.restartFields?.join(', ') }}</span>
         <AppButton size="sm" :disabled="busy" @click="act('restart')">
           {{ t('serverCard.restartRequired') }}
         </AppButton>

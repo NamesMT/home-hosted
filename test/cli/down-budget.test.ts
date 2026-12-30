@@ -23,28 +23,27 @@ function entry(overrides: { command?: string, args?: string[], persistent?: bool
 
 describe('the time down gives the panel to stop', () => {
   it('keeps the old 20s as a floor', () => {
-    expect(shutdownBudgetMs([], false)).toBe(20_000)
-    expect(shutdownBudgetMs([entry()], false)).toBe(20_000)
+    expect(shutdownBudgetMs([])).toBe(20_000)
+    expect(shutdownBudgetMs([entry()])).toBe(20_000)
   })
 
   it('outlasts the slowest grace, since the panel stops entries concurrently', () => {
-    const budget = shutdownBudgetMs([entry({ stop: { graceMs: 30_000 } }), entry({ stop: { graceMs: 1000 } })], false)
+    const budget = shutdownBudgetMs([entry({ stop: { graceMs: 30_000 } }), entry({ stop: { graceMs: 1000 } })])
     expect(budget).toBeGreaterThan(32_000)
     expect(budget).toBeLessThan(60_000)
   })
 
   it('allows for a compose stack’s docker stop', () => {
-    expect(shutdownBudgetMs([entry({ command: 'docker', args: ['compose', 'up'] })], false)).toBeGreaterThan(120_000)
+    expect(shutdownBudgetMs([entry({ command: 'docker', args: ['compose', 'up'] })])).toBeGreaterThan(120_000)
   })
 
-  it('counts a persistent entry only when the panel is asked to stop it', () => {
+  it('allows the full grace when a direct run was edited to persistent', () => {
     const slow = entry({ persistent: true, stop: { graceMs: 60_000 } })
-    expect(shutdownBudgetMs([slow], false)).toBe(20_000)
-    expect(shutdownBudgetMs([slow], true)).toBeGreaterThan(62_000)
+    expect(shutdownBudgetMs([slow])).toBeGreaterThan(62_000)
   })
 
   it('is bounded', () => {
-    expect(shutdownBudgetMs([entry({ stop: { graceMs: 24 * 3600_000 } })], false)).toBe(10 * 60_000)
+    expect(shutdownBudgetMs([entry({ stop: { graceMs: 24 * 3600_000 } })])).toBe(10 * 60_000)
   })
 })
 
@@ -106,7 +105,7 @@ describe('a grace declared in the workspace defaults', () => {
     expect(result.complete, 'the fixture parses').toBe(true)
     expect(result.servers, 'the fixture declares one entry').toHaveLength(1)
     expect(result.servers[0]!.stop.graceMs, 'the defaults grace is resolved, as the panel resolves it').toBe(120_000)
-    expect(shutdownBudgetMs(result.servers, false), 'and the budget covers it').toBeGreaterThan(120_000)
+    expect(shutdownBudgetMs(result.servers), 'and the budget covers it').toBeGreaterThan(120_000)
   })
 
   it('reports an unreadable settings file as incomplete, so the budget widens', async () => {

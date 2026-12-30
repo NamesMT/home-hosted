@@ -33,13 +33,14 @@ function backupPassword(c: { req: { header: (name: string) => string | undefined
 }
 
 const backupQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam }).onUndeclaredKey('reject'))
-const serversListResponse = lazy(() => type({ 'workspaceId?': 'string', 'servers': serverViewSchema.array() }))
+const serversListResponse = lazy(() => type({ 'workspaceId?': 'string', 'servers': serverViewSchema.array(), 'fileError?': 'string' }))
 // A stored entry, as `POST /api/servers` answers it; an answer never rejects a newer field.
 const storedServerResponse = lazy(() => type({ server: serverSchema }).onDeepUndeclaredKey('ignore'))
 const idParam = lazy(() => type({ id: 'string >= 1' }))
 const controlJobResponse = lazy(() => type({ job: jobEntryViewSchema }))
 const controlJobPatch = lazy(() => type({ enabled: 'boolean' }).onUndeclaredKey('reject'))
 const controlStopResponse = lazy(() => type({ ok: 'boolean', stopped: 'boolean' }))
+const controlStartQuery = lazy(() => type({ 'requireRunningDependencies?': booleanParam }).merge(workspaceQuerySchema))
 const controlRunQuery = lazy(() => type({ 'detach?': booleanParam }).merge(workspaceQuerySchema))
 const controlJobLogQuery = lazy(() => type({ 'run?': 'string >= 1' }).merge(logPageQuerySchema).merge(workspaceQuerySchema))
 const restoreQuery = lazy(() => type({ 'password?': 'string', 'include?': 'string', 'exclude?': 'string', 'confirm?': booleanParam, 'name?': 'string', 'from?': 'string', 'server?': 'string', 'workspace?': workspaceIdSchema }).onUndeclaredKey('reject'))
@@ -85,10 +86,13 @@ export function createControlRoute(deps: AppDeps) {
         summary: 'Start one server, without a session (local token required)',
         responses: { 200: { description: 'Started', content: jsonBody(actionResultSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' }, 409: CANNOT_ACT },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', controlStartQuery),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.start(c.req.param('id'), localOrigin(c))
+        const result = await runtime.supervisor.start(c.req.param('id'), {
+          ...localOrigin(c),
+          requireRunningDependencies: c.req.valid('query').requireRunningDependencies === true,
+        })
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )
@@ -105,7 +109,7 @@ export function createControlRoute(deps: AppDeps) {
       validate('query', workspaceQuerySchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json({ workspaceId: runtime.id, servers: runtime.supervisor.views() })
+        return c.json({ workspaceId: runtime.id, servers: runtime.supervisor.views(), fileError: runtime.store.configError ?? undefined })
       },
     )
 
@@ -300,7 +304,9 @@ export function createControlRoute(deps: AppDeps) {
       validate('json', serverCreateSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json({ server: addServerEntry(runtime.store, c.req.valid('json')) }, 201)
+        const server = addServerEntry(runtime.store, c.req.valid('json'))
+        c.set('createdServerId', server.id)
+        return c.json({ server }, 201)
       },
     )
 
@@ -348,10 +354,13 @@ export function createControlRoute(deps: AppDeps) {
         summary: 'Restart one server, without a session (local token required)',
         responses: { 200: { description: 'Restarted', content: jsonBody(actionResultSchema) }, 403: FORBIDDEN, 404: { description: 'No such server' }, 409: CANNOT_ACT },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', controlStartQuery),
       async (c) => {
         const runtime = workspaceOf(c, deps)
-        const result = await runtime.supervisor.restart(c.req.param('id'), localOrigin(c))
+        const result = await runtime.supervisor.restart(c.req.param('id'), {
+          ...localOrigin(c),
+          requireRunningDependencies: c.req.valid('query').requireRunningDependencies === true,
+        })
         return c.json(actionAnswer(result), statusForAction(result))
       },
     )

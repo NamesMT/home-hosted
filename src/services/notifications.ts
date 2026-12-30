@@ -7,6 +7,14 @@ import { sendWebhook, targetProblem } from '#src/providers/webhook'
 import { AlertHold, isQuiet } from '#src/services/alert-hold'
 import { errorMessage } from '#src/shared/error-message'
 
+export function testTelegramMessage(): string {
+  return formatTelegramMessage('✅ home-hosted test', ['notifications are wired up correctly'])
+}
+
+export function testWebhookEvent() {
+  return { title: 'home-hosted test', message: 'notifications are wired up correctly', reason: 'test', serverId: '', label: '' }
+}
+
 export type NotificationReason = 'crash' | 'unhealthy' | 'forced-restart' | 'recovered' | 'restart-ok' | 'rss' | 'host' | 'host-recovered' | 'ddns' | 'ddns-error' | 'deploy' | 'job-failed' | 'backup-failed' | 'backup-recovered' | 'certificate-expiring' | 'certificate-renewed' | 'access' | 'quiet-summary'
 
 /** `unwanted`: no destination has this event switched on. */
@@ -219,8 +227,12 @@ export class NotificationService {
     return this.alerts.snoozedUntil(serverId)
   }
 
-  snooze(serverId: string, until: number): void {
-    this.alerts.snooze(serverId, until)
+  recoveryPaused(serverId: string): boolean {
+    return this.alerts.recoveryPaused(serverId)
+  }
+
+  snooze(serverId: string, until: number, pauseRecovery = false): void {
+    this.alerts.snooze(serverId, until, pauseRecovery)
   }
 
   /** Ends a snooze now; trouble that still stands is told. */
@@ -531,7 +543,7 @@ export class NotificationService {
     if (token === null)
       return { ok: false, error: 'no bot token configured for this destination' }
 
-    return sendTelegramMessage(token, chat, formatTelegramMessage('✅ home-hosted test', ['notifications are wired up correctly']))
+    return sendTelegramMessage(token, chat, testTelegramMessage())
   }
 
   /** A webhook probe, for a saved destination or an unsaved draft. */
@@ -540,13 +552,7 @@ export class NotificationService {
     if (problem !== null)
       return { ok: false, error: problem }
 
-    const result = await sendWebhook(target, {
-      title: 'home-hosted test',
-      message: 'notifications are wired up correctly',
-      reason: 'test',
-      serverId: '',
-      label: '',
-    })
+    const result = await sendWebhook(target, testWebhookEvent())
     if (id !== undefined)
       this.remember(id, result.ok ? 'test message sent' : result.error ?? 'test failed')
     return result

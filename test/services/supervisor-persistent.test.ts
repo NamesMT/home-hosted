@@ -217,7 +217,7 @@ describe.concurrent('persistent entries', () => {
 
     await supervisor.startAll({ autostartOnly: true })
 
-    expect(view(supervisor, 'keep').status).toBe('crashed')
+    expect(view(supervisor, 'keep')).toMatchObject({ status: 'crashed', exitCode: 3, exitSignal: null })
     expect(supervisor.logLines('keep').some(line => line.text.includes('while the panel was away with code 3'))).toBe(true)
     expect(readNannyState(nannyStatePath(nannyDir, 'keep'))).toBeNull()
   })
@@ -260,6 +260,18 @@ describe.concurrent('persistent entries', () => {
 
     expect(view(supervisor, 'keep').status).toBe('stopped')
     expect(view(supervisor, 'keep').pid).toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('reports the child signal instead of the nanny mirror code', async () => {
+    const { supervisor } = await makeSupervisor([persistentConfig({
+      args: ['-e', 'process.kill(process.pid, "SIGTERM")'],
+      health: { enabled: false },
+      restart: { maxRetries: 0, baseDelayMs: 50, factor: 2, maxDelayMs: 200, resetAfterMs: 60000 },
+    })])
+    onCleanup(() => supervisor.stopAll({ withPersistent: true }))
+    await supervisor.start('keep')
+    await waitFor(() => view(supervisor, 'keep').status === 'crashed')
+    expect(view(supervisor, 'keep')).toMatchObject({ exitCode: null, exitSignal: 'SIGTERM' })
   })
 
   it('surfaces a persistent entry\'s crash output, not only its exit code', async () => {

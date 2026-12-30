@@ -14,7 +14,7 @@ export interface DependencyContext extends Pick<SupervisorContext, 'log'> {
  * Starts this server's dependencies and waits until they are ready. Returns the id of one that cannot
  * start, or `null`; an up-but-unhealthy dependency is logged `starting anyway` rather than blocking.
  */
-export async function startDependencies(ctx: DependencyContext, entry: Entry, current: () => boolean): Promise<string | null> {
+export async function startDependencies(ctx: DependencyContext, entry: Entry, current: () => boolean, requireRunning = false): Promise<string | null> {
   if (entry.config.dependsOn.length === 0)
     return null
 
@@ -37,6 +37,8 @@ export async function startDependencies(ctx: DependencyContext, entry: Entry, cu
 
     // Start it only when it is not already on its way up, but always wait for readiness.
     if (target.status !== 'running' && target.child === null) {
+      if (requireRunning)
+        return dependency.id
       ctx.log(entry, 'system', `starting dependency "${dependency.id}" first`)
       // Not awaited outright: a stop of this entry must not wait out the dependency's own bootstrap.
       const started: { settled: boolean, result: StartResult | null } = { settled: false, result: null }

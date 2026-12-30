@@ -87,7 +87,9 @@ A value for an undeclared name is refused.
 ## Where a run's output and history go
 
 - **Output:** `<workspace>/.logs/jobs/<id>.log`, rotated by the workspace's log settings and written even when
-  `logs.persist` is off. Each run marks its start and end with its run id.
+  `logs.persist` is off. Each run marks its start and end with its run id. Run details search the latest 5,000 lines
+  of the job log. A long retry can push the failed run out of this window. Empty lines mean no output could
+  be attributed to that run. Check the recorded outcome and any spawn error separately.
 - **History:** `<workspace>/.state/jobs/<id>.runs.jsonl`, the last 50 runs. A run cut off by the panel stopping is
   **interrupted**. Over the API: `GET /api/jobs/:id/runs` and `GET /api/jobs/:id/runs/:runId`.
 - **Removing a job** stops a run in flight and deletes its history, log and secret values.

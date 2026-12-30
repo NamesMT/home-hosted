@@ -57,6 +57,8 @@ export function resolveSpawn(ctx: SupervisorContext, entry: Entry, withhold: rea
     HHOSTED_CONTROL_PORT: String(ctx.options.control.port),
     // So a panel run as a server can tell what brings it back after a reboot.
     HHOSTED_PANEL_HOME: dataRoot,
+    HHOSTED_PANEL_WORKSPACE: ctx.options.workspaceId,
+    HHOSTED_ENTRY_PORT: String(entry.config.port ?? ''),
   }
   // One absolute native path, so Windows never hands the process a mixed `D:\…\app/data`.
   for (const key of Object.keys(dataEnvs))

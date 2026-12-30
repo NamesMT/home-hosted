@@ -57,6 +57,33 @@ describe('ls with the panel up', () => {
     expect(both.stderr).toContain('--workspace')
   })
 
+  it('keeps last-known rows without claiming an invalid workspace is complete', async () => {
+    writeRuntime((await routes({
+      '/_hh/api/state': { body: { workspaces: [{ id: 'default', servers: [web], configError: 'bad config' }, { id: 'media', servers: [db] }] } },
+      '/_hh/servers': servers,
+    })).url)
+    for (const flags of [[], ['--all']]) {
+      const result = await runCli(['ls', ...flags, '--json'])
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('bad config')
+      const report = JSON.parse(result.stdout)
+      expect(report.unreadableWorkspaces).toEqual(['default'])
+      expect(report.servers[0].id).toBe('web')
+    }
+  })
+
+  it.each([{ inventory: undefined }, { inventory: [{ id: ' ' }] }])('rejects incomplete server inventory %j', async ({ inventory }) => {
+    writeRuntime((await routes({
+      '/_hh/api/state': { body: { workspaces: [{ id: 'default', servers: inventory }] } },
+      '/_hh/servers': { body: { workspaceId: 'default', servers: inventory } },
+    })).url)
+    for (const flags of [[], ['--all']]) {
+      const result = await runCli(['ls', ...flags, '--json'])
+      expect(result.status).toBe(1)
+      expect(result.stdout).toBe('')
+    }
+  })
+
   it('says an older panel cannot list every workspace', async () => {
     writeRuntime((await routes({})).url)
     const result = await runCli(['ls', '--all'])

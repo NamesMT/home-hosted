@@ -6,7 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { passed, problem, safeText, unchecked, warning } from '#src/cli/doctor/finding'
 import { invocation } from '#src/cli/io'
-import { panelProblems, reasonOf, serverNeedsAttention } from '#src/cli/panel-state'
+import { maskCommand, panelProblems, reasonOf, serverNeedsAttention } from '#src/cli/panel-state'
 import { sharedPorts } from '#src/config/parse'
 import { loadEnvFile, resolveEnvFilePath } from '#src/helpers/env-file'
 import { shellQuote } from '#src/helpers/shell'
@@ -46,13 +46,6 @@ export function probeCommand(command: string, cwd: string, projectDir: string, o
   const code = isPath && fs.existsSync(path.resolve(cwd, resolved)) ? 'EACCES' : 'ENOENT'
   const why = describeSpawnError(Object.assign(new Error(code), { code }), command, cwd)
   return { state: 'missing', why: maskCommand(why, command) }
-}
-
-/** A command line pasted into `command` can carry a token in its arguments. */
-function maskCommand(text: string, command: string): string {
-  const [first, ...rest] = command.trim().split(/\s+/)
-  // `KEY=value program` keeps nothing.
-  return rest.length === 0 && !first!.includes('=') ? text : text.replaceAll(command, first!.includes('=') ? '…' : `${first} …`)
 }
 
 export interface EntryProbe {
@@ -156,9 +149,7 @@ export function secretFindings(workspaces: readonly WorkspaceServers[], envNames
 export function attentionFindings(workspaces: readonly StateWorkspace[]): Finding[] {
   const flagged = workspaces.flatMap(workspace => workspace.servers.filter(serverNeedsAttention).map((server): Finding => {
     const state = server.status === 'running' ? 'unhealthy' : server.status ?? 'unknown'
-    // Masked before `reasonOf` cuts the line short.
-    const command = server.config?.command
-    const reason = reasonOf(command === undefined || typeof server.lastError !== 'string' ? server : { ...server, lastError: maskCommand(server.lastError, command) })
+    const reason = reasonOf(server)
     const where = at(workspace.id)
     const port = server.config?.port
     return problem('servers.attention', `${label(workspace.id, server.id)} is ${state}`, {
@@ -174,14 +165,14 @@ export function attentionFindings(workspaces: readonly StateWorkspace[]): Findin
   return findings.length > 0 ? findings : [passed('servers.attention', 'no running server, job or process needs attention')]
 }
 
-function otherProblem({ kind, workspaceId, id, message }: PanelProblem): Finding[] {
+function otherProblem({ kind, workspaceId, id, runId, message }: PanelProblem): Finding[] {
   const extra = { detail: safeText(message), workspace: workspaceId }
   const where = at(workspaceId)
   switch (kind) {
     case 'orphan':
-      return [warning('servers.orphans', `a process of the removed entry "${id}" still runs`, { ...extra, fix: 'stop it from the Servers page' })]
+      return [warning('servers.orphans', `a process of the removed entry "${id}" still runs`, { ...extra, fix: `${invocation()} stop ${shellQuote(id!)} --orphan${where}` })]
     case 'job-failed':
-      return [warning('servers.jobs', `job ${label(workspaceId, id!)} did not succeed`, { ...extra, fix: `${invocation()} job log ${id}${where}` })]
+      return [warning('servers.jobs', `job ${label(workspaceId, id!)} did not succeed`, { ...extra, fix: `${invocation()} job log ${id}${runId ? ` --run ${shellQuote(runId)}` : ''}${where}` })]
     case 'job-broken':
       return [problem('servers.jobs', `job ${label(workspaceId, id!)} cannot run`, { ...extra, fix: `${invocation()} job edit ${id}${where} --set <key>=<value>` })]
     // The config files have their own check.

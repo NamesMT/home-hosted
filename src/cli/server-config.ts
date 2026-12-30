@@ -6,9 +6,10 @@
  * config with the same schema, as `add` does. `edit` takes every field the API's patch takes.
  */
 import type { PatchFlags } from '#src/cli/patch-args'
-import type { HistoryEvent, ServerHistory } from '#src/shared/contracts'
+import type { DependencyView, HistoryEvent, ServerConfig, ServerHistory } from '#src/shared/contracts'
 import process from 'node:process'
 import { defineCommand } from 'citty'
+import { incidentResources, resourceLines } from '#src/cli/incident-resources'
 import { bold, confirmed, dim, fail, green, invocation, paint, printJson } from '#src/cli/io'
 import { answered, answeredAbout, panelApi } from '#src/cli/panel-api'
 import { isUnhealthy, oneLine, reasonOf, serverNeedsAttention } from '#src/cli/panel-state'
@@ -18,6 +19,7 @@ import { shellQuote } from '#src/helpers/shell'
 import { envSecretWarning, secretLookingEnv } from '#src/shared/env-secrets'
 import { errorMessage } from '#src/shared/error-message'
 import { originLabel } from '#src/shared/origin-label'
+import { plainText } from '#src/shared/plain-text'
 import { formatAgo, formatDateTimeIso, formatDuration, formatRatio } from '#src/shared/ui-format'
 
 const idArg = { type: 'positional', required: false, description: 'the server id' } as const
@@ -141,7 +143,7 @@ function liveLines(state: Record<string, unknown>, now: number, flag: string): s
   if (facts.length > 0)
     lines.push(facts.join(' · '))
   if (view.restartRequired === true)
-    lines.push(paint('33', `restart required: it runs with older settings — \`${invocation()} restart ${view.id}${flag}\``))
+    lines.push(paint('33', `restart required: it runs with older settings${view.restartFields?.length ? ` (${view.restartFields.join(', ')})` : ''} — \`${invocation()} restart ${view.id}${flag}\``))
   return lines
 }
 
@@ -152,9 +154,16 @@ interface ViewFields {
   status?: string
   health?: string
   stoppedByPanel?: boolean
+  exitCode?: number | null
+  exitSignal?: string | null
+  nextRetryAt?: number | null
   startedAt?: number | null
   unhealthySince?: number | null
   lastError?: string | null
+  recoveryPaused?: boolean
+  snoozedUntil?: number
+  panelStopAction?: 'stop' | 'leave-running'
+  restartFields?: string[]
   restartRequired?: boolean
   config?: { port?: number | null }
   history?: ServerHistory
@@ -163,14 +172,18 @@ interface ViewFields {
 /** Shown without `--events`, from the live view alone. */
 const EVENTS_SHOWN = 5
 
-export async function runShow(id: string, options: { workspace?: string, json?: boolean, events?: string }): Promise<void> {
+export async function runShow(id: string, options: { workspace?: string, json?: boolean, events?: string, diagnose?: boolean, resources?: boolean }): Promise<void> {
+  const command = options.diagnose ? 'diagnose' : 'show'
   const count = options.events === undefined ? null : readEventCount(options.events)
   const answer = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace } })
   let config: Record<string, unknown>
   let state: Record<string, unknown> | null = null
   let workspaceId = options.workspace
+  let dependencies: DependencyView[] | undefined
   if (answer !== null) {
-    const view = (await answeredAbout(answer, { kind: 'server', id, command: 'show' })).server as Record<string, unknown>
+    const body = await answeredAbout(answer, { kind: 'server', id, command })
+    const view = body.server as Record<string, unknown>
+    dependencies = body.dependencies as DependencyView[] | undefined
     config = view.config as Record<string, unknown>
     state = view
     const history = view.history as ServerHistory | undefined
@@ -183,7 +196,7 @@ export async function runShow(id: string, options: { workspace?: string, json?: 
     workspaceId = resolved
     const found = store.getServer(id)
     if (found === undefined)
-      fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command: 'show' })}`)
+      fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command })}`)
     config = found as unknown as Record<string, unknown>
   }
   const live = (state as ViewFields | null)?.history?.events ?? []
@@ -194,6 +207,77 @@ export async function runShow(id: string, options: { workspace?: string, json?: 
     const { workspacesPath } = await import('#src/helpers/paths')
     const owner = (state as ViewFields | null)?.workspaceId ?? (workspaceId === undefined || workspaceId.length === 0 ? readDefaultWorkspaceId(workspacesPath) : workspaceId)
     events = await recentEvents(id, owner, count, live)
+  }
+  if (options.diagnose) {
+    const view = state as ViewFields | null
+    const checks: string[] = []
+    if (!view) {
+      checks.push('Panel unavailable. Check panel status before diagnosing this server.')
+    }
+    else {
+      if (view.status === 'conflict')
+        checks.push('Check which process owns the configured port.')
+      if (view.status === 'stopped' && view.stoppedByPanel)
+        checks.push('The panel stopped this service after failed health checks. Review the probe and service logs before starting it again.')
+      if (view.status === 'crashed' || view.status === 'backoff')
+        checks.push('Check server logs around the last exit before retrying.')
+      if (isUnhealthy(view))
+        checks.push('Check the configured health probe against the running service.')
+      if (view.restartRequired)
+        checks.push('Review pending changes before restarting.')
+    }
+    if (dependencies?.some(entry => entry.disabled))
+      checks.push('A disabled dependency blocks startup. Review the dependency before restarting.')
+    if (dependencies?.some(entry => entry.status === 'missing'))
+      checks.push('Check missing dependency IDs in this workspace. Startup skips unknown IDs.')
+    if (dependencies?.some(entry => !entry.disabled && (serverNeedsAttention(entry) || entry.status === 'backoff')))
+      checks.push('Diagnose the failing dependencies in startup order before retrying this service.')
+    const unhealthySince = view && isUnhealthy(view) ? view.unhealthySince ?? undefined : undefined
+    const resources = options.resources
+      ? view ? await incidentResources(id, view.workspaceId ?? workspaceId, unhealthySince, live) : null
+      : undefined
+    const report = {
+      resources,
+      id,
+      workspaceId: view?.workspaceId ?? workspaceId,
+      panelAvailable: view !== null,
+      dependencies,
+      status: view?.status ?? null,
+      health: view?.status === 'running' ? view.health ?? null : null,
+      exitSignal: view?.status === 'crashed' || view?.status === 'backoff' ? view.exitSignal ?? undefined : undefined,
+      exitCode: view?.status === 'crashed' || view?.status === 'backoff' ? view.exitCode ?? undefined : undefined,
+      nextRetryAt: view?.status === 'backoff' && !view.recoveryPaused ? view.nextRetryAt ?? undefined : undefined,
+      unhealthySince,
+      stoppedByPanel: view?.status === 'stopped' && view.stoppedByPanel ? true : undefined,
+      attention: view ? serverNeedsAttention(view) : null,
+      lastError: view ? reasonOf(view) : null,
+      restartRequired: view ? view.restartRequired === true : null,
+      recoveryPaused: view?.recoveryPaused,
+      snoozedUntil: view?.snoozedUntil,
+      panelStopAction: view?.panelStopAction,
+      restartFields: view?.restartFields,
+      events: events.map(({ ts, type, outcome, actor, via }) => ({ ts, type, outcome, actor, via })),
+      checks,
+    }
+    if (options.json) {
+      printJson(report)
+      return
+    }
+    const lines = [label(id, report.workspaceId), report.status, report.health].filter(Boolean)
+    process.stdout.write(`${[
+      lines.join(' · '),
+      ...(report.exitSignal ? [`Exit signal: ${oneLine(plainText(report.exitSignal))}`] : []),
+      ...(report.exitCode !== undefined ? [`Exit code: ${report.exitCode}`] : []),
+      ...(report.nextRetryAt !== undefined ? [`Next retry: ${formatDateTimeIso(report.nextRetryAt)}`] : []),
+      ...(report.unhealthySince !== undefined ? [`Unhealthy since: ${formatDateTimeIso(report.unhealthySince)}`] : []),
+      ...(report.lastError ? [`Last error: ${report.lastError}`] : []),
+      ...(report.restartFields?.length ? [`Pending: ${report.restartFields.join(', ')}`] : []),
+      ...(dependencies ?? []).map(entry => ['Dependency', oneLine(plainText(entry.id)), entry.status, entry.health, entry.disabled && 'disabled', entry.stoppedByPanel && 'stopped by panel'].filter(Boolean).join(' · ')),
+      ...report.events.map(event => [formatDateTimeIso(event.ts), event.type, event.outcome, event.actor, event.via].filter(Boolean).map(value => oneLine(plainText(value!))).join(' ')),
+      ...(resources === undefined ? [] : resourceLines(resources)),
+      ...checks,
+    ].join('\n')}\n`)
+    return
   }
   if (options.json === true) {
     printJson({ ...(state === null ? { server: { id, config }, running: false } : { server: state }), ...(count === null ? {} : { events }) })
@@ -230,9 +314,9 @@ async function currentEntry(id: string, command: string, workspace?: string): Pr
 /** What the change means for the process: the panel's own `restartRequired` decides, not a guess from the keys. */
 async function afterEdit(id: string, workspace: string | undefined, flag: string): Promise<string> {
   const read = await panelApi('GET', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace } })
-  const view = read !== null && read.status < 300 ? read.body.server as { status?: string, restartRequired?: boolean } | undefined : undefined
+  const view = read !== null && read.status < 300 ? read.body.server as ViewFields | undefined : undefined
   if (view?.restartRequired === true)
-    return `the running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``
+    return `the running process keeps its old settings${view.restartFields?.length ? ` (${view.restartFields.join(', ')})` : ''} until \`${invocation()} restart ${id}${flag}\``
   if (view?.status === 'running' || view?.status === 'starting')
     return 'nothing the running process reads changed, so it needs no restart'
   if (view !== undefined)
@@ -240,50 +324,85 @@ async function afterEdit(id: string, workspace: string | undefined, flag: string
   return `a running process keeps its old settings until \`${invocation()} restart ${id}${flag}\``
 }
 
-export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean }): Promise<void> {
+export async function runEdit(id: string, flags: PatchFlags, options: { workspace?: string, json?: boolean, dryRun?: boolean, summary?: boolean, ifPreview?: string }): Promise<void> {
+  if (options.ifPreview !== undefined && (options.dryRun || !/^[a-f0-9]{64}$/.test(options.ifPreview)))
+    fail('--if-preview needs the previewId from an earlier dry run and cannot be used with --dry-run')
+  if (options.summary && !options.dryRun)
+    fail('--summary requires --dry-run')
   if (!hasPatchFlags(flags))
     fail(`nothing to change: pass --set key=value, --unset key, --deploy-step or --patch <file> — \`${invocation()} edit ${id} --set port=8081\``)
-  const current = await currentEntry(id, 'edit', options.workspace)
+  const preview = options.dryRun ? await (await import('#src/cli/offline-store')).openOfflineStore(options.workspace, { write: false }) : null
+  const current = preview ? preview.store.getServer(id) as Record<string, unknown> | undefined : await currentEntry(id, 'edit', options.workspace)
+  if (!current)
+    fail(`unknown server "${id}"${await declaredElsewhere({ kind: 'server', id, command: 'edit' })}`)
   const { SERVER_MERGE_KEYS } = await import('#src/config/patch')
   const built = buildPatch(flags, { current, mergeKeys: SERVER_MERGE_KEYS })
   if ('error' in built)
-    fail(built.error)
+    fail(options.summary ? 'Cannot parse the edit. Check --set key=value, --unset key and patch syntax.' : built.error)
   if ('id' in built.patch)
     fail('an id is the key, not a field: a server cannot be renamed by edit')
   const { serverPatchSchema } = await import('#src/shared/contracts')
   const checked = await validatePatch(serverPatchSchema, built)
   if ('error' in checked)
-    fail(`invalid change: ${checked.error}`)
+    fail(options.summary ? 'Invalid edit. Check the field names and value types.' : `invalid change: ${checked.error}`)
   const patch = checked.value as Record<string, unknown>
   const flag = options.workspace === undefined || options.workspace.length === 0 ? '' : ` -w ${options.workspace}`
   // `env` is sent whole, so only what this edit changed is worth a word.
   const before = (current.env ?? {}) as Record<string, unknown>
   const changedEnv = Object.fromEntries(Object.entries((patch.env ?? {}) as Record<string, unknown>).filter(([name, value]) => before[name] !== value))
-  if (options.dryRun === true) {
+  if (preview) {
     process.stderr.write(envSecretNote(id, changedEnv, null, flag))
-    printJson({ id, workspace: options.workspace ?? null, patch })
+    const { pendingRestartFields, restartRelevant } = await import('#src/services/supervisor/restart-required')
+    const { isDeepStrictEqual } = await import('node:util')
+    let proposed: ServerConfig
+    let previewId: string | undefined
+    try {
+      const result = preview.store.editServer(id, checked.value, { dryRun: true })
+      proposed = result.server
+      previewId = result.previewId
+    }
+    catch (error) {
+      fail(options.summary ? 'The proposed configuration failed server validation.' : errorMessage(error))
+    }
+    const changedFields = Object.keys(patch).filter(key => !isDeepStrictEqual(current[key], proposed[key as keyof ServerConfig]))
+    const nextStartFields = pendingRestartFields(proposed, restartRelevant(current as ServerConfig))
+    if (options.summary) {
+      const { beforeEdit, previewValues } = await import('#src/cli/edit-preview')
+      const values = previewValues(current as ServerConfig, proposed, changedFields)
+      const liveBefore = (await beforeEdit(preview.id, id))?.get(id) ?? null
+      printJson({ id, previewId, workspace: preview.id, liveBefore, changedFields, nextStartFields, values })
+      return
+    }
+    printJson({ id, previewId, workspace: preview.id, patch, changedFields, nextStartFields })
     return
   }
 
-  const live = await panelApi('PATCH', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace }, body: patch })
+  const live = await panelApi('PATCH', `/api/servers/${encodeURIComponent(id)}`, { query: { workspace: options.workspace, ifPreview: options.ifPreview }, body: patch })
   let server: Record<string, unknown>
+  let changeId: string | undefined
   if (live !== null) {
-    server = answered(live).server as Record<string, unknown>
+    if (options.ifPreview && live.status === 400 && live.body.message === 'validation failed')
+      fail('The panel rejected this guarded edit. Check the patch and panel version before retrying with --if-preview.')
+    const result = answered(live)
+    server = result.server as Record<string, unknown>
+    changeId = typeof result.changeId === 'string' ? result.changeId : undefined
   }
   else {
     const { openOfflineStore } = await import('#src/cli/offline-store')
-    const { store } = await openOfflineStore(options.workspace)
+    const { store, id: resolved } = await openOfflineStore(options.workspace)
     try {
-      server = store.updateServer(id, patch as never) as unknown as Record<string, unknown>
+      const result = store.editServer(id, patch as never, { ifPreview: options.ifPreview })
+      server = result.server as unknown as Record<string, unknown>
+      changeId = result.changeId
     }
     catch (error) {
       fail(errorMessage(error))
     }
-    await (await import('#src/cli/audit')).auditCli('edit', { workspace: options.workspace, id, fields: Object.keys(patch) })
+    await (await import('#src/cli/audit')).auditCli('edit', { workspace: resolved, id, fields: Object.keys(patch) })
   }
   process.stderr.write(envSecretNote(id, changedEnv, (server.secretEnv as string[] | undefined) ?? [], flag))
   if (options.json === true) {
-    printJson({ server })
+    printJson({ server, changeId })
     return
   }
   process.stdout.write(`${green('updated')} ${label(id, options.workspace)}: ${Object.keys(patch).join(', ')}\n`)
@@ -301,7 +420,7 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
   }
   else {
     const { openOfflineStore } = await import('#src/cli/offline-store')
-    const { store } = await openOfflineStore(options.workspace)
+    const { store, id: resolved } = await openOfflineStore(options.workspace)
     const entry = store.getServer(id)
     if (entry === undefined)
       fail(`unknown server "${id}" in ${store.path}${await declaredElsewhere({ kind: 'server', id, command: 'rm' })}`)
@@ -310,7 +429,7 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
     if (entry.persistent === true)
       fail(`"${id}" is persistent and may still be running without the panel — \`${invocation()} up\`, then remove it`)
     store.removeServer(id)
-    await (await import('#src/cli/audit')).auditCli('rm', { workspace: options.workspace, id })
+    await (await import('#src/cli/audit')).auditCli('rm', { workspace: resolved, id })
   }
   if (options.json === true) {
     printJson({ ok: true, id })
@@ -320,23 +439,40 @@ export async function runRm(id: string, options: { workspace?: string, yes?: boo
   process.stdout.write(`${dim(live === null ? 'its log files stay on disk' : 'its logs, history and secret values are gone; its data directories stay')}\n`)
 }
 
+export const diagnoseCommand = defineCommand({
+  meta: { name: 'diagnose' },
+  args: { id: idArg, workspace: workspaceArg, json: jsonArg, resources: { type: 'boolean' } },
+  run: async ({ args }) => {
+    const { id, workspace } = readRef(requireId(args.id, 'diagnose <id>'), args.workspace?.trim())
+    await runShow(id, { workspace, json: args.json === true, diagnose: true, resources: args.resources === true })
+  },
+})
+
 export const showCommand = defineCommand({
   meta: { name: 'show' },
-  args: { id: idArg, workspace: workspaceArg, events: { type: 'string', description: 'its last <n> events: starts, exits, crashes, health changes, deploys' }, json: jsonArg },
+  args: { id: idArg, workspace: workspaceArg, sources: { type: 'boolean' }, compare: { type: 'string' }, checkPath: { type: 'string' }, events: { type: 'string', description: 'its last <n> events: starts, exits, crashes, health changes, deploys' }, json: jsonArg },
   run: async ({ args }) => {
     const { id, workspace } = readRef(requireId(args.id, 'show <id>'), args.workspace?.trim())
+    if ([args.sources === true, args.compare !== undefined, args.checkPath !== undefined, args.events !== undefined].filter(Boolean).length > 1)
+      fail('choose only one of --sources, --compare, --check-path or --events')
+    if (args.sources || args.compare !== undefined)
+      return (await import('#src/cli/inspect')).inspectSaved(id, workspace, args.compare)
+    if (args.checkPath !== undefined)
+      return (await import('#src/cli/inspect')).checkPath(id, workspace, args.checkPath)
     await runShow(id, { workspace, json: args.json === true, events: args.events?.trim() })
   },
 })
 
 export const editCommand = defineCommand({
   meta: { name: 'edit' },
-  args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, ...deployStepArg, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
+  args: { 'id': idArg, 'workspace': workspaceArg, ...patchArgs, ...deployStepArg, 'if-preview': { type: 'string', description: 'save only if the reviewed previewId still matches' }, 'summary': { type: 'boolean' }, 'dry-run': { type: 'boolean', description: 'print the validated change, write nothing' }, 'json': jsonArg },
   run: async ({ args, rawArgs }) => {
     await runEdit(plainId(requireId(args.id, 'edit <id> --set key=value'), 'edit', ' --set key=value'), patchFlagsFrom(rawArgs, args.patch), {
       workspace: args.workspace?.trim(),
       json: args.json === true,
       dryRun: args['dry-run'] === true,
+      summary: args.summary === true,
+      ifPreview: args['if-preview'],
     })
   },
 })

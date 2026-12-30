@@ -251,7 +251,7 @@ async function clearBuffer(): Promise<void> {
           The config on disk is not what this process is running: a save writes config only. The
           restart button below is the fix.
         -->
-        <span v-if="server.restartRequired" class="chip chip--warn" title="the command, args, environment, port or a stop setting changed since this process started">
+        <span v-if="server.restartRequired" class="chip chip--warn" :title="server.restartFields?.join(', ') || 'the config changed since this process started'">
           restart to apply
         </span>
         <HealthChip :health="server.health" />

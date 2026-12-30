@@ -36,7 +36,7 @@ export async function cliPanelFixture() {
     control: { port: controlPort, host: 'local' },
   }, null, 2))
 
-  function runCli(args: string[]): Promise<{ status: number | null, stdout: string, stderr: string }> {
+  function runCliWithInput(args: string[], input?: string): Promise<{ status: number | null, stdout: string, stderr: string }> {
     return new Promise((resolve) => {
       const [executable, ...argv] = cliArgv(args)
       const child = spawn(executable, argv, {
@@ -53,6 +53,7 @@ export async function cliPanelFixture() {
       child.stderr.on('data', (chunk: string) => {
         stderr += chunk
       })
+      child.stdin.end(input)
       child.once('close', status => resolve({ status, stdout, stderr }))
     })
   }
@@ -156,5 +157,6 @@ export async function cliPanelFixture() {
     return { pid: child.pid, startedAt: Date.now() - 3600_000 }
   }
 
-  return { home, controlPort, runCli, servers, panel, routes, writeRuntime, recycledPid }
+  const runCli = (args: string[]) => runCliWithInput(args)
+  return { home, controlPort, runCli, runCliWithInput, servers, panel, routes, writeRuntime, recycledPid }
 }

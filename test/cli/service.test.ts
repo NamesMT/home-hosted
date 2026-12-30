@@ -32,6 +32,12 @@ const spec: ServiceSpec = {
   name: 'home-hosted',
 }
 
+it('keeps the discovery directory in boot environments', () => {
+  const custom = { ...spec, discoveryDir: '/home/me/a & b' }
+  expect(systemdUnit(custom)).toContain('HHOSTED_DISCOVERY_DIR=/home/me/a & b')
+  expect(launchdPlist(custom)).toContain('<string>/home/me/a &amp; b</string>')
+})
+
 describe('the installed CLI path', () => {
   it('follows an upgraded workspace link after the old store directory is removed', () => {
     const root = scratch()

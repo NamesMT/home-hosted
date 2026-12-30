@@ -19,6 +19,25 @@ describe('restartRequired', () => {
     health: { enabled: false },
   })
 
+  it.each([[false, 'dispose'], [true, 'dispose'], [false, 'stopAll'], [true, 'stopAll']] as const)('stops a run when persistence changes from %s via %s', async (persistent, action) => {
+    const { supervisor, store } = await makeSupervisor([{ ...base(), persistent }])
+    try {
+      await supervisor.start('web')
+      await waitForStatus(supervisor, 'web', 'running')
+      expect(view(supervisor, 'web').panelStopAction).toBe(persistent ? 'leave-running' : 'stop')
+      store.updateServer('web', { persistent: !persistent })
+      expect(view(supervisor, 'web').panelStopAction).toBe('stop')
+      const pid = view(supervisor, 'web').pid!
+      await supervisor[action]()
+      expect(() => process.kill(pid, 0)).toThrow()
+      expect(view(supervisor, 'web').panelStopAction).toBeUndefined()
+      expect(view(supervisor, 'web').status).toBe('stopped')
+    }
+    finally {
+      await supervisor.stopAll({ withPersistent: true })
+    }
+  })
+
   it('is false while the running config is the current one', async () => {
     const harness = await makeSupervisor([base()])
     await harness.supervisor.start('web')
@@ -36,6 +55,19 @@ describe('restartRequired', () => {
     harness.store.updateServer('web', { args: ['-e', 'setInterval(() => {}, 2000)'] })
 
     expect(requiresRestart(harness.supervisor), 'the running process still has the old args').toBe(true)
+  })
+
+  it('reports only pending field names across edits and reversions', async () => {
+    const { supervisor, store } = await makeSupervisor([{ ...base(), env: { A: 'old', B: 'old' } }])
+    await supervisor.start('web')
+    await waitForStatus(supervisor, 'web', 'running')
+    store.updateServer('web', { env: { B: 'two', A: 'one' }, label: 'live' })
+    store.updateServer('web', { persistent: true })
+    expect(view(supervisor, 'web').restartFields).toEqual(['env', 'persistent'])
+    store.updateServer('web', { persistent: false })
+    expect(view(supervisor, 'web').restartFields).toEqual(['env'])
+    store.updateServer('web', { env: { B: 'old', A: 'old' } })
+    expect(view(supervisor, 'web').restartFields).toBeUndefined()
   })
 
   it('is false again after the restart it asked for', async () => {

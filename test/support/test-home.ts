@@ -23,6 +23,7 @@ function ownDirectory(prefix: string): string {
 
 const home = ownDirectory('hh-test-home-')
 process.env.HHOSTED_HOME = home
+process.env.HHOSTED_DISCOVERY_DIR = path.join(home, 'panels')
 afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })

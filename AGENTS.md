@@ -9,28 +9,10 @@ clients of it. pnpm; user docs in `README.md` and `docs/`.
 Read when you need it:
 
 - [ARCHITECTURE.md](.agentDocs/ARCHITECTURE.md): what each module owns, and where each feature starts.
-- [GOTCHAS.md](.agentDocs/GOTCHAS.md): traps already paid for. **Read the section for the area you touch.**
+- [GOTCHAS.md](.agentDocs/GOTCHAS.md): check when changing access limits, process ownership, restores or proxy routing.
 - [READINGS.md](.agentDocs/READINGS.md): metrics and gauges.
 - [COMPATIBILITY.md](.agentDocs/COMPATIBILITY.md): configs, API changes and migrations.
 - [RELEASING.md](.agentDocs/RELEASING.md) and [UPGRADING.md](.agentDocs/UPGRADING.md): releases and upgrade notes.
-
-## Layout
-
-| Path | Owns |
-| --- | --- |
-| `src/cli.ts`, `src/cli/*` | the CLI; one lazy-loaded module per command. `--home`/`--project` are applied before any `#src` path module loads |
-| `src/index.ts` | `runControlPlane()`: the only wiring, except `src/cli/backup-offline.ts`'s smaller graph for `backup` with no panel running |
-| `src/app.ts` | the Hono root, one chained expression (that keeps `AppType` typed). Host guard → `/_hh` + `/_acme` (own auth) → `/api/*` auth and scope guards → routes |
-| `src/api/*` | one route factory per URL group |
-| `src/services/*` | stateful orchestration; `panel` holds one `WorkspaceRuntime` per workspace |
-| `src/providers/*` | stateless leaves returning plain data |
-| `src/config/*` | settings/workspace stores, parsing, patches, migrations, secrets |
-| `src/helpers/*` | cross-layer utilities, below `services`/`api`/`cli`. Look here before writing one |
-| `src/middleware/*` | host guard, auth, token scopes, audit, body limit, `loopback` (what counts as "this machine") |
-| `src/mcp/*` | the MCP server, no Node imports. Transports: `src/api/mcp.ts` (HTTP), `src/cli/mcp.ts` (stdio) |
-| `src/shared/*` | the only code both the panel and the UIs import. Imports flow into it, never out. **No Vue, no `node:`** |
-| `uis/<name>/` | Vite + Vue UIs: `stock` ships in the package, `noc-console` is a release asset |
-| `uis/shared/` | Vue code every UI here needs, as `@ui-shared/*`. Not a UI: no `vite.config.ts`, no `tsconfig.json`, no text a person reads |
 
 ## What a change also touches
 
@@ -41,21 +23,22 @@ Tests mirror the source path under `test/`; `test/api/fixture.ts` builds a full 
 | an API route | schemas in `src/shared/contracts/`; `describeRoute` + `jsonBody`; its scope in `src/middleware/token-scope.ts`; a new error code in `src/shared/error-codes.ts`; then `pnpm run docs:api` |
 | a server field | `serverSchema` **and** its patch schema; merge keys in `src/config/patch.ts` if nested; `uis/stock/src/components/server/` and `uis/noc-console/src/lib/serverForm.ts`; `docs/SERVERS.md` |
 | a panel/workspace setting | schema + patch; a new group also in `src/services/config-undo.ts`; the store (`src/config/settings.ts` or `store.ts`); the view in `src/services/state.ts`; `uis/stock/src/components/settings/settingsForm.ts` and `uis/noc-console/src/views/*SettingsView.vue` |
-| a CLI command | `src/cli.ts` (`subCommands`, help text); `docs/CLI.md` and the README table; the agent skill (`src/helpers/agent-skill.ts`) if it names the command |
+| a CLI command | `src/cli.ts` (`subCommands`, help text); `docs/CLI.md`; the agent skill (`src/helpers/agent-skill.ts`) if it names the command |
 | an MCP tool | `MCP_TOOLS` in `src/mcp/tools.ts`; the tool list in `docs/CLI.md#mcp` |
-| a workspace config file | the backup capture, restore plan, selection tree and scope ids (GOTCHAS, Data) |
+| a workspace config file | the backup capture, restore plan, selection tree and scope ids |
 | the published client (`src/client.ts`) | `scripts/build-types.mjs`, `docs/API.md` |
 | a UI string | a row in `uis/stock/i18n/sheets/<key-prefix>.csv` with every language column, then `pnpm run build:locales`; noc-console is English-only and inline |
 
 ## State
 
-Everything lives in `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`, mode `0700`); the layout is in
+Panel state lives in `$HHOSTED_HOME/.hh` (default `~/.home-hosted/.hh`, mode `0700`); the layout is in
 [README.md](README.md#-workspaces). The package ships no servers: never commit a config, seed entry or
 path naming one.
 
 - **`src/helpers/paths.ts` resolves `dataRoot` once, at module load**, so a test cannot redirect it by
   setting `HHOSTED_HOME` in its own body. `test/support/test-home.ts` gives each test file a throwaway
   home first. A test that sets or deletes the variable itself restores it.
+- Local discovery uses a separate per-user registry. Isolate it in tests with `HHOSTED_DISCOVERY_DIR`.
 - **A caller that only reads a store loads it with `{ write: false }`.** A bare `load()` seeds every
   missing file, so a command that promises to look would create `.hh`.
 - **New directories under `.hh` go through `ensureStateDir()`** (`0700`), never a bare `mkdirSync`.
@@ -87,7 +70,8 @@ pnpm run verify:actions        # BUILT panel, every mutating action: after a req
 
 ## Rules
 
-These prevent real defects. Break one only with a reason in the commit message.
+Apply CLI directory flags before importing path-dependent modules. Keep Node and Vue out of
+`src/shared` and Node out of `src/mcp`.
 
 **API contract**
 - ArkType at every runtime boundary, declared as `lazy(() => type(...))` with no schema call at module
@@ -160,18 +144,9 @@ These prevent real defects. Break one only with a reason in the commit message.
 - A single on/off setting is a `ToggleSwitch`; a destructive action confirms in a `ConfirmButton`
   popover that names its cost.
 
-## How to work here
+## Verification and docs
 
-- **Check callers before changing anything**, and say so when the impact is unclear.
-- **Fix the class, not the instance**: one helper, one guard. Stay inside the task otherwise.
-- **Verify before claiming.** A new behaviour has a test you saw **fail without the change**; drive the
-  real thing when a stub cannot answer. Never write an identifier, hash, path or version from memory.
-- **Report risk with the change**, plus what you could not verify.
-- **Docs ship with the change**, in the same commit: `README.md`/`docs/` for anything a user sees, and a
-  section in `.agentDocs/UPGRADING.md` for anything someone must act on.
-- **Docs state facts, rules and actions, not the reasoning for them.** People and agents look things up there: put the answer
-  first, under a heading that names the question, one fact per bullet. Give a reason only when it changes what the reader does.
-  A question that sends an agent into `src/` or `dist/` is a gap in `docs/`, a route's `describeRoute` or the skill: fix it there.
-- **Conventional commits**: changelogen derives the changelog and the version from them.
-- **Concise.** A comment explains non-obvious intent in a line or two; the argument for a change goes
-  in the commit message, not the code.
+- Check callers. Reproduce a failing case before fixing it and test the real integration where needed.
+- Document user-visible changes in the same commit. Add upgrade steps to
+  [UPGRADING.md](.agentDocs/UPGRADING.md) when users must act.
+- Use conventional commits for changelogen. Report risks and anything unverified.

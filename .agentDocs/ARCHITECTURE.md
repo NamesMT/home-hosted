@@ -4,7 +4,10 @@ What each module owns, so a change lands in the right file. The rules are in [AG
 
 ## Layout
 
-`AGENTS.md` has the [folder table](../AGENTS.md#layout). What it leaves out:
+Keep dependencies flowing toward shared code. `src/services` orchestrates work, `src/providers`
+returns plain data and `src/helpers` holds cross-layer utilities. `src/config` owns stores and migrations.
+The stock UI ships in the package. The noc-console UI ships as a release asset.
+Both import shared Vue components from `uis/shared` via `@ui-shared`.
 
 - **`src/cli.ts`** applies `--home`/`--project` and picks the command before any `#src` path module loads, so its static imports are
   only node builtins, citty and path-free local modules. Every command is a lazy `import()` in `subCommands`. After a command name

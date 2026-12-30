@@ -9,6 +9,7 @@ import { parseLines } from '#src/cli/logs'
 import { liveControl } from '#src/cli/panel-api'
 import { plainId, readRef, unknownRefusal } from '#src/cli/server-ref'
 import { matchesLog } from '#src/services/log-search'
+import { latestFailure } from '#src/shared/job-failure'
 import { formatClockIso, formatDateTimeIso, formatDuration } from '#src/shared/ui-format'
 
 /**
@@ -226,13 +227,30 @@ function toggleCommand(enabled: boolean) {
   })
 }
 
+const runArg = { type: 'string', description: 'only this run (an id from job run or job runs)' } as const
+
+function selectedRun(value?: string): string | undefined {
+  if (value !== undefined && !value.trim())
+    fail('give a run id after --run')
+  return value?.trim()
+}
+
 export const jobRunsCommand = defineCommand({
   meta: { name: 'runs' },
-  args: { id: idArg, workspace: workspaceArg, json: jsonArg },
+  args: { id: idArg, workspace: workspaceArg, run: runArg, json: jsonArg },
   async run({ args }) {
     const { id, workspace } = readRef(readId(args.id, 'runs'), readWorkspace(args.workspace))
+    const runId = selectedRun(args.run)
     const { body } = await control(jobPath(id, '/runs'), { workspace, why: 'a job\'s runs are kept by the panel', about: { id, command: 'job runs' } })
-    const runs = (body.runs ?? []) as JobRun[]
+    const history = (body.runs ?? []) as JobRun[]
+    const runs = runId === undefined ? history : history.filter(run => run.runId === runId)
+    if (runId !== undefined && runs.length === 0) {
+      if (args.json !== true)
+        fail(`no retained run "${runId}" for job "${id}"`)
+      printJson({ job: id, runId, code: 'UNKNOWN_JOB_RUN', runs })
+      process.exitCode = 1
+      return
+    }
     if (args.json === true) {
       printJson({ job: id, runs })
       return
@@ -254,7 +272,7 @@ export const jobLogCommand = defineCommand({
     workspace: workspaceArg,
     lines: { type: 'string', description: `how many lines to show: 1 to ${LOG_MAX_TAIL} (default ${LOG_DEFAULT_LINES})` },
     search: { type: 'string', description: 'only lines containing this text, upper or lower case' },
-    run: { type: 'string', description: 'only this run\'s lines (an id from `job runs`)' },
+    run: { ...runArg, description: 'a run id or last-failed for the latest retained failure' },
     follow: { type: 'boolean', alias: 'f', description: 'keep printing new lines until interrupted' },
     json: jsonArg,
   },
@@ -269,11 +287,25 @@ export const jobLogCommand = defineCommand({
     const count = args.lines === undefined ? { lines: LOG_DEFAULT_LINES } : parseLines(args.lines)
     if ('error' in count || count.lines < 1 || count.lines > LOG_MAX_TAIL)
       fail(`--lines takes a whole number from 1 to ${LOG_MAX_TAIL}, the most the panel reads of a job's log — got "${args.lines}"`)
-    const run = typeof args.run === 'string' && args.run.trim().length > 0 ? args.run.trim() : undefined
+    let run = selectedRun(args.run)
+    let failure: JobRun | undefined
+    if (run === 'last-failed') {
+      const { body } = await control(jobPath(id, '/runs'), { workspace, why: 'a job\'s runs are kept by the panel', about: { id, command: 'job log' } })
+      const history = (body.runs ?? []) as JobRun[]
+      failure = latestFailure(history)
+      if (!failure?.runId?.trim()) {
+        if (args.json !== true)
+          fail(`no retained failed run for job "${id}"`)
+        printJson({ job: id, code: 'NO_RETAINED_FAILURE', lines: [] })
+        process.exitCode = 1
+        return
+      }
+      run = failure.runId
+    }
     const json = args.json === true
     const follow = args.follow === true
     const searching = filter.search !== undefined
-    const read = async (after?: string): Promise<LogLine[]> => {
+    const read = async (after?: string) => {
       const query: Record<string, string> = {}
       // Searched here, not by the panel: `--follow` needs the cursor of the last line, matching or not.
       // Fewer than the default is cut here too: a cursor counts from the start of the panel's window.
@@ -285,7 +317,7 @@ export const jobLogCommand = defineCommand({
       if (after !== undefined)
         query.after = after
       const { body } = await control(jobPath(id, '/log'), { workspace, query, why: 'a job\'s log is written by the panel' })
-      return (body.lines ?? []) as LogLine[]
+      return { enabled: body.enabled, lines: (body.lines ?? []) as LogLine[] }
     }
     const matching = (lines: LogLine[]): LogLine[] => searching ? lines.filter(line => matchesLog(line, filter)) : lines
     const print = (lines: LogLine[]): void => {
@@ -298,15 +330,24 @@ export const jobLogCommand = defineCommand({
       }
     }
 
-    const opening = await read()
+    const { lines: opening, enabled } = await read()
     const matched = matching(opening)
     const lines = matched.slice(-count.lines)
     if (json && !follow) {
-      printJson({ job: id, ...(run === undefined ? {} : { run }), lines, ...(searching ? { matched: matched.length } : {}) })
+      printJson({
+        job: id,
+        enabled,
+        ...(run === undefined ? {} : { run }),
+        ...(failure && { outcome: failure.outcome, exitCode: failure.exitCode, signal: failure.signal, error: failure.error }),
+        lines,
+        ...(searching ? { matched: matched.length } : {}),
+      })
       return
     }
-    if (lines.length === 0 && !follow && !json)
-      process.stdout.write(`${dim(opening.length > 0 ? 'no line matches' : run === undefined ? `no output yet — ${id} has not run since it was declared` : `run ${run} wrote nothing`)}\n`)
+    if (lines.length === 0 && !follow) {
+      const empty = enabled === false ? 'job log persistence is off' : run === undefined ? 'no retained output' : `no retained output for run ${run}`
+      process.stdout.write(`${dim(opening.length > 0 ? 'no line matches' : empty)}\n`)
+    }
     print(lines)
     if (!follow)
       return
@@ -314,7 +355,7 @@ export const jobLogCommand = defineCommand({
     let cursor = opening.at(-1)?.cursor
     for (;;) {
       await delay(FOLLOW_POLL_MS)
-      const fresh = await read(cursor)
+      const { lines: fresh } = await read(cursor)
       print(matching(fresh))
       cursor = fresh.at(-1)?.cursor ?? cursor
     }

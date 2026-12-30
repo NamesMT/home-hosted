@@ -202,7 +202,7 @@ async function makeHome(uiDist, label) {
 async function withPanel(name, uiDist, run) {
   const { home, state, port } = await makeHome(uiDist, uiLabel(name))
   const child = spawn(process.execPath, [path.join(root, 'dist', 'cli.js'), 'up', '--foreground'], {
-    env: { ...process.env, HHOSTED_HOME: state, HHOSTED_PROJECT: home },
+    env: { ...process.env, HHOSTED_HOME: state, HHOSTED_PROJECT: home, HHOSTED_DISCOVERY_DIR: path.resolve(home, 'panels') },
     stdio: 'ignore',
   })
   try {

@@ -2,7 +2,8 @@ import type { HistoryStore } from '#src/services/history'
 import type { Entry } from '#src/services/supervisor/entry'
 import type { ServerView } from '#src/shared/contracts'
 import { bindHost, displayHost } from '#src/helpers/bind'
-import { needsRestart } from '#src/services/supervisor/restart-required'
+import { leaveRunningOnPanelStop } from '#src/services/supervisor/entry'
+import { pendingRestartFields } from '#src/services/supervisor/restart-required'
 import { crashExcerpt } from '#src/shared/crash-cause'
 
 /** Uptime/crash counters are reported over this window. */
@@ -46,10 +47,10 @@ export function buildView(
   history: HistoryStore,
   /** Which of `config.secretEnv` have a value stored. Names only — the values never leave the store. */
   secretEnvSet: readonly string[] = [],
-  { hasDeployHook = false, snoozedUntil }: { hasDeployHook?: boolean, snoozedUntil?: number } = {},
+  { hasDeployHook = false, snoozedUntil, recoveryPaused }: { hasDeployHook?: boolean, snoozedUntil?: number, recoveryPaused?: boolean } = {},
 ): ServerView {
   const config = entry.config
-  const restartRequired = needsRestart(config, entry.startedFrom)
+  const restartFields = pendingRestartFields(config, entry.startedFrom)
   const host = displayHost(config.bind)
   const stderr = lastStderr(entry)
   return {
@@ -78,7 +79,8 @@ export function buildView(
     history: summarizeHistory(entry, history),
     responseMs: entry.responseMs,
     resources: entry.resources,
-    ...(restartRequired ? { restartRequired: true } : {}),
+    ...(entry.pid === null ? {} : { panelStopAction: leaveRunningOnPanelStop(entry) ? 'leave-running' as const : 'stop' as const }),
+    ...(restartFields.length > 0 ? { restartRequired: true, restartFields } : {}),
     ...(config.deploy === undefined || config.deploy === null
       ? {}
       : {
@@ -91,6 +93,7 @@ export function buildView(
           },
         }),
     ...(secretEnvSet.length === 0 ? {} : { secretEnvSet: [...secretEnvSet] }),
+    ...(recoveryPaused ? { recoveryPaused: true } : {}),
     ...(snoozedUntil === undefined ? {} : { snoozedUntil }),
   }
 }

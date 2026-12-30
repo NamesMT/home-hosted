@@ -128,3 +128,20 @@ describe('add and ls without a panel', () => {
     expect(result.stderr).toContain('unknown workspace "nope"')
   })
 })
+
+it('validates template ports and sets health defaults', () => {
+  const base = { id: 'app', command: ['node', 'app.js'] }
+  expect(buildServerEntry({ ...base, template: 'worker' })).toMatchObject({ entry: { health: { enabled: false } } })
+  for (const template of ['http', 'tcp']) {
+    expect(buildServerEntry({ ...base, template, port: '4000' })).toMatchObject({ entry: { health: { enabled: true, mode: template === 'http' ? 'http' : 'port' } } })
+  }
+  expect(buildServerEntry({ ...base, template: 'unknown' })).toHaveProperty('error')
+  expect(runCli(['add', 'bad', '--template', 'worker', '--set', 'port=4000', '--', 'node'], { home }).status).toBe(1)
+  expect(runCli(['add', 'bad', '--template', 'tcp', '--', 'node'], { home }).status).toBe(1)
+  const patch = path.join(home, 'template.json')
+  fs.writeFileSync(patch, JSON.stringify({ health: { intervalMs: 10000 } }))
+  const result = runCli(['add', 'api', '--template', 'http', '--set', 'port=4170', '--patch', patch, '--', 'node'], { home })
+  expect(result.status, result.stderr).toBe(0)
+  const stored = JSON.parse(fs.readFileSync(path.join(home, '.hh', 'default', 'servers.config.json'), 'utf8'))
+  expect(stored.servers).toContainEqual(expect.objectContaining({ id: 'api', port: 4170, health: expect.objectContaining({ mode: 'http', intervalMs: 10000 }) }))
+})

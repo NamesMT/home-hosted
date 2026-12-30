@@ -10,6 +10,7 @@ import type {
   ServerPatch,
   WorkspaceSettingsPatch,
 } from '#src/shared/contracts'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { type } from 'arktype'
@@ -35,6 +36,7 @@ import { readStateFile } from '#src/helpers/config-text'
 import { validateDdnsConfig } from '#src/providers/ddns'
 import { targetProblem } from '#src/providers/webhook'
 import { deploySecretProblem, duplicateWebhookIds, entryHasJobFields } from '#src/shared/contracts'
+import { isRecord } from '#src/shared/shape'
 
 export { ConfigError }
 export type { ResolvedServersFile, ResolvedWorkspaceSettings }
@@ -311,7 +313,11 @@ export class WorkspaceStore {
     for (const listener of this.listeners) listener()
   }
 
-  updateServer(id: string, patch: ServerPatch): ServerConfig {
+  updateServer(id: string, patch: ServerPatch, options: { dryRun?: boolean } = {}): ServerConfig {
+    return this.editServer(id, patch, options).server
+  }
+
+  editServer(id: string, patch: ServerPatch, options: { dryRun?: boolean, ifPreview?: string } = {}) {
     const list = (this.rawServers.servers as Record<string, unknown>[] | undefined) ?? []
     const index = list.findIndex(entry => entry.id === id)
     if (index < 0)
@@ -324,8 +330,14 @@ export class WorkspaceStore {
     keepDeployExtras(before, entry)
 
     const validated = this.validateServer(entry, `servers[${index}]`)
-    this.commitServers(draft)
-    return validated
+    if (options.dryRun || options.ifPreview !== undefined) {
+      const previewId = editFingerprint(this.path, this.getServer(id)!, before, patch, validated)
+      if (options.ifPreview !== undefined && options.ifPreview !== previewId)
+        throw new ConfigError('This edit no longer matches the preview. Preview again and confirm the revised change.', 'STALE_PREVIEW')
+      if (options.dryRun)
+        return { server: validated, previewId }
+    }
+    return { server: validated, changeId: this.commitServers(draft) }
   }
 
   updateDefaults(patch: NonNullable<WorkspaceSettingsPatch['defaults']>): ServerDefaults {
@@ -480,7 +492,7 @@ export class WorkspaceStore {
     this.notify()
   }
 
-  private commitServers(draft: Record<string, unknown>): void {
+  private commitServers(draft: Record<string, unknown>): string | undefined {
     assertSaveable(this.serversFile, { trusted: this.trustedServersText, seen: this.seenServersText, unusable: this.serversParseError ?? this.serversError }, this.conflictListeners)
     const stamped = stampConfig(draft)
     const text = `${JSON.stringify(stamped, null, 2)}\n`
@@ -489,12 +501,13 @@ export class WorkspaceStore {
     this.liveServersText = text
     this.liveServers = stamped
     this.serversParseError = null
-    this.apply()
+    const changeId = this.apply()
     this.notify()
+    return changeId
   }
 
   /** `edited`: the files were read again, not saved here. */
-  private apply(options: { edited?: boolean } = {}): void {
+  private apply(options: { edited?: boolean } = {}): string | undefined {
     const settings = parseWorkspaceSettings(this.liveSettings)
     const haveResolved = this.resolvedConfig !== undefined
     // A settings file that fails the schema keeps the defaults already in force.
@@ -535,11 +548,12 @@ export class WorkspaceStore {
       this.trustedSettingsText = this.liveSettingsText
     }
     if (servers.errors.length === 0) {
-      if (haveResolved)
-        this.changeLog.record('servers', this.rawServers, this.liveServers, options)
+      const changeId = haveResolved ? this.changeLog.record('servers', this.rawServers, this.liveServers, options) : undefined
       this.rawServers = structuredClone(this.liveServers) as Record<string, unknown>
       this.trustedServersText = this.liveServersText
+      return changeId
     }
+    return undefined
   }
 
   private resolveSettingsFallback(): ResolvedWorkspaceSettings {
@@ -551,4 +565,21 @@ export class WorkspaceStore {
       throw new ConfigError('internal: default workspace settings failed validation')
     return { defaults, logs, notifications, ddns }
   }
+}
+
+/** Bind the proposal to the fields it can overwrite, including explicit overrides of defaults. */
+function editFingerprint(file: string, current: ServerConfig, raw: Record<string, unknown>, patch: ServerPatch, proposed: ServerConfig) {
+  function select(value: unknown, change: unknown): unknown {
+    if (!isRecord(change))
+      return value
+    const group = isRecord(value) ? value : {}
+    return Object.fromEntries(Object.entries(change).map(([name, leaf]) => [name, select(group[name], leaf)]))
+  }
+  const fields = Object.entries(patch).map(([key, value]) => {
+    const read = (record: Record<string, unknown>) => SERVER_MERGE_KEYS.has(key) ? select(record[key], value) : record[key]
+    return [key, [value, read(raw), read(current), read(proposed)]]
+  })
+  const input = JSON.stringify([file, current.id, Object.fromEntries(fields)], (_, value) =>
+    isRecord(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)
+  return createHash('sha256').update(input).digest('hex')
 }

@@ -139,6 +139,15 @@ describe('process output in an answer', () => {
     expect(markers.size).toBe(reads.length)
   })
 
+  it('keeps the recorded spawn error distinct from missing job output', async () => {
+    const run = { runId: 'r1', outcome: 'spawn-error', error: printed }
+    const result = await tool('job_log', { id: 'sync', runId: 'last-failed' }, async (_, path) =>
+      path.endsWith('/runs') ? { runs: [run] } : { run, lines: [] })
+    expect(result.structuredContent).toMatchObject({ runId: 'r1', outcome: 'spawn-error' })
+    expect(result.content[0].text).toContain('(no retained output)')
+    expect(inside(result.content[0].text, 'job sync')).toEqual(['[spawn-error] boom red'])
+  })
+
   it('is bounded in the crash stderr too, in text and data, and stays a list of strings', async () => {
     const got = await tool('get_server', { id: 'web' }, server(crashed))
     const waited = await tool('start_server', { id: 'web', waitSeconds: 5 }, server(crashed))

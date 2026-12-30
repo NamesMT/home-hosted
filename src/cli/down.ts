@@ -118,7 +118,7 @@ export async function runDown(options: DownOptions = {}): Promise<DownResult> {
     return finish()
   }
 
-  const budget = stopping ? await shutdownBudget(options.withPersistent === true) : 0
+  const budget = stopping ? await shutdownBudget() : 0
   const target = await waitForProcessExit(runtime.pid, budget) ? 'gone' : await checkTarget()
   if (target === 'unsafe')
     return refuseSignal()
@@ -291,27 +291,26 @@ const SHUTDOWN_CEILING_MS = 10 * 60_000
 const COMPOSE_STOP_MS = 130_000
 
 /** An unreadable config widens to the ceiling: too long costs a slower `down`, too short a SIGKILL mid-grace. */
-async function shutdownBudget(withPersistent: boolean): Promise<number> {
+async function shutdownBudget(): Promise<number> {
   const { servers, complete } = await configuredServers()
   if (!complete) {
     process.stderr.write(`${dim('could not read every server config — allowing the panel the full stop budget')}\n`)
     return SHUTDOWN_CEILING_MS
   }
-  return shutdownBudgetMs(servers, withPersistent)
+  return shutdownBudgetMs(servers)
 }
 
 /**
  * The slowest entry's stop (dispose stops workspaces through `Promise.all`): its grace, the SIGKILL
  * wait, a second round for a persistent child, and a compose stack's `docker stop` — plus a margin.
  */
-export function shutdownBudgetMs(servers: ReadonlyArray<Pick<ServerConfig, 'command' | 'args' | 'persistent' | 'stop'>>, withPersistent: boolean): number {
+export function shutdownBudgetMs(servers: ReadonlyArray<Pick<ServerConfig, 'command' | 'args' | 'stop'>>): number {
   let slowest = 0
   for (const server of servers) {
-    if (server.persistent && !withPersistent)
-      continue
+    // Saved persistence can differ from the running process in either direction.
     const round = server.stop.graceMs + 2000
     let ms = round
-    if (server.persistent && !server.stop.killGroup)
+    if (!server.stop.killGroup)
       ms += round
     if (server.stop.killPortHolders)
       ms += round

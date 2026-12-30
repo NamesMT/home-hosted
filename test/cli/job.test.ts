@@ -293,6 +293,44 @@ describe('log reads a job\'s own output', () => {
     expect(body.lines).toEqual([])
   })
 
+  it('reports disabled persistence without claiming a run wrote nothing', async () => {
+    const created = await panel(200, JSON.stringify({ jobId: 'nightly', enabled: false, lines: [] }))
+    writeRuntime(created.url)
+    const args = ['job', 'log', 'nightly', '--run', 'r1']
+    expect((await runCli(args)).stdout).toContain('persistence is off')
+    expect(JSON.parse((await runCli([...args, '--json'])).stdout)).toMatchObject({ run: 'r1', enabled: false, lines: [] })
+  })
+
+  it('pins last-failed to the newest retained failure across retries and cancellations', async () => {
+    const runs = ['ok', 'cancelled', 'timeout', 'failed'].map((outcome, i) => ({ outcome, runId: `r${i}` }))
+    const created = await panel(200, JSON.stringify({ runs, lines: [] }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'log', 'nightly', '--run', 'last-failed', '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/log?run=r2')
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: 'r2', outcome: 'timeout', lines: [] })
+  })
+
+  it('reports the recorded spawn error even when the log has rotated away', async () => {
+    const runs = [{ outcome: 'spawn-error', runId: 'r1', error: 'missing program' }]
+    const created = await panel(200, JSON.stringify({ runs, lines: [] }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'log', 'nightly', '--run', 'last-failed', '--json'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: 'r1', outcome: 'spawn-error', error: 'missing program', lines: [] })
+  })
+
+  it('stops before reading output when no failed run is retained', async () => {
+    const created = await panel(200, JSON.stringify({ runs: [{ outcome: 'ok', runId: 'r1' }] }))
+    writeRuntime(created.url)
+    const result = await runCli(['job', 'log', 'nightly', '--run', 'last-failed'])
+    expect(result.status).toBe(1)
+    const json = await runCli(['job', 'log', 'nightly', '--run', 'last-failed', '--json'])
+    expect(json.status).toBe(1)
+    expect(JSON.parse(json.stdout)).toEqual({ job: 'nightly', code: 'NO_RETAINED_FAILURE', lines: [] })
+    expect(created.seen.path).toBe('/_hh/jobs/nightly/runs')
+  })
+
   it('narrows to one run, and asks for it by id', async () => {
     const created = await panel(200, JSON.stringify({ jobId: 'nightly', enabled: true, sizeBytes: 0, files: [], lines: [{ ts: 1, stream: 'stdout', text: 'only this run' }] }))
     writeRuntime(created.url)
@@ -354,6 +392,19 @@ describe('stop, enable, disable and runs', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(created.seen.path).toBe('/_hh/jobs/nightly/enabled')
     expect(result.stdout).toContain('disabled nightly')
+  })
+
+  it('selects an earlier failed run even after a success and distinguishes expired ids', async () => {
+    const created = await panel(200, JSON.stringify({ runs: [ran('ok', { runId: 'r2' }).run, ran('failed').run] }))
+    writeRuntime(created.url)
+    const args = ['job', 'runs', 'media/sync', '--json', '--run']
+    const found = await runCli([...args, 'r1'])
+    expect(found.status, found.stderr).toBe(0)
+    expect(created.seen.path).toBe('/_hh/jobs/sync/runs?workspace=media')
+    expect(JSON.parse(found.stdout)).toMatchObject({ job: 'sync', runs: [{ runId: 'r1', outcome: 'failed' }] })
+    const missing = await runCli([...args, 'gone'])
+    expect(missing.status).toBe(1)
+    expect(JSON.parse(missing.stdout)).toMatchObject({ runId: 'gone', code: 'UNKNOWN_JOB_RUN', runs: [] })
   })
 
   it('lists the runs newest first, each with how it ended', async () => {

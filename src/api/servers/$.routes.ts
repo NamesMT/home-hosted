@@ -19,17 +19,19 @@ import { addServerEntry, serverWarnings } from '#src/helpers/server-create'
 import { validate } from '#src/helpers/validator'
 import { readableView, workspaceLimit, workspaceOf, workspaceQuerySchema, workspacesDeclaring } from '#src/helpers/workspace'
 import { INTERNAL_FREE_PORT, requestOrigin } from '#src/middleware/auth'
+import { dependencyViews } from '#src/services/dependencies'
 import { serverKey } from '#src/services/events'
-import { actionResultSchema, bufferedLogsResponseSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverUsageSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema, usageQuerySchema } from '#src/shared/contracts'
+import { actionResultSchema, bufferedLogsResponseSchema, dependencyViewSchema, deployHookSchema, deployResultSchema, freePortResultSchema, logQuerySchema, okResponseSchema, serverCreateSchema, serverPatchSchema, serverSecretsSchema, serverUsageSchema, serverViewSchema, serverWriteResponseSchema, snoozeSchema, usageQuerySchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
 import { booleanParam, integerParam } from '#src/shared/query-params'
 import { USAGE_MAX_POINTS } from '#src/shared/usage-history'
 
 const idParam = lazy(() => type({ id: 'string >= 1' }))
-const serverResponse = lazy(() => type({ server: serverViewSchema }))
+const serverResponse = lazy(() => type({ 'server': serverViewSchema, 'dependencies?': dependencyViewSchema.array() }))
 const snoozedResponse = lazy(() => type({ ok: 'boolean', until: 'number' }))
-const serversResponse = lazy(() => type({ servers: serverViewSchema.array() }))
+const serversResponse = lazy(() => type({ 'servers': serverViewSchema.array(), 'fileError?': 'string' }))
 /** `?wait=false` answers at once; omitted means wait for the outcome, which is what a script wants. */
+const editQuery = lazy(() => type({ 'ifPreview?': /^[a-f0-9]{64}$/, 'dryRun?': booleanParam }).merge(workspaceQuerySchema))
 const deployQuery = lazy(() => type({ 'wait?': booleanParam }).merge(workspaceQuerySchema))
 const usageHistoryQuery = lazy(() => usageQuerySchema.merge(workspaceQuerySchema))
 /** What a usage chart marks: the runs that ended or began, and the changes of version. */
@@ -71,12 +73,13 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Every supervised server in one workspace, with its live state',
+        description: 'Check `fileError` before treating a missing entry as absent. Invalid workspace settings or server configuration can leave the inventory incomplete or stale.',
         responses: { 200: { description: 'The servers', content: jsonBody(serversResponse) } },
       }),
       validate('query', workspaceQuerySchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
-        return c.json({ servers: viewsOf(c, runtime) })
+        return c.json({ servers: viewsOf(c, runtime), fileError: runtime.store.configError ?? undefined })
       },
     )
 
@@ -97,6 +100,7 @@ export function createServersRoute(deps: AppDeps) {
       (c) => {
         const runtime = workspaceOf(c, deps)
         const server = addServerEntry(runtime.store, c.req.valid('json'))
+        c.set('createdServerId', server.id)
         return c.json(withWarnings({ server }), 201)
       },
     )
@@ -201,10 +205,11 @@ export function createServersRoute(deps: AppDeps) {
       (c) => {
         const runtime = workspaceOf(c, deps)
         const { id } = c.req.valid('param')
-        const server = runtime.supervisor.views().find(entry => entry.id === id)
+        const views = runtime.supervisor.views()
+        const server = views.find(entry => entry.id === id)
         if (!server)
           throw unknownHere(c, id)
-        return c.json({ server: readableView(c, runtime.id, server) })
+        return c.json({ server: readableView(c, runtime.id, server), dependencies: dependencyViews(server, views) })
       },
     )
 
@@ -362,14 +367,18 @@ export function createServersRoute(deps: AppDeps) {
 
     .patch(
       '/:id',
-      describeRoute({ tags: ['servers'], summary: 'Edit a server', description: 'Send only the fields to change. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`.', responses: { 200: { description: 'The server', content: jsonBody(serverWriteResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
-      validate('query', workspaceQuerySchema),
+      describeRoute({ tags: ['servers'], summary: 'Edit a server', description: 'Send only the fields to change. Pass `?dryRun=true` to validate and return `previewId` without saving, then pass it as `?ifPreview=` to reject a stale edit with 409 STALE_PREVIEW. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`.', responses: { 200: { description: 'The server', content: jsonBody(serverWriteResponseSchema) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404], 409: ERROR_RESPONSES[409] } }),
+      validate('query', editQuery),
       validate('param', idParam),
       validate('json', serverPatchSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
+        const { ifPreview, dryRun } = c.req.valid('query')
+        if (dryRun === true && ifPreview !== undefined)
+          throw new DetailedError('dryRun cannot be combined with ifPreview', { statusCode: 400, code: 'INVALID_INPUT' })
         try {
-          return c.json({ server: runtime.store.updateServer(c.req.valid('param').id, c.req.valid('json')) })
+          const result = runtime.store.editServer(c.req.valid('param').id, c.req.valid('json'), { dryRun: dryRun === true, ifPreview })
+          return c.json(dryRun === true ? { ...result, dryRun: true } : result)
         }
         catch (error) {
           if (error instanceof ConfigError) {
@@ -443,7 +452,7 @@ export function createServersRoute(deps: AppDeps) {
       describeRoute({
         tags: ['servers'],
         summary: 'Silence a server\'s alerts for a while',
-        description: 'Trouble that still stands when the snooze ends is told then. Asking again sets a new end.',
+        description: 'Trouble that still stands when the snooze ends is told then. Set pauseRecovery to also defer crash retries and health restarts. Asking again replaces both settings.',
         responses: { 200: { description: 'Silenced', content: jsonBody(snoozedResponse) }, 400: ERROR_RESPONSES[400], 404: ERROR_RESPONSES[404] },
       }),
       validate('query', workspaceQuerySchema),
@@ -455,7 +464,7 @@ export function createServersRoute(deps: AppDeps) {
         if (!runtime.store.getServer(id))
           throw unknownHere(c, id)
         const until = Date.now() + c.req.valid('json').minutes * 60_000
-        runtime.notifications.snooze(id, until)
+        runtime.notifications.snooze(id, until, c.req.valid('json').pauseRecovery)
         return c.json({ ok: true, until })
       },
     )

@@ -1,4 +1,5 @@
 import type { ServerConfig } from '#src/shared/contracts'
+import { isDeepStrictEqual } from 'node:util'
 
 /**
  * The config fields a running process reads at spawn, so a change to one marks the entry "Restart to
@@ -27,31 +28,11 @@ export function restartRelevant(config: ServerConfig): RestartRelevant {
   }
 }
 
-/**
- * Whether a running process predates a config change that needs a restart (`startedFrom` is `null`
- * when nothing runs). Compared key by key, not `JSON.stringify`, so key order never reads as a change.
- */
-export function needsRestart(current: ServerConfig, startedFrom: RestartRelevant | null | undefined): boolean {
-  // `undefined` too: a hand-built `Entry` has no such field.
-  if (startedFrom === null || startedFrom === undefined)
-    return false
+/** Only field names leave the supervisor. A missing snapshot means there is nothing to compare. */
+export function pendingRestartFields(current: ServerConfig, startedFrom: RestartRelevant | null | undefined): string[] {
+  if (!startedFrom)
+    return []
   const now = restartRelevant(current)
-  if (now.command !== startedFrom.command || now.cwd !== startedFrom.cwd || now.envFile !== startedFrom.envFile)
-    return true
-  if (now.secretEnv.length !== startedFrom.secretEnv.length || now.secretEnv.some((name, index) => name !== startedFrom.secretEnv[index]))
-    return true
-  if (now.port !== startedFrom.port || now.bind !== startedFrom.bind || now.persistent !== startedFrom.persistent)
-    return true
-  if (now.args.length !== startedFrom.args.length || now.args.some((arg, index) => arg !== startedFrom.args[index]))
-    return true
-  if (now.stop.signal !== startedFrom.stop.signal || now.stop.killGroup !== startedFrom.stop.killGroup || now.stop.graceMs !== startedFrom.stop.graceMs)
-    return true
-  return !sameMap(now.env, startedFrom.env) || !sameMap(now.dataEnvs, startedFrom.dataEnvs)
-}
-
-function sameMap(left: Record<string, string>, right: Record<string, string>): boolean {
-  const leftKeys = Object.keys(left)
-  if (leftKeys.length !== Object.keys(right).length)
-    return false
-  return leftKeys.every(key => Object.hasOwn(right, key) && left[key] === right[key])
+  const fields = Object.keys(now) as (keyof RestartRelevant)[]
+  return fields.filter(key => !isDeepStrictEqual(now[key], startedFrom[key]))
 }

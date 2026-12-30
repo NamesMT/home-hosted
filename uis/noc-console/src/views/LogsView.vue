@@ -3,7 +3,8 @@ import type { LogLine } from '@shared/contracts'
 import { errorMessage } from '@shared/error-message'
 import { existingLogFile } from '@shared/log-download'
 import { useLogFiles } from '@ui-shared/useLogFiles'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, inject, onScopeDispose, ref, watch } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import LogPane from '@/components/LogPane.vue'
 import StatusChip from '@/components/StatusChip.vue'
@@ -15,6 +16,7 @@ import * as api from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { serverKey } from '@/lib/servers'
 
+const route = inject(routeLocationKey, null)
 const workspace = useWorkspaces()
 const { selectedId } = useUi()
 
@@ -28,6 +30,7 @@ const liveLines = ref<LogLine[]>([])
 const files = useLogFiles({
   workspaceId: () => activeId.value,
   selected: selectedId,
+  preferred: () => typeof route?.query.server === 'string' ? route.query.server : null,
   live: () => mode.value === 'live',
   tail: () => tail.value,
   stream: () => stream.value,

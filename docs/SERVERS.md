@@ -148,7 +148,8 @@ They expand in `args`, `env`, `dataEnvs`, `backupPaths` and hook `args`; not in 
 
 - `${VAR}` reads the panel's environment and `envFile`. An unknown placeholder is left as written.
 - Logs and history record arguments with `${VAR}` unfilled.
-- Every process also gets `HHOSTED_SERVER_ID`, `HHOSTED_CONTROL_PORT` and `HHOSTED_PANEL_HOME`.
+- Every process also gets `HHOSTED_SERVER_ID`, `HHOSTED_CONTROL_PORT`, `HHOSTED_PANEL_HOME`,
+  `HHOSTED_PANEL_WORKSPACE` and `HHOSTED_ENTRY_PORT` (empty for an entry without a port).
 
 ### Dumping a database for backups
 
@@ -202,6 +203,8 @@ An entry with a `port` gets a link. For `bind: lan` it uses the hostname you ope
 | `command`, `args`, `cwd`, `env`, `envFile`, `secretEnv`, `dataEnvs`, `port`, `bind`, `persistent`, `stop` | on the next start: restart the server when the view says `restartRequired: true` |
 | `enabled: false` | at once: the server stops |
 | everything else (`restart`, `health`, `autostart`, `resources`, `deploy`, …) | at once, without a restart |
+
+When a restart is pending, `restartFields` lists all changed top-level fields since launch, including earlier edits. It omits values and disappears when the settings match again.
 
 **Editing the file `envFile` names, or a secret's value, needs a restart too**, and `restartRequired` does not show it.
 
@@ -479,6 +482,12 @@ The panel records each child's pid and start time, and checks them before the ne
 the panel supervises.
 
 ## Persistent entries
+
+Before a panel upgrade, check `hh status --json`. For a live process, `panelStopAction` says
+`stop` or `leave-running` for a normal panel shutdown. Older panels may omit it.
+Only a process launched persistent and still configured persistent stays up. Changing
+persistence in either direction means the current process stops with the panel.
+`--with-persistent` stops both groups.
 
 `"persistent": true` keeps the entry running when the panel stops, restarts or is killed. The entry runs under a
 **nanny**, a small process that owns it and writes its log; the panel reattaches to it on the next boot.

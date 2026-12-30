@@ -16,6 +16,7 @@ import { globalSettingsPath } from '#src/helpers/paths'
 export type ConfigErrorCode
   = | 'UNKNOWN_SERVER'
     | 'CONFIG_CHANGED_ON_DISK'
+    | 'STALE_PREVIEW'
     /** A jobs file this release cannot use, or one job in it that cannot run. */
     | 'INVALID_CONFIG'
     | 'INVALID_JOB'

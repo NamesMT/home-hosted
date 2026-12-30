@@ -176,7 +176,7 @@ export class ConfigChangeLog {
   }
 
   /** Never fails the save it records. `edited`: someone changed the file itself, outside any request. */
-  record(file: ConfigFileKind, before: unknown, after: unknown, options: { edited?: boolean } = {}): void {
+  record(file: ConfigFileKind, before: unknown, after: unknown, options: { edited?: boolean } = {}): string | undefined {
     const diffs = diffConfig(before, after)
     if (diffs.length === 0)
       return
@@ -196,6 +196,7 @@ export class ConfigChangeLog {
         fs.appendFileSync(this.path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${JSON.stringify(record)}\n`, { mode: 0o600 })
       else
         writeFileAtomic(this.path, [...kept.slice(1 - KEEP), record].map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 })
+      return record.id
     }
     catch {
       // A full disk loses the undo, not the change.

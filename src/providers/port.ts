@@ -103,7 +103,7 @@ export function parseFiletime(ticks: number): number | null {
 }
 
 /** When the pid started. `null` when the platform cannot say, which means "unknown", never "gone". */
-export async function processBirth(pid: number): Promise<ProcessBirth | null> {
+export async function processBirth(pid: number, timeoutMs?: number): Promise<ProcessBirth | null> {
   if (!Number.isInteger(pid) || pid <= 0)
     return null
 
@@ -127,7 +127,7 @@ export async function processBirth(pid: number): Promise<ProcessBirth | null> {
     try {
       // `ToFileTimeUtc()`, not `.Ticks` (see `parseFiletime`).
       const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CreationDate.ToFileTimeUtc() }`
-      const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 20000, windowsHide: true })
+      const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: timeoutMs ?? 20000, windowsHide: true })
       const startMs = parseFiletime(Number.parseFloat(stdout.trim()))
       return startMs === null ? null : { startMs, zombie: false }
     }
@@ -137,7 +137,7 @@ export async function processBirth(pid: number): Promise<ProcessBirth | null> {
   }
 
   try {
-    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'state=,lstart='], { timeout: 3000 })
+    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'state=,lstart='], { timeout: timeoutMs ?? 3000 })
     return parsePsBirth(stdout)
   }
   catch {

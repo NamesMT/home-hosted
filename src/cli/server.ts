@@ -134,9 +134,9 @@ interface LooseServerAnswer extends DeployedView {
 }
 
 /** The entry's live view, or null when the panel cannot say (an old panel, a transient error). */
-async function readView(runtime: Runtime, id: string, workspace?: string): Promise<{ status: number, view: LooseServerAnswer & ActionBody } | null> {
+async function readView(runtime: Runtime, id: string, workspace?: string, timeoutMs = 15_000): Promise<{ status: number, view: LooseServerAnswer & ActionBody } | null> {
   const { requestControl } = await import('#src/helpers/daemon')
-  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}${workspaceQuery(workspace)}`, 15_000, 'GET')
+  const answer = await requestControl(runtime, `/_hh/servers/${encodeURIComponent(id)}${workspaceQuery(workspace)}`, timeoutMs, 'GET')
   if (answer === null)
     return null
   return { status: answer.status, view: (answer.body ?? {}) as LooseServerAnswer & ActionBody }
@@ -302,9 +302,9 @@ function stateText(view: LooseServerAnswer): string | null {
  * own `health.startTimeoutMs`; one without is watched briefly. Either way, one that is already gone is a
  * refusal, so `start web && curl …` and a deploy chain do not continue past it.
  */
-async function confirmStarted(id: string, workspace?: string): Promise<LooseServerAnswer | null> {
+export async function confirmStarted(id: string, workspace?: string, batch?: { runtime: Runtime, deadline: number }): Promise<LooseServerAnswer | null> {
   const { readRuntime } = await import('#src/helpers/daemon')
-  const runtime = readRuntime()
+  const runtime = batch?.runtime ?? readRuntime()
   if (runtime === null)
     return null
 
@@ -313,8 +313,11 @@ async function confirmStarted(id: string, workspace?: string): Promise<LooseServ
   let view: LooseServerAnswer | null = null
   for (;;) {
     await delay(Math.max(0, Math.min(POLL_MS, deadline - Date.now())))
-    const read = await readView(runtime, id, workspace)
-    if (read === null || read.status !== 200)
+    const remaining = batch ? batch.deadline - Date.now() : 15_000
+    if (remaining <= 0)
+      return null
+    const read = await readView(runtime, id, workspace, Math.min(15_000, remaining))
+    if (read === null || read.status !== 200 || (batch && Date.now() >= batch.deadline))
       return null
     view = read.view
     const port = view.config?.port
@@ -335,7 +338,7 @@ async function confirmStarted(id: string, workspace?: string): Promise<LooseServ
   const why = view.lastError === null || view.lastError === undefined || view.lastError.length === 0
     ? `status is ${view.status ?? 'unknown'}`
     : view.lastError
-  const tail = await lastErrorLines(id, workspace)
+  const tail = batch ? [] : await lastErrorLines(id, workspace)
   const shown = tail.length === 0 ? '' : `\n${tail.map(line => `  ${line}`).join('\n')}`
   const headline = `server "${label(id, workspace)}" did not stay up — ${why}`
   refuse(`${headline}${tail.length === 0 ? '' : ' — its last output:'}${shown}\nthe whole log: \`${invocation()} logs ${id}${workspaceFlag(workspace)}\``, { headline, view })
@@ -460,9 +463,28 @@ async function freePort(id: string, workspace?: string, options: { tolerateFree?
   refuse(`port ${port} is still in use for ${where} — ${detail}`, { answered: true })
 }
 
-/** `start` and `stop`; `start --free-port` frees the port first. */
+/** Stops an orphaned process this panel started that no entry claims anymore. */
+async function stopOrphanAction(id: string, workspace: string | undefined, json: boolean): Promise<void> {
+  await report(id, workspace, json, async () => {
+    const { panelApi } = await import('#src/cli/panel-api')
+    const answer = await panelApi('POST', `/api/servers/orphans/${encodeURIComponent(id)}/stop`, { query: { workspace } })
+    if (answer === null)
+      refuse(`home-hosted is not running — start it with \`${invocation()} up\``)
+    if (answer.status >= 300) {
+      const reason = typeof answer.body.message === 'string' ? answer.body.message : typeof answer.body.error === 'string' ? answer.body.error : `the panel answered ${answer.status}`
+      refuse(reason, { code: typeof answer.body.code === 'string' ? answer.body.code : undefined })
+    }
+    return {
+      lines: [`${green('stopped orphan')} ${label(id, workspace)}`],
+      extra: { orphan: true },
+    }
+  })
+}
+
+/** `start` and `stop`; `start --free-port` frees the port first; `stop --orphan` stops an orphaned process. */
 function serverCommand(action: ServerAction) {
   const withFreePort = action === 'start'
+  const withOrphan = action === 'stop'
   return defineCommand({
     // No `description`: `cli.ts` owns the one copy (`SYNOPSIS` + `SUMMARIES`), and citty's usage printer never runs.
     meta: {
@@ -476,13 +498,19 @@ function serverCommand(action: ServerAction) {
       ...(withFreePort
         ? { 'free-port': { type: 'boolean', description: 'free the port first, then start (what the panel\'s "Kill what holds port N" button does)' } }
         : {}),
+      ...(withOrphan
+        ? { orphan: { type: 'boolean', description: 'stop an orphaned process left behind by a removed entry' } }
+        : {}),
     },
     run: async ({ args }) => {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
       const workspace = typeof args.workspace === 'string' ? args.workspace.trim() : undefined
-      const problem = idProblem(id, action, withFreePort && args['free-port'] === true ? ' --free-port' : '')
+      const suffix = withFreePort && args['free-port'] === true ? ' --free-port' : withOrphan && args.orphan === true ? ' --orphan' : ''
+      const problem = idProblem(id, action, suffix)
       if (problem !== null)
         return refuseServerAction(id, workspace, args.json === true, problem)
+      if (withOrphan && args.orphan === true)
+        return stopOrphanAction(id, workspace, args.json === true)
       await runServerAction(action, id, workspace, { json: args.json === true, freePort: withFreePort && args['free-port'] === true })
     },
   })

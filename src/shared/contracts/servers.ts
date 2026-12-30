@@ -68,7 +68,7 @@ export const deployHookSchema = lazy(() => type({
 export type DeployHook = typeof deployHookSchema.infer
 
 /** How long a server's alerts stay silent; a week at most, so nothing is muted and forgotten. */
-export const snoozeSchema = lazy(() => type({ minutes: '1 <= number.integer <= 10080' }).onUndeclaredKey('reject'))
+export const snoozeSchema = lazy(() => type({ 'minutes': '1 <= number.integer <= 10080', 'pauseRecovery?': 'boolean' }).onUndeclaredKey('reject'))
 
 /** What a Git host is told. */
 export const deployHookAnswerSchema = lazy(() => type({
@@ -278,6 +278,9 @@ export type ServerCreate = typeof serverCreateSchema.infer
 /** The stored entry plus run-time problems; `warnings` is absent when there is nothing to say, and is not a refusal. */
 export const serverWriteResponseSchema = lazy(() => type({
   'server': serverSchema,
+  'changeId?': 'string',
+  'previewId?': 'string',
+  'dryRun?': 'boolean',
   'warnings?': 'string[]',
 }).onDeepUndeclaredKey('ignore'))
 

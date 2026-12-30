@@ -5,10 +5,10 @@ import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { applyPatch, PROXY_MERGE_KEYS } from '#src/config/patch'
+import { configTag } from '#src/helpers/config-tag'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { ERROR_RESPONSES, jsonBody } from '#src/helpers/openapi'
-import { routesTag } from '#src/helpers/routes-tag'
 import { validate } from '#src/helpers/validator'
 import { workspaceLimit } from '#src/helpers/workspace'
 import { checkProxyExposure } from '#src/services/exposure'
@@ -196,7 +196,7 @@ export function createProxyRoute(deps: AppDeps) {
       validate('json', proxyPatchSchema),
       async (c) => {
         const { ifRoutes } = c.req.valid('query')
-        if (ifRoutes !== undefined && ifRoutes !== routesTag(visibleRoutes(c)))
+        if (ifRoutes !== undefined && ifRoutes !== configTag(visibleRoutes(c)))
           throw new DetailedError('the routes changed since they were read — read them again', { statusCode: 409, code: 'ROUTES_CHANGED' })
         return answer(c, await save(c, c.req.valid('json')))
       },

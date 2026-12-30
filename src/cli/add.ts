@@ -15,6 +15,7 @@ import { errorMessage } from '#src/shared/error-message'
 
 export const addArgs = {
   id: { type: 'positional', required: false, description: 'the new server id (a-z, 0-9, - and _, starting with a letter or digit)' },
+  template: { type: 'string', description: 'http, tcp or worker' },
   port: { type: 'string', description: 'the port it listens on' },
   cwd: { type: 'string', description: 'its working directory' },
   workspace: { type: 'string', alias: 'w', description: 'the workspace to add it to (default: the default workspace)' },
@@ -30,6 +31,7 @@ const ID_RULE = 'lowercase letters, digits, - and _, starting with a letter or d
 
 export interface AddInput {
   id?: string
+  template?: string
   port?: string
   cwd?: string
   persistent?: boolean
@@ -70,6 +72,9 @@ export function buildServerEntry(input: AddInput): { entry: Record<string, unkno
     if (port === undefined)
       return { error: `invalid port: ${input.port}` }
   }
+  const template = input.template
+  if (template !== undefined && !['http', 'tcp', 'worker'].includes(template))
+    return { error: '--template must be http, tcp or worker' }
   if (input.cwd !== undefined && input.cwd.trim().length === 0)
     return { error: '--cwd needs a directory' }
 
@@ -78,6 +83,7 @@ export function buildServerEntry(input: AddInput): { entry: Record<string, unkno
       id,
       command,
       args,
+      ...(template === undefined ? {} : { health: { enabled: template !== 'worker', mode: template === 'http' ? 'http' : 'port' } }),
       ...(port === undefined ? {} : { port }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.persistent === true ? { persistent: true } : {}),
@@ -136,11 +142,35 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
     fail(merged.error)
   if (merged.patch.id !== entry.id)
     fail('the id is the positional argument; --set cannot change it')
+  if (input.template !== undefined) {
+    const { port, health } = merged.patch
+    if (input.template === 'worker' && port != null)
+      fail('a worker has no listening port')
+    if (input.template !== 'worker' && port == null)
+      fail('http and tcp templates require a port')
+    if (health && typeof health === 'object' && !Array.isArray(health))
+      merged.patch.health = { ...entry.health as object, ...health }
+  }
   const checked = await validatePatch(serverCreateSchema, merged)
   if ('error' in checked)
     fail(`invalid server: ${checked.error}`)
   Object.assign(entry, checked.value)
 
+  const { live, workspaceId } = await createEntry(entry, workspace)
+  const label = workspaceId === undefined || workspaceId.length === 0 || workspaceId === 'default' ? id : `${workspaceId}/${id}`
+  const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
+  process.stdout.write(`${green('added')} ${label}\n`)
+  const secretEnv = (entry.secretEnv as string[] | undefined) ?? []
+  process.stderr.write(envSecretNote(id, (entry.env ?? {}) as Record<string, unknown>, secretEnv, flag))
+  if (secretEnv.length > 0)
+    process.stdout.write(`${dim(`set ${secretEnv.length === 1 ? 'its secret' : 'each secret'}: ${secretEnv.map(name => `\`${invocation()} secret set ${id} ${name}${flag}\``).join(', ')}`)}\n`)
+  if (live)
+    process.stdout.write(`${dim(`not started${entry.autostart === true ? ' (autostart applies when the panel starts)' : ''} — \`${invocation()} start ${id}${flag}\``)}\n`)
+  else
+    process.stdout.write(`${dim(`the panel is not running — \`${invocation()} up\`${entry.autostart === true ? ` starts it with ${id}` : `, then \`${invocation()} start ${id}${flag}\``}`)}\n`)
+}
+
+export async function createEntry(entry: Record<string, unknown>, workspace?: string) {
   const { readRuntime, requestControl, runtimeIsAlive } = await import('#src/helpers/daemon')
   const runtime = readRuntime()
   const live = runtime !== null && await runtimeIsAlive(runtime)
@@ -160,17 +190,7 @@ export async function runAdd(input: AddInput, workspace?: string): Promise<void>
     workspaceId = await addOffline(entry, workspace)
   }
 
-  const label = workspaceId === undefined || workspaceId.length === 0 || workspaceId === 'default' ? id : `${workspaceId}/${id}`
-  const flag = workspace === undefined || workspace.length === 0 ? '' : ` -w ${workspace}`
-  process.stdout.write(`${green('added')} ${label}\n`)
-  const secretEnv = (entry.secretEnv as string[] | undefined) ?? []
-  process.stderr.write(envSecretNote(id, (entry.env ?? {}) as Record<string, unknown>, secretEnv, flag))
-  if (secretEnv.length > 0)
-    process.stdout.write(`${dim(`set ${secretEnv.length === 1 ? 'its secret' : 'each secret'}: ${secretEnv.map(name => `\`${invocation()} secret set ${id} ${name}${flag}\``).join(', ')}`)}\n`)
-  if (live)
-    process.stdout.write(`${dim(`not started${entry.autostart === true ? ' (autostart applies when the panel starts)' : ''} — \`${invocation()} start ${id}${flag}\``)}\n`)
-  else
-    process.stdout.write(`${dim(`the panel is not running — \`${invocation()} up\`${entry.autostart === true ? ` starts it with ${id}` : `, then \`${invocation()} start ${id}${flag}\``}`)}\n`)
+  return { live, workspaceId }
 }
 
 async function addOffline(entry: Record<string, unknown>, workspace?: string): Promise<string> {
@@ -198,6 +218,7 @@ export const addCommand = defineCommand({
     plainId(String(declared.id ?? '').trim(), 'add')
     await runAdd({
       id: typeof declared.id === 'string' ? declared.id : undefined,
+      template: declared.template,
       port: args.port,
       cwd: args.cwd,
       persistent: args.persistent,

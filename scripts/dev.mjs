@@ -151,7 +151,7 @@ function seedDevPassword() {
     cwd: root,
     stdio: 'ignore',
     // `HHOSTED_SECRET` is the non-interactive way to give `account create` a known secret.
-    env: { ...process.env, PATH: childPath, HHOSTED_HOME: stateDir, HHOSTED_SECRET: DEV_PASSWORD },
+    env: { ...process.env, PATH: childPath, HHOSTED_HOME: stateDir, HHOSTED_DISCOVERY_DIR: path.resolve(stateDir, 'panels'), HHOSTED_SECRET: DEV_PASSWORD },
   })
   if (result.status !== 0) {
     // `status` is null when the process never started; give the reason, not "exited null".
@@ -315,6 +315,7 @@ process.on('SIGTERM', () => stopAll(0))
 // `HHOSTED_PROJECT` is pinned so a relative entry path resolves against this checkout.
 const devEnv = {
   HHOSTED_HOME: stateDir,
+  HHOSTED_DISCOVERY_DIR: path.resolve(stateDir, 'panels'),
   HHOSTED_PROJECT: root,
   HHOSTED_DEV_UI_PORT: String(options.uiPort),
   HHOSTED_DEV_PANEL: `http://127.0.0.1:${options.panelPort}`,

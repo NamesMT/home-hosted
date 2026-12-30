@@ -94,6 +94,7 @@ export interface SkillPlanEntry extends SkillTarget {
   /** What is on disk, or `null` when there is no readable skill. */
   installed: { version: string | null, home: string | null } | null
   change: SkillChange
+  dsh: boolean
 }
 
 export function skillFile(root: string): string {
@@ -102,26 +103,30 @@ export function skillFile(root: string): string {
 
 /** Where each target stands against the skill this release would write. Reads, never writes. */
 export function planSkill(targets: readonly SkillTarget[], wanted: AgentSkillInput): SkillPlanEntry[] {
-  const content = renderAgentSkill(wanted)
+  const dshHome = process.env.DSH_HOME
   return targets.map((target) => {
     const file = skillFile(target.root)
+    let dsh = target.id === 'dir' && !!dshHome && samePath(target.root, path.join(dshHome, 'skills'))
     let existing: string
     try {
       existing = fs.readFileSync(file, 'utf8')
     }
     catch {
-      return { ...target, file, installed: null, change: 'install' }
+      return { ...target, file, dsh, installed: null, change: 'install' }
     }
+    // A panel can refresh a registered custom DSH root outside the harness environment.
+    dsh ||= target.id === 'dir' && skillMetadata(existing, 'profile') === 'dsh'
+    const content = renderAgentSkill(wanted, dsh)
     const installed = { version: skillMetadata(existing, 'version'), home: skillMetadata(existing, 'home') }
     const change: SkillChange = existing === content
       ? 'current'
       : installed.version !== null && (compareVersions(installed.version, wanted.version) ?? 0) > 0 ? 'newer' : 'update'
-    return { ...target, file, installed, change }
+    return { ...target, file, dsh, installed, change }
   })
 }
 
-export function writeSkill(file: string, wanted: AgentSkillInput): void {
-  writeFileAtomic(file, renderAgentSkill(wanted), { mode: 0o644 })
+export function writeSkill(file: string, wanted: AgentSkillInput, dsh = false): void {
+  writeFileAtomic(file, renderAgentSkill(wanted, dsh), { mode: 0o644 })
 }
 
 export interface RefreshOutcome {
@@ -151,7 +156,7 @@ export function refreshInstalledSkills(targets: readonly SkillTarget[], wanted: 
       if (entry.change !== 'update' || !samePath(entry.installed.home ?? defaultHome, wanted.home))
         continue
       try {
-        writeSkill(entry.file, wanted)
+        writeSkill(entry.file, wanted, entry.dsh)
         outcome.refreshed.push(entry.file)
       }
       catch (error) {

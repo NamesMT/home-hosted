@@ -226,6 +226,8 @@ export class PersistentEntries {
 
     if (reportAway && (exit.code !== 0 || exit.signal !== null)) {
       entry.status = 'crashed'
+      entry.exitCode = exit.code
+      entry.exitSignal = exit.signal
       entry.lastError = `exited while the panel was away with ${detail}`
       history.record(id, { type: 'crash', detail: entry.lastError, runtimeMs: exit.runtimeMs })
       this.ctx.notify(entry, 'crash', entry.lastError)

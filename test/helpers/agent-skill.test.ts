@@ -122,6 +122,21 @@ describe('renderAgentSkill', () => {
     expect(content.endsWith('\n\n')).toBe(false)
     expect(renderAgentSkill(input)).toBe(content)
   })
+
+  it('renders a valid compact DSH profile whose referenced CLI commands exist', () => {
+    const dsh = renderAgentSkill(input, true)
+    expect(skillMetadata(dsh, 'profile')).toBe('dsh')
+    expect(skillMetadata(dsh, 'version')).toBe('1.2.3')
+    expect(dsh).toContain('home_hosted_cli')
+    const cli = fs.readFileSync(path.join(process.cwd(), 'src', 'cli.ts'), 'utf8')
+    const synopsis = /const SYNOPSIS: Record<string, string> = \{([\s\S]*?)\n\}/.exec(cli)?.[1] ?? ''
+    const commands = new Set([...synopsis.matchAll(/^\s{2}'?([a-z][a-z-]*)'?:/gm)].map(match => match[1]!))
+    // `panels` is DSH's own virtual subcommand over its panel inventory.
+    commands.add('panels')
+    const dshCommands = [...dsh.matchAll(/\["([a-z][a-z-]*)"/g)].map(match => match[1]!)
+    expect(dshCommands.length).toBeGreaterThan(5)
+    expect(dshCommands.filter(command => !commands.has(command))).toEqual([])
+  })
 })
 
 describe('skillMetadata', () => {

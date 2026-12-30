@@ -48,12 +48,16 @@ const WEB = { id: 'web', command: 'node', port: 3000, secretEnv: ['KEY'] }
 describe('a workspace\'s config history', () => {
   it('says who changed what, and undoes one change without the later ones', async () => {
     const { created, send } = await panel({ servers: [WEB] })
-    await ok(await send('PATCH', '/api/servers/web', { port: 4000 }))
+    const saved = await ok(await send('PATCH', '/api/servers/web', { port: 4000 }))
+    const { changeId } = await saved.json() as { changeId: string }
+    const repeated = await ok(await send('PATCH', '/api/servers/web', { port: 4000 }))
+    expect(await repeated.json()).not.toHaveProperty('changeId')
     await ok(await send('PATCH', '/api/servers/web', { label: 'Web' }))
     const [label, port] = await changes(send)
+    expect(changeId).toBe(port!.id)
     expect(port).toMatchObject({ file: 'servers', actor: 'agent', via: 'api', account: 'agent', changes: [{ path: 'servers.web.port', before: 3000, after: 4000 }], changedSince: [] })
 
-    await ok(await send('POST', `/api/config-history/${port!.id}/undo`))
+    await ok(await send('POST', `/api/config-history/${changeId}/undo`))
     expect(created.store.raw.servers.servers).toEqual([{ ...WEB, label: 'Web' }])
     const after = await changes(send)
     expect(after[0]).toMatchObject({ undoes: port!.id, account: 'agent' })
@@ -110,6 +114,18 @@ describe('a workspace\'s config history', () => {
     await undoLast(send)
     expect(created.store.servers.map(server => server.id)).toEqual(order.slice(0, 2))
     expect((created.store.raw.servers.servers as { id: string }[]).find(server => server.id === 'b')).toEqual({ id: 'b', command: 'node', port: 5555 })
+  })
+
+  it('reports paths changed during a reorder even when both values are masked', async () => {
+    const a = { id: 'a', command: 'node', env: { API_KEY: 'old-private' } }
+    const b = { id: 'b', command: 'node' }
+    const { created, send } = await panel({ servers: [a, b] })
+    const servers = [b, { ...a, env: { API_KEY: 'new-private' } }]
+    fs.writeFileSync(created.store.path, JSON.stringify({ ...created.store.raw.servers, servers }))
+    created.store.reloadFromDisk()
+    const [reordered] = await changes(send)
+    expect(reordered?.affectedPaths).toEqual(['servers.a.env.API_KEY'])
+    expect(JSON.stringify(reordered)).not.toContain('private')
   })
 
   it('says so when there is nothing it could take back', async () => {

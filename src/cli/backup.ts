@@ -7,8 +7,8 @@ import process from 'node:process'
 import { defineCommand } from 'citty'
 import { copyLine, finishCopies, runBackupCopy, runBackupPassword } from '#src/cli/backup-offsite'
 import { runBackupTest } from '#src/cli/backup-test'
-import { agreed, bold, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
-import { outdatedPanel } from '#src/cli/panel-api'
+import { agreed, bold, confirmed, dim, exitOnSignals, fail, green, invocation, paint, printJson, promptHidden } from '#src/cli/io'
+import { answered, outdatedPanel, panelApi } from '#src/cli/panel-api'
 import { plainId } from '#src/cli/server-ref'
 import { commaList } from '#src/cli/values'
 import { resolveUserPath } from '#src/helpers/paths'
@@ -695,8 +695,8 @@ function restoreQuery(source: RestoreSource, options: { exclude?: string[], serv
   return base
 }
 
-type BackupAction = 'list' | 'create' | 'restore' | 'test' | 'copy' | 'password'
-type BackupFlag = 'target' | 'unset' | 'from' | 'server' | 'workspace' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'json'
+type BackupAction = 'list' | 'create' | 'restore' | 'test' | 'copy' | 'password' | 'rm'
+type BackupFlag = 'target' | 'unset' | 'from' | 'server' | 'workspace' | 'password' | 'encrypt' | 'include' | 'exclude' | 'all' | 'confirm' | 'yes' | 'json'
 
 const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   list: new Set(['json']),
@@ -705,6 +705,7 @@ const HONOURED: Record<BackupAction, ReadonlySet<BackupFlag>> = {
   test: new Set(['target', 'from', 'password', 'json']),
   copy: new Set(['target', 'json']),
   password: new Set(['unset', 'json']),
+  rm: new Set(['target', 'yes', 'json']),
 }
 
 export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record<BackupFlag, unknown>>): string | null {
@@ -712,7 +713,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
     if (given[flag] === undefined || HONOURED[action].has(flag))
       continue
     if (flag === 'target')
-      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore, test and copy read one`
+      return `\`backup ${action}\` takes no archive name ("${String(given.target)}") — only restore, test, copy and rm read one`
     return `--${flag} does nothing for \`backup ${action}\` — drop it`
   }
   return null
@@ -720,7 +721,7 @@ export function unhonouredBackupFlag(action: BackupAction, given: Partial<Record
 
 function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<BackupFlag, unknown>>): void {
   const given: Partial<Record<BackupFlag, unknown>> = {}
-  for (const flag of ['target', 'unset', 'from', 'server', 'workspace', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'json'] as const) {
+  for (const flag of ['target', 'unset', 'from', 'server', 'workspace', 'password', 'encrypt', 'include', 'exclude', 'all', 'confirm', 'yes', 'json'] as const) {
     const value = args[flag]
     if (value !== undefined && value !== '')
       given[flag] = value
@@ -728,6 +729,25 @@ function refuseUnhonouredFlags(action: BackupAction, args: Partial<Record<Backup
   const problem = unhonouredBackupFlag(action, given)
   if (problem !== null)
     fail(problem)
+}
+
+async function runBackupRemove(name: string, yes: boolean, json: boolean): Promise<void> {
+  if (!await confirmed(`delete backup archive ${name}`, yes))
+    fail('nothing removed')
+  const live = await panelApi('DELETE', `/api/backups/${encodeURIComponent(name)}`)
+  if (live !== null) {
+    const body = answered(live)
+    if (json)
+      return printJson({ ok: true, name, files: body.files })
+    process.stdout.write(`${green('removed')} backup ${name}\n`)
+    return
+  }
+  const { service } = await offlineBackup()
+  if (!service.remove(name))
+    fail(`unknown backup "${name}" — \`${invocation()} backup list\` shows them`)
+  if (json)
+    return printJson({ ok: true, name, files: service.list() })
+  process.stdout.write(`${green('removed')} backup ${name}\n`)
 }
 
 /** The server `restore --server` names. The id is plain, as for every command that changes something. */
@@ -748,8 +768,8 @@ export const backupCommand = defineCommand({
   meta: { name: 'backup' },
   args: {
     // citty reads positionals by name, in this order.
-    action: { type: 'positional', description: 'list (default) | create | restore | test | copy | password', required: false },
-    target: { type: 'positional', description: 'the archive name, for restore, test and copy', required: false },
+    action: { type: 'positional', description: 'list|ls (default) | create | restore | test | copy | rm | password', required: false },
+    target: { type: 'positional', description: 'the archive name, for restore, test, copy and rm', required: false },
     unset: { type: 'boolean', description: 'password: forget the stored one' },
     from: { type: 'string', description: 'restore or test this archive file anywhere on the machine, instead of a name in the backups directory' },
     password: { type: 'string', description: 'deprecated: visible in shell history and `ps` — use HHOSTED_BACKUP_PASSWORD or --encrypt' },
@@ -760,14 +780,22 @@ export const backupCommand = defineCommand({
     exclude: { type: 'string', description: 'comma-separated item ids to leave out, applied after --include' },
     all: { type: 'boolean', description: 'act on everything, rather than naming ids' },
     confirm: { type: 'boolean', description: 'apply without asking (a restore writes over live data)' },
+    yes: { type: 'boolean', alias: 'y', description: 'rm: delete without asking' },
     json: { type: 'boolean', description: 'print the plan or the result as JSON' },
   },
   async run({ args }) {
     try {
-      const action = args.action === undefined || args.action.length === 0 ? 'list' : args.action
-      if (action !== 'list' && action !== 'create' && action !== 'restore' && action !== 'test' && action !== 'copy' && action !== 'password')
-        fail(`unknown action "${action}" — use list, create, restore, test, copy or password`)
+      const rawAction = args.action === undefined || args.action.length === 0 ? 'list' : args.action
+      const action = rawAction === 'ls' ? 'list' : rawAction
+      if (action !== 'list' && action !== 'create' && action !== 'restore' && action !== 'test' && action !== 'copy' && action !== 'password' && action !== 'rm')
+        fail(`unknown action "${rawAction}" — use list, ls, create, restore, test, copy, rm or password`)
       refuseUnhonouredFlags(action, args)
+      if (action === 'rm') {
+        const name = args.target ?? ''
+        if (name.length === 0)
+          fail(`rm needs an archive name — \`${invocation()} backup ls\` shows them`)
+        return await runBackupRemove(name, args.yes === true, args.json === true)
+      }
       if (action === 'copy') {
         const name = args.target ?? ''
         if (name.length === 0)

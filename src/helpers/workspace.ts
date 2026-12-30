@@ -41,7 +41,9 @@ export function workspaceOf(c: Context, deps: { panel: { requireWorkspace: (id?:
   if (valid === undefined)
     throw new Error(`${c.req.method} ${routePath(c)} reads ?workspace= without validate('query', …)`)
   const id = typeof valid.workspace === 'string' ? valid.workspace : undefined
-  return requireWorkspace(selected => deps.panel.requireWorkspace(selected), id)
+  const runtime = requireWorkspace(selected => deps.panel.requireWorkspace(selected), id)
+  c.set('resolvedWorkspaceId', runtime.id)
+  return runtime
 }
 
 /**

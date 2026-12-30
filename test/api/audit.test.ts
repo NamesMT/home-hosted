@@ -88,10 +88,18 @@ describe('who asked', () => {
 })
 
 describe('the audit log', () => {
+  it.each(['/api/servers', '/_hh/servers'])('records the created server and resolved workspace on %s', async (route) => {
+    const created = await fixture()
+    const headers = route.startsWith('/_hh') ? local : bearer(created, 'agents', ['config'])
+    const reply = await send(created, 'POST', route, headers, { id: 'worker', command: 'node' })
+    expect(reply.status).toBe(201)
+    expect(entries(created)).toMatchObject([{ action: `POST ${route}`, workspace: 'default', id: 'worker', outcome: 'ok' }])
+  })
+
   it('names the fields an edit changed, never a value', async () => {
     const created = await fixture()
     await send(created, 'PATCH', '/api/servers/web', bearer(created, 'agents', ['config']), { env: { API_KEY: 'sk-very-secret' }, port: 6893 })
-    expect(entries(created)).toMatchObject([{ action: 'PATCH /api/servers/:id', id: 'web', fields: ['env', 'port'], outcome: 'ok' }])
+    expect(entries(created)).toMatchObject([{ action: 'PATCH /api/servers/:id', workspace: 'default', id: 'web', fields: ['env', 'port'], outcome: 'ok' }])
     expect(text(created)).not.toContain('sk-very-secret')
     expect(text(created)).not.toContain('API_KEY')
   })

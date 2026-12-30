@@ -34,6 +34,34 @@ const view = {
   history: { windowMs: 24 * HOUR, uptimeRatio: 0.5, lastCrashAt: now - 3 * HOUR, events: live },
 }
 
+it('masks a pasted command in spawn failures before truncation', async () => {
+  const command = 'node app.js --key private-value'
+  writeRuntime((await panelWith({ status: 'crashed', config: { command }, lastError: `spawn ${command} ENOENT` })).url)
+  const result = await runCli(['diagnose', 'web', '--json'])
+  expect(result.status, result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).lastError).toBe('spawn node … ENOENT')
+})
+
+it('diagnoses dependency issues separately from target health and keeps terminal output on one line per dependency', async () => {
+  const dependencies = [
+    { id: 'db', status: 'running', health: 'unhealthy' },
+    { id: 'queue', status: 'stopped', disabled: true },
+    { id: 'bad\n\u001B[31mname', status: 'missing' },
+  ]
+  const server = { id: 'web', workspaceId: 'media', config: {}, status: 'running', health: 'healthy' }
+  writeRuntime((await routes({ '/_hh/api/servers/web': { body: { server, dependencies } } })).url)
+  const result = await runCli(['diagnose', 'media/web', '--json'])
+  expect(result.status, result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    dependencies,
+    attention: false,
+    checks: [expect.stringContaining('disabled'), expect.stringContaining('missing'), expect.stringContaining('startup order')],
+  })
+  const text = await runCli(['diagnose', 'media/web'])
+  expect(text.stdout).toContain('Dependency · bad name · missing')
+  expect(text.stdout).not.toContain('\u001B[31m')
+})
+
 describe('show with the panel up', () => {
   it('starts with how the server is doing, and ends with its recent events', async () => {
     writeRuntime((await panelWith(view)).url)
@@ -105,4 +133,83 @@ describe('show --events with the panel down', () => {
     expect(results[0]!.stderr).toContain('history.json')
     expect(results[1]!.stderr).toContain('--events takes a whole number')
   })
+})
+
+it('reports the onset of an active failure even when the transition has left the event window', async () => {
+  writeRuntime((await panelWith({ ...view, history: { events: [] } })).url)
+  const report = await runCli(['diagnose', 'web', '--json'])
+  expect(JSON.parse(report.stdout).unhealthySince).toBe(view.unhealthySince)
+  expect((await runCli(['diagnose', 'web'])).stdout).toContain('Unhealthy since:')
+})
+
+it.each([true, false])('distinguishes a panel health stop (%s) from an ordinary stop', async (stoppedByPanel) => {
+  writeRuntime((await panelWith({ ...view, status: 'stopped', restartRequired: false, stoppedByPanel })).url)
+  const report = JSON.parse((await runCli(['diagnose', 'web', '--json'])).stdout)
+  expect(report).not.toHaveProperty('unhealthySince')
+  expect(report.stoppedByPanel).toBe(stoppedByPanel || undefined)
+  expect(report.checks).toEqual(stoppedByPanel ? [expect.stringContaining('failed health checks')] : [])
+})
+
+it.each([true, false])('reports crash evidence without attributing an unverified client or promising paused retries (%s)', async (recoveryPaused) => {
+  const start = event(now, 'start', 'hidden command', { actor: 'agent', via: 'cli', client: 'hidden client', account: 'hidden account' })
+  writeRuntime((await panelWith({ status: 'backoff', exitCode: 0, nextRetryAt: now + 5000, recoveryPaused, history: { events: [start] } })).url)
+  const report = await runCli(['diagnose', 'web', '--json'])
+  expect(report.stdout).not.toContain('hidden')
+  const parsed = JSON.parse(report.stdout)
+  expect(parsed).toMatchObject({ exitCode: 0, events: [{ actor: 'agent', via: 'cli' }] })
+  expect(parsed.nextRetryAt).toBe(recoveryPaused ? undefined : now + 5000)
+  const text = await runCli(['diagnose', 'web'])
+  expect(text.stdout).toContain('start agent cli')
+  expect(text.stdout.includes('Next retry:')).toBe(!recoveryPaused)
+})
+
+it('reports a terminating signal without guessing an exit code', async () => {
+  writeRuntime((await panelWith({ status: 'crashed', exitCode: null, exitSignal: 'SIGTERM' })).url)
+  const report = JSON.parse((await runCli(['diagnose', 'web', '--json'])).stdout)
+  expect(report.exitSignal).toBe('SIGTERM')
+  expect(report).not.toHaveProperty('exitCode')
+})
+
+it('correlates only the matching workspace and time bucket, with separate daily peaks', async () => {
+  const panel = await routes({
+    '/_hh/api/servers/web': { body: { server: { ...view, workspaceId: 'media', unhealthySince: 200, config: {} } } },
+    '/_hh/api/servers/web/usage': { body: {
+      from: 100,
+      to: 400,
+      bucketMs: 100,
+      points: [{ at: 100, cpuAvg: 60, cpuMax: 90, rssMax: 500 }, { at: 200, cpuAvg: 0, cpuMax: 0 }],
+    } },
+  })
+  writeRuntime(panel.url)
+  const plain = await runCli(['diagnose', 'web', '--json'])
+  expect(JSON.parse(plain.stdout)).not.toHaveProperty('resources')
+  expect(panel.asked).toHaveLength(1)
+  const report = await runCli(['diagnose', 'web', '--resources', '--json'])
+  expect(JSON.parse(report.stdout).resources).toEqual({
+    from: 100,
+    to: 400,
+    bucketMs: 100,
+    buckets: 2,
+    cpuMax: 90,
+    rssMax: 500,
+    incident: { ts: 200, type: 'unhealthy', bucket: { at: 200, cpuMax: 0 } },
+  })
+  expect(panel.asked.at(-1)).toBe('GET /_hh/api/servers/web/usage?workspace=media&hours=24')
+})
+
+it('reports gaps without substituting a nearby reading', async () => {
+  const panel = await routes({
+    '/_hh/api/servers/web': { body: { server: { workspaceId: 'media', config: {}, status: 'crashed', history: { events: [event(200, 'crash', 'private')] } } } },
+    '/_hh/api/servers/web/usage': { body: { from: 0, to: 400, bucketMs: 100, points: [{ at: 100, rssMax: 300 }] } },
+  })
+  writeRuntime(panel.url)
+  const result = await runCli(['diagnose', 'media/web', '--resources', '--json'])
+  expect(JSON.parse(result.stdout).resources.incident).toEqual({ ts: 200, type: 'crash', bucket: null })
+  expect(result.stdout).not.toContain('private')
+})
+
+it('preserves the diagnosis when resource history is unavailable', async () => {
+  writeRuntime((await panelWith(view)).url)
+  const result = await runCli(['diagnose', 'web', '--resources', '--json'])
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: 'running', resources: null })
 })

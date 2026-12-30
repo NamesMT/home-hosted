@@ -2,6 +2,7 @@ import type { Fixture } from './fixture'
 import fs from 'node:fs'
 import { type } from 'arktype'
 import { afterEach, describe, expect, it } from 'vitest'
+import { configTag } from '#src/helpers/config-tag'
 import { ddnsViewSchema } from '#src/shared/contracts'
 import { makeFixture } from './fixture'
 
@@ -48,6 +49,28 @@ const configWithAccount = {
   accounts: [{ id: 'cf', provider: 'cloudflare', label: 'Home zone' }],
   domains: [{ host: 'home.example.com', account: 'cf', types: ['A'] }],
 }
+
+it('refuses stale configuration and credential writes without replacing the current account', async () => {
+  const created = await makeApp()
+  const before = configTag(created.store.ddns)
+  await created.app.request('/api/ddns', put(configWithAccount))
+  for (const [path, payload] of [
+    ['/api/ddns', {}],
+    ['/api/ddns/credentials/cf', { provider: 'cloudflare', credentials: { apiToken: 'test' } }],
+  ] as const) {
+    const response = await created.app.request(`${path}?ifConfig=${before}`, put(payload))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: 'DDNS_CHANGED' })
+  }
+  expect(created.store.ddns.accounts).toEqual(configWithAccount.accounts)
+  expect(created.secrets.ddnsAccountIds).toEqual([])
+  created.secrets.setDdnsCredentials('cf', 'cloudflare', { apiToken: 'test' })
+  const cleared = await created.app.request(`/api/ddns/credentials/cf?ifConfig=${before}`, { method: 'DELETE' })
+  expect(cleared.status).toBe(409)
+  expect(created.secrets.ddnsAccountIds).toEqual(['cf'])
+  const check = await created.app.request(`/api/ddns/check?ifConfig=${before}`, { method: 'POST' })
+  expect(check.status).toBe(409)
+})
 
 describe('gET /api/ddns', () => {
   it('answers the policy, the providers and the empty credential list', async () => {

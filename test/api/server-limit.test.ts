@@ -16,7 +16,14 @@ function crashed(id: string): ServerView {
 }
 
 it('shows a server-limited account the state of the others, and nothing they printed', async () => {
-  const created = await makeFixture({ password: 'admin-password', views: [crashed('mine'), crashed('files')] })
+  const mine = crashed('mine')
+  mine.config.dependsOn = ['files', 'missing']
+  const files = crashed('files')
+  files.config.dependsOn = ['db']
+  const db = makeView('db', { status: 'running', health: 'unhealthy' })
+  db.config.dependsOn = ['mine']
+  files.config.enabled = false
+  const created = await makeFixture({ password: 'admin-password', views: [mine, files, db] })
   cleanup = created.cleanup
   const { secret } = created.globalSecrets.createAccount({ id: 'sam', scopes: ['read'], servers: ['mine'] })
   const get = async (path: string) => await created.app.request(path, { headers: { authorization: `Bearer sam:${secret}` } })
@@ -30,6 +37,13 @@ it('shows a server-limited account the state of the others, and nothing they pri
       expect(text, path).toContain(own)
   }
   expect(await (await get('/api/servers/files')).text()).not.toMatch(printed)
+
+  const detail = await (await get('/api/servers/mine')).json() as { dependencies: unknown[] }
+  expect(detail.dependencies).toEqual([
+    { id: 'db', status: 'running', health: 'unhealthy' },
+    { id: 'files', status: 'crashed', disabled: true },
+    { id: 'missing', status: 'missing' },
+  ])
 
   const stream = (await get('/api/events')).body!.getReader()
   const hello = new TextDecoder().decode((await stream.read()).value)

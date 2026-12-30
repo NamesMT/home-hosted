@@ -126,6 +126,7 @@ export interface RuntimeProbe {
   /** The panel answered on its own port — stronger than "the pid exists". */
   reachable: boolean
   degraded: boolean
+  health?: 'ok' | 'degraded'
   authRequired?: boolean
   defaultWorkspaceId?: string
   /** `null` when the panel answered without a count (an older panel, or the token was not accepted). */
@@ -140,10 +141,12 @@ export async function probeRuntime(runtime: Runtime, timeoutMs = 2500): Promise<
   if (answer === null)
     return result
   try {
-    const parsed = JSON.parse(answer.body) as { authRequired?: unknown, defaultWorkspaceId?: unknown, servers?: { total?: unknown, running?: unknown } }
+    const parsed = JSON.parse(answer.body) as { status?: unknown, authRequired?: unknown, defaultWorkspaceId?: unknown, servers?: { total?: unknown, running?: unknown } }
     const { total, running } = parsed.servers ?? {}
     if (typeof total === 'number' && typeof running === 'number')
       result.servers = { total, running }
+    if ((answer.status === 200 && parsed.status === 'ok') || (answer.status === 503 && parsed.status === 'degraded'))
+      result.health = parsed.status
     if (answer.status === 200 || answer.status === 503) {
       if (typeof parsed.authRequired === 'boolean')
         result.authRequired = parsed.authRequired
@@ -234,6 +237,12 @@ export interface ControlAnswer {
   body: unknown
 }
 
+export interface ControlTextAnswer {
+  status: number
+  body: unknown
+  text: string
+}
+
 /** The methods a `/_hh` call uses; `/_hh/api/*` takes every one the API does. */
 export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -242,6 +251,12 @@ export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
  * that 0600 file, over loopback. The wait is generous because a start may run a 120 s bootstrap.
  */
 export async function requestControl(runtime: Runtime, path: string, timeoutMs = 150000, method: ControlMethod = 'POST', payload?: unknown, headers: Record<string, string> = {}): Promise<ControlAnswer | null> {
+  const answer = await requestControlText(runtime, path, timeoutMs, method, payload, headers)
+  return answer === null ? null : { status: answer.status, body: answer.body }
+}
+
+/** Same as `requestControl`, preserving raw response text for non-JSON routes (`/api/metrics`, log downloads). */
+export async function requestControlText(runtime: Runtime, path: string, timeoutMs = 150000, method: ControlMethod = 'GET', payload?: unknown, headers: Record<string, string> = {}): Promise<ControlTextAnswer | null> {
   const answer = await localCall(runtime.probeUrl, path, method, runtime.token, timeoutMs, payload === undefined ? undefined : JSON.stringify(payload), { ...clientHeaders(), ...headers })
   if (answer === null)
     return null
@@ -252,7 +267,7 @@ export async function requestControl(runtime: Runtime, path: string, timeoutMs =
   }
   catch {
   }
-  return { status: answer.status, body }
+  return { status: answer.status, body, text: answer.body }
 }
 
 // A global agent can inherit HTTP_PROXY / HTTPS_PROXY. Local credentials must always

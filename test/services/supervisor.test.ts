@@ -195,6 +195,41 @@ describe.concurrent('supervisor', () => {
     await waitFor(() => supervisor.logLines('web').some(entry => entry.text.includes('load: the restored dump was applied')), 15_000)
   })
 
+  it('defers a crash retry until maintenance ends and preserves the retry budget', async () => {
+    const { supervisor, notifications } = await makeSupervisor([{
+      id: 'boom',
+      command: process.execPath,
+      args: ['-e', 'process.exit(3)'],
+      restart: { maxRetries: 1, baseDelayMs: 50 },
+      health: { enabled: false },
+    }])
+    const until = Date.now() + 60_000
+    notifications.snooze('boom', until, true)
+    await supervisor.start('boom')
+    await waitFor(() => view(supervisor, 'boom').nextRetryAt === until)
+    expect(view(supervisor, 'boom')).toMatchObject({ status: 'backoff', recoveryPaused: true, restarts: 1 })
+    notifications.resume('boom')
+    await waitForStatus(supervisor, 'boom', 'crashed')
+    expect(view(supervisor, 'boom').recoveryPaused).toBeUndefined()
+  })
+
+  it('clears the previous exit code when the next launch cannot open its output', async () => {
+    const { supervisor, nannyDir } = await makeSupervisor([{
+      id: 'boom',
+      command: process.execPath,
+      args: ['-e', 'process.exit(3)'],
+      restart: { enabled: false },
+      health: { enabled: false },
+    }])
+    await supervisor.start('boom')
+    await waitFor(() => view(supervisor, 'boom').exitCode === 3)
+    const { stdout } = outputFiles(nannyDir, 'boom')
+    fs.rmSync(stdout, { force: true })
+    fs.mkdirSync(stdout)
+    expect(await supervisor.start('boom')).toMatchObject({ ok: false })
+    expect(view(supervisor, 'boom')).toMatchObject({ status: 'crashed', exitCode: null, exitSignal: null })
+  })
+
   it('restarts a crashed server with exponential backoff and gives up after maxRetries', async () => {
     const { supervisor } = await makeSupervisor([{
       id: 'boom',

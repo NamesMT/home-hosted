@@ -17,6 +17,7 @@ import { writeFileAtomic } from '#src/helpers/atomic'
 import { dialHost } from '#src/helpers/bind'
 import { readStateFile } from '#src/helpers/config-text'
 import { clearRuntime, newToken, readRuntime, runtimeIsAlive, runtimeIsGone, writeRuntime } from '#src/helpers/daemon'
+import { registerPanel } from '#src/helpers/discovery'
 import { logger } from '#src/helpers/logger'
 import { openBrowser } from '#src/helpers/open'
 import {
@@ -71,6 +72,7 @@ import { parseBind } from '#src/shared/contracts'
 import { errorMessage } from '#src/shared/error-message'
 
 export interface ControlPlaneOptions {
+  entry: string
   /** One-off overrides, persisted only after every guard below passes. */
   port?: number
   host?: string
@@ -455,6 +457,12 @@ export async function runControlPlane(options: ControlPlaneOptions): Promise<voi
     token,
   }
   writeRuntime(runtimeSchema.assert(runtime), existing)
+  try {
+    registerPanel(runtime, options.entry)
+  }
+  catch {
+    logger.warn('Could not register this panel for local discovery')
+  }
   const parentHome = process.env.HHOSTED_PANEL_HOME
   if (parentHome !== undefined && parentHome.length > 0 && parentHome !== dataRoot) {
     try {

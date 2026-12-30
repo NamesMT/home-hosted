@@ -6,6 +6,7 @@
 import type { ControlAnswer } from '#src/helpers/daemon'
 import type { Runtime } from '#src/helpers/runtime-record'
 import type { HealthState, HistoryEvent, JobEntryView, ServerOrphan, ServerStatus } from '#src/shared/contracts'
+import { failedRun } from '#src/shared/job-failure'
 import { needsAttention } from '#src/shared/server-attention'
 import { isRecord } from '#src/shared/shape'
 
@@ -19,9 +20,13 @@ export interface StateServer {
   unhealthySince?: number | null
   url?: string | null
   pid?: number | null
+  recoveryPaused?: boolean
+  snoozedUntil?: number
+  panelStopAction?: 'stop' | 'leave-running'
+  restartFields?: string[]
   restartRequired?: boolean
   history?: { events?: HistoryEvent[] }
-  config?: { port?: number | null, command?: string, args?: string[], autostart?: boolean, persistent?: boolean, enabled?: boolean }
+  config?: { dependsOn?: string[], port?: number | null, command?: string, args?: string[], autostart?: boolean, persistent?: boolean, enabled?: boolean }
 }
 
 export interface StateWorkspace {
@@ -41,13 +46,21 @@ export async function readPanelState(runtime: Runtime, timeoutMs = 5000): Promis
   return stateFrom(await requestControl(runtime, STATE_PATH, timeoutMs, 'GET'))
 }
 
+export function isServerList(value: unknown): value is StateServer[] {
+  return Array.isArray(value) && value.every(server =>
+    isRecord(server) && typeof server.id === 'string' && server.id.trim() !== '')
+}
+
 /** The workspaces of an answer to `STATE_PATH`, or `null` when it is not one. */
 export function stateFrom(answer: ControlAnswer | null): StateWorkspace[] | null {
   if (answer?.status !== 200 || !isRecord(answer.body) || !Array.isArray(answer.body.workspaces))
     return null
-  return (answer.body.workspaces as unknown[])
-    .filter((entry): entry is Record<string, unknown> & StateWorkspace => isRecord(entry) && typeof entry.id === 'string')
-    .map(entry => ({ ...entry, servers: Array.isArray(entry.servers) ? entry.servers : [] }))
+  if (!answer.body.workspaces.every((workspace: unknown) =>
+    isRecord(workspace) && typeof workspace.id === 'string' && workspace.id.trim() !== ''
+    && isServerList(workspace.servers))) {
+    return null
+  }
+  return answer.body.workspaces as StateWorkspace[]
 }
 
 const MAX_REASON = 200
@@ -71,10 +84,17 @@ export function isUnhealthy(server: Pick<StateServer, 'status' | 'health'>): boo
   return server.status === 'running' && server.health === 'unhealthy'
 }
 
+/** A command line pasted into `command` can carry a token in its arguments. */
+export function maskCommand(text: string, command: string): string {
+  const [first, ...rest] = command.trim().split(/\s+/)
+  // `KEY=value program` keeps nothing.
+  return rest.length === 0 && !first!.includes('=') ? text : text.replaceAll(command, first!.includes('=') ? '…' : `${first} …`)
+}
+
 /** Why the entry is in the state it is in. A failing health check sets no `lastError`; its event says what failed. */
 export function reasonOf(server: StateServer): string | null {
   if (typeof server.lastError === 'string' && server.lastError.length > 0)
-    return oneLine(server.lastError)
+    return oneLine(server.config?.command ? maskCommand(server.lastError, server.config.command) : server.lastError)
   if (!isUnhealthy(server))
     return null
   const failed = server.history?.events?.findLast(event => event.type === 'unhealthy')?.detail
@@ -85,6 +105,7 @@ export interface PanelProblem {
   kind: 'config' | 'jobs-file' | 'orphan' | 'job-broken' | 'job-failed'
   workspaceId: string
   id?: string
+  runId?: string
   message: string
 }
 
@@ -104,22 +125,8 @@ export function panelProblems(workspaces: readonly StateWorkspace[]): PanelProbl
         found.push({ kind: 'job-broken', workspaceId, id: job.id, message: oneLine(job.problem) })
       const failed = failedRun(job)
       if (failed !== null)
-        found.push({ kind: 'job-failed', workspaceId, id: job.id, message: failed })
+        found.push({ kind: 'job-failed', workspaceId, id: job.id, runId: job.last?.runId, message: failed })
     }
     return found
   })
-}
-
-/** The outcomes the panel notifies about; a stop somebody asked for is not a failure. */
-function failedRun(job: JobEntryView): string | null {
-  switch (job.last?.outcome) {
-    case 'failed':
-      return `the last run failed with ${job.last.signal === null ? `exit code ${job.last.exitCode ?? 'unknown'}` : `signal ${job.last.signal}`}`
-    case 'timeout':
-      return 'the last run timed out'
-    case 'spawn-error':
-      return 'the last run could not start'
-    default:
-      return null
-  }
 }

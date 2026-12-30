@@ -16,6 +16,9 @@ describe('status with no running panel', () => {
   it('tells a never-initialised directory what to do next', () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-fresh-'))
     try {
+      const focused = runCli(['status', '--home', empty, '--attention'])
+      expect(focused.status).toBe(1)
+      expect(JSON.parse(focused.stdout)).toMatchObject({ home: empty, running: false, inventoryAvailable: false })
       const result = runCli(['status', '--home', empty])
       expect(result.status, result.stderr).toBe(1)
       expect(result.stdout).toContain('home-hosted is not running')

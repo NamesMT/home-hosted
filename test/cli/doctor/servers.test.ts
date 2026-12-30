@@ -6,6 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { afterAll, describe, expect, it } from 'vitest'
 import { attentionFindings, commandFindings, dependencyFindings, portFindings, probeCommand, probeEntry, secretFindings } from '#src/cli/doctor/servers'
+import { shellQuote } from '#src/helpers/shell'
 import { serverSchema } from '#src/shared/contracts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-doctor-servers-'))
@@ -109,11 +110,21 @@ describe('the cross-entry checks', () => {
         { id: 'idle', status: 'stopped' },
       ],
       orphans: [{ serverId: 'old', pid: 5 } as never],
+      jobs: [{
+        id: 'nightly',
+        command: 'node',
+        args: [],
+        schedule: '',
+        enabled: true,
+        running: false,
+        last: { runId: 'r123', outcome: 'timeout', exitCode: null, signal: null, startedAt: 1 },
+      }],
     }])
-    expect(found.map(entry => [entry.id, entry.status])).toEqual([['servers.attention', 'problem'], ['servers.attention', 'problem'], ['servers.orphans', 'warning']])
+    expect(found.map(entry => [entry.id, entry.status])).toEqual([['servers.attention', 'problem'], ['servers.attention', 'problem'], ['servers.orphans', 'warning'], ['servers.jobs', 'warning']])
     expect(found[0]).toMatchObject({ title: 'media/web is crashed', detail: 'gave up (code 3)' })
     expect(found[0]!.fix).toContain('logs web --search error --since 2h --workspace media')
     expect(found[1]!.fix).toContain('ls --port 6902')
+    expect(found[3]!.fix).toContain(`job log nightly --run ${shellQuote('r123')} --workspace media`)
     expect(attentionFindings([])).toMatchObject([{ status: 'ok' }])
   })
 })

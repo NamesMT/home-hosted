@@ -424,6 +424,25 @@ describe.concurrent('a dependency that could not start', () => {
     ...extra,
   })
 
+  it('keeps a running service up when its dependency disappears before a batch restart', async () => {
+    const { supervisor } = await makeSupervisor([worker('db'), worker('app', { dependsOn: ['db'] })])
+    await supervisor.start('app')
+    const pid = view(supervisor, 'app').pid
+    expect(pid).toBeTypeOf('number')
+    await supervisor.stop('db')
+    expect(await supervisor.restart('app', { requireRunningDependencies: true })).toMatchObject({ ok: false })
+    expect(view(supervisor, 'app').pid).toBe(pid)
+  })
+
+  it('does not start a missing dependency behind a bulk operation', async () => {
+    const { supervisor } = await makeSupervisor([worker('db'), worker('app', { dependsOn: ['db'] })])
+    for (const action of ['start', 'restart'] as const) {
+      const result = await supervisor[action]('app', { requireRunningDependencies: true })
+      expect(result.reason).toBe('dependency-failed')
+      expect(view(supervisor, 'db').pid).toBeNull()
+    }
+  })
+
   it('refuses the dependent, naming the dependency', async () => {
     const harness = await makeSupervisor([
       worker('db', { enabled: false }),

@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
+import { routeLocationKey } from 'vue-router'
 
 /**
  * The download link shows only for a file the panel lists: `<id>.log` may not exist yet and answers 404.
@@ -82,4 +83,16 @@ describe('the log download link', () => {
 
     wrapper.unmount()
   })
+})
+
+it('selects the linked server instead of a different previous selection', async () => {
+  servers.value = [
+    entry([{ name: 'python.log', sizeBytes: 12 }]),
+    { ...entry([{ name: 'web.log', sizeBytes: 18 }]), serverId: 'web' },
+  ]
+  const LogsView = (await import('@/views/LogsView.vue')).default
+  const wrapper = mount(LogsView, { global: { provide: { [routeLocationKey]: { query: { server: 'web' } } } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('download web.log')
+  wrapper.unmount()
 })

@@ -18,6 +18,7 @@ export interface HeldAlert {
 }
 
 interface Snooze {
+  pauseRecovery?: boolean
   until: number
   /** The newest problem swallowed, said when the snooze ends if the server is still in trouble. */
   missed?: NotificationEvent
@@ -57,8 +58,12 @@ export class AlertHold {
     return until !== undefined && until > now ? until : undefined
   }
 
-  snooze(serverId: string, until: number): void {
-    this.snoozes.set(serverId, { ...this.snoozes.get(serverId), until })
+  recoveryPaused(serverId: string): boolean {
+    return this.snoozes.get(serverId)?.pauseRecovery === true && this.snoozedUntil(serverId) !== undefined
+  }
+
+  snooze(serverId: string, until: number, pauseRecovery = false): void {
+    this.snoozes.set(serverId, { ...this.snoozes.get(serverId), until, pauseRecovery })
     this.save()
   }
 

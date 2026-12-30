@@ -21,10 +21,10 @@ import { describeSpawnError, sweepNannySpecs } from '#src/providers/nanny'
 import { isProcessAlive, processLiveness } from '#src/providers/port'
 import { ProcessSampler } from '#src/providers/proc'
 import { spawnManaged } from '#src/providers/process'
-import { orderByDependencies } from '#src/services/dependencies'
+import { dependenciesOf, orderByDependencies } from '#src/services/dependencies'
 import { LineSplitter, LogBuffer } from '#src/services/log-buffer'
 import { deployEntry } from '#src/services/supervisor/deploy'
-import { createEntry, isActive, isPersistentRun, originOf } from '#src/services/supervisor/entry'
+import { createEntry, isActive, isPersistentRun, leaveRunningOnPanelStop, originOf } from '#src/services/supervisor/entry'
 import { clearRetry, handleAdoptedExit, handleExit } from '#src/services/supervisor/exit'
 import {
   awaitReadiness,
@@ -219,7 +219,7 @@ export class Supervisor {
     const targets = orderByDependencies([...this.entries.values()].map(entry => entry.config)).reverse()
     for (const config of targets) {
       const entry = this.entries.get(config.id)
-      if (entry !== undefined && entry.config.persistent && options.withPersistent !== true) {
+      if (entry !== undefined && leaveRunningOnPanelStop(entry) && options.withPersistent !== true) {
         if (isActive(entry))
           this.log(entry, 'system', 'persistent: left running (stop it explicitly to end it)')
         continue
@@ -228,7 +228,7 @@ export class Supervisor {
     }
   }
 
-  async start(id: string, options: { retry?: boolean } & Partial<ActionOrigin> = {}): Promise<StartResult> {
+  async start(id: string, options: { retry?: boolean, requireRunningDependencies?: boolean } & Partial<ActionOrigin> = {}): Promise<StartResult> {
     const entry = this.entries.get(id)
     if (!entry)
       return missingServer(id)
@@ -265,7 +265,7 @@ export class Supervisor {
     // `runToken`, and the start abandons its work rather than spawn behind them.
     const token = entry.runToken
     const current = (): boolean => entry.runToken === token && !this.disposed
-    const task = this.runStart(entry, current)
+    const task = this.runStart(entry, current, options.requireRunningDependencies)
     entry.startTask = task
     try {
       return await task
@@ -277,13 +277,13 @@ export class Supervisor {
     }
   }
 
-  private async runStart(entry: Entry, current: () => boolean): Promise<StartResult> {
+  private async runStart(entry: Entry, current: () => boolean, requireRunningDependencies = false): Promise<StartResult> {
     const id = entry.config.id
     const cancelled = (): StartResult => this.disposed
       ? { ok: false, error: 'supervisor is shutting down' }
       : { ok: false, error: `server "${id}" was stopped before it started` }
 
-    const failedDependency = await startDependencies(this.ctx, entry, current)
+    const failedDependency = await startDependencies(this.ctx, entry, current, requireRunningDependencies)
     if (!current())
       return cancelled()
     if (failedDependency !== null) {
@@ -379,7 +379,15 @@ export class Supervisor {
   }
 
   /** `own`: the panel decided it (a policy, a deploy), so it does not end a deploy in flight. */
-  async restart(id: string, options: Partial<ActionOrigin> = {}, own = false): Promise<StartResult> {
+  async restart(id: string, options: Partial<ActionOrigin> & { requireRunningDependencies?: boolean } = {}, own = false): Promise<StartResult> {
+    if (options.requireRunningDependencies) {
+      const config = this.entries.get(id)?.config
+      if (!config)
+        return missingServer(id)
+      const missing = dependenciesOf(config, this.store.servers).find(dep => !dep.enabled || this.entries.get(dep.id)?.status !== 'running')
+      if (missing)
+        return { ok: false, reason: 'dependency-failed', error: `dependency "${missing.id}" is unavailable` }
+    }
     // A force restart's owed outcome survives the internal stop; `start()` clears it for a user's restart.
     const owed = this.entries.get(id)?.pendingRestart ?? null
     const stopped = await this.stop(id, options, own)
@@ -460,7 +468,7 @@ export class Supervisor {
     for (const entry of this.entries.values()) clearRetry(entry)
     await Promise.all(
       [...this.entries.values()]
-        .filter(entry => options.withPersistent === true || !entry.config.persistent)
+        .filter(entry => options.withPersistent === true || !leaveRunningOnPanelStop(entry))
         .map(entry => this.stopEntry(entry)),
     )
     this.persistent.dispose()
@@ -641,6 +649,8 @@ export class Supervisor {
   }
 
   private failSpawn(entry: Entry, message: string): StartResult {
+    entry.exitCode = null
+    entry.exitSignal = null
     entry.status = 'crashed'
     entry.lastError = message
     this.log(entry, 'system', `spawn failed: ${message}`)
@@ -748,6 +758,8 @@ export class Supervisor {
         continue
       if (enforceMemoryLimit(this.ctx, entry))
         continue
+      if (this.options.notifications.recoveryPaused(entry.config.id))
+        continue
       if (healthBudgetSpent(entry, now)) {
         // In the background, like the restarts: a stop waits out a grace period, and every other
         // entry's probes would wait with it.
@@ -771,6 +783,7 @@ export class Supervisor {
       this.storedSecretNames(entry),
       {
         hasDeployHook: entry.config.deploy != null && this.options.hasDeployHook?.(entry.config.id) === true,
+        recoveryPaused: this.options.notifications.recoveryPaused(entry.config.id),
         snoozedUntil: this.options.notifications.snoozedUntil(entry.config.id),
       },
     )

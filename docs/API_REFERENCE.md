@@ -24,7 +24,7 @@ Panel state and health.
 | `POST /api/settings/ui` | Replace the panel UI with an uploaded static build. | `admin` |  |
 | `DELETE /api/settings/ui` | Go back to the stock UI. | `admin` |  |
 | `GET /api/settings/workspace` | One workspace's own settings: server defaults, logs and notifications. | `read` | ✅ |
-| `PATCH /api/settings/workspace` | Edit one workspace's server defaults, logs and notifications. | `config` | ✅ |
+| `PATCH /api/settings/workspace` | Edit one workspace's server defaults, logs and notifications. Pass `?ifDestinations=` with `notifications.destinationsTag` from `GET /api/settings/workspace` to refuse overwriting concurrent destination changes (`409 CONFIG_CHANGED_ON_DISK`). Query: `ifDestinations`. | `config` | ✅ |
 | `GET /api/settings/history` | What changed in the panel-wide settings and the reverse proxy, newest first. | `config` |  |
 | `POST /api/settings/history/:id/undo` | Undo one change to the panel-wide settings or the reverse proxy. Takes back only what that change set; later changes to anything else stay. It runs the matching routes as you, so their scopes and refusals apply. Undoing an added server stops and removes it; secret values are never kept, so a brought-back entry needs them set again, and it goes to the end of the list. The undo is a change of its own, which can be undone. | `config` |  |
 | `GET /api/host/temperature` | Whether the WSL temperature bridge is set up, and what it last read. `supported: false` anywhere but WSL2: hide the control. | `read` |  |
@@ -41,11 +41,11 @@ The processes being supervised.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `POST /_hook/deploy/:workspace/:id` | Deploy a server because its repository was pushed to (signed by the Git host). For a webhook of GitHub, a host that signs as it does (`X-Hub-Signature-256`), Gogs or GitLab, signed with the secret from `PUT /api/servers/:id/deploy-hook`. Answers before the deploy ends; the server's log and history say how it went. | — |  |
-| `GET /api/servers` | Every supervised server in one workspace, with its live state. | `read` | ✅ |
+| `GET /api/servers` | Every supervised server in one workspace, with its live state. Check `fileError` before treating a missing entry as absent. Invalid workspace settings or server configuration can leave the inventory incomplete or stale. | `read` | ✅ |
 | `POST /api/servers` | Add a server to a workspace. The answer has an optional `warnings` list when the entry cannot start as written (`command` holding a whole command line). | `config` | ✅ |
 | `PUT /api/servers/:id` | Create or replace one entry (idempotent). The body is the whole entry and must repeat the path `id` (`400 ID_MISMATCH` otherwise, never a rename). `201` when it created, `200` when it replaced. | `config` | ✅ |
 | `GET /api/servers/:id` | One server. `config` is the entry, beside its live `status`, `health` and `lastError`. `restartRequired: true` means the process still runs with older settings. | `read` | ✅ |
-| `PATCH /api/servers/:id` | Edit a server. Send only the fields to change. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`. | `config` | ✅ |
+| `PATCH /api/servers/:id` | Edit a server. Send only the fields to change. Pass `?dryRun=true` to validate and return `previewId` without saving, then pass it as `?ifPreview=` to reject a stale edit with 409 STALE_PREVIEW. `restart`, `health` and `stop` merge key by key; every other field, `env`, `args` and `deploy` included, is replaced whole. `null` clears `label`, `port`, `onDemand`, `bootstrap`, `deploy`, `dump` and `load`, and keys inside those three groups. The change is saved and never restarts a running server: `GET` the server, and restart it when `restartRequired` is `true`. Query: `dryRun`, `ifPreview`. | `config` | ✅ |
 | `DELETE /api/servers/:id` | Stop and remove a server. The entry is removed only once its process is stopped; a stop that fails answers `409` with the lifecycle result, and the entry stays. | `config` | ✅ |
 | `POST /api/servers/orphans/:id/stop` | Stop an orphaned process this panel started. | `lifecycle` | ✅ |
 | `POST /api/servers/start-all` | Start every enabled server in a workspace. | `lifecycle` | ✅ |
@@ -60,7 +60,7 @@ The processes being supervised.
 | `POST /api/servers/:id/free-port` | Ask whatever holds this server's port to stop. A holder this panel supervises is refused. | `lifecycle` | ✅ |
 | `POST /api/servers/:id/deploy` | Run the deploy steps, then restart (waits for the outcome by default). Waits for the steps, up to their own `timeoutMs`; `?wait=false` answers `202` instead, for a client with a shorter limit (Node's `fetch` gives up after 5 minutes). `ok: true` means the steps ran, and `restart` says what followed: `{ outcome: "started" \| "refused" \| "skipped", error?, startedAt? }`. Started is not healthy yet: read the server. With `deploy.undo` steps the answer also waits until the new process is up; if it is not, the undo steps run, it is restarted and the answer is `409 DEPLOY_UNHEALTHY`. Query: `wait`. | `lifecycle` | ✅ |
 | `PUT /api/servers/:id/secrets` | Set or clear a server's secret environment values (write-only). The values go to the workspace secrets file (0600); nothing is echoed back. A name the entry's `secretEnv` does not declare is refused; `declare: true` adds it in the same step. The view reports `secretEnvSet` (names only). | `config` | ✅ |
-| `POST /api/servers/:id/snooze` | Silence a server's alerts for a while. Trouble that still stands when the snooze ends is told then. Asking again sets a new end. | `lifecycle` | ✅ |
+| `POST /api/servers/:id/snooze` | Silence a server's alerts for a while. Trouble that still stands when the snooze ends is told then. Set pauseRecovery to also defer crash retries and health restarts. Asking again replaces both settings. | `lifecycle` | ✅ |
 | `DELETE /api/servers/:id/snooze` | Let a server's alerts through again. | `lifecycle` | ✅ |
 | `PUT /api/servers/:id/deploy-hook` | Set up a push webhook that deploys this server, or replace its secret. Paste `path`, behind an address the Git host can reach, and `secret` into the repository's webhook settings. The secret is in this answer only; asking again replaces it, and the old one stops working. | `config` | ✅ |
 | `DELETE /api/servers/:id/deploy-hook` | End this server's push webhook. | `config` | ✅ |
@@ -172,10 +172,10 @@ Dynamic DNS accounts and hostnames.
 | Endpoint | What it does | Scope | |
 | --- | --- | --- | --- |
 | `GET /api/ddns` | Dynamic DNS policy, live state and the providers this build knows. | `read` | ✅ |
-| `PUT /api/ddns` | Replace the dynamic DNS block. | `config` | ✅ |
-| `PUT /api/ddns/credentials/:id` | Store the credentials of one DDNS account. | `config` | ✅ |
-| `DELETE /api/ddns/credentials/:id` | Forget the credentials of one DDNS account. | `config` | ✅ |
-| `POST /api/ddns/check` | Run a dynamic DNS pass now. | `config` | ✅ |
+| `PUT /api/ddns` | Replace the dynamic DNS block. Pass `?ifConfig=` with the first 32 hex digits of SHA-256 of the compact JSON config from GET /api/ddns to refuse a changed configuration (409 DDNS_CHANGED). Query: `ifConfig`. | `config` | ✅ |
+| `PUT /api/ddns/credentials/:id` | Store the credentials of one DDNS account. Pass `?ifConfig=` with the first 32 hex digits of SHA-256 of the compact JSON config from GET /api/ddns to refuse a changed configuration (409 DDNS_CHANGED). Query: `ifConfig`. | `config` | ✅ |
+| `DELETE /api/ddns/credentials/:id` | Forget the credentials of one DDNS account. Pass `?ifConfig=` with the first 32 hex digits of SHA-256 of the compact JSON config from GET /api/ddns to refuse a changed configuration (409 DDNS_CHANGED). Query: `ifConfig`. | `config` | ✅ |
+| `POST /api/ddns/check` | Run a dynamic DNS pass now. Pass `?ifConfig=` with the first 32 hex digits of SHA-256 of the compact JSON config from GET /api/ddns to refuse a changed configuration (409 DDNS_CHANGED). Query: `ifConfig`. | `config` | ✅ |
 
 ### proxy
 
@@ -247,6 +247,7 @@ The panel certificate.
 | `INVALID_SETTINGS` | 400 | the settings patch was rejected by the store |
 | `CONFIG_CHANGED_ON_DISK` | 409 | the config file was edited since the panel read it; it reloads, so retry |
 | `UNKNOWN_CHANGE` | 404 | no config change has that id; only the last 200 of each history are kept |
+| `STALE_PREVIEW` | 409 | the edit or target differs from the preview. Preview again before confirming |
 | `CHANGED_SINCE` | 409 | the setting an undo would put back changed again since; `detail.paths` names it |
 | `NOTHING_TO_UNDO` | 409 | the change set nothing the panel uses: the order of entries, an unknown key, or a value that is the default anyway |
 | `ROUTES_CHANGED` | 409 | the proxy's routes are no longer the ones `?ifRoutes=` names; read them again |
@@ -265,6 +266,7 @@ The panel certificate.
 | `UNKNOWN_JOB` | 404 | no job has that id in this workspace |
 | `JOB_EXISTS` | 409 | a job with that id already exists — the id names its log and its history, so two would interleave output that cannot be untangled |
 | `UNKNOWN_JOB_RUN` | 404 | that job has no run with this id — only its last 50 runs are kept |
+| `NO_RETAINED_FAILURE` | 404 | that job has no retained failed, timed-out or spawn-error run in its history |
 | `JOB_RUNNING` | 409 | that job is already running; a second copy is refused rather than queued behind the first |
 | `INVALID_JOB` | 400 | the job would not be runnable — the message names the field and the fix (usually a cron expression that does not parse) |
 | `INVALID_CONFIG` | 400 | the jobs file could not be read, or is not a jobs file — it was left untouched so a hand-edit is not lost |
@@ -330,6 +332,7 @@ The panel certificate.
 | `TELEGRAM_SEND_FAILED` | 400 | the test message could not be delivered through Telegram |
 | `WEBHOOK_SEND_FAILED` | 400 | the test webhook could not be delivered |
 | `UNKNOWN_DESTINATION` | 404 | no notification destination has that id in this workspace |
+| `DDNS_CHANGED` | 409 | the workspace DDNS configuration changed since it was read |
 | `INVALID_DDNS` | 400 | the DDNS configuration failed validation; `detail` lists the problems |
 | `INVALID_DDNS_CREDENTIALS` | 400 | the DDNS account credentials were rejected by their provider |
 | `UNKNOWN_DDNS_PROVIDER` | 400 | no DDNS provider has that id |

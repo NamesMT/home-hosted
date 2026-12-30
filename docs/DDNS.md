@@ -3,6 +3,42 @@
 Keeps hostnames pointed at this machine's public IP. The panel checks the address on an interval and calls a provider only
 when it changed.
 
+## CLI setup
+
+Set a private, stable `HHOSTED_DDNS_SECRET` in the environment of the **panel process** before starting it.
+Keep the same value across restarts. Setting it only in the shell that invokes the CLI will not change a running panel.
+
+Run `hh ddns providers` to choose a provider. For example, with a Cloudflare zone:
+
+```sh
+hh ddns account cf --provider cloudflare
+hh ddns credentials cf
+hh ddns add home.example.com --account cf
+hh ddns on
+hh ddns status
+```
+
+Enter the API token at the hidden prompt and skip the legacy fields with Enter. For automation,
+pipe a JSON object with the provider’s field names (for Cloudflare, `apiToken`) into
+`hh ddns credentials cf --stdin`. Never put credentials in command arguments.
+
+Use the same `-w <workspace>` throughout. Updates can start immediately if the workspace already
+has DDNS enabled. `hh ddns off` pauses the entire workspace without deleting records. For dual stack, update the existing entry:
+
+```sh
+hh ddns settings --ipv6 on --interval 300
+hh ddns edit home.example.com --types A,AAAA
+hh ddns status
+```
+
+For IPv6 alone, use `--types AAAA` on `add` or `edit`. Only publish an AAAA record if
+the detected IPv6 address reaches the intended service. Check the IPv6 firewall and listener ports
+separately from IPv4 forwarding. To pause one entry, use `hh ddns edit home.example.com --enabled off`.
+
+[All CLI settings, overrides and removal](CLI.md#dynamic-dns)
+
+## Workspace settings
+
 Set it up in **Workspace Settings → Dynamic DNS**: add an account, paste its credentials, add hostnames, then **Save
 settings**. The credentials have their own save button.
 

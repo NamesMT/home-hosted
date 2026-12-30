@@ -6,10 +6,12 @@ import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DetailedError } from '@namesmt/utils'
+import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
 import { requireOwner } from '#src/api/session-required'
 import { invocation } from '#src/cli/io'
 import { mergeGroup } from '#src/config/patch'
+import { configTag } from '#src/helpers/config-tag'
 import { afterResponse } from '#src/helpers/deferred'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
@@ -36,6 +38,9 @@ import {
   workspaceSettingsPatchSchema,
   workspaceSettingsViewSchema,
 } from '#src/shared/contracts'
+import { lazy } from '#src/shared/lazy'
+
+const workspaceSettingsPatchQuery = lazy(() => type({ 'ifDestinations?': 'string' }).merge(workspaceQuerySchema))
 
 /** Uploads are buffered in memory by `parseBody`, so they get a hard ceiling. */
 const MAX_UI_UPLOAD_BYTES = 128 * 1024 * 1024
@@ -73,6 +78,8 @@ function buildWorkspaceSettings(runtime: WorkspaceRuntime) {
     notifications: {
       defaults: runtime.notifications.defaults(),
       destinations: runtime.notifications.destinations(),
+      destinationsTag: configTag(runtime.store.notifications.destinations),
+      ...runtime.notifications.quiet(),
     },
   }
 }
@@ -315,12 +322,16 @@ export function createSettingsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['panel'],
         summary: 'Edit one workspace\'s server defaults, logs and notifications',
+        description: 'Pass `?ifDestinations=` with `notifications.destinationsTag` from `GET /api/settings/workspace` to refuse overwriting concurrent destination changes (`409 CONFIG_CHANGED_ON_DISK`).',
         responses: { 200: { description: 'Saved', content: jsonBody(workspaceSettingsViewSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', workspaceSettingsPatchQuery),
       validate('json', workspaceSettingsPatchSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
+        const { ifDestinations } = c.req.valid('query')
+        if (ifDestinations !== undefined && ifDestinations !== configTag(runtime.store.notifications.destinations))
+          throw new DetailedError('the notification destinations changed since they were read — read them again', { statusCode: 409, code: 'CONFIG_CHANGED_ON_DISK' })
         const patch = c.req.valid('json')
         try {
           if (patch.defaults !== undefined || patch.logs !== undefined || patch.notifications !== undefined)

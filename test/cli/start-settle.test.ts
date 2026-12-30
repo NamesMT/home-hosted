@@ -49,6 +49,34 @@ function writeRuntime(url: string): void {
   writeRunRecord(home, url, { version: '0.11.0' })
 }
 
+it('diagnoses an unhealthy server without printing launch details or configuration', async () => {
+  const response = { status: 200, body: { server: {
+    id: 'web',
+    workspaceId: 'dev',
+    status: 'running',
+    health: 'unhealthy',
+    config: { env: { PRIVATE: 'hidden' } },
+    restartRequired: true,
+    restartFields: ['args'],
+    history: { events: [
+      { ts: 1, type: 'start', detail: 'hidden' },
+      { ts: 2, type: 'unhealthy', detail: 'HTTP 503' },
+    ] },
+  } } }
+  writeRuntime(await panel(response, response, response))
+  const result = await runCli(['diagnose', 'dev/web', '--json'])
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout).not.toContain('hidden')
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    workspaceId: 'dev',
+    attention: true,
+    lastError: 'HTTP 503',
+    restartFields: ['args'],
+    checks: [expect.stringContaining('probe'), expect.stringContaining('pending')],
+    events: [{ type: 'start' }, { type: 'unhealthy' }],
+  })
+})
+
 describe('start reports what actually happened', () => {
   it('refuses an entry that exited on startup, naming the reason', async () => {
     writeRuntime(await panel(
@@ -356,4 +384,19 @@ describe('usage', () => {
     expect(byId.get('c')).not.toHaveProperty('starts')
     expect(body.sampledAt, 'the rest of the document is passed through').toBe(1_700_000_000_000)
   })
+})
+
+it('stops a batch after a process crashes and leaves remaining entries untouched', async () => {
+  const servers = ['web', 'db'].map(id => ({ id, status: 'stopped', config: { id, enabled: true, dependsOn: [] } }))
+  writeRuntime(await panel(
+    { status: 200, body: { ok: true } },
+    { status: 200, body: { id: 'web', status: 'crashed', lastError: 'exited immediately' } },
+    { status: 200, body: { workspaceId: 'dev', servers } },
+  ))
+  const result = await runCli(['bulk', 'start', 'web,db', '-w', 'dev', '--apply'])
+  expect(result.status).toBe(1)
+  expect(JSON.parse(result.stdout).entries).toMatchObject([
+    { id: 'web', result: 'failed', error: expect.stringContaining('exited immediately') },
+    { id: 'db', result: 'skipped' },
+  ])
 })

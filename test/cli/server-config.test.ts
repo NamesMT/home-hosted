@@ -1,8 +1,75 @@
+import path from 'node:path'
 import { describe, expect } from 'vitest'
+import { ConfigChangeLog } from '#src/config/change-log'
 import { cliTest as it } from '../support/cli-case'
 
 /** `show`, `edit` and `rm` with no panel running: the workspace config, under the same schema. */
 describe.concurrent('server declarations from the CLI, panel down', () => {
+  it('guards the target and proposal while preserving unrelated nested edits offline', async ({ runCli }) => {
+    for (const id of ['web', 'api'])
+      expect((await runCli(['add', id, '--', 'node'])).status).toBe(0)
+    const args = ['--set', 'restart.maxRetries=7', '--set', 'health.http.path=/ready']
+    const { previewId } = JSON.parse((await runCli(['edit', 'web', ...args, '--dry-run'])).stdout)
+    const guard = ['--if-preview', previewId]
+    expect((await runCli(['edit', 'api', ...args, ...guard])).stderr).toContain('preview')
+    expect((await runCli(['edit', 'web', '--unset', 'restart.maxRetries', ...guard])).stderr).toContain('preview')
+    expect((await runCli(['edit', 'web', '--set', 'restart.baseDelayMs=2000', '--set', 'health.http.method=HEAD'])).status).toBe(0)
+    const saved = await runCli(['edit', 'web', ...args, ...guard, '--json'])
+    expect(saved.status, saved.output).toBe(0)
+    expect(JSON.parse(saved.stdout).server).toMatchObject({ restart: { maxRetries: 7, baseDelayMs: 2000 }, health: { http: { path: '/ready', method: 'HEAD' } } })
+  })
+
+  it('returns only the history id written by this offline edit', async ({ home, runCli }) => {
+    expect((await runCli(['add', 'web', '--', 'node'])).status).toBe(0)
+    const args = ['edit', 'web', '--set', 'label=updated', '--json']
+    const saved = await runCli(args)
+    expect(saved.status, saved.stderr).toBe(0)
+    const { changeId } = JSON.parse(saved.stdout)
+    expect(changeId).toEqual(expect.any(String))
+    const log = ConfigChangeLog.beside(path.join(home, '.hh', 'default', 'servers.json'))
+    expect(log.all().at(-1)).toMatchObject({ id: changeId, diffs: [{ path: ['servers', 'web', 'label'] }] })
+    expect(JSON.parse((await runCli(args)).stdout)).not.toHaveProperty('changeId')
+    expect(log.all().at(-1)?.id).toBe(changeId)
+  })
+
+  it('summarizes an offline proposal without echoing saved or proposed environment values', async ({ runCli }) => {
+    expect((await runCli(['add', 'web', '--port', '6831', '--set', 'env.MODE=old-private', '--', 'node'])).status).toBe(0)
+    const change = ['edit', 'web', '--set', 'env.EXTRA=new-private', '--set', 'port=6832', '--summary']
+    const dry = await runCli([...change, '--dry-run'])
+    expect(dry.status, dry.output).toBe(0)
+    expect(dry.output).not.toContain('private')
+    expect(JSON.parse(dry.stdout)).toEqual({
+      id: 'web',
+      workspace: 'default',
+      previewId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      liveBefore: null,
+      changedFields: ['env', 'port'],
+      nextStartFields: ['env', 'port'],
+      values: [{ key: 'port', before: 6831, after: 6832 }],
+    })
+    expect((await runCli(change)).status).not.toBe(0)
+    for (const input of ['malformed-private', 'port=invalid-private']) {
+      const invalid = await runCli(['edit', 'web', '--dry-run', '--summary', '--set', input])
+      expect(invalid.status).not.toBe(0)
+      expect(invalid.stdout + invalid.stderr).not.toContain('private')
+    }
+    const config = JSON.parse((await runCli(['show', 'web', '--json'])).stdout).server.config
+    expect(config.port).toBe(6831)
+    expect(config.env).toEqual({ MODE: 'old-private' })
+  })
+
+  it('previews resets against effective defaults without saving', async ({ runCli }) => {
+    expect((await runCli(['add', 'web', '--', 'node'])).status).toBe(0)
+    const reset = ['edit', 'web', '--unset', 'port', '--unset', 'stop.graceMs']
+    const dry = await runCli([...reset, '--dry-run'])
+    expect(dry.status, dry.output).toBe(0)
+    expect(JSON.parse(dry.stdout)).toMatchObject({ changedFields: [], nextStartFields: [] })
+    expect((await runCli(['edit', 'web', '--set', 'port=6831'])).status).toBe(0)
+    const stale = await runCli([...reset, '--if-preview', JSON.parse(dry.stdout).previewId])
+    expect(stale.status).toBe(1)
+    expect(stale.stderr).toContain('preview')
+  })
+
   it('adds with any field, edits one key without losing its siblings, and removes', async ({ runCli }) => {
     const config = async () => {
       const shown = await runCli(['show', 'web', '--json'])
@@ -28,8 +95,8 @@ describe.concurrent('server declarations from the CLI, panel down', () => {
     expect(defaults.health.http.expectBody).toBe('ok')
     expect(defaults.restart.maxRetries).toBe(3)
 
-    const dry = await runCli(['edit', 'web', '--set', 'port=1', '--dry-run'])
-    expect(JSON.parse(dry.stdout)).toMatchObject({ patch: { port: 1 } })
+    const dry = await runCli(['edit', 'web', '--set', 'port=1', '--set', 'label=Web', '--set', 'health.http.path=/ready', '--dry-run'])
+    expect(JSON.parse(dry.stdout)).toMatchObject({ patch: { port: 1 }, changedFields: ['port', 'health'], nextStartFields: ['port'] })
     expect((await config()).port).toBe(6831)
 
     expect((await runCli(['rm', 'web'])).status).toBe(1)

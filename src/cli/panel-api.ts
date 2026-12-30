@@ -81,3 +81,26 @@ export async function requirePanelApi(method: ControlMethod, path: string, optio
     fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
   return options.about === undefined ? answered(answer) : await answeredAbout(answer, options.about)
 }
+
+/** A plain-text `/api` endpoint (Prometheus metrics, rotated log download) through `/_hh/api`. */
+export async function requirePanelText(path: string, options: { query?: Record<string, string | undefined>, timeoutMs?: number, why: string }): Promise<string> {
+  const { readRuntime, requestControlText, runtimeIsAlive } = await import('#src/helpers/daemon')
+  const runtime = readRuntime()
+  if (runtime === null || !await runtimeIsAlive(runtime))
+    fail(`home-hosted is not running — ${options.why}, so start it with \`${invocation()} up\``)
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(options.query ?? {})) {
+    if (value !== undefined && value.length > 0)
+      params.set(key, value)
+  }
+  const search = params.size === 0 ? '' : `?${params.toString()}`
+  const answer = await requestControlText(runtime, `/_hh${path}${search}`, options.timeoutMs ?? 60_000, 'GET')
+  if (answer === null)
+    fail(`the control panel is not answering on ${runtime.probeUrl}`)
+  const body = (answer.body ?? {}) as Record<string, unknown>
+  if (answer.status === 404 && body.code === 'NOT_FOUND' && String(body.message ?? '').startsWith('no route for '))
+    fail(outdatedPanel(runtime))
+  if (answer.status >= 300)
+    fail(typeof body.message === 'string' ? body.message : typeof body.error === 'string' ? body.error : `the panel answered ${answer.status}`)
+  return answer.text
+}

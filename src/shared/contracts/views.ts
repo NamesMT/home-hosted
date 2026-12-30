@@ -94,6 +94,8 @@ export const telegramChatsSchema = lazy(() => type({
 export const notificationViewSchema = lazy(() => type({
   'defaults?': notificationDefaultsViewSchema,
   'destinations?': destinationStatusSchema.array(),
+  /** Tag of the stored destination list, for conditional writes (`?ifDestinations=`). */
+  'destinationsTag?': 'string',
   'quietHours?': quietHoursSchema,
   /** Alerts waiting for the quiet hours to end. */
   'held?': 'number',
@@ -273,12 +275,24 @@ export const serverViewSchema = lazy(() => type({
   'deploy?': deployStatusSchema,
   /** The running process was started from a config that differs in a field a restart re-reads. */
   'restartRequired?': 'boolean',
+  'panelStopAction?': '\'stop\' | \'leave-running\'',
+  'restartFields?': 'string[]',
   /** Its alerts are silenced until then. */
+  'recoveryPaused?': 'boolean',
   'snoozedUntil?': 'number',
 }).onDeepUndeclaredKey('ignore'))
 
 // `config` is emitted normalized (port is always `number | null`); the schema accepts both forms.
 export type ServerView = Omit<typeof serverViewSchema.infer, 'config'> & { config: ServerConfig }
+
+export const dependencyViewSchema = lazy(() => type({
+  'id': 'string',
+  'status': serverStatusSchema.or('"missing"'),
+  'health?': healthStateSchema,
+  'disabled?': 'boolean',
+  'stoppedByPanel?': 'boolean',
+}))
+export type DependencyView = typeof dependencyViewSchema.infer
 
 /** What `/healthz` answers on 200 and 503; the detail fields are only for an authenticated caller. */
 export const healthResponseSchema = lazy(() => type({

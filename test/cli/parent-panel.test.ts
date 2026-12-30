@@ -23,7 +23,7 @@ it('`service status` names the panel that starts this one, only with an autostar
   const root = parent([entry])
   expect(await status()).toContain(`the panel at ${root} starts this one as "inner"`)
   // Started by hand from a terminal inside another server: the record alone proves nothing.
-  for (const servers of [[], [{ ...entry, port: controlPort - 1 }], [{ ...entry, autostart: false }], [{ ...entry, enabled: false }]]) {
+  for (const servers of [[], [entry, { ...entry, id: 'also-inner' }], [{ ...entry, port: controlPort - 1 }], [{ ...entry, autostart: false }], [{ ...entry, enabled: false }]]) {
     parent(servers)
     expect(await status()).toContain('not installed')
   }

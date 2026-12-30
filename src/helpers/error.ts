@@ -20,7 +20,7 @@ export interface ApiErrorBody {
 export function configFailure(error: unknown, code: string, statusCode = 400): unknown {
   if (!(error instanceof ConfigError))
     return error
-  if (error.code === 'CONFIG_CHANGED_ON_DISK')
+  if (error.code === 'CONFIG_CHANGED_ON_DISK' || error.code === 'STALE_PREVIEW')
     return new DetailedError(error.message, { statusCode: 409, code: error.code })
   return new DetailedError(error.message, { statusCode, code })
 }

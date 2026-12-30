@@ -240,3 +240,8 @@ export function isPersistentRun(entry: Entry): boolean {
 export function statusOf(entry: Entry): ServerStatus {
   return entry.status
 }
+
+/** Shutdown can leave a run behind only if the next panel will also look for it. */
+export function leaveRunningOnPanelStop(entry: Entry): boolean {
+  return entry.config.persistent && isPersistentRun(entry)
+}

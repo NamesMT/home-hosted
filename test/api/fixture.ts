@@ -314,6 +314,7 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
         notifications,
         ddns,
         supervisor,
+        jobs: runtime.jobs,
       }),
     }
 
@@ -478,7 +479,10 @@ export async function makeFixture(options: FixtureOptions = {}): Promise<Fixture
     logDir: path.join(hhDir, '.logs'),
     tlsDir: path.join(hhDir, '.proxy', 'tls'),
     control: () => endpoint,
-    resolveServer: () => null,
+    resolveServer: (workspace, id) => {
+      const port = workspaces.get(workspace)?.runtime.store.getServer(id)?.port
+      return port ? { url: `127.0.0.1:${port}`, message: null } : null
+    },
     resolveDnsAccount: (workspaceId, accountId) => {
       const workspace = workspaces.get(workspaceId)
       if (workspace === undefined)

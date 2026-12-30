@@ -4,18 +4,46 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
-import { bold, dim, firstRunPasswordState, green, invocation, paint, printJson, unrecordedFirstRunHint } from '#src/cli/io'
+import { bold, dim, fail, firstRunPasswordState, green, invocation, paint, printJson, unrecordedFirstRunHint } from '#src/cli/io'
 import { isUnhealthy, panelProblems, readPanelState, reasonOf, serverNeedsAttention } from '#src/cli/panel-state'
+import { appVersion } from '#src/helpers/version'
+import { dependenciesOf } from '#src/services/dependencies'
 
 export const statusArgs = {
-  json: { type: 'boolean', description: 'print machine-readable JSON' },
+  'server': { type: 'string', description: 'match an exact id across workspaces' },
+  'workspace': { type: 'string', alias: 'w', description: 'limit results to one workspace' },
+  'attention': { type: 'boolean', description: 'only flagged services and problems' },
+  'verify-version': { type: 'string', description: 'with --upgrade, verify the running panel version and readiness' },
+  'upgrade': { type: 'boolean', description: 'preview a panel upgrade as JSON' },
+  'json': { type: 'boolean', description: 'print machine-readable JSON' },
 } as const
 
-export async function runStatus(json: boolean): Promise<void> {
+interface StatusFilter {
+  workspace?: string
+  server?: string
+  attention?: boolean
+  verifyVersion?: string
+}
+
+export async function runStatus(json: boolean, upgrade = false, filter: StatusFilter = {}): Promise<void> {
   const { configuredPanelAddress, isLiveLiveness, probeRuntime, readRuntime, requestControl, runtimeLiveness } = await import('#src/helpers/daemon')
-  const { hhDir: dataRoot, workspaceDir, workspacesPath } = await import('#src/helpers/paths')
+  const { dataRoot: home, hhDir, workspaceDir, workspacesPath } = await import('#src/helpers/paths')
+  const focused = Boolean(filter.attention || filter.server !== undefined || filter.workspace !== undefined)
+  for (const flag of ['server', 'workspace'] as const) {
+    const value = filter[flag]
+    if (value !== undefined && !/^[a-z0-9][a-z0-9_-]*$/.test(value))
+      fail(`give one valid id after --${flag}`)
+  }
+  const expected = filter.verifyVersion
+  if (expected !== undefined && (!upgrade || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(expected)))
+    fail('use --upgrade --verify-version <version>, for example 0.30.4')
   const runtime = readRuntime()
 
+  if (runtime === null && upgrade) {
+    printJson({ home, cliVersion: appVersion(), panelVersion: null, comparison: 'unknown', inventoryAvailable: false, update: null, verification: expected === undefined ? undefined : { expected, result: 'unavailable' } })
+    process.exitCode = 1
+    return
+  }
   if (runtime === null) {
     // "Not running" vs "never set up": `workspaces.json` is written by the first `up`/`init`.
     const initialised = fs.existsSync(workspacesPath)
@@ -27,7 +55,11 @@ export async function runStatus(json: boolean): Promise<void> {
     const answering = listener?.kind === 'panel' ? listener.url : null
     // Not ours, but `up` will fail on it.
     const portTaken = listener?.kind === 'other' ? listener.port : null
-    // A panel that answers without a record still supervises its servers: none of them survived it.
+    if (focused) {
+      process.exitCode = 1
+      printJson({ home, running: false, answering: answering !== null, inventoryAvailable: false })
+      return
+    }
     const left = await leftRunning(answering === null)
     if (json) {
       // `liveness` is always present; `answering` separates a stopped panel from one serving without a record.
@@ -66,6 +98,63 @@ export async function runStatus(json: boolean): Promise<void> {
   const liveness = await runtimeLiveness(runtime)
   const running = isLiveLiveness(liveness)
   const probe = running ? await probeRuntime(runtime) : { reachable: false, degraded: false, servers: null }
+  // Read once, so both outputs agree.
+  const health: ServerHealth = running && probe.reachable ? await readServerHealth(runtime, upgrade, expected !== undefined) : {}
+  if (focused) {
+    const inWorkspace = (row: { workspaceId: string }) => filter.workspace === undefined || row.workspaceId === filter.workspace
+    health.entries = health.entries?.filter(row => inWorkspace(row)
+      && (filter.server === undefined || row.id === filter.server)
+      && (!filter.attention || row.attention))
+    health.problems = health.problems?.filter(row => inWorkspace(row)
+      && (filter.server === undefined || row.kind === 'config' || (row.kind === 'orphan' && row.id === filter.server)))
+    if (!upgrade) {
+      if (!running)
+        process.exitCode = 1
+      printJson({ home, ...health, running, answering: probe.reachable, inventoryAvailable: health.entries !== undefined && health.problems !== undefined })
+      return
+    }
+  }
+  if (upgrade) {
+    const { cachedUpdate, isUpdate } = await import('#src/helpers/update-notice')
+    const cliVersion = appVersion()
+    const panelVersion = running ? runtime.version : null
+    const comparison = panelVersion === null
+      ? 'unknown'
+      : cliVersion === panelVersion
+        ? 'same'
+        : isUpdate(cliVersion, panelVersion) ? 'cli-newer' : isUpdate(panelVersion, cliVersion) ? 'cli-older' : 'different'
+    const nested = health.entries?.length ? await (await import('#src/helpers/discovery')).nestedEntries(runtime.dataRoot) : null
+    const inventoryAvailable = health.entries !== undefined && health.problems !== undefined
+    const panelHealth = probe.health ?? null
+    const verification = expected === undefined
+      ? undefined
+      : { expected, result: verifyPanel(expected, panelVersion, panelHealth, inventoryAvailable) }
+    printJson({
+      home,
+      panelHealth,
+      verification,
+      cliVersion,
+      panelVersion,
+      comparison,
+      inventoryAvailable,
+      update: panelVersion === null ? null : cachedUpdate(panelVersion),
+      entries: health.entries?.map(({ id, workspaceId, status, panelStopAction, stoppingDependencies, restartRequired, restartFields, attention }) => ({
+        id,
+        workspaceId,
+        status,
+        panelStopAction,
+        stoppingDependencies,
+        nestedPanel: nested?.has(`${workspaceId}/${id}`) || undefined,
+        restartRequired,
+        restartFields,
+        attention,
+      })),
+      problems: health.problems?.map(({ kind, workspaceId, id, runId }) => ({ kind, workspaceId, id, runId })),
+    })
+    if (!inventoryAvailable || (verification && verification.result !== 'verified'))
+      process.exitCode = 1
+    return
+  }
   // Older panels expose their live policy only through the session route. A config
   // change on disk could still be pending or refused, so never infer it from the file.
   let authRequired = probe.authRequired
@@ -78,14 +167,12 @@ export async function runStatus(json: boolean): Promise<void> {
   const left = running ? null : await leftRunning(true)
   const inventory = probe.reachable ? { api: '/api/state', spec: '/openapi/spec.json', index: '/openapi/index.json', cliAccess: 'owner' } : undefined
 
-  // Read once, so both outputs agree.
-  const health = running && probe.reachable ? await readServerHealth(runtime) : {}
   const { customUiInstalled, uiIdentity } = await import('#src/helpers/ui-dir')
   // Server logs live in the default workspace, by the panel's rule, not the literal `default` id.
   const workspaceId = probe.defaultWorkspaceId ?? (await import('#src/config/workspace-ids')).readDefaultWorkspaceId(workspacesPath)
   const serverLogsDir = path.join(workspaceDir(workspaceId), '.logs')
-  const ui = { custom: customUiInstalled(dataRoot) }
-  const uiMeta = uiIdentity(dataRoot)
+  const ui = { custom: customUiInstalled(hhDir) }
+  const uiMeta = uiIdentity(hhDir)
   const uiLabel = ui.custom ? uiMeta.name ?? 'installed' : 'stock'
   // The panel's cached answer: `status` never asks the registry itself.
   const update = (await import('#src/helpers/update-notice')).cachedUpdate(runtime.version)
@@ -197,10 +284,32 @@ export interface StatusServer {
   status: string
   /** Absent when the panel is too old to say. */
   health?: string
+  restartRequired?: true
+  recoveryPaused?: boolean
+  snoozedUntil?: number
+  panelStopAction?: 'stop' | 'leave-running'
+  stoppingDependencies?: string[]
+  restartFields?: string[]
   attention?: true
   /** One line: what stopped it, or what its health check found. */
   lastError?: string
   unhealthySince?: number
+}
+
+/** Resolve within one workspace before applying display filters. */
+function addShutdownImpact(rows: StatusServer[], servers: StateServer[]) {
+  const graph = servers.map(({ id, config, panelStopAction }) => ({
+    id,
+    panelStopAction,
+    dependsOn: Array.isArray(config?.dependsOn) ? config.dependsOn : [],
+  }))
+  for (const [index, server] of graph.entries()) {
+    if (!server.dependsOn.length || !server.panelStopAction)
+      continue
+    const stopping = dependenciesOf(server, graph).filter(dep => dep.panelStopAction === 'stop').map(dep => dep.id)
+    if (stopping.length)
+      rows[index]!.stoppingDependencies = stopping
+  }
 }
 
 interface ServerHealth {
@@ -209,14 +318,21 @@ interface ServerHealth {
 }
 
 /** Every server and every other problem. A key this panel cannot answer is left out: an empty list would say "none". */
-async function readServerHealth(runtime: Runtime): Promise<ServerHealth> {
+async function readServerHealth(runtime: Runtime, upgrade: boolean, requireInventory: boolean): Promise<ServerHealth> {
   const workspaces = await readPanelState(runtime)
   if (workspaces !== null) {
     return {
-      entries: workspaces.flatMap(workspace => workspace.servers.map(server => statusServer(workspace.id, server))),
+      entries: workspaces.flatMap((workspace) => {
+        const rows = workspace.servers.map(server => statusServer(workspace.id, server))
+        if (upgrade)
+          addShutdownImpact(rows, workspace.servers)
+        return rows
+      }),
       problems: panelProblems(workspaces),
     }
   }
+  if (requireInventory)
+    return {}
   const { requestControl } = await import('#src/helpers/daemon')
   const answer = await requestControl(runtime, '/_hh/usage', 5000, 'GET')
   const servers = answer?.status === 200 ? (answer.body as { servers?: Array<StateServer & { workspaceId: string }> } | null)?.servers : undefined
@@ -230,6 +346,10 @@ export function statusServer(workspaceId: string, server: StateServer): StatusSe
     id: server.id,
     status: server.status ?? 'unknown',
     ...(server.health === undefined ? {} : { health: server.health }),
+    ...(server.recoveryPaused === true ? { recoveryPaused: true } : {}),
+    ...(typeof server.snoozedUntil === 'number' ? { snoozedUntil: server.snoozedUntil } : {}),
+    ...(server.panelStopAction === 'stop' || server.panelStopAction === 'leave-running' ? { panelStopAction: server.panelStopAction } : {}),
+    ...(server.restartRequired ? { restartRequired: true, ...(server.restartFields?.length ? { restartFields: server.restartFields } : {}) } : {}),
     ...(serverNeedsAttention(server) ? { attention: true } : {}),
     ...(reason === null ? {} : { lastError: reason }),
     ...(isUnhealthy(server) && typeof server.unhealthySince === 'number' ? { unhealthySince: server.unhealthySince } : {}),
@@ -249,9 +369,12 @@ export function serverLines(servers: readonly StatusServer[]): string[] {
     const name = entryLabel(entry.workspaceId, entry.id).padEnd(width)
     // A process that runs but fails its check is not simply `running`.
     const status = isUnhealthy(entry) ? 'unhealthy' : entry.status
+    const alerts = entry.snoozedUntil ? dim(`  ${entry.recoveryPaused ? 'maintenance' : 'alerts paused'} until ${new Date(entry.snoozedUntil).toISOString()}`) : ''
+    const impact = entry.panelStopAction === 'stop' ? dim('  stops with panel') : entry.panelStopAction === 'leave-running' ? dim('  stays running') : ''
+    const pending = entry.restartRequired ? dim(`  restart pending${entry.restartFields?.length ? `: ${entry.restartFields.join(', ')}` : ''}`) : ''
     if (entry.attention === true)
-      return `${paint('31', `${name}  ${status}`)}  ${dim(`← needs attention${entry.lastError === undefined ? '' : `: ${entry.lastError}`}`)}`
-    return `${name}  ${status === 'running' ? green(status) : dim(status)}`
+      return `${paint('31', `${name}  ${status}`)}${impact}${pending}${alerts}  ${dim(`← needs attention${entry.lastError === undefined ? '' : `: ${entry.lastError}`}`)}`
+    return `${name}  ${status === 'running' ? green(status) : dim(status)}${impact}${pending}${alerts}`
   })
 }
 
@@ -294,10 +417,25 @@ function formatDuration(ms: number): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`
 }
 
+function verifyPanel(expected: string, actual: string | null, health: string | null, inventory: boolean) {
+  if (!actual || !health || !inventory)
+    return 'unavailable'
+  if (actual !== expected)
+    return 'version-mismatch'
+  return health === 'ok' ? 'verified' : 'degraded'
+}
+
 export const statusCommand = defineCommand({
   meta: { name: 'status' },
   args: statusArgs,
-  run: async ({ args }) => {
-    await runStatus(args.json === true)
+  run: async ({ args, rawArgs }) => {
+    const flags = rawArgs.slice(0, rawArgs.includes('--') ? rawArgs.indexOf('--') : rawArgs.length)
+    if (flags.filter(word => /^--server(?:=|$)/.test(word)).length > 1
+      || flags.filter(word => /^(?:-w|--workspace)(?:=|$)/.test(word)).length > 1) {
+      fail('give at most one --server and one --workspace')
+    }
+    if (flags.filter(word => /^--verify-version(?:=|$)/.test(word)).length > 1)
+      fail('give at most one --verify-version')
+    await runStatus(args.json === true, args.upgrade === true, { workspace: args.workspace, server: args.server, attention: args.attention, verifyVersion: args['verify-version'] })
   },
 })

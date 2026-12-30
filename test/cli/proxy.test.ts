@@ -1,6 +1,6 @@
 import type { Fixture } from '../api/fixture'
 import process from 'node:process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeFixture } from '../api/fixture'
 import { cliPanelFixture } from '../support/cli-panel-fixture'
 import { serveApp } from '../support/serve-app'
@@ -24,6 +24,20 @@ async function panel(before?: Parameters<typeof serveApp>[2]): Promise<Fixture> 
 }
 
 describe('proxy routes', () => {
+  it('routes a public hostname to the default workspace on unprivileged ports', async () => {
+    const { proxy } = await panel()
+    vi.spyOn(proxy, 'start').mockResolvedValue(undefined)
+    const server = await runCli(['add', 'hello', '--port', '4000', '--autostart', '--', 'node'])
+    expect(server.status, server.stderr).toBe(0)
+    const on = await runCli(['proxy', 'on', '--email', 'you@example.org', '--http-port', '4480', '--https-port', '4443'])
+    expect(on.status, on.stderr).toBe(0)
+    const add = await runCli(['proxy', 'add', 'hello', '--host', 'hello.example.org', '--server', 'hello'])
+    expect(add.status, add.stderr).toBe(0)
+    expect(proxy.config.routes).toMatchObject([NAS, { id: 'hello', workspace: 'default', server: 'hello', host: 'hello.example.org', enabled: true }])
+    expect((await runCli(['proxy', 'rm', 'hello', '--yes'])).status).toBe(0)
+    expect(proxy.config.enabled).toBe(true)
+  })
+
   it('keeps every route of several changes at once', async () => {
     const { proxy } = await panel()
     const runs = await Promise.all(['a', 'b', 'c', 'd'].map(id => runCli(['proxy', 'add', id, '--host', `${id}.lan`, '--url', 'http://10.0.0.6'])))

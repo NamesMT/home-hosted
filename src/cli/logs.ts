@@ -1,20 +1,29 @@
 import type { LogFilter, LogRow, LogSource } from '#src/services/log-search'
+import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { defineCommand } from 'citty'
 import { parseEntryRef } from '#src/cli/entry-ref'
-import { bold, dim, fail, printJson, refusal } from '#src/cli/io'
+import { bold, confirmed, dim, fail, green, printJson, refusal } from '#src/cli/io'
 import { parseLogFilter } from '#src/cli/log-filter'
+import { requirePanelApi, requirePanelText } from '#src/cli/panel-api'
+import { resolveUserPath } from '#src/helpers/paths'
 import { matchesLog, searchLogs } from '#src/services/log-search'
 import { errorMessage } from '#src/shared/error-message'
-import { formatDateTimeIso } from '#src/shared/ui-format'
+import { formatBytes, formatDateTimeIso } from '#src/shared/ui-format'
 
 /** `logs` answers "what has the panel been saying" — the file `up` redirects it into. */
 
 export const logsArgs = {
   id: { type: 'positional', required: false, description: 'show one server\'s own log (<id> or <workspace>/<id>) instead of the panel console' },
   all: { type: 'boolean', description: 'every server\'s and job\'s log at once, in every workspace (or the one --workspace names)' },
+  files: { type: 'boolean', description: 'list on-disk log files and rotations for a workspace' },
+  file: { type: 'string', description: 'read or export one rotated log file for <id>' },
+  out: { type: 'string', description: 'with --file: write the rotated log file to this path instead of stdout' },
+  clear: { type: 'boolean', description: 'clear the in-memory log buffer for <id> (add --persisted to delete persisted log files too)' },
+  persisted: { type: 'boolean', description: 'with --clear: also delete persisted log files on disk' },
+  yes: { type: 'boolean', alias: 'y', description: 'with --clear --persisted: delete without asking' },
   lines: { type: 'string', description: 'how many lines to show: a count of at least 1 (default 50), or `all`' },
   search: { type: 'string', description: 'only lines containing this text, upper or lower case' },
   stream: { type: 'string', description: 'only one stream: stdout, stderr or system' },
@@ -142,6 +151,12 @@ async function workspacesDeclaring(serverId: string): Promise<string[]> {
 export interface LogsInput {
   id?: string
   all?: boolean
+  files?: boolean
+  file?: string
+  out?: string
+  clear?: boolean
+  persisted?: boolean
+  yes?: boolean
   lines?: string
   search?: string
   stream?: string
@@ -217,7 +232,111 @@ async function runAllLogs(input: LogsInput, lines: number): Promise<string | nul
   return null
 }
 
+async function runLogFiles(input: LogsInput): Promise<void> {
+  if (input.id !== undefined)
+    fail('--files lists every server in a workspace, so pass no id')
+  const result = await requirePanelApi('GET', '/api/logs', {
+    why: 'the panel tracks persisted log rotations',
+    query: { workspace: input.workspace },
+  }) as { servers: Array<{ serverId: string, status: string, files: Array<{ name: string, bytes: number }> }> }
+  if (input.json === true)
+    return printJson(result)
+  if (result.servers.length === 0) {
+    process.stdout.write(`${dim('no servers in this workspace')}\n`)
+    return
+  }
+  for (const server of result.servers) {
+    const names = server.files.length === 0 ? dim('none') : server.files.map(f => `${f.name} (${formatBytes(f.bytes)})`).join(', ')
+    process.stdout.write(`${bold(server.serverId)} (${server.status}) — ${names}\n`)
+  }
+}
+
+async function runLogDownload(input: LogsInput): Promise<void> {
+  if (!input.id)
+    fail('--file needs a server id (<id> or <workspace>/<id>)')
+  const ref = parseEntryRef(input.id, input.workspace)
+  if ('error' in ref)
+    fail(ref.error)
+  const text = await requirePanelText(`/api/logs/${encodeURIComponent(ref.id)}/download`, {
+    why: 'the panel serves rotated log files',
+    query: { workspace: ref.workspace, file: input.file },
+  })
+  if (input.out !== undefined && input.out.trim().length > 0) {
+    const dest = resolveUserPath(input.out.trim())
+    fs.writeFileSync(dest, text, 'utf8')
+    if (input.json === true)
+      return printJson({ ok: true, id: ref.id, workspaceId: ref.workspace ?? 'default', file: input.file, out: dest, bytes: Buffer.byteLength(text, 'utf8') })
+    process.stdout.write(`${green('saved')} ${input.file} → ${dest}\n`)
+    return
+  }
+  if (input.json === true)
+    return printJson({ id: ref.id, ...(ref.workspace ? { workspaceId: ref.workspace } : {}), file: input.file, content: text })
+  process.stdout.write(text)
+}
+
+async function runLogClear(input: LogsInput): Promise<void> {
+  if (!input.id)
+    fail('--clear needs a server id (<id> or <workspace>/<id>)')
+  const ref = parseEntryRef(input.id, input.workspace)
+  if ('error' in ref)
+    fail(ref.error)
+  if (input.persisted === true) {
+    if (!await confirmed(`delete persisted log files for ${ref.workspace ? `${ref.workspace}/` : ''}${ref.id}`, input.yes === true))
+      fail('nothing deleted')
+  }
+  await requirePanelApi('POST', `/api/servers/${encodeURIComponent(ref.id)}/clear-logs`, {
+    why: 'the panel owns the server\'s in-memory log buffer',
+    query: { workspace: ref.workspace },
+    about: { kind: 'server', id: ref.id, command: 'logs' },
+  })
+  if (input.persisted === true) {
+    await requirePanelApi('DELETE', `/api/logs/${encodeURIComponent(ref.id)}`, {
+      why: 'the panel manages persisted log files',
+      query: { workspace: ref.workspace },
+      about: { kind: 'server', id: ref.id, command: 'logs' },
+    })
+  }
+  if (input.json === true)
+    return printJson({ ok: true, id: ref.id, ...(ref.workspace ? { workspaceId: ref.workspace } : {}), clearedBuffer: true, clearedPersisted: input.persisted === true })
+  process.stdout.write(`${green('cleared')} ${input.persisted === true ? 'buffered and persisted logs' : 'buffered logs'} for ${ref.id}\n`)
+}
+
+function rejectStreamFilters(mode: string, input: LogsInput): void {
+  const unsupported = [
+    input.lines !== undefined ? '--lines' : null,
+    input.search !== undefined ? '--search' : null,
+    input.stream !== undefined ? '--stream' : null,
+    input.since !== undefined ? '--since' : null,
+    input.timestamps === true ? '--timestamps' : null,
+    input.follow === true ? '--follow' : null,
+  ].filter((flag): flag is string => flag !== null)
+  if (unsupported.length > 0)
+    fail(`${unsupported.join(', ')} cannot be combined with ${mode}`)
+}
+
 export async function runLogs(input: LogsInput): Promise<void> {
+  const modes = [input.files === true, input.file !== undefined, input.clear === true, input.all === true].filter(Boolean).length
+  if (modes > 1)
+    fail('use only one of --files, --file, --clear or --all at a time')
+  if (input.out !== undefined && input.file === undefined)
+    fail('--out only works with --file <name>')
+  if (input.persisted === true && input.clear !== true)
+    fail('--persisted only works with --clear')
+  if (input.yes === true && input.clear !== true)
+    fail('--yes only works with --clear --persisted')
+  if (input.files === true) {
+    rejectStreamFilters('--files', input)
+    return runLogFiles(input)
+  }
+  if (input.file !== undefined) {
+    rejectStreamFilters('--file', input)
+    return runLogDownload(input)
+  }
+  if (input.clear === true) {
+    rejectStreamFilters('--clear', input)
+    return runLogClear(input)
+  }
+
   const { followLog, logLines, readLog } = await import('#src/helpers/daemon-log')
   const refuse = (message: string): void => {
     refusal(message)
@@ -350,7 +469,7 @@ export const logsCommand = defineCommand({
   args: logsArgs,
   async run({ args }) {
     try {
-      await runLogs({ id: args.id, all: args.all, lines: args.lines, search: args.search, stream: args.stream, since: args.since, timestamps: args.timestamps, follow: args.follow, json: args.json, workspace: args.workspace })
+      await runLogs({ id: args.id, all: args.all, files: args.files, file: args.file, out: args.out, clear: args.clear, persisted: args.persisted, yes: args.yes, lines: args.lines, search: args.search, stream: args.stream, since: args.since, timestamps: args.timestamps, follow: args.follow, json: args.json, workspace: args.workspace })
     }
     catch (error) {
       fail(errorMessage(error))

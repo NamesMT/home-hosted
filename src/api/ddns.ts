@@ -4,6 +4,7 @@ import type { DdnsConfig } from '#src/shared/contracts'
 import { DetailedError } from '@namesmt/utils'
 import { type } from 'arktype'
 import { describeRoute } from 'hono-openapi'
+import { configTag } from '#src/helpers/config-tag'
 import { configFailure } from '#src/helpers/error'
 import { appFactory } from '#src/helpers/factory'
 import { logger } from '#src/helpers/logger'
@@ -13,6 +14,14 @@ import { workspaceOf, workspaceQuerySchema } from '#src/helpers/workspace'
 import { ddnsProvider, ddnsProviderInfos, validateDdnsConfig } from '#src/providers/ddns'
 import { ddnsConfigSchema, ddnsCredentialsSchema, ddnsViewSchema } from '#src/shared/contracts'
 import { lazy } from '#src/shared/lazy'
+
+const guardDescription = 'Pass `?ifConfig=` with the first 32 hex digits of SHA-256 of the compact JSON config from GET /api/ddns to refuse a changed configuration (409 DDNS_CHANGED).'
+const writeQuery = lazy(() => type({ 'ifConfig?': 'string' }).merge(workspaceQuerySchema))
+
+function checkConfig(config: DdnsConfig, expected?: string) {
+  if (expected !== undefined && configTag(config) !== expected)
+    throw new DetailedError('DDNS settings changed. Read them again before retrying.', { statusCode: 409, code: 'DDNS_CHANGED' })
+}
 
 const accountParam = lazy(() => type({ id: '/^[a-z0-9][a-z0-9_-]*$/' }))
 
@@ -56,12 +65,14 @@ export function createDdnsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['ddns'],
         summary: 'Replace the dynamic DNS block',
+        description: guardDescription,
         responses: { 200: { description: 'Saved', content: jsonBody(ddnsViewSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', writeQuery),
       validate('json', ddnsConfigSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
+        checkConfig(runtime.store.ddns, c.req.valid('query').ifConfig)
         const config: DdnsConfig = c.req.valid('json')
         const problems = validateDdnsConfig(config)
         if (problems.length > 0)
@@ -90,13 +101,15 @@ export function createDdnsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['ddns'],
         summary: 'Store the credentials of one DDNS account',
-        responses: { 200: { description: 'Stored', content: jsonBody(ddnsViewSchema) }, 400: ERROR_RESPONSES[400] },
+        description: guardDescription,
+        responses: { 200: { description: 'Stored', content: jsonBody(ddnsViewSchema) }, 400: ERROR_RESPONSES[400], 409: ERROR_RESPONSES[409] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', writeQuery),
       validate('param', accountParam),
       validate('json', ddnsCredentialsSchema),
       (c) => {
         const runtime = workspaceOf(c, deps)
+        checkConfig(runtime.store.ddns, c.req.valid('query').ifConfig)
         const { id } = c.req.valid('param')
         const { provider: providerId, credentials } = c.req.valid('json')
 
@@ -120,12 +133,14 @@ export function createDdnsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['ddns'],
         summary: 'Forget the credentials of one DDNS account',
-        responses: { 200: { description: 'Removed', content: jsonBody(ddnsViewSchema) } },
+        description: guardDescription,
+        responses: { 200: { description: 'Removed', content: jsonBody(ddnsViewSchema) }, 409: ERROR_RESPONSES[409] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', writeQuery),
       validate('param', accountParam),
       (c) => {
         const runtime = workspaceOf(c, deps)
+        checkConfig(runtime.store.ddns, c.req.valid('query').ifConfig)
         const { id } = c.req.valid('param')
         runtime.secrets.clearDdnsCredentials(id)
         runtime.ddns.refresh({ account: id })
@@ -138,11 +153,13 @@ export function createDdnsRoute(deps: AppDeps) {
       describeRoute({
         tags: ['ddns'],
         summary: 'Run a dynamic DNS pass now',
-        responses: { 200: { description: 'The pass, with its result', content: jsonBody(ddnsViewSchema) } },
+        description: guardDescription,
+        responses: { 200: { description: 'The pass, with its result', content: jsonBody(ddnsViewSchema) }, 409: ERROR_RESPONSES[409] },
       }),
-      validate('query', workspaceQuerySchema),
+      validate('query', writeQuery),
       async (c) => {
         const runtime = workspaceOf(c, deps)
+        checkConfig(runtime.store.ddns, c.req.valid('query').ifConfig)
         await runtime.ddns.run({ force: true })
         return c.json(view(runtime))
       },

@@ -37,6 +37,17 @@ describe('the servers status lists', () => {
     expect(statusServer('default', { id: 'ok', status: 'stopped', health: 'unknown', lastError: null, unhealthySince: null })).toEqual({ workspaceId: 'default', id: 'ok', status: 'stopped', health: 'unknown' })
   })
 
+  it('distinguishes pending edits from failures in a single panel read', () => {
+    const server = { id: 'web', status: 'running', panelStopAction: 'stop' as const, restartRequired: true, restartFields: ['persistent', 'args'] }
+    const summary = statusServer('dev', server)
+    expect(summary).toMatchObject(server)
+    expect(line('dev', server)).toContain('stops with panel')
+    expect(summary).not.toHaveProperty('attention')
+    expect(line('dev', server)).toContain('restart pending: persistent, args')
+    expect(line('dev', { ...server, health: 'unhealthy' })).toMatch(/restart pending.*needs attention/)
+    expect(line('dev', { ...server, restartRequired: false })).not.toContain('restart pending')
+  })
+
   it('prints nothing for a panel with no servers', () => {
     expect(serverLines([])).toEqual([])
   })
@@ -72,6 +83,7 @@ describe('the other problems status lists', () => {
       },
     ]
     const problems = panelProblems(workspaces)
+    expect(problems.filter(problem => problem.runId === 'r').map(problem => problem.id)).toEqual(['code', 'killed', 'slow', 'absent'])
     expect(problems.map(problem => [problem.kind, problem.workspaceId, problem.id, problem.message])).toEqual([
       ['config', 'default', undefined, 'bad json'],
       ['jobs-file', 'default', undefined, 'no'],

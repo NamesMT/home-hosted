@@ -124,6 +124,7 @@ export async function runUp(flags: UpFlags, entry: string): Promise<void> {
     // Imported here: detaching does not need the daemon's graph, which is slow to load.
     const { runControlPlane } = await import('#src/index')
     await runControlPlane({
+      entry,
       port: flags.port,
       host: flags.host,
       autostart: flags.autostart,

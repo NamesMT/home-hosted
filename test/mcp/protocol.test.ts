@@ -110,6 +110,46 @@ describe('tools/list', () => {
 })
 
 describe('tools/call', () => {
+  it('distinguishes failed jobs from cancellations, active runs and unavailable inventories', async () => {
+    const jobs = ['failed', 'timeout', 'spawn-error', 'cancelled', 'interrupted', 'ok'].map(outcome => ({
+      id: outcome,
+      last: { outcome, runId: `run-${outcome}` },
+    }))
+    const api = { request: async () => ({ workspaces: [
+      { id: 'main', jobs: [...jobs, { id: 'broken', problem: 'bad schedule' }, { id: 'busy', running: true }] },
+      { id: 'media', jobs: [], jobsError: 'invalid file' },
+      { id: 'older' },
+    ] }) }
+    const { result } = await call('tools/call', { name: 'list_jobs', arguments: { allWorkspaces: true, attention: true } }, context({ api }))
+    expect(result.structuredContent.jobs).toMatchObject([
+      { id: 'failed', last: { runId: 'run-failed' } },
+      { id: 'timeout' },
+      { id: 'spawn-error' },
+      { id: 'broken' },
+    ])
+    expect(result.structuredContent.fileErrors).toEqual([
+      { workspaceId: 'media', message: 'invalid file' },
+      { workspaceId: 'older', message: 'Job inventory unavailable' },
+    ])
+  })
+
+  it('bounds get_server dependency summaries and counts omitted rows', async () => {
+    const dependencies = Array.from({ length: 24 }, (_, index) => ({ id: `db-${index}`, status: 'running' }))
+    dependencies.unshift({ id: 'x'.repeat(201), status: 'missing' })
+    const api = { request: async () => ({ server: { id: 'web' }, dependencies }) }
+    const { result } = await call('tools/call', { name: 'get_server', arguments: { id: 'web' } }, context({ api }))
+    expect(result.structuredContent.dependencies).toEqual(dependencies.slice(1, 21))
+    expect(result.structuredContent.dependenciesOmitted).toBe(5)
+  })
+
+  it('shows the start of an ongoing health failure only on affected servers', async () => {
+    const servers = ['healthy', 'unhealthy'].map(health => ({ id: health, status: 'running', health, unhealthySince: 123, config: {} }))
+    const api = { request: async () => ({ servers }) }
+    const { result } = await call('tools/call', { name: 'list_servers', arguments: {} }, context({ api }))
+    expect(result.structuredContent.servers.find((row: any) => row.id === 'healthy')).not.toHaveProperty('unhealthySince')
+    expect(result.structuredContent.servers.find((row: any) => row.id === 'unhealthy').unhealthySince).toBe(123)
+  })
+
   it('keeps the resolved workspace on rows even when the caller omitted it', async () => {
     const api = { request: async () => ({ servers: [{ id: 'web', workspaceId: 'staging', status: 'stopped', pid: null, url: null, config: {} }] }) }
     const { result } = await call('tools/call', { name: 'list_servers', arguments: {} }, context({ api }))
