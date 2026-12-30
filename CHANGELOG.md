@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.30.5
+
+[compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.4...v0.30.5)
+
+### 🚀 Enhancements
+
+- **cli,api,mcp:** Full CLI parity, stale-preview guards, DDNS/notify/settings CLI, and agent workflow improvements ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+
+### 🩹 Fixes
+
+- **supervisor:** Reject non-file output paths and close partial descriptors ([df4e5bd5](https://github.com/NamesMT/home-hosted/commit/df4e5bd5))
+- **supervisor:** Throw plain Error for non-file output path ([20117862](https://github.com/NamesMT/home-hosted/commit/20117862))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.30.4
 
 [compare changes](https://github.com/NamesMT/home-hosted/compare/v0.30.3...v0.30.4)
