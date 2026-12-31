@@ -7,12 +7,21 @@
 
 ### 🚀 Enhancements
 
-- **cli,api,mcp:** Full CLI parity, stale-preview guards, DDNS/notify/settings CLI, and agent workflow improvements ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **cli:** Add full CLI parity for DDNS (`ddns` IPv4/IPv6/dual-stack, accounts, credentials, settings, check), notifications (`notify` with `?ifDestinations=` guard and webhook header redaction), panel settings & TLS (`settings show|set|patch|tls`), workspace settings & bulk start/stop (`workspace settings`, `start-all`/`stop-all`), advanced proxy controls (`proxy settings`, `cert`, `apply`/`revert`, `retry-cert`), live host vitals (`host [--metrics]`), rotated logs (`logs --files|--file|--clear`), backup removal (`backup ls|rm`), and orphan stopping (`stop --orphan`) ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **cli,api,mcp:** Add atomic stale-preview guards (`dryRun` / `ifPreview`) across single-server `edit`, `PATCH /api/servers/:id`, MCP `update_server`, and `bulk edit`, failing closed on older panels ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **diagnostics:** Add one-command `hh diagnose <id> [--resources]`, `restartFields` across CLI/API/MCP/UIs, `show --sources|--compare|--check-path|--events`, and `hh activity` ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **operations:** Add `hh discover` local panel registry, focused `status --server|--workspace|--attention|--upgrade|--verify-version`, `hh bulk start|stop|restart|maintenance|edit`, `add --template http|tcp|worker`, `hh clone`, and one-call `job log --run last-failed` in CLI & MCP ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **mcp:** Add one-call cross-workspace filtering on `list_servers` and `list_jobs`, `runId` / `"last-failed"` support on `job_log`, and exact `changeId` reporting on `update_server` ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+- **ui:** Surface `restartFields` and download-link improvements in Stock UI (`2.83.1`) and NOC Console (`1.80.1`) ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
 
 ### 🩹 Fixes
 
-- **supervisor:** Reject non-file output paths and close partial descriptors ([df4e5bd5](https://github.com/NamesMT/home-hosted/commit/df4e5bd5))
-- **supervisor:** Throw plain Error for non-file output path ([20117862](https://github.com/NamesMT/home-hosted/commit/20117862))
+- **supervisor:** Fix persistence shutdown handling when `persistent` changes on a running server, and reject non-file output paths while closing partial descriptors on Windows ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5), [df4e5bd5](https://github.com/NamesMT/home-hosted/commit/df4e5bd5), [20117862](https://github.com/NamesMT/home-hosted/commit/20117862))
+- **jobs,cli:** Prevent noisy successful retries from polluting earlier failed job logs, stop focused server lookups from hiding workspace config errors or mixing in same-named jobs, and enforce recursive flag ordering for nested subcommands ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
+
+### 📖 Documentation
+
+- **readme,skills:** Apply breathable hybrid README quick start (server, HTTPS proxy, and expandable DDNS CLI guide), update CLI/API/DDNS docs, align CLI and DSH generated agent skills, and add manual NPU benchmark harness ([2d8007a5](https://github.com/NamesMT/home-hosted/commit/2d8007a5))
 
 ### ❤️ Contributors
 
